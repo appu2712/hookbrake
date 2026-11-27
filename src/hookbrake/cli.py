@@ -1,0 +1,292 @@
+"""HookBrake CLI entrypoint."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import List, Optional
+
+from . import __version__
+from .adapters import format_hook_decision, parse_hook_event
+from .audit import audit_sessions
+from .circuit_breaker import check_loop_breaker
+from .compactor import compact_output
+from .config import load_config
+from .firewall import check_pre_tool_firewall
+from .installer import install_hooks
+from .redactor import redact_secrets
+from .state import StateStore
+
+
+def _read_text_input(target: str) -> str:
+    if target == "-":
+        return sys.stdin.read()
+    path = Path(target)
+    if not path.is_file():
+        raise FileNotFoundError(f"File not found: '{target}'")
+    return path.read_text(encoding="utf-8", errors="replace")
+
+
+def _handle_hook(args: argparse.Namespace) -> int:
+    raw = sys.stdin.read()
+    if not raw.strip():
+        return 0
+    try:
+        event = parse_hook_event(raw, harness_hint=args.harness)
+    except Exception:
+        # Never break the host harness on malformed stdin
+        return 0
+
+    config = load_config(event.cwd)
+    if args.strict_tests:
+        config.strict_tests = True
+    store = StateStore(config.db_path)
+
+    if event.phase == "pre_tool":
+        fw = check_pre_tool_firewall(event, config)
+        if not fw.allowed:
+            store.record_metric(event.session_id, "firewall_blocked", reason=fw.rule_id)
+            code, out = format_hook_decision(event, "deny", reason=fw.reason)
+            if out:
+                print(out)
+            if code != 0 and fw.reason:
+                sys.stderr.write(fw.reason + "\n")
+            return code
+
+        loop = check_loop_breaker(event, store, config)
+        if not loop.allowed:
+            code, out = format_hook_decision(event, "deny", reason=loop.reason)
+            if out:
+                print(out)
+            if code != 0 and loop.reason:
+                sys.stderr.write(loop.reason + "\n")
+            return code
+
+        if fw.action == "warn":
+            code, out = format_hook_decision(event, "allow", warning=fw.reason)
+            if out:
+                print(out)
+            return code
+        return 0
+
+    # post_tool phase: redact secrets, then compact oversized noise
+    text = event.tool_output
+    if not text:
+        return 0
+
+    secrets_count = 0
+    secret_warning = ""
+    if config.redact_secrets:
+        red = redact_secrets(text)
+        text = red.text
+        secrets_count = red.count
+        if secrets_count > 0:
+            secret_warning = f"[hookbrake] Redacted {secrets_count} secret(s) ({', '.join(red.types_found)}) before model ingestion."
+
+    comp = compact_output(
+        text,
+        threshold_chars=config.compact_threshold_chars,
+        artifacts_dir=config.artifacts_dir,
+    )
+    store.attach_post_result(
+        session_id=event.session_id,
+        tool_name=event.tool_name,
+        output_hash=str(hash(text)),
+        is_error=event.is_error,
+    )
+
+    if secrets_count > 0 or comp.was_compacted:
+        store.record_metric(
+            session_id=event.session_id,
+            event_type="post_processed",
+            chars_saved=comp.chars_saved,
+            secrets_redacted=secrets_count,
+            reason=comp.strategy,
+        )
+        modified = comp.text if (comp.was_compacted or secrets_count > 0) else None
+        compact_note = ""
+        if comp.was_compacted and comp.artifact_path is not None:
+            compact_note = (
+                f"[hookbrake] Compacted output {comp.original_chars:,} -> {comp.final_chars:,} chars "
+                f"({comp.strategy}). Raw log saved at {comp.artifact_path}"
+            )
+        combined_note = "\n".join(p for p in (secret_warning, compact_note) if p)
+        code, out = format_hook_decision(event, "allow", modified_output=modified, warning=combined_note)
+        if out:
+            print(out)
+        return code
+
+    return 0
+
+
+def _handle_audit(args: argparse.Namespace) -> int:
+    target = Path(args.path) if args.path else None
+    if target is not None and not target.exists():
+        sys.stderr.write(f"Error: Path not found: '{args.path}'\n")
+        return 1
+
+    cfg = load_config()
+    report = audit_sessions(agent=args.agent, target_path=target, config=cfg)
+
+    if args.json:
+        print(json.dumps(report.to_dict(), indent=2))
+        return 0
+
+    print("\n=== HookBrake Session Waste Audit ===")
+    print(f"  Sessions scanned:       {report.sessions_scanned}")
+    print(f"  Tool calls scanned:     {report.tool_calls_scanned}")
+    print(f"  Oversized outputs:      {report.oversized_outputs}")
+    print(f"  Compaction savings:     {report.compacted_chars_saved:,} chars (~{report.estimated_tokens_saved:,} tokens)")
+    print(f"  Secrets exposed:        {report.secrets_exposed}")
+    if report.secret_types:
+        print(f"    Breakdown:            {dict(report.secret_types)}")
+    print(f"  Stalled loops detected: {len(report.stalled_loops)}")
+    for item in report.stalled_loops[:5]:
+        print(f"    - {item.tool_name} repeated {item.repeats}x in {Path(item.session_file).name}")
+    print(f"  Cache-break events:     {len(report.cache_breaks)}")
+    for br in report.cache_breaks[:5]:
+        print(f"    - Turn {br.turn_index} ({Path(br.session_file).name}): {br.detail}")
+    print()
+    return 0
+
+
+def _handle_compact(args: argparse.Namespace) -> int:
+    raw = _read_text_input(args.target)
+    cfg = load_config()
+    artifacts = cfg.artifacts_dir if args.save_artifacts else None
+    res = compact_output(raw, threshold_chars=args.threshold, artifacts_dir=artifacts)
+    if args.json:
+        out = {
+            "was_compacted": res.was_compacted,
+            "strategy": res.strategy,
+            "original_chars": res.original_chars,
+            "final_chars": res.final_chars,
+            "chars_saved": res.chars_saved,
+            "artifact_path": str(res.artifact_path) if res.artifact_path else None,
+            "text": res.text,
+        }
+        print(json.dumps(out, indent=2))
+        return 0
+    print(res.text)
+    return 0
+
+
+def _handle_redact(args: argparse.Namespace) -> int:
+    raw = _read_text_input(args.target)
+    res = redact_secrets(raw)
+    if args.json:
+        print(json.dumps({"count": res.count, "types_found": res.types_found, "text": res.text}, indent=2))
+        return 0
+    print(res.text)
+    if res.count > 0:
+        sys.stderr.write(f"[hookbrake] Redacted {res.count} secret(s): {', '.join(res.types_found)}\n")
+    return 0
+
+
+def _handle_install(args: argparse.Namespace) -> int:
+    if not (args.claude or args.gemini or args.cursor):
+        args.claude = True
+    res = install_hooks(
+        claude=args.claude,
+        gemini=args.gemini,
+        cursor=args.cursor,
+        uninstall=args.uninstall,
+    )
+    if args.json:
+        print(json.dumps(res, indent=2))
+        return 0
+    for harness, status in res.items():
+        print(f"  {harness:<10} -> {status}")
+    return 0
+
+
+def _handle_stats(args: argparse.Namespace) -> int:
+    cfg = load_config()
+    if not cfg.db_path.exists():
+        stats = {
+            "total_calls_observed": 0,
+            "total_events_triggered": 0,
+            "chars_saved": 0,
+            "estimated_tokens_saved": 0,
+            "secrets_redacted": 0,
+            "loops_blocked": 0,
+            "firewall_blocks": 0,
+        }
+    else:
+        stats = StateStore(cfg.db_path).get_lifetime_stats()
+    if args.json:
+        print(json.dumps(stats, indent=2))
+        return 0
+    print("\n=== HookBrake Lifetime Telemetry ===")
+    for k, v in stats.items():
+        print(f"  {k:<25}: {v:,}")
+    print()
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="hookbrake",
+        description="Runtime circuit-breaker, secret vault, and output compactor for AI coding agents.",
+    )
+    parser.add_argument("-v", "--version", action="version", version=f"hookbrake {__version__}")
+    sub = parser.add_subparsers(dest="command")
+
+    p_hook = sub.add_parser("hook", help="Process PreToolUse / PostToolUse JSON hook event from stdin.")
+    p_hook.add_argument("--harness", default="auto", choices=["auto", "claude", "gemini", "cursor", "generic"])
+    p_hook.add_argument("--strict-tests", action="store_true", help="Hard-block suspected test-skip/assertion tampering.")
+
+    p_audit = sub.add_parser("audit", help="Scan historical Claude/Codex/Gemini JSONL logs for waste, loops, secrets, and cache breaks.")
+    p_audit.add_argument("path", nargs="?", help="Optional session file or directory.")
+    p_audit.add_argument("--agent", default="all", choices=["all", "claude", "codex", "gemini"])
+    p_audit.add_argument("--json", action="store_true")
+
+    p_compact = sub.add_parser("compact", help="Compact a noisy test log or diff file.")
+    p_compact.add_argument("target", help="File path or '-' for stdin.")
+    p_compact.add_argument("--threshold", type=int, default=4000)
+    p_compact.add_argument("--save-artifacts", action="store_true")
+    p_compact.add_argument("--json", action="store_true")
+
+    p_redact = sub.add_parser("redact", help="Scan and scrub secrets from a log file or stdin.")
+    p_redact.add_argument("target", help="File path or '-' for stdin.")
+    p_redact.add_argument("--json", action="store_true")
+
+    p_inst = sub.add_parser("install", help="Install HookBrake hooks into Claude Code, Gemini CLI, or Cursor.")
+    p_inst.add_argument("--claude", action="store_true")
+    p_inst.add_argument("--gemini", action="store_true")
+    p_inst.add_argument("--cursor", action="store_true")
+    p_inst.add_argument("--uninstall", action="store_true")
+    p_inst.add_argument("--json", action="store_true")
+
+    p_stats = sub.add_parser("stats", help="Display cumulative tokens saved, secrets redacted, and loops blocked.")
+    p_stats.add_argument("--json", action="store_true")
+
+    return parser
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if not args.command:
+        parser.print_help()
+        return 0
+
+    handlers = {
+        "hook": _handle_hook,
+        "audit": _handle_audit,
+        "compact": _handle_compact,
+        "redact": _handle_redact,
+        "install": _handle_install,
+        "stats": _handle_stats,
+    }
+    try:
+        return handlers[args.command](args)
+    except FileNotFoundError as exc:
+        sys.stderr.write(f"Error: {exc}\n")
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

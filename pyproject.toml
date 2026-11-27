@@ -1,0 +1,51 @@
+[build-system]
+requires = ["setuptools>=77.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hookbrake"
+version = "0.1.0"
+authors = [
+  { name = "Aprameya Acharya" }
+]
+description = "Runtime circuit-breaker, PostToolUse secret vault, output compactor, and session waste auditor for AI coding agents."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+keywords = [
+  "claude-code",
+  "codex",
+  "gemini-cli",
+  "cursor",
+  "ai-agents",
+  "circuit-breaker",
+  "hooks",
+  "secret-redaction",
+  "prompt-caching",
+  "context-optimization"
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Software Development :: Quality Assurance",
+  "Topic :: Software Development :: Testing",
+  "Topic :: Security"
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/appu2712/hookbrake"
+Repository = "https://github.com/appu2712/hookbrake"
+Issues = "https://github.com/appu2712/hookbrake/issues"
+
+[project.scripts]
+hookbrake = "hookbrake.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

@@ -1,0 +1,284 @@
+"""Retroactive local session auditor for Claude Code, Codex CLI, and Gemini CLI logs."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from .compactor import compact_output
+from .config import HookBrakeConfig
+from .redactor import redact_secrets
+
+_WRITE_NAMES = {"write", "edit", "multiedit", "apply_patch", "replace_file_content", "write_to_file"}
+
+
+@dataclass
+class CacheBreakFinding:
+    session_file: str
+    turn_index: int
+    reason: str
+    detail: str
+
+
+@dataclass
+class LoopFinding:
+    session_file: str
+    tool_name: str
+    repeats: int
+    estimated_wasted_chars: int
+
+
+@dataclass
+class AuditReport:
+    sessions_scanned: int = 0
+    tool_calls_scanned: int = 0
+    oversized_outputs: int = 0
+    original_output_chars: int = 0
+    compacted_chars_saved: int = 0
+    estimated_tokens_saved: int = 0
+    secrets_exposed: int = 0
+    secret_types: Dict[str, int] = field(default_factory=dict)
+    stalled_loops: List[LoopFinding] = field(default_factory=list)
+    cache_breaks: List[CacheBreakFinding] = field(default_factory=list)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+def discover_session_files(agent: str = "all", target_path: Optional[Path] = None) -> List[Tuple[str, Path]]:
+    """Discover local JSONL session logs across Claude Code, Codex CLI, and Gemini CLI."""
+    found: List[Tuple[str, Path]] = []
+    if target_path is not None:
+        if target_path.is_file():
+            return [(agent if agent != "all" else "auto", target_path)]
+        if target_path.is_dir():
+            for p in sorted(target_path.rglob("*.jsonl")):
+                found.append((agent if agent != "all" else "auto", p))
+            return found
+        return []
+
+    home = Path.home()
+    if agent in ("all", "claude"):
+        claude_dir = home / ".claude" / "projects"
+        if claude_dir.is_dir():
+            for p in sorted(claude_dir.rglob("*.jsonl")):
+                found.append(("claude", p))
+    if agent in ("all", "codex"):
+        codex_dir = home / ".codex" / "sessions"
+        if codex_dir.is_dir():
+            for p in sorted(codex_dir.rglob("*.jsonl")):
+                found.append(("codex", p))
+    if agent in ("all", "gemini"):
+        gemini_dir = home / ".gemini"
+        if gemini_dir.is_dir():
+            for p in sorted(gemini_dir.rglob("*.jsonl")):
+                found.append(("gemini", p))
+    return found
+
+
+def _extract_claude_events(records: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], List[Tuple[int, str]]]:
+    """Extract normalized tool interactions and prompt prefixes/cache telemetry from Claude JSONL."""
+    calls: List[Dict[str, Any]] = []
+    cache_breaks: List[Tuple[int, str]] = []
+    prev_cache_read = 0
+    turn_idx = 0
+
+    for rec in records:
+        msg = rec.get("message")
+        if not isinstance(msg, dict):
+            continue
+        role = msg.get("role") or rec.get("type")
+        usage = msg.get("usage")
+        if isinstance(usage, dict):
+            turn_idx += 1
+            c_read = int(usage.get("cache_read_input_tokens") or 0)
+            c_create = int(usage.get("cache_creation_input_tokens") or 0)
+            if prev_cache_read > 2000 and c_read < (prev_cache_read * 0.25) and c_create > 1000:
+                cache_breaks.append(
+                    (
+                        turn_idx,
+                        f"cache_read dropped {prev_cache_read:,} -> {c_read:,} while cache_creation spiked to {c_create:,}",
+                    )
+                )
+            prev_cache_read = c_read
+
+        content = msg.get("content")
+        if not isinstance(content, list):
+            continue
+        for block in content:
+            if not isinstance(block, dict):
+                continue
+            btype = block.get("type")
+            if btype == "tool_use":
+                calls.append(
+                    {
+                        "kind": "call",
+                        "name": str(block.get("name") or "unknown"),
+                        "input": block.get("input") or {},
+                    }
+                )
+            elif btype == "tool_result":
+                raw_out = block.get("content")
+                if isinstance(raw_out, list):
+                    text = "\n".join(str(x.get("text", "")) for x in raw_out if isinstance(x, dict))
+                else:
+                    text = str(raw_out or "")
+                calls.append({"kind": "result", "output": text})
+    return calls, cache_breaks
+
+
+def _extract_codex_events(records: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], List[Tuple[int, str]]]:
+    """Extract tool interactions and prefix-break checks from Codex rollout JSONL logs."""
+    calls: List[Dict[str, Any]] = []
+    cache_breaks: List[Tuple[int, str]] = []
+    prev_prefix: Optional[str] = None
+    turn_idx = 0
+
+    for rec in records:
+        rtype = rec.get("type")
+        payload = rec.get("payload") if isinstance(rec.get("payload"), dict) else rec
+        # Check prefix continuity if system/instructions block appears repeatedly
+        if rtype == "session_meta" or rec.get("role") == "system":
+            turn_idx += 1
+            sys_txt = json.dumps(payload, sort_keys=True)
+            if prev_prefix is not None and sys_txt != prev_prefix:
+                div_pos = next((i for i, (a, b) in enumerate(zip(prev_prefix, sys_txt)) if a != b), min(len(prev_prefix), len(sys_txt)))
+                cache_breaks.append((turn_idx, f"System/prefix diverged at byte {div_pos}: '{sys_txt[max(0, div_pos-15):div_pos+35]}'"))
+            prev_prefix = sys_txt
+
+        item_type = payload.get("type") if isinstance(payload, dict) else None
+        if item_type in ("function_call", "local_shell_call") or "tool_name" in payload:
+            calls.append(
+                {
+                    "kind": "call",
+                    "name": str(payload.get("name") or payload.get("tool_name") or item_type),
+                    "input": payload.get("arguments") or payload.get("action") or payload.get("tool_input") or {},
+                }
+            )
+        elif item_type in ("function_call_output", "local_shell_call_output") or "output" in payload:
+            calls.append({"kind": "result", "output": str(payload.get("output") or "")})
+
+    return calls, cache_breaks
+
+
+def _first_diff_line(a: str, b: str) -> str:
+    for idx, (la, lb) in enumerate(zip(a.splitlines(), b.splitlines()), start=1):
+        if la != lb:
+            return f"line {idx}: '{la[:40]}' -> '{lb[:40]}'"
+    return "prefix length changed"
+
+
+def _audit_single_file(path: Path, agent_hint: str, config: HookBrakeConfig, report: AuditReport) -> None:
+    records: List[Dict[str, Any]] = []
+    try:
+        with path.open("r", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    obj = json.loads(line)
+                    if isinstance(obj, dict):
+                        records.append(obj)
+                except json.JSONDecodeError:
+                    continue
+    except OSError:
+        return
+
+    if not records:
+        return
+
+    report.sessions_scanned += 1
+
+    # Auto-detect log shape
+    sample = records[0]
+    if agent_hint == "codex" or "payload" in sample or sample.get("type") in ("session_meta", "response_item"):
+        events, breaks = _extract_codex_events(records)
+    else:
+        events, breaks = _extract_claude_events(records)
+        if not events:
+            events, breaks = _extract_codex_events(records)
+
+    for turn_idx, detail in breaks:
+        report.cache_breaks.append(
+            CacheBreakFinding(
+                session_file=str(path),
+                turn_index=turn_idx,
+                reason="prompt_cache_break",
+                detail=detail,
+            )
+        )
+
+    # Walk calls and results to find loops, bloat, and exposed secrets
+    last_call_sig: Optional[Tuple[str, str]] = None
+    streak = 0
+    streak_chars = 0
+    prev_out_len = 0
+
+    for ev in events:
+        if ev["kind"] == "call":
+            report.tool_calls_scanned += 1
+            tname = ev["name"]
+            args_str = json.dumps(ev["input"], sort_keys=True, default=str)
+            sig = (tname.lower(), hashlib.sha256(args_str.encode("utf-8")).hexdigest()[:12])
+
+            if tname.lower() in _WRITE_NAMES:
+                # An edit resets zero-progress streak
+                if streak >= config.max_identical_retries and last_call_sig is not None:
+                    report.stalled_loops.append(
+                        LoopFinding(str(path), last_call_sig[0], streak, streak_chars)
+                    )
+                last_call_sig = None
+                streak = 0
+                streak_chars = 0
+            elif sig == last_call_sig:
+                streak += 1
+                streak_chars += len(args_str) + prev_out_len
+            else:
+                if streak >= config.max_identical_retries and last_call_sig is not None:
+                    report.stalled_loops.append(
+                        LoopFinding(str(path), last_call_sig[0], streak, streak_chars)
+                    )
+                last_call_sig = sig
+                streak = 1
+                streak_chars = 0
+        elif ev["kind"] == "result":
+            out_txt = ev["output"]
+            prev_out_len = len(out_txt)
+            report.original_output_chars += len(out_txt)
+
+            # Check secrets
+            red = redact_secrets(out_txt)
+            if red.count > 0:
+                report.secrets_exposed += red.count
+                for kind in red.types_found:
+                    report.secret_types[kind] = report.secret_types.get(kind, 0) + 1
+
+            # Check compaction savings (pure in-memory, artifacts_dir=None)
+            comp = compact_output(out_txt, threshold_chars=config.compact_threshold_chars, artifacts_dir=None)
+            if comp.was_compacted:
+                report.oversized_outputs += 1
+                report.compacted_chars_saved += comp.chars_saved
+                report.estimated_tokens_saved += comp.chars_saved // 4
+
+    if streak >= config.max_identical_retries and last_call_sig is not None:
+        report.stalled_loops.append(
+            LoopFinding(str(path), last_call_sig[0], streak, streak_chars)
+        )
+
+
+def audit_sessions(
+    agent: str = "all",
+    target_path: Optional[Path] = None,
+    config: Optional[HookBrakeConfig] = None,
+) -> AuditReport:
+    """Audit historical local coding-agent sessions for loop waste, bloat, cache breaks, and exposed secrets."""
+    cfg = config or HookBrakeConfig()
+    report = AuditReport()
+    files = discover_session_files(agent=agent, target_path=target_path)
+    for agent_hint, fp in files:
+        _audit_single_file(fp, agent_hint, cfg, report)
+    return report

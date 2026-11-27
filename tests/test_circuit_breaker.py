@@ -1,0 +1,82 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from hookbrake.adapters import HarnessType, HookEvent
+from hookbrake.circuit_breaker import evaluate_pre_tool_loop
+from hookbrake.config import HookBrakeConfig
+from hookbrake.state import StateStore
+
+
+class TestCircuitBreaker(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cfg = HookBrakeConfig(
+            home_dir=Path(self.tmp.name),
+            max_identical_retries=3,
+            max_unchanged_rereads=3,
+            max_ping_pong_cycles=4,
+        )
+        self.store = StateStore(Path(self.tmp.name) / "state.db")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _ev(self, tool: str, inp: dict) -> HookEvent:
+        return HookEvent(
+            harness=HarnessType.CLAUDE,
+            phase="pre_tool",
+            session_id="sess-loop",
+            tool_name=tool,
+            tool_input=inp,
+            cwd=self.tmp.name,
+        )
+
+    def test_identical_retry_trips_at_third_call_if_git_unchanged(self):
+        ev = self._ev("Bash", {"command": "pytest -q"})
+        for attempt in range(2):
+            dec, ahash, ghash, tkey = evaluate_pre_tool_loop(ev, self.store, self.cfg, git_hash="abc123")
+            self.assertTrue(dec.allowed, f"Attempt {attempt + 1} should be allowed")
+            self.store.record_call("sess-loop", "Bash", ahash, ghash, target_key=tkey)
+
+        dec3, _, _, _ = evaluate_pre_tool_loop(ev, self.store, self.cfg, git_hash="abc123")
+        self.assertFalse(dec3.allowed)
+        self.assertEqual(dec3.loop_type, "identical_retry_loop")
+
+    def test_legitimate_tdd_iteration_allowed_when_git_hash_changes(self):
+        ev = self._ev("Bash", {"command": "pytest -q"})
+        for ghash in ("hash1", "hash2", "hash3", "hash4"):
+            dec, ahash, _, tkey = evaluate_pre_tool_loop(ev, self.store, self.cfg, git_hash=ghash)
+            self.assertTrue(dec.allowed)
+            self.store.record_call("sess-loop", "Bash", ahash, ghash, target_key=tkey)
+
+    def test_interleaved_unchanged_rereads_blocked(self):
+        read_a = self._ev("Read", {"file_path": "src/main.py"})
+        read_b = self._ev("Read", {"file_path": "src/other.py"})
+
+        for ev in (read_a, read_b, read_a):
+            dec, ahash, ghash, tkey = evaluate_pre_tool_loop(ev, self.store, self.cfg, git_hash="same")
+            self.assertTrue(dec.allowed)
+            self.store.record_call("sess-loop", "Read", ahash, ghash, target_key=tkey)
+
+        dec_block, _, _, _ = evaluate_pre_tool_loop(read_a, self.store, self.cfg, git_hash="same")
+        self.assertFalse(dec_block.allowed)
+        self.assertEqual(dec_block.loop_type, "read_thrash")
+
+    def test_ping_pong_cycle_detected(self):
+        ev_a = self._ev("Bash", {"command": "grep foo src/"})
+        ev_b = self._ev("Bash", {"command": "grep bar src/"})
+
+        # Seed B, A, B -> incoming A makes 4th alternating step A<->B
+        for ev in (ev_b, ev_a, ev_b):
+            dec, ahash, ghash, tkey = evaluate_pre_tool_loop(ev, self.store, self.cfg, git_hash="same")
+            self.assertTrue(dec.allowed)
+            self.store.record_call("sess-loop", "Bash", ahash, ghash, target_key=tkey)
+
+        dec_cycle, _, _, _ = evaluate_pre_tool_loop(ev_a, self.store, self.cfg, git_hash="same")
+        self.assertFalse(dec_cycle.allowed)
+        self.assertEqual(dec_cycle.loop_type, "ping_pong_cycle")
+
+
+if __name__ == "__main__":
+    unittest.main()
