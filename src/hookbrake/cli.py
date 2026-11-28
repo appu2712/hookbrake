@@ -11,7 +11,7 @@ from typing import List, Optional
 from . import __version__
 from .adapters import format_hook_decision, parse_hook_event
 from .audit import audit_sessions
-from .circuit_breaker import check_loop_breaker
+from .circuit_breaker import _hash_args, check_loop_breaker
 from .compactor import compact_output
 from .config import ConfigError, HookBrakeConfig, load_config
 from .firewall import check_pre_tool_firewall
@@ -113,6 +113,7 @@ def _handle_hook(args: argparse.Namespace) -> int:
                 tool_name=event.tool_name,
                 output_hash=str(hash(text or "")),
                 is_error=event.is_error,
+                args_hash=_hash_args(event.tool_name, event.tool_input) if event.tool_input else None,
                 git_hash=compute_git_state_hash(event.cwd),
             )
         except Exception:
@@ -141,6 +142,7 @@ def _handle_hook(args: argparse.Namespace) -> int:
                 tool_name=event.tool_name,
                 output_hash=str(hash(text)),
                 is_error=event.is_error,
+                args_hash=_hash_args(event.tool_name, event.tool_input) if event.tool_input else None,
             )
         except Exception:
             pass
