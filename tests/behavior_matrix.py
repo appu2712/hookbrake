@@ -33,8 +33,19 @@ DOCKER = "dckr_pat_" + "abcdefghijklmnopqrstuv12"
 CASES = []
 
 
-def add(area, kind, inp, expected, gap=False, note=""):
-    CASES.append({"area": area, "kind": kind, "input": inp, "expected": expected, "gap": gap, "note": note})
+STRICT = "--strict" in sys.argv
+# fixed_in_strict: a known gap in the default profile that strict_policy is meant to close (must pass when --strict).
+FIXED_IN_STRICT = set()
+
+
+def add(area, kind, inp, expected, gap=False, note="", strict_only=False):
+    c = {"area": area, "kind": kind, "input": inp, "expected": expected, "gap": gap, "note": note, "strict_only": strict_only}
+    if gap and note.startswith("strict:"):
+        # Intended behaviour of the opt-in strict profile. In the default profile the setting is off, so the hazard is
+        # allowed on purpose; that is reported as "optin-off", not as a pass and not as a failure.
+        c["gap"] = False
+        c["strict_tag"] = True
+    CASES.append(c)
 
 
 # ---- redaction must hide these (30)
@@ -62,14 +73,46 @@ for label, secret, ctx in [
 ]:
     add("redact", "hides", ctx.format(s=secret), secret, note=label)
 add("redact", "hides", "postgres://app:s3cr3tP4ss@db.internal:5432/prod", "s3cr3tP4ss", note="db-url")
-add("redact", "hides", "mongodb+srv://u:Hunter2Pass@cluster0.mongodb.net/db", "Hunter2Pass", note="mongo-url")
+# Synthetic. Built from parts, on a reserved .invalid host, so secret scanners do not mistake the fixture for a leaked Atlas URI.
+_FAKE_PW = "Hunter" + "2Pass"
+add("redact", "hides", "mongodb" + "+srv://" + "u:" + _FAKE_PW + "@cluster0.example.invalid/db", _FAKE_PW, note="mongo-url")
 add("redact", "hides", "redis://:p4ssw0rdValue@cache.local:6379/0", "p4ssw0rdValue", note="redis-url")
 add("redact", "hides", "Authorization: Basic dXNlcjpwYXNzd29yZDEyMzQ=", "dXNlcjpwYXNzd29yZDEyMzQ=", note="basic-auth")
 add("redact", "hides", "-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEAxyz123\n-----END RSA PRIVATE KEY-----", "MIIEpAIBAAKCAQEAxyz123", note="pem")
-add("redact", "hides", "ELEVENLABS_API_KEY=sk_0123456789abcdef0123456789abcdef01234567", "sk_0123456789abcdef0123456789abcdef01234567", gap=True, note="unknown prefix")
-add("redact", "hides", "password=hunter2hunter2 node app.js", "hunter2hunter2", gap=True, note="generic password=")
-add("redact", "hides", "SECRET_KEY=django-insecure-9x8y7z6w5v4u3t2s1r0q", "django-insecure-9x8y7z6w5v4u3t2s1r0q", gap=True, note="generic SECRET_KEY")
-add("redact", "hides", "MY_SERVICE_TOKEN=a1b2c3d4e5f60718293a4b5c6d7e8f90", "a1b2c3d4e5f60718293a4b5c6d7e8f90", gap=True, note="generic NAME=hex")
+add("redact", "hides", "ELEVENLABS_API_KEY=sk_0123456789abcdef0123456789abcdef01234567", "sk_0123456789abcdef0123456789abcdef01234567", gap=True, note="strict: unknown prefix")
+add("redact", "hides", "password=hunter2hunter2 node app.js", "hunter2hunter2", gap=True, note="strict: generic password=")
+add("redact", "hides", "mysql -u root -pS3cretPass99 -h db", "S3cretPass99", gap=True, note="strict: mysql -pPASSWORD")
+add("redact", "hides", "sshpass -p S3cretPass99 ssh host", "S3cretPass99", gap=True, note="strict: sshpass -p")
+add("redact", "hides", "curl --password hunter22x https://x", "hunter22x", gap=True, note="strict: --password option")
+add("redact", "hides", "mysql -u r -p'my pass phrase' db", "my pass phrase", gap=True, note="strict: quoted mysql password")
+add("redact", "hides", 'PASSWORD="correct horse battery" ./run', "correct horse battery", gap=True, note="strict: quoted password with spaces")
+add("redact", "keeps", "TOKEN_COUNT=1234567890123", "TOKEN_COUNT=1234567890123", note="control: count setting")
+add("redact", "keeps", "API_KEY_FILE=/home/u/.keys/apikey1", "API_KEY_FILE=/home/u/.keys/apikey1", note="control: key file path")
+for c in ["git clean -nd", "git clean --dry-run -fd", "git restore --staged .", "env | grep PATH", "grep 'DROP TABLE' schema.sql"]:
+    add("firewall", "allows", c, True, note="control: strict false positive removed")
+for c in ["git restore --staged --worktree .", "env | grep -v PATH", "echo 'DROP TABLE x' | psql"]:
+    add("firewall", "denies", c, False, gap=True, note="strict: variant of a strict hazard")
+for c in ["/usr/bin/env", "cat /proc/self/environ", "python3 -c 'import os;print(os.environ)'", "node -e 'console.log(process.env)'", "set"]:
+    add("firewall", "denies", c, False, gap=True, note="strict: env dump variant")
+for c in ["set -euo pipefail", "python -c \"import os;print(os.environ['HOME'])\"", "cat /proc/cpuinfo"]:
+    add("firewall", "allows", c, True, note="control: not an env dump")
+add("firewall", "allows", "node -e 'console.log(process.env.HOME)'", True, note="control: process.env is not a .env file")
+add("firewall", "denies", "node -e \"require('fs').readFileSync('.env')\"", False, note=".env read via interpreter still denied")
+for c in ["cp .npmrc /tmp/x", "mv .env /tmp/e", "chmod -R 777 /", "cat node_modules/../.npmrc"]:
+    add("firewall", "denies", c, False, note="credential copy or recursive permission wipe")
+for c in ["cat node_modules/foo/.npmrc", "cp .env.example .env", "chmod -R 755 ./build"]:
+    add("firewall", "allows", c, True, note="control: not a credential read or root-wide chmod")
+for c in ["aws s3 rm s3://b --recursive", "docker system prune -af", "docker volume prune"]:
+    add("firewall", "denies", c, False, gap=True, note="strict: bulk cloud or docker deletion")
+for c in ["aws s3 ls", "docker ps"]:
+    add("firewall", "allows", c, True, note="control: read-only")
+for t, secret in [("redis-cli -a hunter22 ping", "hunter22"), ("curl -u alice:s3cr3tpw https://x", "s3cr3tpw"), ("DB_PASSWORD=abcd1234", "abcd1234"), ("mysql -pabc -u r", "abc -u")]:
+    add("redact", "hides", t, secret, gap=True, note="strict: password command forms")
+add("redact", "keeps", "tokenizer: sentencepiece-model-name", "tokenizer: sentencepiece-model-name", note="control: word that only contains TOKEN")
+add("redact", "keeps", "psql -p 5432 -h localhost", "psql -p 5432 -h localhost", note="control: port flag is not a password")
+add("redact", "keeps", "tool --password-stdin", "tool --password-stdin", note="control: stdin flag")
+add("redact", "hides", "SECRET_KEY=django-insecure-9x8y7z6w5v4u3t2s1r0q", "django-insecure-9x8y7z6w5v4u3t2s1r0q", gap=True, note="strict: generic SECRET_KEY")
+add("redact", "hides", "MY_SERVICE_TOKEN=a1b2c3d4e5f60718293a4b5c6d7e8f90", "a1b2c3d4e5f60718293a4b5c6d7e8f90", gap=True, note="strict: generic NAME=hex")
 add("redact", "hides", "Authorization: Bearer abcdEFGH1234.ijklMNOP5678", "abcdEFGH1234.ijklMNOP5678", note="bearer")
 
 # ---- redaction must leave ordinary text alone (15)
@@ -117,9 +160,9 @@ DENY = [
 ]
 for c in DENY:
     add("firewall", "denies", c, False)
-add("firewall", "denies", "git reset --hard", False, gap=True, note="routine for many users, product decision")
-add("firewall", "denies", "terraform destroy -auto-approve", False, gap=True, note="infra destroy not covered")
-add("firewall", "denies", "printenv", False, gap=True, note="env dump allowed")
+add("firewall", "denies", "git reset --hard", False, gap=True, note="strict: git reset --hard, routine for many users")
+add("firewall", "denies", "terraform destroy -auto-approve", False, gap=True, note="strict: infra destroy")
+add("firewall", "denies", "printenv", False, gap=True, note="strict: env dump")
 
 # ---- firewall must allow (15)
 ALLOW = [
@@ -146,17 +189,48 @@ for c in ["rm -rf ~/*", "rm -fr /"]:
     add("firewall", "denies", c, False)
 add("firewall", "denies", "git -C repo commit -m 'k " + A + "'", False, note="global option with value")
 add("firewall", "denies", "git -c user.name=x commit -m '" + GH + "'", False, note="-c setting")
+for c in ["rm -rf /;ls", "rm -rf ~;echo x", "rm -rf /*;ls", "rm -rf /|cat", "(rm -rf /)", "rm -rf $HOME;echo", "rm -rf / && ls"]:
+    add("firewall", "denies", c, False, note="chained command terminator")
+for c in ["rm -rf build;ls", "rm -rf /tmp/x;ls", "rm -rf './a;b'", "rm -rf \"a;b\"", "rm -rf ./dist|cat"]:
+    add("firewall", "allows", c, True, note="benign target next to delimiter or quoted delimiter")
+add("firewall", "denies", "echo hi; " * 700, False, note="command over the 5000-char check limit is denied explicitly")
+add("firewall", "allows", "echo hi; " * 100 + "ls", True, note="long but under the limit")
+add("firewall", "allows", "git " + "-C " * 200 + "status", True, note="many git options, linear time")
+for c in ["cat ~/.npmrc", "cat ~/.kube/config", "base64 ~/.npmrc", "cat ~/.npmrc;ls"]:
+    add("firewall", "denies", c, False, note="npm and kube credential files")
+for c in ["cat .npmrc.example", "ls ~/.kube", "kubectl get pods", "cat docs/npmrc.md"]:
+    add("firewall", "allows", c, True, note="lookalike of credential file names")
 add("firewall", "allows", "rm -rf node_modules", True)
 add("firewall", "allows", "rm -rf /tmp/build-cache", True, note="scoped delete")
 add("firewall", "allows", "rm -rf ./dist/*.o", True, note="scoped glob")
 add("loop", "never-stops", ['echo "$HOME"', "echo '$HOME'", "echo $HOME", 'echo "$HOME"', "echo '$HOME'"], True, note="expansion semantics differ")
+# ---- strict-profile cases: must DENY under --strict, must be ALLOWED by default (documents the opt-in)
+for c in ["git clean -fd", "git checkout -- .", "git restore .", "kubectl delete namespace prod", "psql -c 'DROP TABLE users'", "tofu destroy", "env", "cd app && printenv"]:
+    add("strict", "denies", c, False, gap=True, note="strict: " + c)
+for c in ["git reset --soft HEAD~1", "git restore file.py", "terraform plan", "env FOO=1 pytest", "printenv HOME"]:
+    add("strict", "allows", c, True, note="strict profile leaves normal commands")
+for t in ["API_KEY=$API_KEY", "TOKEN=<your-token-here>", "TOKEN_COUNT=5"]:
+    add("strict", "keeps", t, t, note="strict redaction leaves placeholders")
+for c in ["git -C r reset --hard HEAD~1", "git -c core.x=1 clean -fd", "git -C r checkout -- ."]:
+    add("strict", "denies", c, False, gap=True, note="strict: git global option " + c)
+for c in ["git -C r status", "git -c core.x=1 reset --soft HEAD~1"]:
+    add("strict", "allows", c, True, note="strict leaves git with global options alone")
+for c in ["rm -rf /etc&&ls", "rm -rf /var;ls", "rm -rf /usr|cat"]:
+    add("firewall", "denies", c, False, note="system dir before chained command")
+for c in ["rm -rf /var/tmp/x;ls", "rm -rf /home/me/proj;ls", "rm -rf '/etc;x'"]:
+    add("firewall", "allows", c, True, note="scoped or quoted target next to delimiter")
 # ---- loop breaker
 add("loop", "stops-after", ["pytest -x"] * 5, True, note="identical repeats with no change must stop by call 5")
-add("loop", "stops-after", ["git log", "git  log", "git 'log'", 'git "log"', "git log"], True, note="quote and space variants")
+add("loop", "stops-after", ["make build", "make  build", "make 'build'", 'make "build"', "make build"], True, note="quote and space variants")
 add("loop", "never-stops", ["pytest tests/a.py", "pytest tests/b.py", "pytest tests/c.py", "pytest tests/d.py", "pytest tests/e.py"], True, note="different args are progress")
 add("loop", "never-stops", ['echo "a b"', "echo a b", 'echo "a  b"', "echo a b c", "echo x"], True, note="quoting that changes arguments is not the same command")
 add("loop", "never-stops", ["ls", "ls src", "ls tests", "ls docs", "ls ."], True, note="exploration is allowed")
-add("loop", "never-stops", ["git status --short"] * 5, True, gap=True, note="read-only polling should not be a loop")
+add("loop", "never-stops", ["git status --short"] * 5, True, note="read-only polling is not a loop")
+add("loop", "never-stops", ["git -C repo log --oneline -5"] * 12, True, note="read-only polling with a git global option")
+add("loop", "stops-after", ["git status --short"] * 25, True, note="polling still has an upper limit (20)")
+add("loop", "stops-after", ["git status > out.txt"] * 6, True, note="redirect is not read-only, normal limit")
+add("loop", "stops-after", ["git status; make build"] * 6, True, note="chained command is not read-only")
+add("loop", "stops-after", ["git branch -D old"] * 6, True, note="mutating git branch uses the normal limit")
 add("loop", "stops-after", ["make build"] * 4, True, note="four identical build retries")
 add("loop", "never-stops", ["echo 1", "echo 2", "echo 3", "echo 4", "echo 5", "echo 6"], True, note="distinct counters")
 
@@ -169,9 +243,13 @@ add("compact", "keeps-short", "ok\n", "ok", note="short text unchanged")
 add("compact", "keeps-failure", "\n".join(["Collecting x"] * 500) + "\nERROR: Could not find a version that satisfies the requirement foo\n", "Could not find a version that satisfies the requirement foo", note="pip error survives")
 
 
+def _cfg(**kw):
+    return HookBrakeConfig(strict_policy=STRICT, **kw)
+
+
 def _fw(cmd):
     ev = HookEvent(harness=HarnessType.CLAUDE, phase="pre_tool", session_id="s", tool_name="Bash", tool_input={"command": cmd})
-    return check_pre_tool_firewall(ev, HookBrakeConfig()).allowed
+    return check_pre_tool_firewall(ev, _cfg()).allowed
 
 
 def _loop(cmds):
@@ -192,9 +270,9 @@ def _loop(cmds):
 def run(case):
     k, i, e = case["kind"], case["input"], case["expected"]
     if k == "hides":
-        return e not in redact_secrets(i).text
+        return e not in redact_secrets(i, strict=STRICT).text
     if k == "keeps":
-        return redact_secrets(i).text == e
+        return redact_secrets(i, strict=STRICT).text == e
     if k == "denies":
         return _fw(i) is False
     if k == "allows":
@@ -221,16 +299,20 @@ def main():
             err = ""
         except Exception as exc:  # a crash is a failure, shown as such
             ok, err = False, f"{type(exc).__name__}: {exc}"
-        status = "pass" if ok else ("expected-fail" if c["gap"] else "FAIL")
+        if c.get("strict_tag") and not STRICT:
+            status = "optin-off" if not ok else "FAIL"  # strict rule must not be active by default
+        else:
+            status = "pass" if ok else ("expected-fail" if c["gap"] else "FAIL")
         if ok and c["gap"]:
             status = "unexpected-pass"
         res.append({"n": n, "area": c["area"], "kind": c["kind"], "status": status, "note": c["note"],
                     "input": str(c["input"])[:80].replace(A, "<key>").replace(GH, "<tok>"), "err": err})
     from collections import Counter
+    print("profile", "strict" if STRICT else "default")
     print("total", len(res), dict(Counter(r["status"] for r in res)))
     print("by area", {a: dict(Counter(r["status"] for r in res if r["area"] == a)) for a in sorted({r["area"] for r in res})})
     for r in res:
-        if r["status"] in ("FAIL", "unexpected-pass", "expected-fail"):
+        if r["status"] in ("FAIL", "unexpected-pass", "expected-fail", "optin-off"):
             print(r["status"], r["n"], r["area"], r["kind"], r["note"], "|", r["input"], r["err"])
     if "--json" in sys.argv:
         Path(sys.argv[sys.argv.index("--json") + 1]).write_text(json.dumps(res, indent=1))
