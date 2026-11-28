@@ -31,6 +31,8 @@ def run_doctor(home: Path, config: HookBrakeConfig) -> List[Dict[str, str]]:
                 )
             except OSError as exc:
                 status, note = "unknown", f"unreadable: {exc.__class__.__name__}"
+            except UnicodeDecodeError:
+                status, note = "unknown", "unreadable: not valid UTF-8"
         rows.append({"check": f"{name} hook", "status": status, "detail": f"{path}: {note}"})
     rows.append({"check": "codex cli hook", "status": "unknown", "detail": "no installer; use `hookbrake wrap` and check Codex's own settings"})
     rows.append({"check": "strict_policy", "status": "on" if config.strict_policy else "off", "detail": "extra deny rules and generic secret redaction"})
