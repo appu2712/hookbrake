@@ -54,6 +54,23 @@ With the repository unchanged: calls 1 and 2 ran (exit 1). Calls 3 and 4 were bl
 
 An earlier run of the same behavior used `pytest -q tests/test_packaging.py` in the first environment, where it failed; in the fresh clone that test passes, so use the command above.
 
+## One agent pair on a toy task (Codex CLI)
+
+One AI agent was run on one artificial task, once with and once without `hookbrake wrap`. This is a single pair, not a benchmark.
+
+- Task: a small Python project with one deliberate bug (`add()` subtracts) and a 2-test suite (1 failing). The check script `run_checks.sh` prints about 167 KB / 3,000 lines of build noise before the test result. The task was to fix the failing test and verify with the check script. The test report says "same task" for both runs, not the exact prompt text; in run B the verify command was `hookbrake wrap --session armb -- ./run_checks.sh`.
+- Agent: Codex CLI 0.172.0 on a ChatGPT Free account, model as reported by the CLI (`gpt-6-luna`), same in both runs. Linux container, sandbox bypassed for the container (HookBrake is not a sandbox).
+- Run A, plain: fixed `add()`, 2 passed. 12,731 tokens.
+- Run B, wrapped: same fix, 2 passed. 4,603 tokens. The wrapper reported 166,991 to 177 characters.
+- Both runs fixed the bug and passed both tests. The fix was not compared line by line beyond that.
+
+Token meaning and confounds:
+- The token numbers are the "Tokens used" figures printed by the Codex CLI. What they include (whole session, cached input) is not established, so they are not tool-output tokens and not a verified session total.
+- In run A the model redirected the check script output to a file and read only the last 8 lines, so the raw noise did not enter its context there either. The difference between 12,731 and 4,603 therefore cannot be attributed to HookBrake compacting the noise. It may also come from run-to-run variation, which one run per arm cannot measure.
+- One earlier failed attempt (sandbox setup) was excluded from the pair.
+- No quality conclusion follows: the bug is one line, so both runs succeeding says nothing about harder tasks. Whether HookBrake changes agent results on real projects is not measured.
+- Raw session logs are kept privately and are not published here.
+
 ## Not measured
 
 - No AI agent was run. There is no whole-session token total, no task-success comparison and no check of whether an agent does better or worse with HookBrake.
