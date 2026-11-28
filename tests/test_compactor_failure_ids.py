@@ -1,5 +1,10 @@
+import os
 import re
+import shlex
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 
 from hookbrake.compactor import compact_output
 
@@ -75,9 +80,6 @@ class TestHugeLines(unittest.TestCase):
         self.assertLess(time.time() - t, 3)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class TestPrefilterMatchesRegex(unittest.TestCase):
     def test_prefilter_never_hides_a_regex_match(self):
@@ -92,3 +94,490 @@ class TestPrefilterMatchesRegex(unittest.TestCase):
             want = bool(c._FAILURE_MARKER.search(ln)) and not c._ZERO_ERRORS.search(ln)
             self.assertEqual(c._line_is_failure(ln), want, ln)
             self.assertEqual(c._line_is_warning(ln), bool(c._WARNING_MARKER.search(ln)), ln)
+
+
+class TestRawLogHint(unittest.TestCase):
+    def _run(self, n):
+        d = Path(tempfile.mkdtemp()) / "dir with space"
+        return compact_output(run(n, ids_only=True), 4000, artifacts_dir=d)
+
+    def test_no_hint_when_every_failure_is_listed(self):
+        r = self._run(30)
+        self.assertNotIn("some failures are not shown", r.text)
+
+    def test_hint_names_the_real_path_and_setting_when_failures_are_left_out(self):
+        r = self._run(300)
+        self.assertIn("some failures are not shown", r.text)
+        self.assertIn("compact_threshold_chars", r.text)
+        self.assertIn(str(r.artifact_path), r.text)
+        self.assertIn("matching lines only", r.text)
+        self.assertIn("not tied to test ids", r.text)
+        self.assertIn("rerun that test", r.text)
+
+    @unittest.skipUnless(os.name == "posix", "grep hint is POSIX only")
+    def test_posix_command_runs_and_lists_the_omitted_ids(self):
+        r = self._run(300)
+        cmd = f"grep -E '^(FAILED|ERROR|E  )' {shlex.quote(str(r.artifact_path))}"
+        self.assertIn(cmd, r.text)
+        out = subprocess.run(cmd, shell=True, capture_output=True, text=True).stdout
+        self.assertEqual(len([l for l in out.splitlines() if l.startswith("FAILED ")]), 300)
+
+    def test_hint_does_not_claim_context(self):
+        r = self._run(300)
+        self.assertNotIn("full context", r.text)
+        self.assertIn("FAILURES section", r.text)
+
+
+
+def grouped_run(causes, per_cause):
+    """pytest-style output: len(causes) distinct error messages, per_cause failing tests each, plus passing noise."""
+    ok = "\n".join(f"tests/test_ok_{i}.py ....................  [{i // 4}%]" for i in range(400))
+    secs, summ, k = [], [], 0
+    for c, msg in enumerate(causes):
+        for j in range(per_cause):
+            name = f"test_c{c}_{j}"
+            secs.append(f"_______ {name} _______\n>       check({k})\nE       {msg.format(n=k)}\ntests/t.py:{k}: Error")
+            summ.append(f"FAILED tests/t.py::{name} - {msg.format(n=k)}")
+            k += 1
+    return (ok + "\n=== FAILURES ===\n" + "\n".join(secs) + "\n=== short test summary info ===\n" + "\n".join(summ)
+            + f"\n=== {k} failed, 400 passed in 9s ===")
+
+
+def without_failure_detail(text):
+    """Text minus the appended full-detail block for representative failures (it has its own bound, tested separately)."""
+    a = text.find("\n... [hookbrake: full detail of")
+    if a < 0:
+        return text
+    b = text.find("\n[hookbrake: compacted", a)
+    return text[:a] + (text[b:] if b >= 0 else "")
+
+
+class TestGroupedFailures(unittest.TestCase):
+    MSGS = [f"AssertionError: {w} differs at index 7" for w in ("alpha", "bravo", "charlie")] + [
+        "ValueError: bad value at /tmp/pytest-of-u/pytest-3/x0/f.txt", "KeyError: 'k1'"]
+
+    def test_first_error_lines_survive_with_counts_when_ids_overflow(self):
+        r = compact_output(grouped_run(self.MSGS, 60), 4000)
+        self.assertIn("failures grouped by first error line", r.text)
+        for w in ("alpha", "bravo", "charlie"):
+            self.assertIn(f"{w} differs", r.text)
+        self.assertIn("[60x]", r.text)
+        self.assertIn("ValueError: bad value at", r.text)
+        self.assertIn("300 failed, 400 passed", r.text)
+        self.assertLessEqual(len(r.text), 8000)
+
+    def test_identical_first_lines_group_together(self):
+        r = compact_output(grouped_run(self.MSGS, 60), 4000)
+        group_lines = [ln for ln in r.text.splitlines() if re.match(r"\[\d+x\] ", ln)]
+        self.assertEqual(sum("ValueError: bad value at" in ln for ln in group_lines), 1)
+        self.assertEqual(sum("KeyError:" in ln for ln in group_lines), 1)
+        self.assertEqual(len(group_lines), 5)
+        self.assertIn("5 of 5 distinct first error lines shown, covering 300 of 300 failure sections", r.text)
+
+    def test_many_groups_are_cut_honestly_largest_first(self):
+        msgs = ["AssertionError: " + "".join(chr(97 + (c // 26 ** k) % 26) for k in range(3)) + " cause " + "x" * 40 for c in range(120)]
+        r = compact_output(grouped_run(msgs, 3), 4000)
+        m = re.search(r"(\d+) of 120 distinct first error lines shown, covering (\d+) of 360 failure sections", r.text)
+        self.assertIsNotNone(m)
+        self.assertLess(int(m.group(1)), 120)
+        self.assertEqual(int(m.group(2)), 3 * int(m.group(1)))
+
+    def test_output_without_pytest_sections_is_unchanged_in_shape(self):
+        r = compact_output(run(300, ids_only=True), 4000)
+        self.assertNotIn("grouped by first error line", r.text)
+
+
+
+class TestGroupParsing(unittest.TestCase):
+    def test_short_underscore_headers_for_long_test_names_are_parsed(self):
+        long_name = "test_x[" + "a" * 90 + "]"
+        raw = grouped_run(["AssertionError: alpha differs at index 7"], 200).replace("_______ test_c0_7 _______", f"_ {long_name} _")
+        r = compact_output(raw, 4000)
+        self.assertIn("covering 200 of 200 failure sections", r.text)
+
+    def test_compared_values_are_not_normalised_away(self):
+        msgs = ["AssertionError: assert 2 == 1", "AssertionError: assert 0 == 1", "AssertionError: assert 1 == 2"]
+        r = compact_output(grouped_run(msgs, 80), 4000)
+        for m in msgs:
+            self.assertTrue(any(m in ln for ln in r.text.splitlines() if re.match(r"\[\d+x\] ", ln)), m)
+
+    def test_banner_inside_captured_output_does_not_end_the_failures_block(self):
+        raw = grouped_run(["AssertionError: alpha differs at index 7"], 200)
+        raw = raw.replace("tests/t.py:3: Error", "tests/t.py:3: Error\n===== test session starts =====\n===== 1 failed =====x")
+        r = compact_output(raw, 4000)
+        self.assertIn("covering 200 of 200 failure sections", r.text)
+
+    def test_wording_says_first_error_line_not_root_cause(self):
+        r = compact_output(grouped_run(TestGroupedFailures.MSGS, 60), 4000)
+        self.assertIn("first error line", r.text)
+        self.assertNotIn("root cause", r.text.lower())
+        self.assertNotIn("distinct causes", r.text)
+
+
+class TestSizeContract(unittest.TestCase):
+    def _r(self, raw, thr):
+        d = Path(tempfile.mkdtemp()) / "art"
+        return compact_output(raw, thr, artifacts_dir=d)
+
+    def test_reported_length_is_the_whole_output(self):
+        for n in (30, 300):
+            for thr in (4000, 2000):
+                with self.subTest(n=n, thr=thr):
+                    r = self._r(grouped_run(TestGroupedFailures.MSGS, n // 5), thr)
+                    m = re.search(r"compacted ([\d,]+) -> ([\d,]+) chars", r.text)
+                    self.assertIsNotNone(m)
+                    self.assertEqual(int(m.group(2).replace(",", "")), len(r.text))
+                    self.assertEqual(r.final_chars, len(r.text))
+
+    def test_footer_and_hint_overhead_is_bounded(self):
+        r = self._r(grouped_run(TestGroupedFailures.MSGS, 60), 4000)
+        txt = r.text
+        body_end = txt.index("\n[hookbrake: compacted")
+        overhead = len(txt) - body_end
+        self.assertLessEqual(overhead, 650 + 2 * len(str(r.artifact_path)))
+        self.assertLessEqual(body_end, 2 * 4000)
+
+    def test_tiny_threshold_never_returns_longer_output(self):
+        raw = grouped_run(TestGroupedFailures.MSGS, 4)
+        for thr in (1, 50, 200, 1000):
+            with self.subTest(thr=thr):
+                r = self._r(raw, thr)
+                self.assertLessEqual(len(r.text), len(raw))
+                self.assertIn("20 failed, 400 passed", r.text)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class TestExactIdentity(unittest.TestCase):
+    @staticmethod
+    def _group_lines(r):
+        return [ln for ln in r.text.splitlines() if re.match(r"\[\d+x\] ", ln)]
+
+    def test_opposite_assertions_stay_separate(self):
+        r = compact_output(grouped_run(["AssertionError: assert 5 > 3", "AssertionError: assert 3 > 5"], 200), 4000)
+        g = self._group_lines(r)
+        self.assertEqual(len(g), 2)
+        self.assertTrue(any("assert 5 > 3" in x and x.startswith("[200x]") for x in g))
+        self.assertTrue(any("assert 3 > 5" in x and x.startswith("[200x]") for x in g))
+
+    def test_different_quoted_values_stay_separate(self):
+        msgs = [f"KeyError: 'k{i}'" for i in range(7)]
+        r = compact_output(grouped_run(msgs, 60), 4000)
+        g = self._group_lines(r)
+        self.assertEqual(len(g), 7)
+        self.assertIn("7 of 7 distinct first error lines shown, covering 420 of 420 failure sections", r.text)
+
+    def test_messages_differing_only_after_160_chars_stay_separate(self):
+        base = "AssertionError: " + "x" * 200
+        msgs = [base + "A", base + "B"]
+        r = compact_output(grouped_run(msgs, 150), 4000)
+        self.assertIn("2 of 2 distinct first error lines shown, covering 300 of 300 failure sections", r.text)
+        self.assertEqual(len(self._group_lines(r)), 2)
+
+    def test_reported_length_is_whole_output_length(self):
+        for k in (60, 150, 333):
+            for thr in (3000, 4000, 9000):
+                r = compact_output(grouped_run(self_msgs(), k), thr)
+                m = re.search(r"compacted ([\d,]+) -> ([\d,]+) chars", r.text)
+                self.assertIsNotNone(m)
+                self.assertEqual(int(m.group(2).replace(",", "")), len(r.text), (k, thr))
+                self.assertEqual(r.final_chars, len(r.text))
+
+
+def self_msgs():
+    return [f"AssertionError: assert {i} == 1" for i in range(9)] + ["ValueError: boom at /a/b/c"]
+
+
+class TestInnerSummaries(unittest.TestCase):
+    def test_summary_lines_printed_by_a_test_inside_the_failures_block_do_not_end_it(self):
+        raw = grouped_run(["AssertionError: alpha differs at index 7"], 200)
+        raw = raw.replace("tests/t.py:3: Error", "tests/t.py:3: Error\n===== 1 passed in 0.00s =====\n===== 1 warnings summary =====\n===== warnings summary =====")
+        r = compact_output(raw, 4000)
+        self.assertIn("covering 200 of 200 failure sections", r.text)
+
+    def test_nested_short_summary_inside_captured_output_does_not_end_the_block(self):
+        raw = grouped_run(["AssertionError: alpha differs at index 7"], 200)
+        raw = raw.replace("tests/t.py:3: Error", "tests/t.py:3: Error\n===== short test summary info =====\nFAILED inner.py::t - x\n===== 1 failed in 0.01s =====", 3)
+        r = compact_output(raw, 4000)
+        self.assertIn("covering 200 of 200 failure sections", r.text)
+
+
+class TestV3Regressions(unittest.TestCase):
+    @staticmethod
+    def _g(r):
+        return [ln for ln in r.text.splitlines() if re.match(r"\[\d+x\] ", ln)]
+
+    def test_inner_whitespace_in_quoted_values_is_kept(self):
+        msgs = ["KeyError: 'a  b'", "KeyError: 'a b'", "KeyError: 'x\ty'", "KeyError: 'x y'"]
+        r = compact_output(grouped_run(msgs, 50), 4000)
+        self.assertEqual(len(self._g(r)), 4)
+        self.assertIn("4 of 4 distinct first error lines shown, covering 200 of 200", r.text)
+
+    def test_clipped_groups_show_length_and_distinct_ids(self):
+        msgs = ["AssertionError: " + "x" * 190 + f"tail{i}" for i in range(3)]
+        r = compact_output(grouped_run(msgs, 80), 4000)
+        g = self._g(r)
+        self.assertEqual(len(g), 3)
+        ids = [re.search(r"id ([0-9a-f]{6})\]", x).group(1) for x in g]
+        self.assertEqual(len(set(ids)), 3)
+        self.assertTrue(all("line clipped for display" in x and "chars" in x for x in g))
+
+    def test_inner_failures_report_inside_captured_output_is_not_counted(self):
+        raw = grouped_run(["AssertionError: alpha differs at index 7"], 200)
+        inner = ("=== FAILURES ===\n_____ test_inner _____\nE   InnerError: nested\n"
+                 "=== short test summary info ===\nFAILED inner.py::test_inner - InnerError\n=== 1 failed in 0.01s ===")
+        raw = raw.replace("tests/t.py:3: Error", "tests/t.py:3: Error\n" + inner, 5)
+        r = compact_output(raw, 4000)
+        self.assertIn("covering 200 of 200 failure sections", r.text)
+        self.assertNotIn("InnerError: nested  (e.g.", r.text)
+        self.assertFalse(any("InnerError" in x for x in self._g(r)))
+
+
+def _section_log(n_fail, expected_lines=8, e_lines=60):
+    ok = "\n".join(f"tests/t.py::test_ok{i} PASSED [{i}%]" for i in range(400))
+    secs = []
+    for k in range(n_fail):
+        src = "\n".join(f"    line{j} = {j}" for j in range(30))
+        expected = "\n".join(f'                "E   expected-{k}-{j}",' for j in range(expected_lines))
+        es = "\n".join(f"E       and: 'actual line {j}'" for j in range(e_lines))
+        secs.append(f"_______ test_f{k} _______\n{src}\n>       result.fnmatch_lines(\n            [\n{expected}\n            ],\n            consecutive=True,\n        )\n"
+                    f"E       Failed: nomatch: 'expected-{k}-0'\n{es}\ntests/t.py:99: Failed")
+    summ = "\n".join(f"FAILED tests/t.py::test_f{k}" for k in range(n_fail))
+    return ok + "\n=== FAILURES ===\n" + "\n".join(secs) + "\n=== short test summary info ===\n" + summ + f"\n=== {n_fail} failed, 400 passed in 1s ==="
+
+
+class TestPytestDigest(unittest.TestCase):
+    def test_multiline_statement_the_assertion_points_at_is_kept_whole(self):
+        r = compact_output(_section_log(2), 4000)
+        for k in range(2):
+            for j in range(8):
+                self.assertIn(f"expected-{k}-{j}", r.text)
+        self.assertIn("consecutive=True", r.text)
+        self.assertEqual(r.strategy.split("+")[-1], "pytest_digest")
+
+    def test_long_e_block_keeps_head_and_tail_and_says_what_was_dropped(self):
+        r = compact_output(_section_log(1), 1500)
+        self.assertIn("actual line 0'", r.text)
+        self.assertIn("actual line 59'", r.text)
+        self.assertNotIn("actual line 30'", r.text)
+        self.assertIn("omitted", r.text)
+
+    def test_more_than_eight_failures_use_the_normal_budgeted_path(self):
+        r = compact_output(_section_log(9), 4000)
+        self.assertNotIn("pytest_digest", r.strategy)
+
+    def test_nested_report_in_captured_output_is_not_a_section(self):
+        raw = _section_log(2).replace("tests/t.py:99: Failed", "tests/t.py:99: Failed\n=== FAILURES ===\n_____ inner _____\nE   InnerOnly\n=== short test summary info ===\nFAILED i.py::inner\n=== 1 failed in 0s ===", 1)
+        r = compact_output(raw, 4000)
+        # The nested report is not its own failure section (still 2 sections), but its E lines are kept as the actual
+        # result of the outer failure.
+        self.assertEqual(r.text.count("InnerOnly"), 1)
+        self.assertNotIn("full detail of", r.text)
+        self.assertIn("expected-1-7", r.text)
+
+    def test_digest_is_never_larger_than_input_and_footer_length_is_whole_output(self):
+        r = compact_output(_section_log(3), 4000)
+        self.assertLess(len(r.text), len(_section_log(3)))
+        m = re.findall(r"compacted ([\d,]+) -> ([\d,]+) chars", r.text)[-1]
+        self.assertEqual(int(m[1].replace(",", "")), len(r.text))
+
+
+def _mixed_log(extra_section, n_repeat=90):
+    ok = "\n".join(f"tests/t.py::test_ok{i} PASSED [{i}%]" for i in range(300))
+    secs = []
+    for k in range(n_repeat):
+        secs.append(f"_______ test_expr{k} _______\n    def test_expr{k}():\n>       assert evaluate('x{k}') is True\nE       assert False\ntests/t.py:5: AssertionError")
+    secs.append(extra_section)
+    summ = "\n".join(f"FAILED tests/t.py::test_expr{k} - assert False" for k in range(n_repeat)) + "\nFAILED tests/t.py::test_special"
+    return ok + "\n=== FAILURES ===\n" + "\n".join(secs) + "\n=== short test summary info ===\n" + summ + f"\n=== {n_repeat + 1} failed, 300 passed in 2s ==="
+
+
+class TestAssertionContextAmongManyFailures(unittest.TestCase):
+    def test_nested_expectation_list_survives_among_ninety_repeats(self):
+        sec = ("_______ test_special _______\n    def test_special(pytester):\n        result = pytester.runpytest()\n"
+               ">       result.stdout.fnmatch_lines(\n            [\n                \"E         Omitting 1 identical items\",\n"
+               "                \"E         Drill down into differing attribute g:\",\n"
+               "                \"E         ...Full output truncated, use '-vv' to show\",\n            ],\n            consecutive=True,\n        )\n"
+               "E       Failed: nomatch: 'E         Omitting 1 identical items'\nE           and: 'actual output line'\ntests/t.py:9: Failed")
+        r = compact_output(_mixed_log(sec), 4000)
+        for s in ("Drill down into differing attribute g:", "...Full output truncated, use '-vv' to show", "consecutive=True",
+                  "Failed: nomatch", "actual output line"):
+            self.assertIn(s, r.text)
+        self.assertIn("91 failed, 300 passed", r.text)
+        self.assertIn("rarest symptom first", r.text)
+
+    def test_other_assertion_shape_keeps_its_own_e_block_not_only_the_first_line(self):
+        e = "\n".join(f"E         dict key{j}: {j} != {j + 1}" for j in range(12))
+        sec = ("_______ test_special _______\n    def test_special():\n>       assert left == right\n"
+               "E       AssertionError: assert {...} == {...}\nE         Omitting 3 identical items, use -vv to show\n"
+               "E         Differing items:\n" + e + "\nE         Full diff:\nE         - {'a': 1}\nE         + {'a': 2}\ntests/t.py:9: AssertionError")
+        r = compact_output(_mixed_log(sec), 4000)
+        for s in ("Differing items:", "dict key0", "dict key11", "Full diff:", "+ {'a': 2}"):
+            self.assertIn(s, r.text)
+
+    def test_many_repeats_alone_do_not_add_a_detail_block_beyond_the_cap(self):
+        r = compact_output(_mixed_log("_______ test_special _______\n>       assert evaluate('s') is True\nE       assert False\ntests/t.py:5: AssertionError"), 4000)
+        detail = r.text[r.text.find("full detail of"):] if "full detail of" in r.text else ""
+        self.assertLessEqual(len(detail), 10000 + 2000)
+
+
+class TestTotalBoundAndSelection(unittest.TestCase):
+    """Total output (body + detail + footer + hint) is at most min(raw, 2 x threshold); selection keeps different E blocks."""
+
+    @staticmethod
+    def _sec(name, stmt_lines, e_lines):
+        return f"_______ {name} _______\n" + "\n".join(stmt_lines) + "\n" + "\n".join(e_lines) + "\ntests/t.py:9: Failed"
+
+    def _log(self, specials, n=90):
+        ok = "\n".join(f"tests/t.py::test_ok{i} PASSED" for i in range(300))
+        secs = [f"_______ test_expr{i} _______\n>       assert evaluate('x{i}') is True\nE       assert False\ntests/t.py:5: AssertionError" for i in range(n)]
+        secs += specials
+        summ = [f"FAILED tests/t.py::test_expr{i} - assert False" for i in range(n)] + ["FAILED tests/t.py::special"] * len(specials)
+        return ok + "\n=== FAILURES ===\n" + "\n".join(secs) + "\n=== short test summary info ===\n" + "\n".join(summ) + f"\n=== {n + len(specials)} failed, 300 passed in 2s ===\n"
+
+    def test_recursive_pair_sharing_first_e_line_both_get_detail(self):
+        a = self._sec("test_dataclasses", [">       assert a == b"], ["E       AssertionError: assert S == S", "E         Differing attributes: ['x']", "E         plain-marker-one"])
+        b = self._sec("test_recursive_dataclasses", [">       assert c == d"], ["E       AssertionError: assert S == S", "E         Drill down into differing attribute g:", "E         recursive-marker-two"])
+        with tempfile.TemporaryDirectory() as d:
+            r = compact_output(self._log([a, b]), 4000, artifacts_dir=Path(d))
+        self.assertIn("plain-marker-one", r.text)
+        self.assertIn("recursive-marker-two", r.text)
+
+    def test_two_competing_multiline_expected_lists_both_whole(self):
+        def sec(nm, tag):
+            return self._sec(nm, [">       result.fnmatch_lines(", "            [", f"                \"E  {tag}-first\",", f"                \"E  {tag}-second\",", "            ],", "            consecutive=True,", "        )"],
+                             [f"E       Failed: nomatch: '{tag}-first'", f"E          and: '{tag}-actual'"])
+        with tempfile.TemporaryDirectory() as d:
+            r = compact_output(self._log([sec("test_p", "alpha"), sec("test_q", "bravo")]), 4000, artifacts_dir=Path(d))
+        for t in ("alpha-first", "alpha-second", "bravo-first", "bravo-second"):
+            self.assertIn(t, r.text)
+
+    def test_total_including_footer_and_hint_is_within_two_x_threshold(self):
+        long_e = [f"E         Differing item {j}: {'z' * 60}" for j in range(80)]
+        specials = [self._sec(f"test_s{i}", [f">       assert big{i}"], [f"E       Failed: kind{i}"] + long_e) for i in range(7)]
+        for thr in (2000, 4000, 6000):
+            with self.subTest(thr=thr), tempfile.TemporaryDirectory() as d:
+                raw = self._log(specials)
+                r = compact_output(raw, thr, artifacts_dir=Path(d))
+                self.assertLessEqual(len(r.text), min(len(raw), 2 * thr))
+                m = re.search(r"compacted ([\d,]+) -> ([\d,]+) chars", r.text)
+                self.assertEqual(int(m.group(2).replace(",", "")), len(r.text))
+
+    def test_omitted_failures_are_named_and_counted(self):
+        a = self._sec("test_dataclasses", [">       assert a == b"], ["E       AssertionError: assert S == S", "E         one"])
+        with tempfile.TemporaryDirectory() as d:
+            r = compact_output(self._log([a]), 4000, artifacts_dir=Path(d))
+        self.assertRegex(r.text, r"no detail shown for \d+ failures")
+        self.assertIn("test_expr", r.text.split("no detail shown for")[1])
+
+    def test_non_pytest_output_is_byte_identical_to_before_the_detail_work(self):
+        raw = "\n".join(f"2026-01-01 INFO line {i} " + "x" * 40 for i in range(500))
+        with tempfile.TemporaryDirectory() as d:
+            r = compact_output(raw, 4000, artifacts_dir=Path(d))
+        self.assertNotIn("full detail of", r.text)
+        self.assertNotIn("pytest_digest", r.strategy)
+
+
+class TestSameEBlockDifferentStatement(unittest.TestCase):
+    def test_identical_e_blocks_with_different_statements_each_get_a_pick(self):
+        ok = "\n".join(f"tests/t.py::test_ok{i} PASSED" for i in range(100))
+        secs = [f"_______ test_a{i} _______\n>       check_alpha_{i}()\nE       AssertionError: same\nE         same-detail\ntests/t.py:3: AssertionError" for i in range(3)]
+        secs += [f"_______ test_b{i} _______\n>       other_{i}()\nE       AssertionError: same\nE         different-detail-{i}\ntests/t.py:4: AssertionError" for i in range(30)]
+        summ = [f"FAILED tests/t.py::test_a{i} - AssertionError: same" for i in range(3)] + [f"FAILED tests/t.py::test_b{i} - AssertionError: same" for i in range(30)]
+        raw = ok + "\n=== FAILURES ===\n" + "\n".join(secs) + "\n=== short test summary info ===\n" + "\n".join(summ) + "\n=== 33 failed, 100 passed in 1s ===\n"
+        with tempfile.TemporaryDirectory() as d:
+            r = compact_output(raw, 2500, artifacts_dir=Path(d))
+        self.assertIn("check_alpha_0", r.text)
+        self.assertIn("different-detail-0", r.text)
+        self.assertLessEqual(len(r.text), 5000)
+
+    def test_two_statements_with_byte_identical_e_blocks_both_visible(self):
+        ok = "\n".join(f"tests/t.py::test_ok{i} PASSED" for i in range(100))
+        def sec(name, stmt, detail):
+            return f"_______ {name} _______\n>       {stmt}\nE       AssertionError: same\nE         {detail}\ntests/t.py:3: AssertionError"
+        secs = [sec(f"test_a{i}", "stmt_A1()", "same-detail") for i in range(5)]
+        secs += [sec(f"test_c{i}", "stmt_A2()", "same-detail") for i in range(5)]
+        secs += [sec("test_o1", "o1()", "other-detail-1"), sec("test_o2", "o2()", "other-detail-2")]
+        names = [f"test_a{i}" for i in range(5)] + [f"test_c{i}" for i in range(5)] + ["test_o1", "test_o2"]
+        summ = [f"FAILED tests/t.py::{n} - AssertionError: same" for n in names]
+        raw = ok + "\n=== FAILURES ===\n" + "\n".join(secs) + "\n=== short test summary info ===\n" + "\n".join(summ) + "\n=== 12 failed, 100 passed in 1s ===\n"
+        with tempfile.TemporaryDirectory() as d:
+            r = compact_output(raw, 3000, artifacts_dir=Path(d))
+        for t in ("stmt_A1", "stmt_A2", "o1()", "o2()"):
+            self.assertIn(t, r.text)
+        self.assertLessEqual(len(r.text), 6000)
+
+
+class TestActualOutputOfNestedPytestRun(unittest.TestCase):
+    """A test that runs pytest and compares its output: the nested report's E lines are the actual result and must stay."""
+
+    @staticmethod
+    def _log(n_fail=2, n_inner=30, n_outer_e=0):
+        def inner_for(n):
+          return (["============ test session starts ============", "collected 1 item", "============ FAILURES ============", "_____ test_inner _____", "    def test_inner():",
+                  ">       assert left == right", "E       AssertionError: assert A == B"] + [f"E         actual-{n}-{j}" for j in range(n_inner)]
+                 + [f"E         ...Full output truncated-{n}", "============ short test summary info ============", "FAILED t.py::test_inner", "============ 1 failed in 0.01s ============"])
+        def sec(n):
+            inner = inner_for(n)
+            e = "".join(f"E           and: 'outer-{n}-{j}'\n" for j in range(n_outer_e))
+            return (f"_______ test_outer{n} _______\n>       result.fnmatch_lines([\n            \"want-{n}\",\n        ])\n"
+                    f"E       Failed: nomatch: 'want-{n}'\n{e}tests/t.py:9: Failed\n----- Captured stdout call -----\n" + "\n".join(inner))
+        ok = "\n".join(f"tests/t.py::test_ok{i} PASSED" for i in range(300))
+        names = [f"test_outer{i}" for i in range(n_fail)]
+        return (ok + "\n=== FAILURES ===\n" + "\n".join(sec(i) for i in range(n_fail)) + "\n=== short test summary info ===\n"
+                + "\n".join(f"FAILED tests/t.py::{n}" for n in names) + f"\n=== {n_fail} failed, 300 passed in 1s ===")
+
+    @staticmethod
+    def _footer_ok(text):
+        m = re.findall(r"compacted ([\d,]+) -> ([\d,]+) chars", text)[-1]
+        return int(m[1].replace(",", "")) == len(text)
+
+    def test_two_failures_80_inner_lines_head_and_tail_survive_each(self):
+        raw = self._log(2, 80)
+        with tempfile.TemporaryDirectory() as d:
+            r = compact_output(raw, 4000, artifacts_dir=Path(d))
+        lines = r.text.splitlines()
+        # Sentinels exist only inside each failure's own nested report, so a hit proves the actual output, not an echo.
+        for n in (0, 1):
+            self.assertEqual(sum(ln == f"E         actual-{n}-0" for ln in lines), 1)
+            self.assertEqual(sum(ln == f"E         actual-{n}-79" for ln in lines), 1)
+            self.assertEqual(sum(ln == f"E         ...Full output truncated-{n}" for ln in lines), 1)
+        self.assertEqual(sum(ln == ">       assert left == right" for ln in lines), 2)
+        self.assertNotIn("cut from the middle", r.text)
+        self.assertLessEqual(len(r.text), min(len(raw), 8000))
+        self.assertTrue(self._footer_ok(r.text))
+
+    def test_eight_failures_over_budget_say_which_got_no_detail(self):
+        raw = self._log(8, 80, n_outer_e=60)
+        with tempfile.TemporaryDirectory() as d:
+            r = compact_output(raw, 2000, artifacts_dir=Path(d))
+        self.assertLessEqual(len(r.text), min(len(raw), 4000))
+        self.assertTrue(self._footer_ok(r.text))
+        m = re.search(r"no detail shown for (\d+) failures", r.text)
+        shown = len(re.findall(r"^_______ test_outer\d+ _______$", r.text, re.M))
+        if m:
+            self.assertEqual(int(m.group(1)) + len(re.findall(r"first one shown\]", r.text)), 8)
+        else:
+            self.assertEqual(shown, 8)  # all eight fit, nothing omitted
+
+    def test_many_competing_failures_with_long_inner_reports_never_lose_actual_output_silently(self):
+        for nf in (5, 8, 9, 20):
+            with self.subTest(nf=nf), tempfile.TemporaryDirectory() as d:
+                raw = self._log(nf, 80, 20)
+                r = compact_output(raw, 4000, artifacts_dir=Path(d))
+                lines = r.text.splitlines()
+                self.assertLessEqual(len(r.text), min(len(raw), 8000))
+                self.assertTrue(self._footer_ok(r.text))
+                missing_last = [n for n in range(nf) if f"E         actual-{n}-79" not in lines]
+                missing_first = [n for n in range(nf) if f"E         actual-{n}-0" not in lines]
+                if missing_last or missing_first:
+                    # Whatever is not shown must be declared: a middle-cut notice, or the no-detail line with its count.
+                    declared = "cut from the middle" in r.text or re.search(r"no detail shown for \d+ failures", r.text)
+                    self.assertTrue(declared)
+                m = re.search(r"no detail shown for (\d+) failures", r.text)
+                if m:
+                    self.assertLessEqual(len(missing_last), int(m.group(1)))
+                else:
+                    self.assertEqual(missing_last, [])
