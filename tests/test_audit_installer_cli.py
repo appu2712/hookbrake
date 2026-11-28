@@ -34,7 +34,7 @@ class TestAuditInstallerAndCLI(unittest.TestCase):
                     "type": "user",
                     "message": {
                         "role": "user",
-                        "content": [{"type": "tool_result", "content": big_out}],
+                        "content": [{"type": "tool_result", "content": big_out, "is_error": True}],
                     },
                 },
                 {
