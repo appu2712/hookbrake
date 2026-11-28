@@ -495,7 +495,8 @@ def _normalize_shell_cmd(cmd: str) -> str:
 
 
 def _check_force_push_primary(cmd: str) -> bool:
-    if not re.search(r"\bgit\s+push\b", cmd):
+    # `git -C repo push ...` and `git -c k=v push ...` put options between git and push.
+    if not re.search(r"\bgit\b[^;&|\n]*?\bpush\b", cmd):
         return False
     # Check --force (not --force-with-lease) or -f or +main/+master refspec
     tokens = [t for t in re.split(r"[\s'\"`;|&()]+", cmd) if t]
@@ -508,7 +509,32 @@ def _check_force_push_primary(cmd: str) -> bool:
         re.fullmatch(r"(?:refs/heads/)?(?:main|master)", tok) or tok.endswith(":main") or tok.endswith(":master")
         for tok in tokens
     )
-    return has_plus_primary or (has_force_flag and targets_primary)
+    return has_plus_primary or (has_force_flag and targets_primary) or _deletes_primary_branch(tokens)
+
+
+_PRIMARY_REF = re.compile(r"(?:refs/heads/)?(?:main|master)")
+
+
+def _deletes_primary_branch(tokens: list) -> bool:
+    """`git push origin :main`, `git push origin :refs/heads/master`, `git push --delete origin main` and `-d`.
+
+    Only the main and master branches. Tags (`:refs/tags/main`), other branches and a remote that is itself called
+    main are not matched. Branch names are compared exactly, so `main-fix` and `feature/main` are allowed."""
+    try:
+        start = next(i for i, t in enumerate(tokens) if t == "push")
+    except StopIteration:
+        return False
+    args = tokens[start + 1:]
+    for tok in args:
+        if tok.startswith(":") and _PRIMARY_REF.fullmatch(tok[1:]):
+            return True
+    has_delete = any(
+        tok == "--delete" or (tok.startswith("-") and not tok.startswith("--") and "d" in tok[1:]) for tok in args
+    )
+    if has_delete:
+        positional = [t for t in args if not t.startswith("-")]
+        return any(_PRIMARY_REF.fullmatch(t) for t in positional[1:])
+    return False
 
 
 def _extract_target_path(tool_input: dict) -> str:
@@ -566,7 +592,7 @@ def check_pre_tool_firewall(event: HookEvent, config: HookBrakeConfig) -> Firewa
                 return FirewallResult(
                     False,
                     "deny",
-                    "[hookbrake:force-push-primary] Force-push against primary branch (main/master).",
+                    "[hookbrake:force-push-primary] Force-push to, or deletion of, the primary branch (main/master).",
                     "force-push-primary",
                 )
         if config.strict_policy:
