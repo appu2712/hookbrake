@@ -52,6 +52,7 @@ _FAILURE_MARKER = re.compile(
 # Cheap substring prefilter: every _FAILURE_MARKER alternative contains one of these (case-insensitively), or starts with "at ".
 _FAILURE_KEYS = ("fail", "error", "fatal", "panic", "exception", "segmentation", "err!", "abort", "killed", "denied",
                  "refused", "time", "exit", "undefined", "cannot", "not found", "assert", "traceback", "\u00d7", "-->")
+_WEAK_MARKER = re.compile(r"\bno such file\b|\bunauthori[sz]ed\b|\bforbidden\b|\bconnection reset\b|\bcertificate problem\b|\bquota exceeded\b|\bunhandled\b|\boomkilled\b|\bout of memory\b", re.IGNORECASE)
 _WARNING_KEYS = ("warn", "deprecat", "err", "not ok", "skipped")
 
 
@@ -60,6 +61,10 @@ def _line_is_failure(ln: str) -> bool:
     if not (any(k in low for k in _FAILURE_KEYS) or low.lstrip().startswith("at ")):
         return False
     return bool(_FAILURE_MARKER.search(ln)) and not _ZERO_ERRORS.search(ln)
+
+
+def _line_is_weak(ln: str) -> bool:
+    return bool(_WEAK_MARKER.search(ln)) and not _ZERO_ERRORS.search(ln)
 
 
 def _line_is_warning(ln: str) -> bool:
@@ -680,6 +685,8 @@ def _failure_preserving_trim(text: str, budget_chars: int) -> str:
     fail_idx = [i for i, ln in enumerate(lines) if _line_is_failure(ln)]
     fail_set = set(fail_idx)
     warn_idx = [i for i, ln in enumerate(lines) if i not in fail_set and _line_is_warning(ln)]
+    warn_set = set(warn_idx)
+    weak_idx = [i for i, ln in enumerate(lines) if i not in fail_set and i not in warn_set and _line_is_weak(ln)]
 
     selected: Set[int] = set()
     used = 0
@@ -724,6 +731,9 @@ def _failure_preserving_trim(text: str, budget_chars: int) -> str:
             for k in (i + 1, i - 1, i + 2, i - 2, i + 3, i + 4, i + 5):
                 _take(k)
     for i in _alternate(warn_idx):
+        _take(i)
+    # Weaker phrases (no such file, unauthorized, ...) come last so they can never push out a failure or a warning.
+    for i in _alternate(weak_idx):
         _take(i)
     for i in range(n - 1, -1, -1):
         if i in selected:
@@ -913,4 +923,4 @@ def compact_output(
         final_chars=len(final_text),
         strategy=strategy,
         artifact_path=artifact_path,
-    )
+        )
