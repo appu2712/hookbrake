@@ -3,7 +3,7 @@ HookBrake: Runtime circuit-breaker, secret redactor, output compactor,
 and session waste auditor for AI coding agents.
 """
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 from .config import HookBrakeConfig, load_config
 from .adapters import HookEvent, HarnessType, parse_hook_event, format_hook_decision
