@@ -134,9 +134,12 @@ def compute_git_state_hash(cwd: str) -> str:
     if not cwd:
         return _unknown_state()
     cwd_path = Path(cwd)
-    if not cwd_path.exists():
+    try:
+        if not cwd_path.exists():
+            return _unknown_state()
+        git_root = _find_git_root(cwd_path)
+    except OSError:  # a directory on the way cannot be searched: the state is unknown, not a crash
         return _unknown_state()
-    git_root = _find_git_root(cwd_path)
     if git_root is None:
         return _fs_fingerprint(cwd_path)
 
