@@ -2,6 +2,7 @@
 
 **Git-aware loop circuit-breaker, `PostToolUse` secret vault, lossless-pointer test/diff compactor, and local session waste auditor for AI coding agents.**
 
+[![PyPI Version](https://img.shields.io/pypi/v/hookbrake.svg?color=blue)](https://pypi.org/project/hookbrake/)
 [![CI](https://github.com/appu2712/hookbrake/actions/workflows/ci.yml/badge.svg)](https://github.com/appu2712/hookbrake/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
@@ -28,7 +29,7 @@ Instead of shipping another static token counter or regex one-liner, **HookBrake
 Before enabling any hook, measure how much waste happened in your past Claude Code, Codex CLI, or Gemini CLI transcripts:
 
 ```bash
-pip install -e .
+pip install hookbrake
 hookbrake audit
 ```
 

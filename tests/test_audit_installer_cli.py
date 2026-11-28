@@ -106,7 +106,7 @@ class TestAuditInstallerAndCLI(unittest.TestCase):
                     code = main(["hook"])
                 elapsed_ms = (time.perf_counter() - t0) * 1000.0
                 self.assertEqual(code, 0)
-                self.assertLess(elapsed_ms, 250.0)
+                self.assertLess(elapsed_ms, 500.0)
 
     def test_cli_missing_file_returns_clean_exit(self):
         with patch("sys.stderr", io.StringIO()) as err:

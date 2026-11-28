@@ -25,20 +25,33 @@ class CallRecord:
     target_key: str
 
 
+def _find_git_root(start: Path) -> Path | None:
+    cur = start.resolve()
+    for candidate in (cur, *cur.parents):
+        if (candidate / ".git").exists():
+            return candidate
+    return None
+
+
 def compute_git_state_hash(cwd: str) -> str:
     """
     Compute a fast (<15ms) fingerprint of the current git working tree.
-    Captures HEAD + staged/unstaged diff file status + mtime/size of dirty files
-    so incremental edits inside an already-dirty file change the hash.
+    Skips spawning git outside repositories and captures HEAD + dirty file mtimes/sizes.
     """
-    if not cwd or not Path(cwd).exists():
+    if not cwd:
         return "nocwd"
+    cwd_path = Path(cwd)
+    if not cwd_path.exists():
+        return "nocwd"
+    if _find_git_root(cwd_path) is None:
+        return "nogit"
+
     try:
         head_proc = subprocess.run(
             ["git", "-C", cwd, "rev-parse", "--short", "HEAD"],
             capture_output=True,
             text=True,
-            timeout=0.5,
+            timeout=1.5,
         )
         if head_proc.returncode != 0:
             return "nogit"
@@ -47,7 +60,7 @@ def compute_git_state_hash(cwd: str) -> str:
             ["git", "-C", cwd, "status", "--porcelain"],
             capture_output=True,
             text=True,
-            timeout=0.5,
+            timeout=1.5,
         )
         h = hashlib.sha256()
         h.update(head_proc.stdout.strip().encode("utf-8"))
@@ -55,7 +68,7 @@ def compute_git_state_hash(cwd: str) -> str:
             h.update(line.encode("utf-8"))
             if len(line) > 3:
                 rel_path = line[3:].strip().strip('"').split(" -> ")[-1]
-                fp = Path(cwd) / rel_path
+                fp = cwd_path / rel_path
                 if fp.is_file():
                     st = fp.stat()
                     h.update(f":{st.st_mtime_ns}:{st.st_size}".encode("utf-8"))
@@ -76,7 +89,7 @@ class StateStore:
     def _connect(self) -> Iterator[sqlite3.Connection]:
         conn = sqlite3.connect(str(self.db_path), timeout=1.0)
         try:
-            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA busy_timeout=1000")
             with conn:
                 yield conn
         finally:
