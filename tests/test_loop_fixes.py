@@ -1,5 +1,6 @@
 import os
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -209,11 +210,13 @@ class PostRunBaseline(unittest.TestCase):
         self.root = Path(self.tmp.name)
         git(self.root, "init", "-q")
         (self.root / "app.py").write_text("x = 1\n")
-        (self.root / "run.sh").write_text("#!/bin/sh\ndate +%s%N > out.log\nexit 1\n")
-        os.chmod(self.root / "run.sh", 0o755)
+        self.set_script("import sys, time\nopen('out.log', 'w').write(str(time.time_ns()))\nsys.exit(1)\n")
         git(self.root, "add", "-A")
         git(self.root, "commit", "-qm", "i")
         self.cfg = HookBrakeConfig(home_dir=Path(self.aux.name))
+
+    def set_script(self, body):
+        (self.root / "run.py").write_text(body)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -225,7 +228,7 @@ class PostRunBaseline(unittest.TestCase):
         import io
         err = io.StringIO()
         with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
-            code = run_wrapped_command(["./run.sh"], session_id="s", cwd=str(self.root), config=self.cfg)
+            code = run_wrapped_command([sys.executable, "run.py"], session_id="s", cwd=str(self.root), config=self.cfg)
         return code, err.getvalue()
 
     def test_command_writing_its_own_untracked_log_is_blocked_on_third_call(self):
@@ -321,7 +324,12 @@ class UnknownState(unittest.TestCase):
 
 class RewrittenReportsStillBlock(PostRunBaseline):
     def test_tracked_junit_and_coverage_rewrites_do_not_hide_the_loop(self):
-        (self.root / "run.sh").write_text("#!/bin/sh\ndate +%s%N > junit.xml\ndate +%s%N > coverage.xml\nexit 1\n")
+        self.set_script(
+            "import sys, time\n"
+            "for n in ('junit.xml', 'coverage.xml'):\n"
+            "    open(n, 'w').write(str(time.time_ns()))\n"
+            "sys.exit(1)\n"
+        )
         (self.root / "junit.xml").write_text("0\n")
         (self.root / "coverage.xml").write_text("0\n")
         git(self.root, "add", "-A")
