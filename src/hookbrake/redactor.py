@@ -29,9 +29,17 @@ _SECRET_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
     ("REPLICATE_TOKEN", re.compile(r"\br8_(?=(?:[^-\s]*\d){2,})[A-Za-z0-9]{20,}\b")),
     ("JWT_TOKEN", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}\b")),
     ("DB_URL_PASSWORD", re.compile(r"((?:postgres|postgresql|mysql|mongodb\+srv|mongodb|redis|amqp)://[^:\s/@]*:)(?!<REDACTED:)(.+)(?=@[A-Za-z0-9._-]+)")),
+    # scheme://user:password@host in any URL scheme (git remotes, clone logs, curl -v, JSON logs with "\/" escapes). The
+    # scheme is case-insensitive. The password may contain "@" (the last "@" before a host starts the host) but no space,
+    # quote, slash or backslash. A host is a name, IPv4 or a bracketed IPv6 address. Token-only userinfo ("https://TOKEN@host")
+    # and "user@host" are NOT matched: they cannot be told apart from an ordinary user name.
+    ("URL_CREDENTIALS", re.compile(r"(?i)((?<![a-z0-9+.-])[a-z][a-z0-9+.-]{1,15}:(?:\\?/){2}[^:\s/\\@\"'<>]+:)(?!<REDACTED:)([^\s/\\\"?#]+)(?=@(?:[A-Za-z0-9._-]|\[[0-9A-Fa-f:.]+\]))")),
     ("BASIC_AUTH", re.compile(r"(?i)(Authorization\s*:\s*Basic\s+)([A-Za-z0-9+/=]{12,})")),
     ("BEARER_TOKEN", re.compile(r"(?i)(Bearer\s+)((?=.*[\d._-])[A-Za-z0-9._-]{14,})\b")),
 ]
+
+
+_ASSIGNMENT_KEYWORD = re.compile(r"(?i)PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY")
 
 
 @dataclass
@@ -150,7 +158,12 @@ def redact_secrets(text: str, strict: bool = False) -> RedactionResult:
     found_types: List[str] = []
 
     patterns = _SECRET_PATTERNS + (_GENERIC_SECRET_PATTERNS if strict else [])
+    # The assignment patterns scan up to 40 name characters from every word boundary, which costs about 14 s per MB
+    # of keyword-free text. Every one of them needs a secret-like word, so skip them when the text has none.
+    has_keyword = bool(_ASSIGNMENT_KEYWORD.search(text))
     for label, pattern in patterns:
+        if label == "GENERIC_ASSIGNMENT" and not has_keyword:
+            continue
         def _replacer(match: re.Match[str], kind: str = label) -> str:
             nonlocal total
             # Avoid false-matching English snake_case identifiers on Bearer unless mixed with digits/JWTs/dots
