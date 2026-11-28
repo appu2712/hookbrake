@@ -82,11 +82,22 @@ hookbrake install --claude --gemini --cursor
 
 ```bash
 hookbrake audit [path] [--agent all|claude|codex|gemini] [--json]
+hookbrake wrap -- <command> [args...]   # Guard any CLI/agent command without native hooks
 hookbrake compact <file|-> [--threshold 4000] [--save-artifacts] [--json]
 hookbrake redact <file|-> [--json]
 hookbrake install [--claude] [--gemini] [--cursor] [--uninstall]
 hookbrake stats [--json]
 ```
+
+### Universal Command Wrapper (`hookbrake wrap`)
+
+For agents or scripts without native `PreToolUse` / `PostToolUse` hooks (such as Codex pipelines or CI test runners), wrap any command directly:
+
+```bash
+hookbrake wrap -- pytest -q
+```
+
+HookBrake enforces the firewall + git-aware loop breaker before running the command, scrubs leaked secrets from stdout/stderr, and compacts passing noise while preserving failure tracebacks and saving the raw log to `~/.hookbrake/artifacts/`.
 
 ## Configuration (`hookbrake.toml`)
 

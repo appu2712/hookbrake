@@ -1,10 +1,11 @@
 import io
 import json
 import os
+import sys
 import tempfile
 import time
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -81,6 +82,32 @@ class TestAuditInstallerAndCLI(unittest.TestCase):
             self.assertEqual(report.sessions_scanned, 1)
             self.assertEqual(len(report.stalled_loops), 1)
             self.assertEqual(len(report.cache_breaks), 1)
+            diff_text = "\n".join(report.cache_breaks[0].diff_lines)
+            self.assertIn("-Follow rules A", diff_text)
+            self.assertIn("+Follow rules B", diff_text)
+
+    def test_audit_claude_prefix_line_diff(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            claude_log = p / "claude_prefix.jsonl"
+            lines = [
+                {
+                    "type": "assistant",
+                    "system": "line1\ntime: 10:00",
+                    "message": {"role": "assistant", "usage": {"cache_read_input_tokens": 5000, "cache_creation_input_tokens": 0}, "content": []},
+                },
+                {
+                    "type": "assistant",
+                    "system": "line1\ntime: 10:05",
+                    "message": {"role": "assistant", "usage": {"cache_read_input_tokens": 200, "cache_creation_input_tokens": 4800}, "content": []},
+                },
+            ]
+            claude_log.write_text("\n".join(json.dumps(x) for x in lines), encoding="utf-8")
+            report = audit_sessions(target_path=p, agent="claude")
+            self.assertEqual(len(report.cache_breaks), 1)
+            diff_text = "\n".join(report.cache_breaks[0].diff_lines)
+            self.assertIn("10:00", diff_text)
+            self.assertIn("10:05", diff_text)
 
     def test_installer_idempotent_and_uninstall(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -133,6 +160,44 @@ class TestAuditInstallerAndCLI(unittest.TestCase):
             code = main(["compact", "does_not_exist_123.log"])
             self.assertEqual(code, 1)
             self.assertIn("File not found", err.getvalue())
+
+    def test_wrap_redacts_secrets_compacts_and_preserves_exit_code(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {"HOOKBRAKE_HOME": tmp, "HOOKBRAKE_DB": str(Path(tmp) / "wrap.db")}
+            py_script = (
+                "import sys; "
+                "print('ok line ' * 10); "
+                "[print(f'tests/t.py::test_{i} PASSED') for i in range(60)]; "
+                "print('OPENAI=sk-proj-1234567890abcdefABCDEF123456'); "
+                "print('FAIL: test_boom\\nAssertionError: bad', file=sys.stderr); "
+                "sys.exit(3)"
+            )
+            with patch.dict(os.environ, env):
+                out_buf, err_buf = io.StringIO(), io.StringIO()
+                with redirect_stdout(out_buf), redirect_stderr(err_buf):
+                    code = main(["wrap", "--threshold", "300", "--", sys.executable, "-c", py_script])
+                self.assertEqual(code, 3)
+                self.assertNotIn("sk-proj-1234567890abcdefABCDEF123456", out_buf.getvalue())
+                self.assertIn("<REDACTED:OPENAI_KEY:", out_buf.getvalue())
+                self.assertIn("AssertionError: bad", out_buf.getvalue())
+                self.assertIn("Redacted 1 secret(s)", err_buf.getvalue())
+
+    def test_wrap_blocks_firewall_and_repeated_loops(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {"HOOKBRAKE_HOME": tmp, "HOOKBRAKE_DB": str(Path(tmp) / "loop.db")}
+            with patch.dict(os.environ, env):
+                # 1. Firewall blocks dangerous command without spawning subprocess
+                with redirect_stderr(io.StringIO()) as err_fw:
+                    fw_code = main(["wrap", "--", "rm", "-rf", "/"])
+                self.assertEqual(fw_code, 2)
+                self.assertIn("destructive-rm", err_fw.getvalue())
+
+                # 2. Loop breaker trips on 3rd identical wrapped execution
+                codes = []
+                for _ in range(3):
+                    with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                        codes.append(main(["wrap", "--session", "wloop", "--", sys.executable, "-c", "print('hi')"]))
+                self.assertEqual(codes, [0, 0, 2])
 
 
 if __name__ == "__main__":

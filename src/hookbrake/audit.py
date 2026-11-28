@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import json
 from dataclasses import asdict, dataclass, field
@@ -12,7 +13,7 @@ from .compactor import compact_output
 from .config import HookBrakeConfig
 from .redactor import redact_secrets
 
-_WRITE_NAMES = {"write", "edit", "multiedit", "apply_patch", "replace_file_content", "write_to_file"}
+_WRITE_NAMES = {"write", "edit", "multiedit", "apply_patch", "replace", "replace_file_content", "write_file", "write_to_file"}
 
 
 @dataclass
@@ -21,6 +22,7 @@ class CacheBreakFinding:
     turn_index: int
     reason: str
     detail: str
+    diff_lines: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -79,31 +81,68 @@ def discover_session_files(agent: str = "all", target_path: Optional[Path] = Non
     return found
 
 
-def _extract_claude_events(records: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], List[Tuple[int, str]]]:
+def _compute_prefix_diff(prev_text: str, curr_text: str, prev_turn: int, curr_turn: int, max_lines: int = 12) -> List[str]:
+    """Compute concise unified diff lines pinpointing where a prompt/system prefix changed."""
+    raw_diff = list(
+        difflib.unified_diff(
+            prev_text.splitlines(),
+            curr_text.splitlines(),
+            fromfile=f"turn_{prev_turn}",
+            tofile=f"turn_{curr_turn}",
+            n=1,
+            lineterm="",
+        )
+    )
+    filtered = [ln for ln in raw_diff if not ln.startswith("--- ") and not ln.startswith("+++ ")]
+    if len(filtered) > max_lines:
+        return filtered[:max_lines] + [f"... ({len(filtered) - max_lines} more diff lines)"]
+    return filtered
+
+
+def _extract_claude_events(records: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], List[Tuple[int, str, List[str]]]]:
     """Extract normalized tool interactions and prompt prefixes/cache telemetry from Claude JSONL."""
     calls: List[Dict[str, Any]] = []
-    cache_breaks: List[Tuple[int, str]] = []
+    cache_breaks: List[Tuple[int, str, List[str]]] = []
     prev_cache_read = 0
+    prev_prefix_text: Optional[str] = None
     turn_idx = 0
 
     for rec in records:
         msg = rec.get("message")
         if not isinstance(msg, dict):
             continue
-        role = msg.get("role") or rec.get("type")
+
+        # Capture any system / tools snapshot attached to the turn for exact prefix diffing
+        prefix_parts: List[str] = []
+        for key in ("system", "tools"):
+            val = rec.get(key) if key in rec else msg.get(key)
+            if val is not None:
+                prefix_parts.append(val if isinstance(val, str) else json.dumps(val, indent=2, sort_keys=True))
+        curr_prefix_text = "\n".join(prefix_parts) if prefix_parts else None
+
         usage = msg.get("usage")
         if isinstance(usage, dict):
             turn_idx += 1
             c_read = int(usage.get("cache_read_input_tokens") or 0)
             c_create = int(usage.get("cache_creation_input_tokens") or 0)
-            if prev_cache_read > 2000 and c_read < (prev_cache_read * 0.25) and c_create > 1000:
-                cache_breaks.append(
-                    (
-                        turn_idx,
-                        f"cache_read dropped {prev_cache_read:,} -> {c_read:,} while cache_creation spiked to {c_create:,}",
-                    )
-                )
+            prefix_changed = prev_prefix_text is not None and curr_prefix_text is not None and prev_prefix_text != curr_prefix_text
+            if (prev_cache_read > 2000 and c_read < (prev_cache_read * 0.25) and c_create > 1000) or prefix_changed:
+                diff_lines: List[str] = []
+                if prefix_changed and prev_prefix_text is not None and curr_prefix_text is not None:
+                    diff_lines = _compute_prefix_diff(prev_prefix_text, curr_prefix_text, turn_idx - 1, turn_idx)
+                    detail = f"Prefix modified before turn {turn_idx}"
+                else:
+                    detail = f"cache_read dropped {prev_cache_read:,} -> {c_read:,} while cache_creation spiked to {c_create:,}"
+                    diff_lines = ["(no prefix diff recorded in turn log; likely TTL expiry or mid-history mutation)"]
+                cache_breaks.append((turn_idx, detail, diff_lines))
             prev_cache_read = c_read
+        elif prev_prefix_text is not None and curr_prefix_text is not None and prev_prefix_text != curr_prefix_text:
+            turn_idx += 1
+            diff_lines = _compute_prefix_diff(prev_prefix_text, curr_prefix_text, turn_idx - 1, turn_idx)
+            cache_breaks.append((turn_idx, f"System/tools prefix modified at turn {turn_idx}", diff_lines))
+
+        if curr_prefix_text is not None:
+            prev_prefix_text = curr_prefix_text
 
         content = msg.get("content")
         if not isinstance(content, list):
@@ -130,10 +169,10 @@ def _extract_claude_events(records: List[Dict[str, Any]]) -> Tuple[List[Dict[str
     return calls, cache_breaks
 
 
-def _extract_codex_events(records: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], List[Tuple[int, str]]]:
-    """Extract tool interactions and prefix-break checks from Codex rollout JSONL logs."""
+def _extract_codex_events(records: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], List[Tuple[int, str, List[str]]]]:
+    """Extract tool interactions and prefix-break line diffs from Codex rollout JSONL logs."""
     calls: List[Dict[str, Any]] = []
-    cache_breaks: List[Tuple[int, str]] = []
+    cache_breaks: List[Tuple[int, str, List[str]]] = []
     prev_prefix: Optional[str] = None
     turn_idx = 0
 
@@ -143,10 +182,12 @@ def _extract_codex_events(records: List[Dict[str, Any]]) -> Tuple[List[Dict[str,
         # Check prefix continuity if system/instructions block appears repeatedly
         if rtype == "session_meta" or rec.get("role") == "system":
             turn_idx += 1
-            sys_txt = json.dumps(payload, sort_keys=True)
+            instr = payload.get("instructions") if isinstance(payload, dict) else None
+            sys_txt = instr if isinstance(instr, str) else json.dumps(payload, indent=2, sort_keys=True)
             if prev_prefix is not None and sys_txt != prev_prefix:
-                div_pos = next((i for i, (a, b) in enumerate(zip(prev_prefix, sys_txt)) if a != b), min(len(prev_prefix), len(sys_txt)))
-                cache_breaks.append((turn_idx, f"System/prefix diverged at byte {div_pos}: '{sys_txt[max(0, div_pos-15):div_pos+35]}'"))
+                diff_lines = _compute_prefix_diff(prev_prefix, sys_txt, turn_idx - 1, turn_idx)
+                detail = _first_diff_line(prev_prefix, sys_txt)
+                cache_breaks.append((turn_idx, f"System/prefix diverged ({detail})", diff_lines))
             prev_prefix = sys_txt
 
         item_type = payload.get("type") if isinstance(payload, dict) else None
@@ -205,16 +246,17 @@ def _audit_single_file(path: Path, agent_hint: str, config: HookBrakeConfig, rep
         events, breaks = _extract_codex_events(records)
     else:
         events, breaks = _extract_claude_events(records)
-        if not events:
+        if not events and not breaks:
             events, breaks = _extract_codex_events(records)
 
-    for turn_idx, detail in breaks:
+    for turn_idx, detail, diff_lines in breaks:
         report.cache_breaks.append(
             CacheBreakFinding(
                 session_file=str(path),
                 turn_index=turn_idx,
                 reason="prompt_cache_break",
                 detail=detail,
+                diff_lines=diff_lines,
             )
         )
 

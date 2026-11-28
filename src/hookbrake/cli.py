@@ -18,6 +18,7 @@ from .firewall import check_pre_tool_firewall
 from .installer import install_hooks
 from .redactor import redact_secrets
 from .state import StateStore
+from .wrapper import run_wrapped_command
 
 
 def _read_text_input(target: str) -> str:
@@ -148,6 +149,8 @@ def _handle_audit(args: argparse.Namespace) -> int:
     print(f"  Cache-break events:     {len(report.cache_breaks)}")
     for br in report.cache_breaks[:5]:
         print(f"    - Turn {br.turn_index} ({Path(br.session_file).name}): {br.detail}")
+        for dline in br.diff_lines[:6]:
+            print(f"        {dline}")
     print()
     return 0
 
@@ -200,6 +203,19 @@ def _handle_install(args: argparse.Namespace) -> int:
     for harness, status in res.items():
         print(f"  {harness:<10} -> {status}")
     return 0
+
+
+def _handle_wrap(args: argparse.Namespace) -> int:
+    cmd = list(args.cmd or [])
+    if cmd and cmd[0] == "--":
+        cmd = cmd[1:]
+    return run_wrapped_command(
+        cmd=cmd,
+        session_id=args.session,
+        compact=not args.no_compact,
+        redact=not args.no_redact,
+        threshold=args.threshold,
+    )
 
 
 def _handle_stats(args: argparse.Namespace) -> int:
@@ -263,6 +279,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_stats = sub.add_parser("stats", help="Display cumulative tokens saved, secrets redacted, and loops blocked.")
     p_stats.add_argument("--json", action="store_true")
 
+    p_wrap = sub.add_parser("wrap", help="Run any command with HookBrake firewall, loop breaker, redactor, and compactor.")
+    p_wrap.add_argument("--session", default="wrap", help="Session ID for stateful loop tracking.")
+    p_wrap.add_argument("--threshold", type=int, default=None, help="Compaction character threshold override.")
+    p_wrap.add_argument("--no-compact", action="store_true", help="Disable output compaction.")
+    p_wrap.add_argument("--no-redact", action="store_true", help="Disable secret redaction.")
+    p_wrap.add_argument("cmd", nargs=argparse.REMAINDER, help="Command to execute (use '--' before command flags).")
+
     return parser
 
 
@@ -280,6 +303,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "redact": _handle_redact,
         "install": _handle_install,
         "stats": _handle_stats,
+        "wrap": _handle_wrap,
     }
     try:
         return handlers[args.command](args)
