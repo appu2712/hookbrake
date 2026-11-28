@@ -1,11 +1,13 @@
+import subprocess
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
 from hookbrake.adapters import HarnessType, HookEvent
 from hookbrake.circuit_breaker import evaluate_pre_tool_loop
 from hookbrake.config import HookBrakeConfig
-from hookbrake.state import StateStore
+from hookbrake.state import StateStore, compute_git_state_hash
 
 
 class TestCircuitBreaker(unittest.TestCase):
@@ -76,6 +78,62 @@ class TestCircuitBreaker(unittest.TestCase):
         dec_cycle, _, _, _ = evaluate_pre_tool_loop(ev_a, self.store, self.cfg, git_hash="same")
         self.assertFalse(dec_cycle.allowed)
         self.assertEqual(dec_cycle.loop_type, "ping_pong_cycle")
+
+    def test_concurrent_10_threads_zero_database_locked(self):
+        errors = []
+        barrier = threading.Barrier(10)
+
+        def _worker(tid: int) -> None:
+            try:
+                barrier.wait(timeout=5.0)
+                for i in range(25):
+                    self.store.record_call(f"s-{tid}", "Bash", f"a-{i}", "g1", target_key="Bash:echo")
+                    self.store.attach_post_result(f"s-{tid}", "Bash", f"o-{i}", False)
+                    self.store.record_metric(f"s-{tid}", "post_processed", chars_saved=10)
+            except Exception as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=_worker, args=(t,)) for t in range(10)]
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join()
+
+        self.assertEqual(errors, [])
+        stats = self.store.get_lifetime_stats()
+        self.assertEqual(stats["total_calls_observed"], 250)
+        self.assertEqual(stats["total_events_triggered"], 250)
+
+    def test_git_state_hash_tracks_subdir_dirty_and_untracked_dir_edits(self):
+        repo = Path(self.tmp.name) / "repo"
+        sub = repo / "sub"
+        sub.mkdir(parents=True)
+        subprocess.run(["git", "-C", str(repo), "init"], capture_output=True, check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.email", "t@t.local"], capture_output=True, check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.name", "Test"], capture_output=True, check=True)
+        target = sub / "app.py"
+        target.write_text("val = 1\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(repo), "add", "."], capture_output=True, check=True)
+        subprocess.run(["git", "-C", str(repo), "commit", "-m", "init"], capture_output=True, check=True)
+
+        # Edit tracked file from subdir cwd twice with same byte length
+        target.write_text("val = 111\n", encoding="utf-8")
+        h1 = compute_git_state_hash(str(sub))
+        import time as _time
+        _time.sleep(0.02)
+        target.write_text("val = 222\n", encoding="utf-8")
+        h2 = compute_git_state_hash(str(sub))
+        self.assertNotEqual(h1, h2)
+
+        # Create and edit nested untracked dir file
+        u_dir = repo / "new_pkg"
+        u_dir.mkdir()
+        u_file = u_dir / "mod.py"
+        u_file.write_text("a = 1\n", encoding="utf-8")
+        u1 = compute_git_state_hash(str(repo))
+        u_file.write_text("a = 22222\n", encoding="utf-8")
+        u2 = compute_git_state_hash(str(repo))
+        self.assertNotEqual(u1, u2)
 
 
 if __name__ == "__main__":

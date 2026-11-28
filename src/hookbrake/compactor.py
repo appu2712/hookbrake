@@ -6,7 +6,7 @@ import hashlib
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Set, Tuple
 
 _LOCKFILE_NAMES = (
     "package-lock.json",
@@ -26,11 +26,22 @@ _TEST_INDICATORS = (
     "FAILED (",
     "--- FAIL:",
     "--- PASS:",
+    "=== RUN",
     "test result:",
     "PASS ",
     "FAIL ",
     "Tests:",
     " ... ok",
+    " PASSED",
+)
+
+_PYTEST_PROGRESS_LINE = re.compile(r"^[^\s]+\.py\s+[.sFxE]+(?:\s+\[\s*\d+%\])?$")
+_PYTEST_VERBOSE_PASS = re.compile(r"^.+\s+(?:PASSED|SKIPPED|XFAIL)(?:\s+\[\s*\d+%\])?$")
+_CARGO_PASS = re.compile(r"^test\s+\S+\s+\.\.\.\s+ok$")
+_JEST_FILE_PASS = re.compile(r"^PASS\s+\S+")
+_FAILURE_MARKER = re.compile(
+    r"(?:^=== FAILURES ===|^FAIL\b|^FAILED\b|^--- FAIL:|AssertionError|Traceback \(most recent call last\)|^E\s+assert\b|Error:|^\s*×\s)",
+    re.IGNORECASE,
 )
 
 _TS_PREFIX = re.compile(r"^\s*(?:\[\d{2,4}[-/:T.\s\dZ]+\]|\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?Z?)\s*")
@@ -61,7 +72,7 @@ def _collapse_lockfile_diffs(text: str) -> Optional[str]:
         if not sec:
             continue
         header = sec.splitlines()[0]
-        is_noisy = any(name in header or f".min.js" in header for name in _LOCKFILE_NAMES)
+        is_noisy = any(name in header or ".min.js" in header for name in _LOCKFILE_NAMES)
         lines = sec.splitlines()
         if is_noisy and len(lines) > 12:
             changed = True
@@ -75,22 +86,34 @@ def _collapse_lockfile_diffs(text: str) -> Optional[str]:
 
 
 def _compact_test_output(text: str) -> Optional[str]:
-    """Preserve failure frames, assertions, and summary while collapsing passing dot/line noise."""
+    """Preserve failure frames, assertions, and summary while collapsing passing test noise."""
     if not any(tok in text for tok in _TEST_INDICATORS):
         return None
 
     lines = text.splitlines()
     kept: List[str] = []
     skipped_pass = 0
+    i = 0
 
-    for line in lines:
-        stripped = line.strip()
-        # Collapse pytest/unittest pure dot lines or verbose PASSED lines
-        if re.fullmatch(r"[.sFxE]+", stripped) and len(stripped) > 10:
+    while i < len(lines):
+        stripped = lines[i].strip()
+        # Go test verbose: strip "=== RUN   TestX" only when paired immediately with "--- PASS: TestX"
+        if stripped.startswith("=== RUN") and i + 1 < len(lines) and lines[i + 1].strip().startswith("--- PASS:"):
+            skipped_pass += 1
+            i += 2
+            continue
+        if re.fullmatch(r"[.sFxE]+", stripped) and len(stripped) > 10 and "F" not in stripped and "E" not in stripped:
             skipped_pass += len(stripped)
+            i += 1
+            continue
+        if _PYTEST_PROGRESS_LINE.match(stripped) and "F" not in stripped.split()[1] and "E" not in stripped.split()[1]:
+            skipped_pass += len(stripped.split()[1])
+            i += 1
             continue
         if (
-            stripped.endswith(" PASSED")
+            _PYTEST_VERBOSE_PASS.match(stripped)
+            or _CARGO_PASS.match(stripped)
+            or _JEST_FILE_PASS.match(stripped)
             or stripped.startswith("PASSED ")
             or stripped.startswith("ok ")
             or stripped.endswith("... ok")
@@ -99,8 +122,10 @@ def _compact_test_output(text: str) -> Optional[str]:
             or re.match(r"^[✓√✔]\s+", stripped)
         ) and "FAIL" not in stripped:
             skipped_pass += 1
+            i += 1
             continue
-        kept.append(line)
+        kept.append(lines[i])
+        i += 1
 
     if skipped_pass == 0 and len(kept) == len(lines):
         return None
@@ -120,7 +145,7 @@ def _dedup_repeated_lines(text: str) -> str:
     prev_raw: str = ""
     repeat_count = 0
 
-    def _flush():
+    def _flush() -> None:
         if repeat_count > 1:
             out.append(f"{prev_raw}  [repeated {repeat_count}x]")
         elif prev_raw:
@@ -141,14 +166,74 @@ def _dedup_repeated_lines(text: str) -> str:
     return "\n".join(out)
 
 
-def _head_tail_trim(text: str, budget_chars: int) -> str:
-    """Keep 35% head and 65% tail (errors/summaries sit at the bottom) when still over threshold."""
+def _failure_preserving_trim(text: str, budget_chars: int) -> str:
+    """
+    Trim oversized text to budget_chars while pinning any failure/traceback lines
+    anywhere in the output (head, middle, or tail) before filling remaining budget with head/tail context.
+    """
     if len(text) <= budget_chars:
         return text
-    head_len = int(budget_chars * 0.35)
-    tail_len = budget_chars - head_len
-    omitted = len(text) - head_len - tail_len
-    return f"{text[:head_len]}\n\n... [hookbrake omitted {omitted:,} middle chars] ...\n\n{text[-tail_len:]}"
+
+    lines = text.splitlines()
+    n = len(lines)
+    if n <= 4:
+        head_len = int(budget_chars * 0.35)
+        tail_len = budget_chars - head_len
+        omitted = len(text) - head_len - tail_len
+        return f"{text[:head_len]}\n\n... [hookbrake omitted {omitted:,} middle chars] ...\n\n{text[-tail_len:]}"
+
+    # 1. Identify pinned failure indices (+2 lines before, +5 lines after)
+    pinned: Set[int] = set()
+    for idx, ln in enumerate(lines):
+        if _FAILURE_MARKER.search(ln):
+            for k in range(max(0, idx - 2), min(n, idx + 6)):
+                pinned.add(k)
+
+    # Always pin first 3 lines and last 8 lines if possible
+    for k in range(min(3, n)):
+        pinned.add(k)
+    for k in range(max(0, n - 8), n):
+        pinned.add(k)
+
+    # Build pinned segments within budget
+    selected: Set[int] = set()
+    used_chars = 0
+    for idx in sorted(pinned):
+        line_cost = len(lines[idx]) + 1
+        if used_chars + line_cost <= budget_chars:
+            selected.add(idx)
+            used_chars += line_cost
+
+    # 2. Spend remaining character budget on tail then head lines
+    for idx in range(n - 1, -1, -1):
+        if idx in selected:
+            continue
+        line_cost = len(lines[idx]) + 1
+        if used_chars + line_cost <= budget_chars:
+            selected.add(idx)
+            used_chars += line_cost
+        elif used_chars >= budget_chars * 0.9:
+            break
+
+    # 3. Render contiguous chunks with omission markers
+    sorted_idx = sorted(selected)
+    if not sorted_idx:
+        head_len = int(budget_chars * 0.35)
+        tail_len = budget_chars - head_len
+        omitted = len(text) - head_len - tail_len
+        return f"{text[:head_len]}\n\n... [hookbrake omitted {omitted:,} middle chars] ...\n\n{text[-tail_len:]}"
+
+    out: List[str] = []
+    prev_idx = -1
+    for idx in sorted_idx:
+        if prev_idx != -1 and idx > prev_idx + 1:
+            skipped = idx - prev_idx - 1
+            out.append(f"... [hookbrake omitted {skipped} non-failing lines] ...")
+        out.append(lines[idx])
+        prev_idx = idx
+    if sorted_idx[-1] < n - 1:
+        out.append(f"... [hookbrake omitted {n - 1 - sorted_idx[-1]} trailing lines] ...")
+    return "\n".join(out)
 
 
 def compact_output(
@@ -192,7 +277,7 @@ def compact_output(
         strategy = "log_dedup" if strategy == "none" else f"{strategy}+log_dedup"
 
     if len(candidate) > threshold_chars:
-        candidate = _head_tail_trim(candidate, threshold_chars)
+        candidate = _failure_preserving_trim(candidate, threshold_chars)
         strategy = "head_tail" if strategy == "none" else f"{strategy}+head_tail"
 
     if len(candidate) >= orig_len:

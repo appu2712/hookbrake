@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -10,8 +11,8 @@ from typing import Any, Dict, List
 
 
 def _hook_command(harness: str) -> str:
-    exe = Path(sys.executable).name or "python"
-    return f"{exe} -m hookbrake.cli hook --harness {harness}"
+    exe = sys.executable or "python"
+    return f'"{exe}" -m hookbrake.cli hook --harness {harness}'
 
 
 def _backup_file(path: Path) -> None:
@@ -21,11 +22,37 @@ def _backup_file(path: Path) -> None:
             shutil.copy2(path, bak)
 
 
+def _strip_jsonc_and_trailing_commas(text: str) -> str:
+    """Best-effort normalization for human-edited settings.json with // comments or trailing commas."""
+    lines = []
+    for ln in text.splitlines():
+        # Strip full-line or simple trailing // comments outside URLs
+        stripped = re.sub(r"(^|\s)//.*$", "", ln)
+        lines.append(stripped)
+    cleaned = "\n".join(lines)
+    # Remove trailing commas before } or ]
+    return re.sub(r",(\s*[}\]])", r"\1", cleaned)
+
+
 def _read_json(path: Path) -> Dict[str, Any]:
     if not path.is_file():
         return {}
-    raw = path.read_text(encoding="utf-8").strip()
-    return json.loads(raw) if raw else {}
+    raw_bytes = path.read_bytes()
+    if not raw_bytes.strip():
+        return {}
+    raw = raw_bytes.decode("utf-8-sig", errors="replace").strip()
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        try:
+            parsed = json.loads(_strip_jsonc_and_trailing_commas(raw))
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Invalid JSON in '{path}': {exc}. Backup untouched; fix JSON syntax first.") from exc
+    if not isinstance(parsed, dict):
+        raise ValueError(f"Expected JSON object in '{path}', got {type(parsed).__name__}.")
+    return parsed
 
 
 def _write_json(path: Path, data: Dict[str, Any]) -> None:
@@ -48,7 +75,6 @@ def _upsert_claude_or_gemini(
         entries = hooks.get(ev, [])
         if not isinstance(entries, list):
             entries = []
-        # Strip any prior hookbrake entries first (ensures idempotency + clean uninstall)
         cleaned = []
         for entry in entries:
             inner = entry.get("hooks", []) if isinstance(entry, dict) else []

@@ -37,6 +37,66 @@ class TestRedactorAndCompactor(unittest.TestCase):
         self.assertIn("postgres://admin:<REDACTED:DB_URL_PASSWORD:", res.text)
         self.assertIn("@db.internal:5432/prod", res.text)
 
+    def test_redacts_enterprise_tokens_and_avoids_false_positives(self):
+        secrets = "\n".join([
+            "ASIA" + "IOSFODNN7EXAMPLE",
+            "AWS_SECRET_ACCESS_KEY=" + "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            "https://hooks.slack.com/" + "services/T0123456789/B0123456789/abcdefghijklmnopqrstuvwx",
+            "SG." + "1234567890abcdefghijkl.mnopqrstuvwxyz0123456789ABCDEFGHIJKLMNO",
+            "npm_" + "1234567890abcdefghijklmnopqrstuvwxyz",
+            "dckr_pat_" + "1234567890abcdefghijklmnopqrstuvwxyz",
+            "vcp_" + "1234567890abcdefghijklmnopqrstuvwxyz",
+            "sbp_" + "1234567890abcdef1234567890abcdef12345678",
+            "ya29." + "a0AfH6SMBx1234567890abcdefghijklmnopqrstuvwxyz",
+            "whsec_" + "1234567890abcdefghijklmnopqrstuvwxyz",
+            "Authorization: Basic " + "dXNlcjpnaHBfMTIzNDU2Nzg5MGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6QUI=",
+            "Authorization: Bearer " + "tok_1234567890abcdef",
+            "postgres://user:p@ssword123" + "@db.example.com:5432/prod",
+        ])
+        res = redact_secrets(secrets)
+        self.assertEqual(res.count, 13)
+        self.assertNotIn("p@ssword123", res.text)
+        self.assertNotIn("@ssword123", res.text)
+
+        safe_prose = "\n".join([
+            "Use Bearer authentication_protocol_specification for OAuth2 flows.",
+            "const hf_datasetTokenizerCacheDirectory = 1;",
+            "const r8_modelInferencePipelineV2 = 1;",
+            "const sk-migration-script-for-billing-v2 = 1;",
+            "pk_live_51H8abcdef1234567890",
+        ])
+        fp_res = redact_secrets(safe_prose)
+        self.assertEqual(fp_res.count, 0, f"Unexpected false positives: {fp_res.types_found}")
+
+    def test_compacts_middle_failures_across_pytest_and_go_test(self):
+        # Pytest verbose [xx%] + quiet dots with middle failure
+        pytest_mid = (
+            ["=== test session starts ==="]
+            + [f"tests/test_mod.py::test_{i} PASSED [{i}%]" for i in range(1, 100)]
+            + ["FAILED tests/test_mod.py::test_mid - AssertionError: PY_MID_FAIL"]
+            + [f"tests/test_mod.py::test_{i} PASSED [99%]" for i in range(101, 220)]
+            + ["1 failed, 218 passed in 1.2s"]
+        )
+        res_py = compact_output("\n".join(pytest_mid), threshold_chars=2500)
+        self.assertTrue(res_py.was_compacted)
+        self.assertIn("PY_MID_FAIL", res_py.text)
+
+        # Go test verbose with 150 realistic tests and failure at idx 55
+        go_lines = []
+        for i in range(150):
+            name = f"TestBillingServiceIdempotency_ScenarioCase_{i:03d}"
+            go_lines.append(f"=== RUN   {name}")
+            if i == 55:
+                go_lines.append(f"    billing_test.go:42: AssertionError: expected ok")
+                go_lines.append(f"--- FAIL: {name} (0.01s)")
+            else:
+                go_lines.append(f"--- PASS: {name} (0.00s)")
+        go_lines.append("FAIL\texample.com/billing\t1.5s")
+        res_go = compact_output("\n".join(go_lines), threshold_chars=2500)
+        self.assertTrue(res_go.was_compacted)
+        self.assertIn("TestBillingServiceIdempotency_ScenarioCase_055", res_go.text)
+        self.assertNotIn("ScenarioCase_010", res_go.text)
+
     def test_compacts_unittest_verbose_passing_lines_preserving_failures(self):
         ok_lines = "\n".join(f"test_case_{i} (tests.test_mod.TestMod.test_case_{i}) ... ok" for i in range(100))
         full = ok_lines + "\nFAIL: test_critical\nAssertionError: broken\nRan 101 tests in 0.2s\n"

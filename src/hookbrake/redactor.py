@@ -8,20 +8,29 @@ from dataclasses import dataclass, field
 from typing import List, Tuple
 
 _SECRET_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
-    ("PEM_PRIVATE_KEY", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----")),
+    ("PEM_PRIVATE_KEY", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:[\s\S]*?)-----END [A-Z0-9 ]*PRIVATE KEY-----")),
     ("ANTHROPIC_KEY", re.compile(r"\bsk-ant-(?:api\d+-)?[A-Za-z0-9_-]{20,}\b")),
-    ("OPENAI_KEY", re.compile(r"\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}\b")),
+    ("OPENAI_KEY", re.compile(r"\bsk-(?:(?:proj|svcacct|admin)-[A-Za-z0-9_-]{16,}|(?=(?:.*\d){2,})[A-Za-z0-9]{20,})\b")),
     ("GITHUB_PAT", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b")),
-    ("AWS_ACCESS_KEY", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+    ("AWS_ACCESS_KEY", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
+    ("AWS_SECRET_KEY", re.compile(r"(?i)((?:AWS_SECRET_ACCESS_KEY|aws_secret_access_key)\s*[=:]\s*[\"']?)([A-Za-z0-9/+=]{40})([\"']?)")),
     ("PYPI_TOKEN", re.compile(r"\bpypi-[A-Za-z0-9_-]{30,}\b")),
-    ("STRIPE_KEY", re.compile(r"\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}\b")),
+    ("STRIPE_KEY", re.compile(r"\b(?:(?:sk|rk)_(?:live|test)|whsec)_[A-Za-z0-9]{16,}\b")),
+    ("SLACK_WEBHOOK", re.compile(r"https://hooks\.slack\.com/services/T[A-Z0-9]+/B[A-Z0-9]+/[A-Za-z0-9]+")),
     ("SLACK_TOKEN", re.compile(r"\bxox[baprs]-[0-9A-Za-z-]{15,}\b")),
+    ("SENDGRID_KEY", re.compile(r"\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b")),
     ("GOOGLE_API_KEY", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
-    ("HF_TOKEN", re.compile(r"\bhf_[A-Za-z0-9]{20,}\b")),
-    ("REPLICATE_TOKEN", re.compile(r"\br8_[A-Za-z0-9]{20,}\b")),
+    ("GOOGLE_OAUTH", re.compile(r"\bya29\.[A-Za-z0-9_-]{20,}\b")),
+    ("NPM_TOKEN", re.compile(r"\bnpm_[A-Za-z0-9]{20,}\b")),
+    ("DOCKER_PAT", re.compile(r"\bdckr_pat_[A-Za-z0-9_-]{20,}\b")),
+    ("VERCEL_TOKEN", re.compile(r"\bvcp_[A-Za-z0-9]{20,}\b")),
+    ("SUPABASE_KEY", re.compile(r"\b(?:sbp_[A-Za-z0-9]{20,}|sb_secret_[A-Za-z0-9_-]{20,})\b")),
+    ("HF_TOKEN", re.compile(r"\bhf_(?=(?:[^-\s]*\d){2,})[A-Za-z0-9]{20,}\b")),
+    ("REPLICATE_TOKEN", re.compile(r"\br8_(?=(?:[^-\s]*\d){2,})[A-Za-z0-9]{20,}\b")),
     ("JWT_TOKEN", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}\b")),
-    ("DB_URL_PASSWORD", re.compile(r"((?:postgres|postgresql|mysql|mongodb\+srv|mongodb|redis|amqp)://[^:\s/@]*:)([^@\s/]+)(?=@)")),
-    ("BEARER_TOKEN", re.compile(r"(?i)(?<=Bearer\s)[A-Za-z0-9._-]{24,}\b")),
+    ("DB_URL_PASSWORD", re.compile(r"((?:postgres|postgresql|mysql|mongodb\+srv|mongodb|redis|amqp)://[^:\s/@]*:)(.+)(?=@[A-Za-z0-9._-]+)")),
+    ("BASIC_AUTH", re.compile(r"(?i)(Authorization\s*:\s*Basic\s+)([A-Za-z0-9+/=]{12,})")),
+    ("BEARER_TOKEN", re.compile(r"(?i)(Bearer\s+)((?=.*[\d._-])[A-Za-z0-9._-]{14,})\b")),
 ]
 
 
@@ -44,15 +53,23 @@ def redact_secrets(text: str) -> RedactionResult:
     for label, pattern in _SECRET_PATTERNS:
         def _replacer(match: re.Match[str], kind: str = label) -> str:
             nonlocal total
+            # Avoid false-matching English snake_case identifiers on Bearer unless mixed with digits/JWTs/dots
+            if kind == "BEARER_TOKEN" and match.lastindex and match.lastindex >= 2:
+                tok = match.group(2)
+                if not any(ch.isdigit() for ch in tok) and "." not in tok:
+                    return match.group(0)
+
             total += 1
             if kind not in found_types:
                 found_types.append(kind)
-            if match.lastindex and match.lastindex >= 2:
-                prefix, secret = match.group(1), match.group(2)
+            if match.lastindex and match.lastindex >= 3:
+                prefix, secret, suffix = match.group(1), match.group(2), match.group(3)
+            elif match.lastindex and match.lastindex >= 2:
+                prefix, secret, suffix = match.group(1), match.group(2), ""
             else:
-                prefix, secret = "", match.group(0)
+                prefix, secret, suffix = "", match.group(0), ""
             digest = hashlib.sha256(secret.encode("utf-8")).hexdigest()[:6]
-            return f"{prefix}<REDACTED:{kind}:{digest}>"
+            return f"{prefix}<REDACTED:{kind}:{digest}>{suffix}"
 
         redacted = pattern.sub(_replacer, redacted)
 

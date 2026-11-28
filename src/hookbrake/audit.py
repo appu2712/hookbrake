@@ -179,11 +179,18 @@ def _extract_codex_events(records: List[Dict[str, Any]]) -> Tuple[List[Dict[str,
     for rec in records:
         rtype = rec.get("type")
         payload = rec.get("payload") if isinstance(rec.get("payload"), dict) else rec
-        # Check prefix continuity if system/instructions block appears repeatedly
-        if rtype == "session_meta" or rec.get("role") == "system":
+        # Check prefix continuity across session_meta, turn_context, and system messages
+        is_system_payload = isinstance(payload, dict) and payload.get("role") == "system"
+        if rtype in ("session_meta", "turn_context") or rec.get("role") == "system" or is_system_payload:
             turn_idx += 1
             instr = payload.get("instructions") if isinstance(payload, dict) else None
-            sys_txt = instr if isinstance(instr, str) else json.dumps(payload, indent=2, sort_keys=True)
+            content_val = payload.get("content") if (isinstance(payload, dict) and is_system_payload) else None
+            if isinstance(instr, str):
+                sys_txt = instr
+            elif isinstance(content_val, str):
+                sys_txt = content_val
+            else:
+                sys_txt = json.dumps(payload, indent=2, sort_keys=True)
             if prev_prefix is not None and sys_txt != prev_prefix:
                 diff_lines = _compute_prefix_diff(prev_prefix, sys_txt, turn_idx - 1, turn_idx)
                 detail = _first_diff_line(prev_prefix, sys_txt)
@@ -260,11 +267,27 @@ def _audit_single_file(path: Path, agent_hint: str, config: HookBrakeConfig, rep
             )
         )
 
-    # Walk calls and results to find loops, bloat, and exposed secrets
+    # Walk calls and results to find loops (consecutive retries + A<->B ping-pong), bloat, and exposed secrets
     last_call_sig: Optional[Tuple[str, str]] = None
     streak = 0
     streak_chars = 0
     prev_out_len = 0
+    non_write_window: List[Tuple[Tuple[str, str], int]] = []
+    ping_pong_reported = False
+
+    def _flush_ping_pong() -> None:
+        nonlocal ping_pong_reported
+        if ping_pong_reported and len(non_write_window) >= config.max_ping_pong_cycles:
+            return
+        if len(non_write_window) >= config.max_ping_pong_cycles:
+            tail = non_write_window[-config.max_ping_pong_cycles :]
+            sigs = [s for s, _ in tail]
+            if len(set(sigs)) == 2 and all(sigs[i] != sigs[i + 1] for i in range(len(sigs) - 1)):
+                wasted = sum(c for _, c in tail[2:])
+                report.stalled_loops.append(
+                    LoopFinding(str(path), f"{sigs[0][0]}<->{sigs[1][0]}", len(tail), wasted)
+                )
+                ping_pong_reported = True
 
     for ev in events:
         if ev["kind"] == "call":
@@ -274,7 +297,7 @@ def _audit_single_file(path: Path, agent_hint: str, config: HookBrakeConfig, rep
             sig = (tname.lower(), hashlib.sha256(args_str.encode("utf-8")).hexdigest()[:12])
 
             if tname.lower() in _WRITE_NAMES:
-                # An edit resets zero-progress streak
+                # An edit resets zero-progress streak & ping-pong state
                 if streak >= config.max_identical_retries and last_call_sig is not None:
                     report.stalled_loops.append(
                         LoopFinding(str(path), last_call_sig[0], streak, streak_chars)
@@ -282,9 +305,12 @@ def _audit_single_file(path: Path, agent_hint: str, config: HookBrakeConfig, rep
                 last_call_sig = None
                 streak = 0
                 streak_chars = 0
+                non_write_window.clear()
+                ping_pong_reported = False
             elif sig == last_call_sig:
                 streak += 1
                 streak_chars += len(args_str) + prev_out_len
+                non_write_window.append((sig, len(args_str) + prev_out_len))
             else:
                 if streak >= config.max_identical_retries and last_call_sig is not None:
                     report.stalled_loops.append(
@@ -293,6 +319,8 @@ def _audit_single_file(path: Path, agent_hint: str, config: HookBrakeConfig, rep
                 last_call_sig = sig
                 streak = 1
                 streak_chars = 0
+                non_write_window.append((sig, len(args_str) + prev_out_len))
+                _flush_ping_pong()
         elif ev["kind"] == "result":
             out_txt = ev["output"]
             prev_out_len = len(out_txt)

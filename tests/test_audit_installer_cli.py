@@ -63,6 +63,43 @@ class TestAuditInstallerAndCLI(unittest.TestCase):
             self.assertEqual(len(report.cache_breaks), 1)
             self.assertGreater(report.estimated_tokens_saved, 500)
 
+    def test_audit_codex_system_payload_and_ping_pong(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            codex_log = p / "rollout-sys.jsonl"
+            lines = [
+                {"type": "response_item", "payload": {"role": "system", "content": "Rule line 1\nRule A"}},
+                {"type": "response_item", "payload": {"type": "function_call", "name": "Read", "arguments": {"path": "a.py"}}},
+                {"type": "response_item", "payload": {"type": "function_call", "name": "Bash", "arguments": {"command": "pytest"}}},
+                {"type": "response_item", "payload": {"type": "function_call", "name": "Read", "arguments": {"path": "a.py"}}},
+                {"type": "response_item", "payload": {"type": "function_call", "name": "Bash", "arguments": {"command": "pytest"}}},
+                {"type": "response_item", "payload": {"role": "system", "content": "Rule line 1\nRule B"}},
+            ]
+            codex_log.write_text("\n".join(json.dumps(x) for x in lines), encoding="utf-8")
+            report = audit_sessions(target_path=p, agent="codex")
+            self.assertEqual(len(report.cache_breaks), 1)
+            self.assertIn("+Rule B", "\n".join(report.cache_breaks[0].diff_lines))
+            self.assertEqual(len(report.stalled_loops), 1)
+
+    def test_installer_jsonc_trailing_commas_bom_and_malformed_toml(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            claude_settings = home / ".claude" / "settings.json"
+            claude_settings.parent.mkdir(parents=True)
+            # Write UTF-8 BOM + // comment + trailing comma
+            claude_settings.write_bytes(b'\xef\xbb\xbf// user comment\n{"theme": "dark",}\n')
+            res = install_hooks(claude=True, home_override=home)
+            self.assertEqual(res["claude"], "installed")
+
+            # Malformed hookbrake.toml must warn and fall back cleanly instead of crashing
+            bad_toml = Path(tmp) / "hookbrake.toml"
+            bad_toml.write_text("broken = [\n", encoding="utf-8")
+            from hookbrake.config import load_config
+            with redirect_stderr(io.StringIO()) as err:
+                cfg = load_config(tmp)
+            self.assertEqual(cfg.compact_threshold_chars, 4000)
+            self.assertIn("Warning: ignoring malformed config", err.getvalue())
+
     def test_audit_codex_rollout_json_string_arguments(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp)

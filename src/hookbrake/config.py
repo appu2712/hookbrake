@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List
@@ -60,10 +61,14 @@ def _parse_toml_fallback(text: str) -> Dict[str, Any]:
 def _read_toml_file(path: Path) -> Dict[str, Any]:
     if not path.is_file():
         return {}
-    raw = path.read_bytes()
-    if tomllib is not None:
-        return tomllib.loads(raw.decode("utf-8"))
-    return _parse_toml_fallback(raw.decode("utf-8"))
+    try:
+        raw = path.read_bytes().decode("utf-8", errors="replace")
+        if tomllib is not None:
+            return tomllib.loads(raw)
+        return _parse_toml_fallback(raw)
+    except Exception as exc:
+        sys.stderr.write(f"[hookbrake] Warning: ignoring malformed config '{path}': {exc}\n")
+        return {}
 
 
 @dataclass

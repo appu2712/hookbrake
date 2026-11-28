@@ -115,6 +115,21 @@ check_test_tampering = true
 strict_tests = false
 ```
 
+## Reproducible Benchmarks
+
+Run `python benchmarks/run_benchmarks.py` from the repository root to reproduce these measurements (`Python 3.14.7`, Windows, zero external dependencies):
+
+| Workload (`threshold=4000`) | Original Chars | Compacted Chars | Reduction | Failure / Code Preserved? | Latency |
+| :--- | ---: | ---: | ---: | :---: | ---: |
+| `pytest` (300 tests, middle failure) | 14,106 | 260 | **-98.2%** | Yes | 0.74 ms |
+| `go test -v` (150 tests, failure @ 55) | 18,397 | 350 | **-98.1%** | Yes | 0.10 ms |
+| `jest` / `vitest` (200 tests + 19 suites) | 7,861 | 217 | **-97.2%** | Yes | 32.68 ms |
+| Mixed `git diff` (4,000 lockfile + source lines) | 105,303 | 590 | **-99.4%** | Yes | 2.14 ms |
+
+* **Secret Redactor**: Caught **19/19** enterprise secret formats (AWS AKIA/ASIA/Secret, OpenAI, Anthropic, GitHub PAT, Slack webhook, SendGrid, npm, Docker PAT, Vercel, Supabase, Google OAuth, Stripe webhook, HuggingFace, JWT, DB URL passwords with `@`, Basic/Bearer auth) with **0/5** false positives on prose and camelCase/hyphenated identifiers.
+* **Firewall**: Blocked **8/8** adversarial bypasses (`bash -c "rm -rf /"`, PowerShell `Remove-Item`, flag-after-branch force-push, `+main`, `python -c open('.env')`, `<.env`, Windows backslash exfil) while allowing **4/4** safe commands (`--force-with-lease`, `feature/main-fix`, `.env.example`).
+* **SQLite Concurrency**: **500/500** barrier-synchronized calls across 10 parallel threads recorded with **0** lock errors.
+
 ## How HookBrake Compares
 
 | Focus | Existing Single-Purpose Scripts | HookBrake |

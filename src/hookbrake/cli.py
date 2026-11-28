@@ -21,9 +21,17 @@ from .state import StateStore
 from .wrapper import run_wrapped_command
 
 
+def _read_stdin_safe() -> str:
+    """Read stdin safely even when binary bytes arrive under strict UTF-8 encoding."""
+    buf = getattr(sys.stdin, "buffer", None)
+    if buf is not None:
+        return buf.read().decode("utf-8", errors="replace")
+    return sys.stdin.read()
+
+
 def _read_text_input(target: str) -> str:
     if target == "-":
-        return sys.stdin.read()
+        return _read_stdin_safe()
     path = Path(target)
     if not path.is_file():
         raise FileNotFoundError(f"File not found: '{target}'")
@@ -31,7 +39,7 @@ def _read_text_input(target: str) -> str:
 
 
 def _handle_hook(args: argparse.Namespace) -> int:
-    raw = sys.stdin.read()
+    raw = _read_stdin_safe()
     if not raw.strip():
         return 0
     try:
@@ -307,7 +315,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     }
     try:
         return handlers[args.command](args)
-    except FileNotFoundError as exc:
+    except (FileNotFoundError, ValueError) as exc:
         sys.stderr.write(f"Error: {exc}\n")
         return 1
 
