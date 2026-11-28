@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import stat
 import re
 import sys
 from dataclasses import dataclass, field
@@ -177,32 +178,54 @@ class ConfigError(ValueError):
     """The user's own (global) config cannot be read safely. Hooks answer this with a deliberate deny."""
 
 
+def _policy_file_exists(path: Path, label: str) -> bool:
+    """True if a regular config file is there, False only if it is definitely absent (ENOENT or ENOTDIR on the
+    path itself). Anything else (access denied, symlink loop, dangling symlink, not a regular file) means the
+    policy cannot be known, so it raises ConfigError instead of being treated as "no config"."""
+    try:
+        st = os.stat(path)
+    except (FileNotFoundError, NotADirectoryError) as exc:
+        try:
+            os.lstat(path)
+        except OSError:
+            return False
+        raise ConfigError(f"{label} '{path}' is a link whose target is missing; refusing to continue without knowing the policy") from exc
+    except OSError as exc:
+        raise ConfigError(
+            f"cannot check for {label} '{path}' ({exc.strerror or exc.__class__.__name__}); "
+            "refusing to continue without knowing the policy. Fix the permissions or the link."
+        ) from exc
+    if not stat.S_ISREG(st.st_mode):
+        raise ConfigError(f"{label} '{path}' is not a regular file; refusing to continue without knowing the policy")
+    return True
+
+
 def _read_toml_file(path: Path, strict: bool = False) -> Dict[str, Any]:
-    """Read a TOML file. strict=True (global config): any problem raises ConfigError, so policy is never
-    silently dropped. strict=False (repo config, untrusted and tighten-only): warn and skip."""
-    if not path.is_file():
+    """Read a TOML file. A missing file is normal ({}). Any other problem (unreadable, not valid TOML, a
+    construct the Python 3.10 fallback parser cannot read) raises ConfigError, for the global config and for a
+    repo config alike, so a policy is never silently dropped. strict only selects the wording."""
+    if not _policy_file_exists(path, "config" if strict else "repo config"):
         return {}
+    which = "config" if strict else "repo config"
     try:
         raw = path.read_bytes().decode("utf-8", errors="replace")
+    except OSError as exc:
+        raise ConfigError(f"cannot read {which} '{path}' ({exc.strerror or exc.__class__.__name__})") from exc
+    try:
         if tomllib is not None:
             return tomllib.loads(raw)
         errs: List[str] = []
         data = _parse_toml_fallback(raw, errs)
-        if errs and strict:
+        if errs:
             raise ConfigError(
-                f"unsupported TOML in '{path}' on Python {sys.version_info.major}.{sys.version_info.minor} "
+                f"unsupported TOML in {which} '{path}' on Python {sys.version_info.major}.{sys.version_info.minor} "
                 f"(no tomllib): {errs[0]}. Fix or simplify that line, or use Python 3.11+."
             )
-        for e in errs:
-            sys.stderr.write(f"[hookbrake] Warning: ignoring malformed config line in '{path}': {e}\n")
         return data
     except ConfigError:
         raise
     except Exception as exc:
-        if strict:
-            raise ConfigError(f"malformed config '{path}': {exc}") from exc
-        sys.stderr.write(f"[hookbrake] Warning: ignoring malformed config '{path}': {exc}\n")
-        return {}
+        raise ConfigError(f"malformed {which} '{path}': {exc}") from exc
 
 
 @dataclass
@@ -287,8 +310,14 @@ def _warn(msg: str) -> None:
 def _restrict_repo(repo: Dict[str, Any], baseline: Dict[str, Any], path: Path) -> Dict[str, Any]:
     out: Dict[str, Any] = {}
     hint = "Set allow_repo_policy_overrides = true in ~/.hookbrake/config.toml to allow it."
+    known = set(_BOOL_FIELDS) | set(_INT_FIELDS) | set(_LIST_FIELDS) | {"allow_repo_policy_overrides"}
     for k, v in repo.items():
         if k == "allow_repo_policy_overrides":
+            continue
+        if k in known and k not in _LIST_FIELDS and not _valid(k, v):
+            raise ConfigError(f"invalid value for {k} in repo config '{path}': {v!r}. Fix it; HookBrake will not guess the intended policy.")
+        if k not in known:
+            _warn(f"ignoring unknown key {k!r} in repo config '{path}'")
             continue
         if k in _BOOL_FIELDS:
             if _valid(k, v) and v is True:
@@ -312,7 +341,7 @@ def load_config(cwd: str | Path | None = None) -> HookBrakeConfig:
     cfg = HookBrakeConfig()
     global_flat: Dict[str, Any] = {}
     global_cfg = cfg.home_dir / "config.toml"
-    if global_cfg.is_file():
+    if _policy_file_exists(global_cfg, "config"):
         global_flat = _flatten_for_lookup(_read_toml_file(global_cfg, strict=True))
 
     baseline: Dict[str, Any] = {n: getattr(cfg, n) for n in _BOOL_FIELDS + _INT_FIELDS + _LIST_FIELDS}
@@ -325,7 +354,8 @@ def load_config(cwd: str | Path | None = None) -> HookBrakeConfig:
 
     search_dir = Path(cwd) if cwd else Path.cwd()
     local_cfg = search_dir / "hookbrake.toml"
-    if local_cfg.is_file():
+    has_local = _policy_file_exists(local_cfg, "repo config")
+    if has_local:
         repo_flat = _flatten_for_lookup(_read_toml_file(local_cfg))
         if global_flat.get("allow_repo_policy_overrides") is True:
             for name in baseline:
@@ -333,7 +363,7 @@ def load_config(cwd: str | Path | None = None) -> HookBrakeConfig:
                     if _valid(name, repo_flat[name]):
                         baseline[name] = repo_flat[name]
                     else:
-                        _warn(f"ignoring invalid value for {name} in '{local_cfg}': {repo_flat[name]!r}")
+                        raise ConfigError(f"invalid value for {name} in repo config '{local_cfg}': {repo_flat[name]!r}")
         else:
             baseline.update(_restrict_repo(repo_flat, baseline, local_cfg))
 
