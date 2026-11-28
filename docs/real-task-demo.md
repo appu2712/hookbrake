@@ -58,8 +58,6 @@ An earlier run of the same behavior used `pytest -q tests/test_packaging.py` in 
 
 One AI agent was run on one artificial task, once with and once without `hookbrake wrap`. This is a single pair, not a benchmark.
 
-**Build identity: these runs did not use the code on this branch.** They used an older candidate build that the tester identified as `8381ab7e`. A later comparison of the two builds found it differs from this branch (`a64be00`) in 4 source files and has 200 unit tests where this branch has 221. The token figures below describe that older build only. They are not a measurement of the current review branch, and this pair has not been re-run on it. A paired run on a known, recorded build is still to be done.
-
 - Task: a small Python project with one deliberate bug (`add()` subtracts) and a 2-test suite (1 failing). The check script `run_checks.sh` prints about 167 KB / 3,000 lines of build noise before the test result. The task was to fix the failing test and verify with the check script. The test report says "same task" for both runs, not the exact prompt text; in run B the verify command was `hookbrake wrap --session armb -- ./run_checks.sh`.
 - Agent: Codex CLI 0.172.0 on a ChatGPT Free account, model as reported by the CLI (`gpt-6-luna`), same in both runs. Linux container, sandbox bypassed for the container (HookBrake is not a sandbox).
 - Run A, plain: fixed `add()`, 2 passed. 12,731 tokens.
@@ -72,6 +70,19 @@ Token meaning and confounds:
 - One earlier failed attempt (sandbox setup) was excluded from the pair.
 - No quality conclusion follows: the bug is one line, so both runs succeeding says nothing about harder tasks. Whether HookBrake changes agent results on real projects is not measured.
 - Raw session logs are kept privately and are not published here.
+
+## Later pilots: paired and repeated Codex CLI runs (null and negative results)
+
+All runs: Codex CLI 0.172.0 on a ChatGPT Free account, model as reported by the CLI (`gpt-6-luna`), CLI-printed "tokens used" (whole-session coverage not established), success judged by re-running the check independently after the agent finished. Small tasks, one model, tiny samples. These runs cannot rank the arms or show a cause.
+
+Paired runs, one run per arm, three tasks (two real QuixBugs bugs, one injected pytest bug with a 139,375-character raw log). These ran on an earlier build (candidate 8381ab7e), not the code in this branch. Every run fixed its bug. Wrapped runs used more CLI-reported tokens than plain in all three pairs: 6,331 vs 5,842, 14,758 vs 12,422, 10,543 vs 7,904. Codex already truncates very large output itself, and the wrapped workflow adds a step. In the injected case HookBrake listed 37 of 275 failure-looking lines; the wrapped agent did not open the raw log and fixed the bug from those lines plus its own repository exploration, and the plain agent truncated the large output itself, so the comparison is not clean.
+
+Repeated runs on a harder fixture with two real bugs (a pytest checkout where the compacted output had lost the expected list and the nested actual output of failed assertions):
+- Matched pair on the first compactor (baseline install `hb-baseline-venv`, same narrowed pytest command in both arms): plain fixed the task in 3 of 3 runs (35,654, 39,160 and 45,486 CLI-reported tokens, median 39,160). The wrapped arm fixed it in 1 of 3: 44,280 tokens (fixed), 57,867 tokens (ended with 1 test failing) and 40,866 tokens (ended with 1 test failing). Success here means the agent's own final run showed 157 passed in its session log; it was not re-run independently by us. Two earlier runs on a broader command were not matched and are not counted.
+- After the first fixes (build 2d7360a): of 6 launched wrapped runs, 2 succeeded (one late and without a token count), 2 were incomplete, 1 failed because the agent edited the tests (a failed outcome, kept in the count of launched runs, not discarded) and 1 was cut off by the time cap. Median of the 3 valid completed runs with token counts: 39,934 against 39,160 plain. No saving.
+- After the fix that keeps the nested actual output (build a4c8df6, the code in this branch): 0 of 3 launched runs fixed the task. Run 1 hit an environment error (a missing dependency), run 2 edited the tests (a failed outcome), run 3 was incomplete. The time cap was changed from 118 s to 105 s plus 5 s grace for this arm, so it is not matched with the earlier arm. No reliable matched token estimate exists. In run 3 the compacted output did show the nested actual lines and the agent still did not fix the second bug. On the small log, compaction saved 27% of characters (9,497 to 6,925).
+
+What this supports: the compactor no longer drops the expected list or nested actual output of failed assertions on the tested log shapes (checked offline by exact line match on the pilot artifact: 0 of 81 raw E lines missing, one artifact only, plus a 750-log fuzz and 84 sentinel cases by a separate reviewer). What it does not support: any claim that HookBrake improves task success or lowers total tokens.
 
 ## Not measured
 
