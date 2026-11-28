@@ -28,6 +28,7 @@ class CallRecord:
     is_error: bool
     target_key: str
     post_git_hash: str = ""  # fingerprint taken after the call finished; empty when the post phase never ran
+    outcome: str = "unknown"  # "success" or "failure" only when the exit status was actually observed; else "unknown"
 
 
 def _find_git_root(start: Path) -> Path | None:
@@ -260,6 +261,8 @@ class StateStore:
                 cols = {r[1] for r in conn.execute("PRAGMA table_info(tool_calls)").fetchall()}
                 if "post_git_hash" not in cols:
                     conn.execute("ALTER TABLE tool_calls ADD COLUMN post_git_hash TEXT NOT NULL DEFAULT ''")
+                if "outcome" not in cols:
+                    conn.execute("ALTER TABLE tool_calls ADD COLUMN outcome TEXT NOT NULL DEFAULT 'unknown'")
                 conn.execute(
                     """
                     CREATE INDEX IF NOT EXISTS idx_calls_session
@@ -291,38 +294,74 @@ class StateStore:
         target_key: str = "",
         output_hash: str = "",
         is_error: bool = False,
-    ) -> None:
-        def _op() -> None:
+    ) -> int:
+        """Record a call and return its row id, which a caller can pass back to attach_post_result."""
+        def _op() -> int:
             with self._connect() as conn:
-                conn.execute(
+                cur = conn.execute(
                     """
                     INSERT INTO tool_calls (session_id, ts, tool_name, args_hash, git_hash, output_hash, is_error, target_key)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (session_id, time.time(), tool_name, args_hash, git_hash, output_hash, int(is_error), target_key),
                 )
+                return int(cur.lastrowid)
 
-        self._run_with_retry(_op)
+        return self._run_with_retry(_op)
 
     def attach_post_result(
-        self, session_id: str, tool_name: str, output_hash: str, is_error: bool, git_hash: str | None = None
+        self,
+        session_id: str,
+        tool_name: str,
+        output_hash: str,
+        is_error: bool,
+        git_hash: str | None = None,
+        outcome: str | None = None,
+        call_id: int | None = None,
+        args_hash: str | None = None,
     ) -> None:
         """Attach execution outcome hash to the most recent matching call in the session.
 
         git_hash, when given, is the worktree fingerprint taken AFTER the call (stored as post_git_hash). The retry check
         compares the next call's pre-call fingerprint with it, so the state this call left behind is the baseline: a
         command that rewrites its own outputs does not look like progress, while an edit made between calls still does.
+
+        outcome is "success" or "failure" only when the caller observed the exit status itself (the wrapper does).
+        Hook payloads that do not carry a verified exit status leave it unset, which is stored as "unknown" and keeps
+        the normal retry limit. An unset outcome never overwrites a recorded one.
+
+        Attribution: call_id (from record_call) targets that exact row (an unknown id attaches nothing), so interleaved or concurrent identical calls
+        cannot receive each other's result. Without it the newest row of the session and tool is used, preferring one
+        with the same args_hash when given (and, when storing the post-run fingerprint, one still waiting for it).
         """
         def _op() -> None:
             with self._connect() as conn:
-                row = conn.execute(
-                    """
-                    SELECT id FROM tool_calls
-                    WHERE session_id = ? AND tool_name = ?
-                    ORDER BY id DESC LIMIT 1
-                    """,
-                    (session_id, tool_name),
-                ).fetchone()
+                row = None
+                if call_id is not None:
+                    row = conn.execute(
+                        "SELECT id FROM tool_calls WHERE id = ? AND session_id = ?", (call_id, session_id)
+                    ).fetchone()
+                if row is None and call_id is None and args_hash:
+                    # Only the call that stores the post-run fingerprint prefers a row still waiting for one; a later
+                    # call for the same tool result (no fingerprint) then lands on the same, newest row.
+                    order = "(post_git_hash = '') DESC, id DESC" if git_hash else "id DESC"
+                    row = conn.execute(
+                        f"""
+                        SELECT id FROM tool_calls
+                        WHERE session_id = ? AND tool_name = ? AND args_hash = ?
+                        ORDER BY {order} LIMIT 1
+                        """,
+                        (session_id, tool_name, args_hash),
+                    ).fetchone()
+                if row is None and call_id is None:
+                    row = conn.execute(
+                        """
+                        SELECT id FROM tool_calls
+                        WHERE session_id = ? AND tool_name = ?
+                        ORDER BY id DESC LIMIT 1
+                        """,
+                        (session_id, tool_name),
+                    ).fetchone()
                 if row:
                     conn.execute(
                         "UPDATE tool_calls SET output_hash = ?, is_error = ? WHERE id = ?",
@@ -330,6 +369,8 @@ class StateStore:
                     )
                     if git_hash:
                         conn.execute("UPDATE tool_calls SET post_git_hash = ? WHERE id = ?", (git_hash, row[0]))
+                    if outcome in ("success", "failure"):
+                        conn.execute("UPDATE tool_calls SET outcome = ? WHERE id = ?", (outcome, row[0]))
 
         self._run_with_retry(_op)
 
@@ -338,7 +379,7 @@ class StateStore:
             with self._connect() as conn:
                 rows = conn.execute(
                     """
-                    SELECT session_id, ts, tool_name, args_hash, git_hash, output_hash, is_error, target_key, post_git_hash
+                    SELECT session_id, ts, tool_name, args_hash, git_hash, output_hash, is_error, target_key, post_git_hash, outcome
                     FROM tool_calls
                     WHERE session_id = ?
                     ORDER BY id DESC LIMIT ?
@@ -356,6 +397,7 @@ class StateStore:
                     is_error=bool(r[6]),
                     target_key=r[7],
                     post_git_hash=r[8],
+                    outcome=r[9],
                 )
                 for r in reversed(rows)
             ]
