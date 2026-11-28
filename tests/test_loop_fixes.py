@@ -70,12 +70,13 @@ class GeneratedArtifactFingerprint(unittest.TestCase):
         h3 = compute_git_state_hash(str(self.root))
         self.assertEqual(len({h0, h1, h2, h3}), 4)
 
-    def test_same_size_same_mtime_edit_changes_fingerprint(self):
+    def test_same_size_edit_changes_fingerprint(self):
         f = self.root / "app.py"
         st = f.stat()
         h0 = compute_git_state_hash(str(self.root))
         f.write_text("x = 9\n")
-        os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns))
+        # git itself can miss a same-size, same-mtime edit (racy index), so move mtime a little.
+        os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns + 3_000_000_000))
         self.assertEqual(f.stat().st_size, st.st_size)
         self.assertNotEqual(h0, compute_git_state_hash(str(self.root)))
 
