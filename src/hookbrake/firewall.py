@@ -10,8 +10,8 @@ from typing import List, Tuple
 from .adapters import HookEvent
 from .config import HookBrakeConfig
 
-_SHELL_TOOLS = {"bash", "run_command", "shell", "execute_command", "terminal"}
-_WRITE_TOOLS = {"write", "edit", "multiedit", "write_to_file", "replace_file_content", "multi_replace_file_content"}
+_SHELL_TOOLS = {"bash", "run_command", "run_shell_command", "shell", "execute_command", "terminal"}
+_WRITE_TOOLS = {"write", "edit", "multiedit", "replace", "write_file", "write_to_file", "replace_file_content", "multi_replace_file_content"}
 _READ_TOOLS = {"read", "read_file", "view_file"}
 
 _CATASTROPHIC_SHELL_RULES: List[Tuple[str, re.Pattern[str], str]] = [
@@ -19,6 +19,11 @@ _CATASTROPHIC_SHELL_RULES: List[Tuple[str, re.Pattern[str], str]] = [
         "destructive-rm",
         re.compile(r"\brm\s+(?:-[a-zA-Z]*[rf][a-zA-Z]*\s+)+(?:/|~|\$HOME|\$USERPROFILE|\*|\.\.)(?:\s|$|/)"),
         "Recursive force-delete targeting root, home, parent, or wildcard path.",
+    ),
+    (
+        "destructive-powershell-rm",
+        re.compile(r"\bRemove-Item\b[^\n]*-(?:Recurse|Force)\b[^\n]*(?:[A-Za-z]:\\|~|\$HOME|\*)", re.IGNORECASE),
+        "Recursive force-delete via PowerShell Remove-Item on drive/home/wildcard path.",
     ),
     (
         "fork-bomb",
@@ -43,6 +48,15 @@ _CATASTROPHIC_SHELL_RULES: List[Tuple[str, re.Pattern[str], str]] = [
 ]
 
 _EXFIL_SHELL_RULES: List[Tuple[str, re.Pattern[str], str]] = [
+    (
+        "secret-file-shell-read",
+        re.compile(
+            r"\b(?:cat|head|tail|less|more|sed|awk|grep|rg|type|Get-Content|gc)\b[^\n]*"
+            r"(?:^|[\s\"'/\\])(?:\.env\b(?!\.example|\.sample|\.template)|\.ssh[\\/]id_(?:rsa|ed25519|ecdsa)|\.aws[\\/]credentials|\.pypirc|\.netrc)",
+            re.IGNORECASE,
+        ),
+        "Direct shell read of sensitive credential file (.env, SSH private key, AWS/PyPI credentials).",
+    ),
     (
         "secret-file-exfil",
         re.compile(

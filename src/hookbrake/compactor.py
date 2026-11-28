@@ -25,10 +25,12 @@ _TEST_INDICATORS = (
     "Ran ",
     "FAILED (",
     "--- FAIL:",
+    "--- PASS:",
     "test result:",
     "PASS ",
     "FAIL ",
     "Tests:",
+    " ... ok",
 )
 
 _TS_PREFIX = re.compile(r"^\s*(?:\[\d{2,4}[-/:T.\s\dZ]+\]|\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?Z?)\s*")
@@ -87,7 +89,15 @@ def _compact_test_output(text: str) -> Optional[str]:
         if re.fullmatch(r"[.sFxE]+", stripped) and len(stripped) > 10:
             skipped_pass += len(stripped)
             continue
-        if (stripped.endswith(" PASSED") or stripped.startswith("PASSED ") or stripped.startswith("ok ")) and "FAIL" not in stripped:
+        if (
+            stripped.endswith(" PASSED")
+            or stripped.startswith("PASSED ")
+            or stripped.startswith("ok ")
+            or stripped.endswith("... ok")
+            or stripped.endswith("...ok")
+            or stripped.startswith("--- PASS:")
+            or re.match(r"^[✓√✔]\s+", stripped)
+        ) and "FAIL" not in stripped:
             skipped_pass += 1
             continue
         kept.append(line)

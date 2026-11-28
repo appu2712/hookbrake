@@ -151,11 +151,17 @@ def _extract_codex_events(records: List[Dict[str, Any]]) -> Tuple[List[Dict[str,
 
         item_type = payload.get("type") if isinstance(payload, dict) else None
         if item_type in ("function_call", "local_shell_call") or "tool_name" in payload:
+            raw_args = payload.get("arguments") or payload.get("action") or payload.get("tool_input") or {}
+            if isinstance(raw_args, str):
+                try:
+                    raw_args = json.loads(raw_args)
+                except json.JSONDecodeError:
+                    raw_args = {"raw": raw_args}
             calls.append(
                 {
                     "kind": "call",
                     "name": str(payload.get("name") or payload.get("tool_name") or item_type),
-                    "input": payload.get("arguments") or payload.get("action") or payload.get("tool_input") or {},
+                    "input": raw_args,
                 }
             )
         elif item_type in ("function_call_output", "local_shell_call_output") or "output" in payload:

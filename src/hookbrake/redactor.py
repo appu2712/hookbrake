@@ -17,6 +17,10 @@ _SECRET_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
     ("STRIPE_KEY", re.compile(r"\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}\b")),
     ("SLACK_TOKEN", re.compile(r"\bxox[baprs]-[0-9A-Za-z-]{15,}\b")),
     ("GOOGLE_API_KEY", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
+    ("HF_TOKEN", re.compile(r"\bhf_[A-Za-z0-9]{20,}\b")),
+    ("REPLICATE_TOKEN", re.compile(r"\br8_[A-Za-z0-9]{20,}\b")),
+    ("JWT_TOKEN", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}\b")),
+    ("DB_URL_PASSWORD", re.compile(r"((?:postgres|postgresql|mysql|mongodb\+srv|mongodb|redis|amqp)://[^:\s/@]*:)([^@\s/]+)(?=@)")),
     ("BEARER_TOKEN", re.compile(r"(?i)(?<=Bearer\s)[A-Za-z0-9._-]{24,}\b")),
 ]
 
@@ -43,8 +47,12 @@ def redact_secrets(text: str) -> RedactionResult:
             total += 1
             if kind not in found_types:
                 found_types.append(kind)
-            digest = hashlib.sha256(match.group(0).encode("utf-8")).hexdigest()[:6]
-            return f"<REDACTED:{kind}:{digest}>"
+            if match.lastindex and match.lastindex >= 2:
+                prefix, secret = match.group(1), match.group(2)
+            else:
+                prefix, secret = "", match.group(0)
+            digest = hashlib.sha256(secret.encode("utf-8")).hexdigest()[:6]
+            return f"{prefix}<REDACTED:{kind}:{digest}>"
 
         redacted = pattern.sub(_replacer, redacted)
 

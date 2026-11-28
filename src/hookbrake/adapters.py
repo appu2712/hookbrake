@@ -38,7 +38,7 @@ def _extract_output_text(response: Any) -> Tuple[str, bool]:
     if isinstance(response, str):
         return response, False
     if isinstance(response, dict):
-        is_err = bool(response.get("isError") or response.get("is_error"))
+        is_err = bool(response.get("isError") or response.get("is_error") or response.get("success") is False)
         exit_code = response.get("exitCode", response.get("exit_code"))
         if isinstance(exit_code, int) and exit_code != 0:
             is_err = True
@@ -47,10 +47,11 @@ def _extract_output_text(response: Any) -> Tuple[str, bool]:
             val = response.get(key)
             if isinstance(val, str) and val:
                 parts.append(val)
-        stderr_val = response.get("stderr")
-        if isinstance(stderr_val, str) and stderr_val:
-            parts.append(stderr_val)
-            is_err = is_err or ("error" in stderr_val.lower() or "traceback" in stderr_val.lower())
+        for err_key in ("stderr", "error"):
+            err_val = response.get(err_key)
+            if isinstance(err_val, str) and err_val:
+                parts.append(err_val)
+                is_err = True
         if not parts and isinstance(response.get("content"), list):
             for block in response["content"]:
                 if isinstance(block, dict) and isinstance(block.get("text"), str):
@@ -112,6 +113,8 @@ def parse_hook_event(raw_json: str, harness_hint: str = "auto") -> HookEvent:
             tool_name = str(data["mcp_tool_name"])
 
     raw_resp = data.get("tool_response")
+    if raw_resp is None:
+        raw_resp = data.get("tool_output")
     if raw_resp is None:
         raw_resp = data.get("output") if "output" in data else data.get("result")
     output_text, is_err = _extract_output_text(raw_resp)
@@ -187,9 +190,11 @@ def format_hook_decision(
         hook_out: Dict[str, Any] = {"hookEventName": "PostToolUse"}
         if notes:
             hook_out["additionalContext"] = "\n".join(notes)
-        payload["hookSpecificOutput"] = hook_out
         if modified_output is not None:
-            payload["updatedMCPToolOutput"] = modified_output
+            hook_out["updatedToolOutput"] = modified_output
+            if event.tool_name.lower().startswith("mcp__"):
+                payload["updatedMCPToolOutput"] = modified_output
+        payload["hookSpecificOutput"] = hook_out
     elif event.harness == HarnessType.GEMINI:
         if modified_output is not None:
             payload["modifiedResponse"] = modified_output

@@ -39,8 +39,24 @@ class TestAdapters(unittest.TestCase):
         code, out = format_hook_decision(ev, "allow", modified_output="short", warning="Compacted")
         self.assertEqual(code, 0)
         parsed = json.loads(out)
-        self.assertEqual(parsed["updatedMCPToolOutput"], "short")
+        self.assertEqual(parsed["hookSpecificOutput"]["updatedToolOutput"], "short")
+        self.assertNotIn("updatedMCPToolOutput", parsed)
         self.assertIn("Compacted", parsed["hookSpecificOutput"]["additionalContext"])
+
+    def test_gemini_after_tool_extracts_tool_output(self):
+        gem_after = json.dumps({
+            "hook_event_name": "AfterTool",
+            "session_id": "g1",
+            "tool_name": "run_shell_command",
+            "tool_input": {"command": "pytest"},
+            "tool_output": {"success": False, "output": "test output", "error": "AssertionError"},
+        })
+        ev = parse_hook_event(gem_after)
+        self.assertEqual(ev.harness, HarnessType.GEMINI)
+        self.assertEqual(ev.phase, "post_tool")
+        self.assertTrue(ev.is_error)
+        self.assertIn("test output", ev.tool_output)
+        self.assertIn("AssertionError", ev.tool_output)
 
     def test_gemini_and_cursor_adapters(self):
         gem_raw = json.dumps({

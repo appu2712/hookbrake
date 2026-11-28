@@ -62,6 +62,26 @@ class TestAuditInstallerAndCLI(unittest.TestCase):
             self.assertEqual(len(report.cache_breaks), 1)
             self.assertGreater(report.estimated_tokens_saved, 500)
 
+    def test_audit_codex_rollout_json_string_arguments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            codex_log = p / "rollout-2026.jsonl"
+            lines = [
+                {"type": "session_meta", "payload": {"instructions": "Follow rules A"}},
+                {"type": "response_item", "payload": {"type": "function_call", "name": "shell", "arguments": json.dumps({"command": "pytest"})}},
+                {"type": "response_item", "payload": {"type": "function_call_output", "output": "failed"}},
+                {"type": "response_item", "payload": {"type": "function_call", "name": "shell", "arguments": json.dumps({"command": "pytest"})}},
+                {"type": "response_item", "payload": {"type": "function_call_output", "output": "failed"}},
+                {"type": "response_item", "payload": {"type": "function_call", "name": "shell", "arguments": json.dumps({"command": "pytest"})}},
+                {"type": "session_meta", "payload": {"instructions": "Follow rules B"}},
+            ]
+            codex_log.write_text("\n".join(json.dumps(x) for x in lines), encoding="utf-8")
+
+            report = audit_sessions(target_path=p, agent="codex")
+            self.assertEqual(report.sessions_scanned, 1)
+            self.assertEqual(len(report.stalled_loops), 1)
+            self.assertEqual(len(report.cache_breaks), 1)
+
     def test_installer_idempotent_and_uninstall(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
