@@ -80,6 +80,29 @@ class GeneratedArtifactFingerprint(unittest.TestCase):
         self.assertEqual(f.stat().st_size, st.st_size)
         self.assertNotEqual(h0, compute_git_state_hash(str(self.root)))
 
+    def test_content_hash_sees_same_size_same_mtime_edit_under_constant_status(self):
+        # Fix git's status output so the only signal is file content (no filesystem or index race).
+        from unittest import mock
+        f = self.root / "app.py"
+        f.write_text("x = 1\n")
+        t = 1_700_000_000
+        os.utime(f, (t, t))
+        real_run = subprocess.run
+
+        def fake_run(cmd, *a, **k):
+            if "status" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, stdout=" M app.py\n", stderr="")
+            return real_run(cmd, *a, **k)
+
+        with mock.patch("hookbrake.state.subprocess.run", side_effect=fake_run):
+            h0 = compute_git_state_hash(str(self.root))
+            f.write_text("x = 9\n")
+            os.utime(f, (t, t))
+            h1 = compute_git_state_hash(str(self.root))
+            h2 = compute_git_state_hash(str(self.root))
+        self.assertEqual(h1, h2)
+        self.assertNotEqual(h0, h1)
+
     def test_artifact_policy_is_narrow(self):
         for p in ("__pycache__/a.pyc", "pkg/__pycache__/a.cpython-310.pyc", "x.pyc", ".pytest_cache/v/x", ".coverage",
                   "pkg.egg-info/PKG-INFO", "src\\__pycache__\\a.pyc"):
