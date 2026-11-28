@@ -1,0 +1,229 @@
+"""Minimal ADVISORY MCP server over stdio (`hookbrake mcp`).
+
+It exposes two read-only, side-effect-free tools so a model or user can ask HookBrake's rules a question:
+  hookbrake_check_command  - would the PreToolUse firewall allow this shell command?
+  hookbrake_redact_text    - scrub recognised secrets from a piece of text.
+It is NOT enforcement: the model decides whether to call it, and it never sees other tools' calls. Use the hooks or
+`hookbrake wrap` to enforce. Nothing is logged: stderr carries only fixed diagnostics, never request content.
+
+Protocol (https://modelcontextprotocol.io/specification/2026-07-28/, stdio transport = newline-delimited JSON-RPC):
+  - modern revision 2026-07-28: stateless; each request carries _meta with io.modelcontextprotocol/protocolVersion;
+    server/discover supported; results carry resultType "complete"; unsupported version -> error -32022.
+  - legacy revision 2025-11-25: `initialize` handshake, then tools/list and tools/call.
+Not implemented: resources, prompts, subscriptions, pagination, authorization (stdio uses environment), progress.
+Limits: one message per line, max MAX_LINE bytes; text/command inputs capped at MAX_TEXT characters.
+"""
+from __future__ import annotations
+
+import json
+import sys
+from typing import Any, Dict, IO, List, Optional
+
+from . import __version__
+from .adapters import HarnessType, HookEvent
+from .config import ConfigError, HookBrakeConfig, load_config
+from .firewall import check_pre_tool_firewall
+from .redactor import redact_secrets
+
+MODERN = "2026-07-28"
+LEGACY = "2025-11-25"
+SUPPORTED = [MODERN, LEGACY]
+META_VERSION = "io.modelcontextprotocol/protocolVersion"
+META_SERVER_INFO = "io.modelcontextprotocol/serverInfo"
+MAX_LINE = 2_000_000
+MAX_TEXT = 200_000
+SERVER_INFO = {"name": "hookbrake", "version": __version__}
+INSTRUCTIONS = (
+    "Advisory checks only. These tools do not intercept or block anything; the host must use HookBrake hooks or "
+    "`hookbrake wrap` for enforcement."
+)
+
+TOOLS: List[Dict[str, Any]] = [
+    {
+        "name": "hookbrake_check_command",
+        "title": "Check a shell command against HookBrake's firewall",
+        "description": "Advisory: reports whether HookBrake's PreToolUse firewall would block a shell command, and why. "
+                       "Does not run the command and does not enforce anything.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"command": {"type": "string", "maxLength": MAX_TEXT, "description": "Shell command text"}},
+            "required": ["command"],
+            "additionalProperties": False,
+        },
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "hookbrake_redact_text",
+        "title": "Redact recognised secrets from text",
+        "description": "Advisory: replaces recognised secret patterns (cloud keys, tokens, DB URL passwords, private keys) "
+                       "with placeholders. Generic NAME=value secrets are not recognised.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"text": {"type": "string", "maxLength": MAX_TEXT, "description": "Text to scrub"}},
+            "required": ["text"],
+            "additionalProperties": False,
+        },
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
+]
+
+# JSON-RPC / MCP error codes
+PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS, INTERNAL_ERROR = -32700, -32600, -32601, -32602, -32603
+UNSUPPORTED_VERSION = -32022
+
+
+# Static tool list: safe to cache for a minute (server/utilities/caching: ttlMs >= 0, cacheScope public|private).
+CACHE_TTL_MS = 60000
+
+
+class _RpcError(Exception):
+    def __init__(self, code: int, message: str, data: Any = None):
+        super().__init__(message)
+        self.code, self.message, self.data = code, message, data
+
+
+def _err(rid: Any, code: int, message: str, data: Any = None) -> Dict[str, Any]:
+    e: Dict[str, Any] = {"code": code, "message": message}
+    if data is not None:
+        e["data"] = data
+    return {"jsonrpc": "2.0", "id": rid, "error": e}
+
+
+def _text_result(payload: Dict[str, Any], is_error: bool, modern: bool) -> Dict[str, Any]:
+    res: Dict[str, Any] = {
+        "content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}],
+        "structuredContent": payload,
+        "isError": is_error,
+    }
+    if modern:
+        res["resultType"] = "complete"
+    return res
+
+
+def _tool_check_command(args: Dict[str, Any]) -> Dict[str, Any]:
+    cmd = args.get("command")
+    if not isinstance(cmd, str) or len(cmd) > MAX_TEXT:
+        raise _RpcError(INVALID_PARAMS, "command must be a string of at most %d characters" % MAX_TEXT)
+    try:
+        cfg = load_config()
+    except ConfigError as exc:
+        return {"error": "config_error", "message": str(exc)[:300]}
+    ev = HookEvent(harness=HarnessType.CLAUDE, phase="pre_tool", session_id="mcp", tool_name="Bash", tool_input={"command": cmd})
+    res = check_pre_tool_firewall(ev, cfg)
+    return {"allowed": bool(res.allowed), "action": res.action, "rule_id": res.rule_id, "reason": res.reason,
+            "advisory": True}
+
+
+def _tool_redact_text(args: Dict[str, Any]) -> Dict[str, Any]:
+    text = args.get("text")
+    if not isinstance(text, str) or len(text) > MAX_TEXT:
+        raise _RpcError(INVALID_PARAMS, "text must be a string of at most %d characters" % MAX_TEXT)
+    r = redact_secrets(text)
+    return {"redacted_text": r.text, "count": r.count, "types": list(r.types_found), "advisory": True}
+
+
+_HANDLERS = {"hookbrake_check_command": _tool_check_command, "hookbrake_redact_text": _tool_redact_text}
+
+
+def handle_message(msg: Any, state: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Return a response dict, or None for notifications. `state` only records that a legacy initialize happened."""
+    if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0":
+        return _err(None, INVALID_REQUEST, "Invalid Request")
+    method = msg.get("method")
+    if not isinstance(method, str):
+        return None  # a response or malformed message from the client: ignore
+    if "id" not in msg:
+        return None  # notification: never answered
+    rid = msg["id"]
+    if isinstance(rid, bool) or not isinstance(rid, (str, int)):
+        return _err(None, INVALID_REQUEST, "id must be a string or integer")
+    params = msg.get("params", {})
+    if params is None:
+        params = {}
+    if not isinstance(params, dict):
+        return _err(rid, INVALID_PARAMS, "params must be an object")
+    try:
+        return {"jsonrpc": "2.0", "id": rid, "result": _dispatch(method, params, state)}
+    except _RpcError as exc:
+        return _err(rid, exc.code, exc.message, exc.data)
+    except Exception:  # noqa: BLE001  never leak request content or tracebacks
+        return _err(rid, INTERNAL_ERROR, "Internal error")
+
+
+def _dispatch(method: str, params: Dict[str, Any], state: Dict[str, Any]) -> Dict[str, Any]:
+    meta = params.get("_meta")
+    modern = isinstance(meta, dict) and META_VERSION in meta
+    if method == "initialize":  # legacy handshake
+        requested = params.get("protocolVersion")
+        state["legacy"] = True
+        return {"protocolVersion": LEGACY, "capabilities": {"tools": {}}, "serverInfo": dict(SERVER_INFO),
+                "instructions": INSTRUCTIONS} if isinstance(requested, str) else _bad("protocolVersion required")
+    if method == "ping":
+        return {}
+    if modern:
+        version = meta[META_VERSION]
+        if version not in (MODERN,):
+            raise _RpcError(UNSUPPORTED_VERSION, "Unsupported protocol version",
+                            {"supported": SUPPORTED, "requested": version if isinstance(version, str) else str(version)})
+    elif method == "server/discover":
+        # discover without _meta: answer anyway so a probing client learns the supported versions
+        modern = True
+    elif not state.get("legacy"):
+        raise _RpcError(INVALID_REQUEST, "Missing _meta protocol version; supported versions: " + ", ".join(SUPPORTED))
+    if method == "server/discover":
+        return {"resultType": "complete", "supportedVersions": SUPPORTED, "capabilities": {"tools": {}},
+                "ttlMs": CACHE_TTL_MS, "cacheScope": "public",
+                "_meta": {META_SERVER_INFO: dict(SERVER_INFO)}, "instructions": INSTRUCTIONS}
+    if method == "tools/list":
+        res: Dict[str, Any] = {"tools": TOOLS}
+        if modern:
+            res["resultType"] = "complete"
+            res["ttlMs"] = CACHE_TTL_MS      # required on modern list results (spec 2026-07-28 server/utilities/caching)
+            res["cacheScope"] = "public"     # static list, identical for all callers
+        return res
+    if method == "tools/call":
+        name = params.get("name")
+        handler = _HANDLERS.get(name) if isinstance(name, str) else None
+        if handler is None:
+            raise _RpcError(INVALID_PARAMS, "Unknown tool")
+        args = params.get("arguments", {})
+        if not isinstance(args, dict):
+            raise _RpcError(INVALID_PARAMS, "arguments must be an object")
+        payload = handler(args)
+        return _text_result(payload, is_error="error" in payload, modern=modern)
+    raise _RpcError(METHOD_NOT_FOUND, "Method not found")
+
+
+def _bad(message: str) -> Dict[str, Any]:
+    raise _RpcError(INVALID_PARAMS, message)
+
+
+def serve(stdin: IO[str] = None, stdout: IO[str] = None) -> int:
+    stdin = stdin or sys.stdin
+    stdout = stdout or sys.stdout
+    state: Dict[str, Any] = {}
+    while True:
+        line = stdin.readline(MAX_LINE + 1)
+        if not line:
+            return 0
+        if len(line) > MAX_LINE:
+            # drain the rest of the oversized line, then reject
+            while line and not line.endswith("\n"):
+                line = stdin.readline(MAX_LINE)
+            resp: Optional[Dict[str, Any]] = _err(None, INVALID_REQUEST, "Message too large")
+        elif not line.strip():
+            continue
+        else:
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                resp = _err(None, PARSE_ERROR, "Parse error")
+            else:
+                resp = _err(None, INVALID_REQUEST, "Batch requests are not supported") if isinstance(msg, list) else handle_message(msg, state)
+        if resp is not None:
+            stdout.write(json.dumps(resp, ensure_ascii=False, separators=(",", ":")) + "\n")
+            stdout.flush()
+
+
+def main() -> int:
+    return serve()
