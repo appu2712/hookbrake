@@ -57,7 +57,7 @@ class TestManyFailures(unittest.TestCase):
             with self.subTest(n=n):
                 r = compact_output(_pytest_run(n), 4000)
                 self.assertIn(f"{n} failed, 400 passed", r.text)
-                self.assertLess(r.final_chars, 4000 + 400)
+                self.assertLess(r.final_chars, 2 * 4000)  # total bound once a detail block is added; was 4000 + 400
                 shown = sum(1 for i in range(n) if f"test_f{i}" in r.text)
                 if shown < n:
                     self.assertIn("lines that look like failures", r.text)  # explicit signal when not all fit
