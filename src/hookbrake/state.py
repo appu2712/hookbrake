@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import random
+import os
 import sqlite3
 import subprocess
 import time
@@ -108,8 +109,30 @@ class StateStore:
 
     def __init__(self, db_path: Path):
         self.db_path = db_path
+        _existed = self.db_path.parent.exists()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            if os.name == "posix" and not _existed:  # never chmod a pre-existing dir
+                os.chmod(self.db_path.parent, 0o700)
+        except OSError:
+            pass
+        self._secure_db_files()
         self._init_schema()
+        self._secure_db_files()
+
+    def _secure_db_files(self) -> None:
+        """Make state.db (and its -wal/-shm siblings) owner-only, without touching a pre-existing parent dir."""
+        if os.name != "posix":
+            return
+        try:
+            if not self.db_path.exists():
+                os.close(os.open(str(self.db_path), os.O_CREAT | os.O_RDWR, 0o600))
+            for suffix in ("", "-wal", "-shm"):
+                f = Path(str(self.db_path) + suffix)
+                if f.exists():
+                    os.chmod(f, 0o600)
+        except OSError:
+            pass
 
     def _run_with_retry(self, fn: Callable[[], T]) -> T:
         last_err: Exception | None = None
