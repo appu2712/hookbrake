@@ -230,10 +230,19 @@ class TestAuditInstallerAndCLI(unittest.TestCase):
                 self.assertIn("destructive-rm", err_fw.getvalue())
 
                 # 2. Loop breaker trips on 3rd identical wrapped execution
+                # Run from a self-contained temp project so the result does not depend on where the suite is checked out.
                 codes = []
-                for _ in range(3):
-                    with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-                        codes.append(main(["wrap", "--session", "wloop", "--", sys.executable, "-c", "print('hi')"]))
+                work = Path(tmp) / "work"
+                work.mkdir()
+                (work / "a.txt").write_text("x\n")
+                old_cwd = os.getcwd()
+                os.chdir(work)
+                try:
+                    for _ in range(3):
+                        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                            codes.append(main(["wrap", "--session", "wloop", "--", sys.executable, "-c", "print('hi')"]))
+                finally:
+                    os.chdir(old_cwd)
                 self.assertEqual(codes, [0, 0, 2])
 
 
