@@ -10,7 +10,7 @@ from typing import List, Tuple
 _SECRET_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
     ("PEM_PRIVATE_KEY", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:[\s\S]*?)-----END [A-Z0-9 ]*PRIVATE KEY-----")),
     ("ANTHROPIC_KEY", re.compile(r"\bsk-ant-(?:api\d+-)?[A-Za-z0-9_-]{20,}\b")),
-    ("OPENAI_KEY", re.compile(r"\bsk-(?:(?:proj|svcacct|admin)-[A-Za-z0-9_-]{16,}|(?=(?:.*\d){2,})[A-Za-z0-9]{20,})\b")),
+    ("OPENAI_KEY", re.compile(r"\bsk-(?:(?:proj|svcacct|admin)-[A-Za-z0-9_-]{16,}|[A-Za-z0-9]{20,})\b")),
     ("GITHUB_PAT", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b")),
     ("AWS_ACCESS_KEY", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
     ("AWS_SECRET_KEY", re.compile(r"(?i)((?:AWS_SECRET_ACCESS_KEY|aws_secret_access_key)\s*[=:]\s*[\"']?)([A-Za-z0-9/+=]{40})([\"']?)")),
@@ -186,6 +186,32 @@ _GENERIC_SECRET_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
 ]
 
 
+def _openai_legacy_needs_digits(match: "re.Match[str]", state: dict) -> bool:
+    """The legacy `sk-` + 20 or more letters/digits form (no proj/svcacct/admin part) is only treated as a key when
+    two digits follow `sk-` on the same line. That is what the pattern did before this check moved out of the regex
+    (`(?=(?:.*\\d){2,})`, which rescanned the rest of the line for every candidate: quadratic on long lines). Same
+    result, computed once per line. Returns True when the match should be redacted."""
+    text = match.string
+    start = match.start() + 3
+    if start > state.get("end", -1) or state.get("text") is not text or start < state.get("from", 0):
+        line_end = text.find("\n", start)
+        if line_end < 0:
+            line_end = len(text)
+        seen = 0
+        pos = -1
+        i = line_end - 1
+        while i >= start and seen < 2:
+            if text[i].isdecimal():
+                seen += 1
+                pos = i
+            i -= 1
+        # pos is the index of the second-to-last digit when seen == 2 (digits at or after pos number at least 2)
+        state.update(text=text, end=line_end, last2=pos if seen == 2 else -1, **{"from": start})
+    last2 = state["last2"]
+    return last2 >= start
+
+
+
 def redact_secrets(text: str, strict: bool = False) -> RedactionResult:
     """Scrub recognized provider secrets, tokens, and private keys before LLM ingestion."""
     if not text:
@@ -199,6 +225,7 @@ def redact_secrets(text: str, strict: bool = False) -> RedactionResult:
     # The assignment patterns scan up to 40 name characters from every word boundary, which costs about 14 s per MB
     # of keyword-free text. Every one of them needs a secret-like word, so skip them when the text has none.
     has_keyword = bool(_ASSIGNMENT_KEYWORD.search(text))
+    openai_state: dict = {}
     for label, pattern in patterns:
         if label == "GENERIC_ASSIGNMENT" and not has_keyword:
             continue
@@ -208,6 +235,10 @@ def redact_secrets(text: str, strict: bool = False) -> RedactionResult:
             if kind == "BEARER_TOKEN" and match.lastindex and match.lastindex >= 2:
                 tok = match.group(2)
                 if not any(ch.isdigit() for ch in tok) and "." not in tok:
+                    return match.group(0)
+
+            if kind == "OPENAI_KEY" and not match.group(0).startswith(("sk-proj-", "sk-svcacct-", "sk-admin-")):
+                if not _openai_legacy_needs_digits(match, openai_state):
                     return match.group(0)
 
             if kind == "GENERIC_ASSIGNMENT" and _BENIGN_NAME_SUFFIX.search(match.group(1)):
