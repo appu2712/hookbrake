@@ -83,7 +83,7 @@ def run_wrapped_command(
 
     secrets_count = 0
     if redact and cfg.redact_secrets and combined:
-        red = redact_secrets(combined)
+        red = redact_secrets(combined, strict=cfg.strict_policy)
         combined = red.text
         secrets_count = red.count
         if secrets_count > 0:
