@@ -343,6 +343,7 @@ def _cap_middle(txt: str, cap: int) -> str:
 
 
 _DIGEST_MAX_SECTIONS = 8
+_FULL_KEEP_MAX_SECTIONS = 3  # candidate value, chosen from pilot logs, not validated
 _DIGEST_SECTION_CHARS = 1200
 _DIGEST_TOTAL_CHARS = 20000
 _DIGEST_STATEMENT_LINES = 40
@@ -458,6 +459,16 @@ def _pytest_failure_digest(text: str, budget: int = _DIGEST_TOTAL_CHARS) -> Opti
         return None
     head = [_clip_line(ln) for ln in lines[:start + 1]]
     tail = [_clip_line(ln) for ln in lines[end:]]
+    if len(secs) <= _FULL_KEEP_MAX_SECTIONS and all(
+        sum(1 for ln in lines[h:e] if _PYTEST_E_LINE.match(ln)) <= _DIGEST_E_HEAD + _DIGEST_E_TAIL for h, e in secs
+    ):
+        # With one to three failures, keep each failing section whole (lines clipped at the usual length) when all of
+        # them fit the budget. A cut-off line inside the one failure that is left is the line an agent is most likely to
+        # fetch back from the raw log, and that costs another turn. Sections whose E block is longer than the digest keeps
+        # (head plus tail) still go through the digest, so that cap is unchanged.
+        whole = "\n".join(head + [_clip_line(ln) for h, e in secs for ln in lines[h:e]] + tail)
+        if len(whole) <= len(text) and len(whole) <= budget:
+            return whole
     fixed = sum(len(x) + 1 for x in head + tail)
     cap = max(400, (budget - fixed) // max(1, len(secs)))
     out = list(head)
@@ -758,6 +769,7 @@ def compact_output(
     text: str,
     threshold_chars: int = 4000,
     artifacts_dir: Optional[Path] = None,
+    min_input_chars: int = 0,
 ) -> CompactionResult:
     """
     Compact oversized tool outputs while preserving failures and saving the full raw log
@@ -782,7 +794,9 @@ def compact_output(
         candidate = lock_collapsed
         strategy = "lockfile_diff"
 
-    if orig_len <= threshold_chars and lock_collapsed is None:
+    # min_input_chars: outputs this small pass through unchanged, because a compaction that saves little can cost an
+    # extra agent turn to fetch back what it cut. The config option compact_min_input_chars sets it; its default is 0 (off), and the library default here is also 0.
+    if orig_len <= max(threshold_chars, min_input_chars) and lock_collapsed is None:
         return CompactionResult(
             text=text,
             was_compacted=False,
