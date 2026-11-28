@@ -31,6 +31,9 @@ class LoopFinding:
     tool_name: str
     repeats: int
     estimated_wasted_chars: int
+    failed: int = 0
+    unknown: int = 0
+    kind: str = "confirmed_failure"
 
 
 @dataclass
@@ -155,6 +158,7 @@ def _extract_claude_events(records: List[Dict[str, Any]]) -> Tuple[List[Dict[str
                 calls.append(
                     {
                         "kind": "call",
+                        "id": block.get("id"),
                         "name": str(block.get("name") or "unknown"),
                         "input": block.get("input") or {},
                     }
@@ -165,7 +169,7 @@ def _extract_claude_events(records: List[Dict[str, Any]]) -> Tuple[List[Dict[str
                     text = "\n".join(str(x.get("text", "")) for x in raw_out if isinstance(x, dict))
                 else:
                     text = str(raw_out or "")
-                calls.append({"kind": "result", "output": text})
+                calls.append({"kind": "result", "id": block.get("tool_use_id"), "output": text, "status": "error" if block.get("is_error") is True else ("ok" if block.get("is_error") is False else "unknown")})
     return calls, cache_breaks
 
 
@@ -208,14 +212,47 @@ def _extract_codex_events(records: List[Dict[str, Any]]) -> Tuple[List[Dict[str,
             calls.append(
                 {
                     "kind": "call",
+                    "id": payload.get("call_id"),
                     "name": str(payload.get("name") or payload.get("tool_name") or item_type),
                     "input": raw_args,
                 }
             )
         elif item_type in ("function_call_output", "local_shell_call_output") or "output" in payload:
-            calls.append({"kind": "result", "output": str(payload.get("output") or "")})
+            calls.append({"kind": "result", "id": payload.get("call_id"), "output": str(payload.get("output") or ""), "status": _codex_status(payload)})
 
     return calls, cache_breaks
+
+
+def _codex_status(payload: Dict[str, Any]) -> str:
+    """ok / error from a recorded exit code, else unknown (never guessed from the text)."""
+    meta = payload.get("metadata")
+    out = payload.get("output")
+    if not isinstance(meta, dict) and isinstance(out, str):
+        try:
+            parsed = json.loads(out)
+            meta = parsed.get("metadata") if isinstance(parsed, dict) else None
+        except ValueError:
+            meta = None
+    code = meta.get("exit_code") if isinstance(meta, dict) else None
+    if isinstance(code, int) and not isinstance(code, bool):
+        return "ok" if code == 0 else "error"
+    return "unknown"
+
+
+_SUCCESS_REPEAT_REPORT = 20
+
+
+def _link_outcomes(events: List[Dict[str, Any]]) -> None:
+    """Give each call the outcome of its own result: by recorded id when both sides have one,
+    otherwise by arrival order among calls without an id (a call that has an id but no result never takes an id-less result). Calls with no result stay unknown."""
+    by_id = {ev["id"]: ev["status"] for ev in events if ev["kind"] == "result" and ev.get("id") is not None}
+    anon_calls = [ev for ev in events if ev["kind"] == "call" and ev.get("id") is None]
+    anon_results = [ev for ev in events if ev["kind"] == "result" and (ev.get("id") is None)]
+    for ev in events:
+        if ev["kind"] == "call":
+            ev["status"] = by_id.get(ev.get("id"), "unknown") if ev.get("id") is not None else "unknown"
+    for call, res in zip(anon_calls, anon_results):
+        call["status"] = res["status"]
 
 
 def _first_diff_line(a: str, b: str) -> str:
@@ -271,6 +308,7 @@ def _audit_single_file(path: Path, agent_hint: str, config: HookBrakeConfig, rep
     last_call_sig: Optional[Tuple[str, str]] = None
     streak = 0
     streak_chars = 0
+    streak_status: List[str] = []
     prev_out_len = 0
     non_write_window: List[Tuple[Tuple[str, str], int]] = []
     ping_pong_reported = False
@@ -289,6 +327,31 @@ def _audit_single_file(path: Path, agent_hint: str, config: HookBrakeConfig, rep
                 )
                 ping_pong_reported = True
 
+    def _flush_streak() -> None:
+        # Count only the run before the first known success, as the runtime does: a run that exited 0 ends the failure streak.
+        if last_call_sig is None:
+            return
+        st = list(streak_status)
+        runs: List[List[str]] = [[]]
+        for x in st:
+            if x == "ok":
+                runs.append([])  # a known success ends the failure streak; later failures start a new one
+            else:
+                runs[-1].append(x)
+        for run in runs:
+            if len(run) >= config.max_identical_retries:
+                kind = "confirmed_failure" if run.count("error") else "unknown_result"
+                report.stalled_loops.append(
+                    LoopFinding(str(path), last_call_sig[0], len(run), streak_chars, run.count("error"), run.count("unknown"), kind)
+                )
+        oks = st.count("ok")
+        if oks >= _SUCCESS_REPEAT_REPORT:  # counts only calls with a recorded success
+            report.stalled_loops.append(
+                LoopFinding(str(path), last_call_sig[0], oks, streak_chars, 0, 0, "successful_repeat")
+            )
+
+    _link_outcomes(events)
+
     for ev in events:
         if ev["kind"] == "call":
             report.tool_calls_scanned += 1
@@ -298,27 +361,24 @@ def _audit_single_file(path: Path, agent_hint: str, config: HookBrakeConfig, rep
 
             if tname.lower() in _WRITE_NAMES:
                 # An edit resets zero-progress streak & ping-pong state
-                if streak >= config.max_identical_retries and last_call_sig is not None:
-                    report.stalled_loops.append(
-                        LoopFinding(str(path), last_call_sig[0], streak, streak_chars)
-                    )
+                _flush_streak()
                 last_call_sig = None
                 streak = 0
                 streak_chars = 0
+                streak_status = []
                 non_write_window.clear()
                 ping_pong_reported = False
             elif sig == last_call_sig:
                 streak += 1
+                streak_status.append(ev.get("status", "unknown"))
                 streak_chars += len(args_str) + prev_out_len
                 non_write_window.append((sig, len(args_str) + prev_out_len))
             else:
-                if streak >= config.max_identical_retries and last_call_sig is not None:
-                    report.stalled_loops.append(
-                        LoopFinding(str(path), last_call_sig[0], streak, streak_chars)
-                    )
+                _flush_streak()
                 last_call_sig = sig
                 streak = 1
                 streak_chars = 0
+                streak_status = [ev.get("status", "unknown")]
                 non_write_window.append((sig, len(args_str) + prev_out_len))
                 _flush_ping_pong()
         elif ev["kind"] == "result":
@@ -340,10 +400,7 @@ def _audit_single_file(path: Path, agent_hint: str, config: HookBrakeConfig, rep
                 report.compacted_chars_saved += comp.chars_saved
                 report.estimated_tokens_saved += comp.chars_saved // 4
 
-    if streak >= config.max_identical_retries and last_call_sig is not None:
-        report.stalled_loops.append(
-            LoopFinding(str(path), last_call_sig[0], streak, streak_chars)
-        )
+    _flush_streak()
 
 
 def audit_sessions(
