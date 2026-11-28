@@ -286,6 +286,35 @@ def _sub_dburl(pattern: "re.Pattern[str]", replacer, text: str, state: dict) -> 
     return "".join(out)
 
 
+_PEM_BEGIN = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
+_PEM_END = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY-----")
+
+
+def _sub_pem(pattern: "re.Pattern[str]", replacer, text: str) -> str:
+    """pattern.sub for the PEM pattern, with the same matches. The old pattern scanned to the end of the text for every
+    BEGIN marker that had no END marker after it (quadratic on many BEGIN markers). If no END marker follows a BEGIN
+    marker, none follows any later BEGIN marker either (a later BEGIN ends after this one), so the scan stops. An
+    unterminated key is still not redacted, as before."""
+    out: List[str] = []
+    last = 0
+    pos = 0
+    while True:
+        m = _PEM_BEGIN.search(text, pos)
+        if m is None:
+            break
+        if _PEM_END.search(text, m.end()) is None:
+            break
+        full = pattern.match(text, m.start())
+        if full is None:  # not expected; keep the old behaviour for this candidate
+            pos = m.start() + 1
+            continue
+        out.append(text[last : m.start()])
+        out.append(replacer(full))
+        last = pos = full.end()
+    out.append(text[last:])
+    return "".join(out)
+
+
 def _sub_bearer(pattern: "re.Pattern[str]", replacer, text: str, state: dict) -> str:
     """pattern.sub for the bearer pattern, where a candidate that fails the marker-character check is skipped by
     searching again from the next position (as the old lookahead did), not consumed: its `\\s+` can run across a line
@@ -356,6 +385,8 @@ def redact_secrets(text: str, strict: bool = False) -> RedactionResult:
             redacted = _sub_assignment(pattern, _replacer, redacted)
         elif label == "BEARER_TOKEN":
             redacted = _sub_bearer(pattern, _replacer, redacted, bearer_state)
+        elif label == "PEM_PRIVATE_KEY":
+            redacted = _sub_pem(pattern, _replacer, redacted)
         elif label == "DB_URL_PASSWORD":
             redacted = _sub_dburl(pattern, _replacer, redacted, dburl_state)
         else:
