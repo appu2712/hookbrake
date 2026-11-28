@@ -923,4 +923,4 @@ def compact_output(
         final_chars=len(final_text),
         strategy=strategy,
         artifact_path=artifact_path,
-        )
+    )
