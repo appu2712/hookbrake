@@ -142,7 +142,7 @@ def _check_force_push_primary(cmd: str) -> bool:
     if not re.search(r"\bgit\s+push\b", cmd):
         return False
     # Check --force (not --force-with-lease) or -f or +main/+master refspec
-    tokens = cmd.split()
+    tokens = [t for t in re.split(r"[\s'\"`;|&()]+", cmd) if t]
     has_force_flag = any(
         tok in ("--force", "-f") or (tok.startswith("-") and not tok.startswith("--") and "f" in tok[1:])
         for tok in tokens
