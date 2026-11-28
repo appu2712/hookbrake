@@ -10,9 +10,19 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 
+# `python -m ...` and `python -c ...` put the current directory first on the import path (as an empty entry), and a
+# hook runs in the project directory, so a project file such as json.py or tomli.py could be imported before any
+# policy is read. This launcher drops only the empty entries Python adds for the current directory, then imports
+# HookBrake. It does not touch explicit entries (PYTHONPATH, site-packages, user site, editable installs), so an
+# explicit PYTHONPATH that points at the project directory, or at '.', still lets that directory be imported. It
+# uses no quote characters so the command survives JSON and shell quoting, and no getcwd call, so a deleted
+# working directory does not matter.
+_LAUNCH_CODE = "import sys;sys.path[:]=[p for p in sys.path if p];from hookbrake.cli import main;sys.exit(main())"
+
+
 def _hook_command(harness: str) -> str:
     exe = sys.executable or "python"
-    return f'"{exe}" -m hookbrake.cli hook --harness {harness}'
+    return f'"{exe}" -c "{_LAUNCH_CODE}" hook --harness {harness}'
 
 
 def _is_hookbrake_command(command: object) -> bool:
@@ -29,6 +39,8 @@ def _is_hookbrake_command(command: object) -> bool:
         return False
     tokens = [t.strip('"\'') for t in tokens]
     if len(tokens) >= 4 and tokens[1] == "-m" and tokens[2] in ("hookbrake", "hookbrake.cli") and tokens[3] == "hook":
+        return True
+    if len(tokens) >= 4 and tokens[1] == "-c" and "from hookbrake.cli import main" in tokens[2] and tokens[3] == "hook":
         return True
     if len(tokens) >= 2:
         base = re.split(r"[\\/]", tokens[0])[-1].lower()
