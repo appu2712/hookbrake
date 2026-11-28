@@ -110,6 +110,8 @@ def run_wrapped_command(
         output_hash=str(hash(combined)),
         is_error=(proc.returncode != 0),
         git_hash=compute_git_state_hash(resolved_cwd),
+        outcome="success" if proc.returncode == 0 else "failure",
+        call_id=loop.call_id,
     )
     if secrets_count > 0 or chars_saved > 0:
         store.record_metric(
