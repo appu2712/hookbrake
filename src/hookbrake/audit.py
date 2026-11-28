@@ -242,15 +242,38 @@ def _codex_status(payload: Dict[str, Any]) -> str:
 _SUCCESS_REPEAT_REPORT = 20
 
 
+def _hashable(value: Any) -> bool:
+    try:
+        hash(value)
+    except TypeError:
+        return False
+    return True
+
+
 def _link_outcomes(events: List[Dict[str, Any]]) -> None:
     """Give each call the outcome of its own result: by recorded id when both sides have one,
-    otherwise by arrival order among calls without an id (a call that has an id but no result never takes an id-less result). Calls with no result stay unknown."""
-    by_id = {ev["id"]: ev["status"] for ev in events if ev["kind"] == "result" and ev.get("id") is not None}
+    otherwise by arrival order among calls without an id (a call that has an id but no result never takes an id-less result). Calls with no result stay unknown.
+    An id that is ambiguous gives "unknown" for every call that uses it, and no call takes a guessed result: the id is on
+    more than one call, or on results that disagree (a corrupt or merged log can repeat ids; neither the first nor the last
+    result is picked). An id that cannot be hashed (a list or dict in a corrupt or merged log, also nested) cannot be
+    matched to anything: its call stays unknown, and neither it nor its result joins the id-less pairing, so corrupt data
+    cannot produce a known status for a call and cannot shift the pairing of legitimate id-less calls."""
+    results_by_id: Dict[Any, List[str]] = {}
+    calls_by_id: Dict[Any, int] = {}
+    for ev in events:
+        if ev.get("id") is None or not _hashable(ev["id"]):
+            continue
+        if ev["kind"] == "result":
+            results_by_id.setdefault(ev["id"], []).append(ev["status"])
+        elif ev["kind"] == "call":
+            calls_by_id[ev["id"]] = calls_by_id.get(ev["id"], 0) + 1
+    by_id = {i: sts[0] for i, sts in results_by_id.items() if len(set(sts)) == 1 and calls_by_id.get(i, 0) <= 1}
     anon_calls = [ev for ev in events if ev["kind"] == "call" and ev.get("id") is None]
     anon_results = [ev for ev in events if ev["kind"] == "result" and (ev.get("id") is None)]
     for ev in events:
         if ev["kind"] == "call":
-            ev["status"] = by_id.get(ev.get("id"), "unknown") if ev.get("id") is not None else "unknown"
+            cid = ev.get("id")
+            ev["status"] = by_id.get(cid, "unknown") if cid is not None and _hashable(cid) else "unknown"
     for call, res in zip(anon_calls, anon_results):
         call["status"] = res["status"]
 
