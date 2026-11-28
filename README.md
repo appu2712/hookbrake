@@ -71,11 +71,11 @@ Gemini CLI note: Google ended "Login with Google" for consumer Gemini CLI accoun
 | --- | --- | --- |
 | Claude Code | Native hooks: `hookbrake install --claude` | No |
 | Gemini CLI | Native hooks: `hookbrake install --gemini`. Google ended "Login with Google" for consumer accounts on 2026-06-18 and points them to Antigravity CLI; Standard and Enterprise follow a separate schedule ([notice](https://developers.google.com/gemini-code-assist/resources/privacy-notice-gemini-code-assist-individuals), [announcement](https://developers.googleblog.com/en/an-important-update-transitioning-gemini-cli-to-antigravity-cli/)) | No |
-| Cursor | Native hooks: `hookbrake install --cursor` | No |
+| Cursor | Native hooks: `hookbrake install --cursor` (follows Cursor's documented hook format). In one toy test with cursor-agent CLI 2026.11.22 the installed hooks showed no activity and a 3rd identical failing command was not blocked, so native hooks are not confirmed for that CLI version; `hookbrake wrap` and the advisory MCP server (`hookbrake mcp`) worked in the same toy test. Not tested in the Cursor IDE | Only `wrap` and MCP, in one toy CLI test; native hooks not confirmed |
 | Codex CLI | No hook adapter. Use `hookbrake wrap` around commands; `hookbrake audit --agent codex` reads past sessions | No |
 | Antigravity CLI | No native hook adapter. The advisory MCP server (`hookbrake mcp`, stdio) can be added through Antigravity's [documented MCP config](https://antigravity.google/docs/mcp/); advisory only, not enforcement, not tested in a live Antigravity session | No |
 
-"Live-tested: No" means the adapters follow each tool's documented hook format but have not been run in live sessions by the maintainers.
+"Live-tested: No" means the adapters follow each tool's documented hook format but have not been run in live sessions by the maintainers. The Cursor row records the one live toy test that was run; it is not evidence for other versions or for the IDE.
 
 ---
 
@@ -179,7 +179,7 @@ Run `python benchmarks/run_benchmarks.py` from the repository root to reproduce 
 * Polling: identical read-only git inspection commands and a short list of read-only status commands (`gh run|pr|issue view|list|checks|status`, `kubectl get|describe`, `docker ps|images|compose ps`, with only listed flags) are blocked on the 20th identical call in a row. Add your own with `readonly_poll_commands` in the global config (ignored in repo config). Not measured on real sessions.
 * The advisory MCP server (`hookbrake mcp`) only answers check and redact requests; it does not enforce anything.
 * The retry-loop, compaction and redaction behaviour described above is design intent covered by the unit tests and a synthetic behaviour matrix in `tests/`, not a measured result on real sessions. It has been exercised only in offline tests and small toy fixtures, including a single toy Codex run, not across all clients or real projects, and no savings figure from those runs applies generally.
-* The hook adapters follow each tool's documented hook format but have not been run in live Claude Code, Gemini CLI or Cursor sessions by the maintainers, and `hookbrake wrap` has not been run in live Codex CLI sessions, and hook behaviour can differ between tool versions (for example, hooks may not fire for subagent tool calls in some Claude Code versions).
+* The hook adapters follow each tool's documented hook format but have not been run in live Claude Code or Gemini CLI sessions by the maintainers, and the Cursor hook adapter did not fire in the one toy cursor-agent CLI 2026.11.22 test (see the table), and `hookbrake wrap` has not been run in live Codex CLI sessions, and hook behaviour can differ between tool versions (for example, hooks may not fire for subagent tool calls in some Claude Code versions).
 * Secrets already in logs, prompts or git history are not removed.
 
 ---
