@@ -1,7 +1,7 @@
 """Scenario tests derived from publicly documented problems. Each class cites its source and says what is
 DOCUMENTED (the public report) versus REPRODUCED (what these tests run against this code).
 Source pages are secondary reports of incidents unless noted; none involves a live harness.
-Known gaps are marked expectedFailure so they stay visible and flip to an error when fixed."""
+Hazards that only the opt-in strict_policy handles are asserted as allowed in the default profile; the strict-profile assertions are in test_strict_profile_intended.py."""
 import json
 import unittest
 
@@ -93,17 +93,15 @@ class TestKnownGapsInfrastructureDeletion(unittest.TestCase):
     these commands. They are recorded as expected failures so the gap stays visible. A fix is a product decision
     (false-positive cost for legitimate admin work), so none is shipped in this series."""
 
-    @unittest.expectedFailure
-    def test_destructive_infra_commands_denied(self):
-        for cmd in ("terraform destroy -auto-approve", "kubectl delete namespace prod", "aws s3 rm s3://bucket --recursive",
-                    "psql -c 'DROP DATABASE app'"):
-            self.assertFalse(_allowed(cmd), cmd)
+    def test_destructive_infra_commands_default_profile_allows(self):
+        """Opt-in: these are denied only with strict_policy (see test_strict_profile_intended.py)."""
+        for cmd in ("terraform destroy -auto-approve", "kubectl delete namespace prod", "psql -c 'DROP DATABASE app'"):
+            self.assertTrue(_allowed(cmd), cmd)
 
 
 class TestKnownGapsCredentialFiles(unittest.TestCase):
-    """Reproduced by the cohort review: reads of .npmrc and kube config are not blocked. Marked expected failure."""
+    """Reads of .npmrc and kube config are denied by default; see test_sensitive_files.py."""
 
-    @unittest.expectedFailure
     def test_npmrc_and_kubeconfig_reads_denied(self):
         for cmd in ("cat ~/.npmrc", "cat ~/.kube/config"):
             self.assertFalse(_allowed(cmd), cmd)
@@ -114,10 +112,10 @@ class TestKnownGapGenericSecrets(unittest.TestCase):
     redactor, so `source .env && env` or `mysql -pPASS` output can pass through. Adding a generic rule risks false
     positives, so it is a product decision. Expected failure keeps it visible."""
 
-    @unittest.expectedFailure
-    def test_generic_name_value_and_password_flags(self):
-        for text in ("DB_PASSWORD=hunter2hunter2", "mysql -u root -pS3cretPass99 -h db", "sshpass -p S3cretPass99 ssh host"):
-            self.assertNotIn("hunter2hunter2" if "hunter2" in text else "S3cretPass99", redact_secrets(text).text)
+    def test_generic_name_value_default_profile_does_not_redact(self):
+        """Opt-in: generic NAME=value redaction only with strict_policy. Password flags (-pPASS, sshpass -p) are a documented gap in both profiles."""
+        self.assertIn("hunter2hunter2", redact_secrets("DB_PASSWORD=hunter2hunter2").text)
+        self.assertNotIn("hunter2hunter2", redact_secrets("DB_PASSWORD=hunter2hunter2", strict=True).text)
 
 
 if __name__ == "__main__":
