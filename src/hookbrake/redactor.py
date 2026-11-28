@@ -235,6 +235,57 @@ def _bearer_needs_marker_char(match: "re.Match[str]", state: dict) -> bool:
     return state["last"] >= start
 
 
+_DB_URL_PREFIX = re.compile(r"(?:postgres|postgresql|mysql|mongodb\+srv|mongodb|redis|amqp)://[^:\s/@]*:(?!<REDACTED:)")
+_HOST_CHAR = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")
+
+
+def _last_host_at(text: str, start: int, state: dict) -> int:
+    """Index of the last "@" on the line of `start` that is followed by a host character, or -1. The DB URL pattern's
+    greedy `(.+)(?=@host)` found it by scanning to the end of the line and backtracking for every candidate (quadratic on
+    a long line with many candidates and no "@"). Computed once per line here."""
+    if state.get("text") is not text or not (state.get("ls", 1) <= start <= state.get("le", 0)):
+        ls = text.rfind("\n", 0, start) + 1
+        le = text.find("\n", start)
+        if le < 0:
+            le = len(text)
+        found = -1
+        i = text.rfind("@", ls, le)
+        while i >= 0:
+            if i + 1 < le and text[i + 1] in _HOST_CHAR:
+                found = i
+                break
+            i = text.rfind("@", ls, i)
+        state.update(text=text, ls=ls, le=le, at=found)
+    return state["at"]
+
+
+def _sub_dburl(pattern: "re.Pattern[str]", replacer, text: str, state: dict) -> str:
+    """pattern.sub for the DB URL pattern, with the same matches. A candidate without a following "@host" on its line
+    is skipped by searching again from the next position (as the old regex did), not consumed."""
+    out: List[str] = []
+    last = 0
+    pos = 0
+    while True:
+        m = _DB_URL_PREFIX.search(text, pos)
+        if m is None:
+            break
+        start2 = m.end()
+        at = _last_host_at(text, start2, state)
+        # `.+` needs at least one character before the "@"
+        if at < start2 + 1:
+            pos = m.start() + 1
+            continue
+        full = pattern.match(text, m.start())
+        if full is None:  # not expected; fall back to the old behaviour for this candidate
+            pos = m.start() + 1
+            continue
+        out.append(text[last : m.start()])
+        out.append(replacer(full))
+        last = pos = full.end()
+    out.append(text[last:])
+    return "".join(out)
+
+
 def _sub_bearer(pattern: "re.Pattern[str]", replacer, text: str, state: dict) -> str:
     """pattern.sub for the bearer pattern, where a candidate that fails the marker-character check is skipped by
     searching again from the next position (as the old lookahead did), not consumed: its `\\s+` can run across a line
@@ -271,6 +322,7 @@ def redact_secrets(text: str, strict: bool = False) -> RedactionResult:
     has_keyword = bool(_ASSIGNMENT_KEYWORD.search(text))
     openai_state: dict = {}
     bearer_state: dict = {}
+    dburl_state: dict = {}
     for label, pattern in patterns:
         if label == "GENERIC_ASSIGNMENT" and not has_keyword:
             continue
@@ -304,6 +356,8 @@ def redact_secrets(text: str, strict: bool = False) -> RedactionResult:
             redacted = _sub_assignment(pattern, _replacer, redacted)
         elif label == "BEARER_TOKEN":
             redacted = _sub_bearer(pattern, _replacer, redacted, bearer_state)
+        elif label == "DB_URL_PASSWORD":
+            redacted = _sub_dburl(pattern, _replacer, redacted, dburl_state)
         else:
             redacted = pattern.sub(_replacer, redacted)
 
