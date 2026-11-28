@@ -133,6 +133,7 @@ def _handle_hook(args: argparse.Namespace) -> int:
     comp = compact_output(
         text,
         threshold_chars=config.compact_threshold_chars,
+        min_input_chars=config.compact_min_input_chars,
         artifacts_dir=config.artifacts_dir,
     )
     if store is not None:
