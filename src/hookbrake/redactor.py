@@ -35,7 +35,7 @@ _SECRET_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
     # and "user@host" are NOT matched: they cannot be told apart from an ordinary user name.
     ("URL_CREDENTIALS", re.compile(r"(?i)((?<![a-z0-9+.-])[a-z][a-z0-9+.-]{1,15}:(?:\\?/){2}[^:\s/\\@\"'<>]+:)(?!<REDACTED:)([^\s/\\\"?#]+)(?=@(?:[A-Za-z0-9._-]|\[[0-9A-Fa-f:.]+\]))")),
     ("BASIC_AUTH", re.compile(r"(?i)(Authorization\s*:\s*Basic\s+)([A-Za-z0-9+/=]{12,})")),
-    ("BEARER_TOKEN", re.compile(r"(?i)(Bearer\s+)((?=.*[\d._-])[A-Za-z0-9._-]{14,})\b")),
+    ("BEARER_TOKEN", re.compile(r"(?i)(Bearer\s+)([A-Za-z0-9._-]{14,})\b")),
 ]
 
 
@@ -212,6 +212,50 @@ def _openai_legacy_needs_digits(match: "re.Match[str]", state: dict) -> bool:
 
 
 
+def _bearer_needs_marker_char(match: "re.Match[str]", state: dict) -> bool:
+    """A bearer value is only treated as a token when a digit, '.', '_' or '-' appears at or after its start on the
+    same line. The pattern used to check this with `(?=.*[\\d._-])`, which rescanned the rest of the line for every
+    candidate (quadratic on long lines). Same result, computed once per line. Returns True when the match is redacted."""
+    text = match.string
+    start = match.start(2)
+    if state.get("text") is not text or not (state.get("ls", 1) <= start <= state.get("le", 0)):
+        ls = text.rfind("\n", 0, start) + 1
+        le = text.find("\n", start)
+        if le < 0:
+            le = len(text)
+        last = -1
+        i = le - 1
+        while i >= ls:
+            c = text[i]
+            if c.isdecimal() or c in "._-":
+                last = i
+                break
+            i -= 1
+        state.update(text=text, ls=ls, le=le, last=last)
+    return state["last"] >= start
+
+
+def _sub_bearer(pattern: "re.Pattern[str]", replacer, text: str, state: dict) -> str:
+    """pattern.sub for the bearer pattern, where a candidate that fails the marker-character check is skipped by
+    searching again from the next position (as the old lookahead did), not consumed: its `\\s+` can run across a line
+    break, so a later `Bearer` inside the skipped text must still be found."""
+    out: List[str] = []
+    last = 0
+    pos = 0
+    while True:
+        m = pattern.search(text, pos)
+        if m is None:
+            break
+        if not _bearer_needs_marker_char(m, state):
+            pos = m.start() + 1
+            continue
+        out.append(text[last : m.start()])
+        out.append(replacer(m))
+        last = pos = m.end()
+    out.append(text[last:])
+    return "".join(out)
+
+
 def redact_secrets(text: str, strict: bool = False) -> RedactionResult:
     """Scrub recognized provider secrets, tokens, and private keys before LLM ingestion."""
     if not text:
@@ -226,6 +270,7 @@ def redact_secrets(text: str, strict: bool = False) -> RedactionResult:
     # of keyword-free text. Every one of them needs a secret-like word, so skip them when the text has none.
     has_keyword = bool(_ASSIGNMENT_KEYWORD.search(text))
     openai_state: dict = {}
+    bearer_state: dict = {}
     for label, pattern in patterns:
         if label == "GENERIC_ASSIGNMENT" and not has_keyword:
             continue
@@ -257,6 +302,8 @@ def redact_secrets(text: str, strict: bool = False) -> RedactionResult:
 
         if label == "GENERIC_ASSIGNMENT":
             redacted = _sub_assignment(pattern, _replacer, redacted)
+        elif label == "BEARER_TOKEN":
+            redacted = _sub_bearer(pattern, _replacer, redacted, bearer_state)
         else:
             redacted = pattern.sub(_replacer, redacted)
 
