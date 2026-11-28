@@ -229,7 +229,8 @@ class TestAuditInstallerAndCLI(unittest.TestCase):
                 self.assertEqual(fw_code, 2)
                 self.assertIn("destructive-rm", err_fw.getvalue())
 
-                # 2. Loop breaker trips on 3rd identical wrapped execution
+                # 2. Loop breaker trips on 3rd identical wrapped FAILING execution (verified successes get a higher limit,
+                # see test_outcome_retry)
                 # Run from a self-contained temp project so the result does not depend on where the suite is checked out.
                 codes = []
                 work = Path(tmp) / "work"
@@ -240,10 +241,10 @@ class TestAuditInstallerAndCLI(unittest.TestCase):
                 try:
                     for _ in range(3):
                         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-                            codes.append(main(["wrap", "--session", "wloop", "--", sys.executable, "-c", "print('hi')"]))
+                            codes.append(main(["wrap", "--session", "wloop", "--", sys.executable, "-c", "import sys; sys.exit(1)"]))
                 finally:
                     os.chdir(old_cwd)
-                self.assertEqual(codes, [0, 0, 2])
+                self.assertEqual(codes, [1, 1, 2])
 
 
 if __name__ == "__main__":
