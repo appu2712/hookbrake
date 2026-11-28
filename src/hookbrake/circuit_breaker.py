@@ -21,6 +21,13 @@ _WRITE_TOOLS = {"write", "edit", "multiedit", "write_to_file", "replace_file_con
 # higher identical-repeat limit than other commands. Anything with shell operators, redirects or substitution is not
 # treated as read-only. Mutating or failing commands keep the normal limit (config.max_identical_retries).
 READONLY_POLL_LIMIT = 20
+# Outcome-aware limits for an identical command in an unchanged tree:
+# - The loop is judged by the trailing run of calls whose outcome is not a verified success (failure or unknown). Two of
+#   those in a row block the third call, as before. A verified success (exit 0 seen by HookBrake) ends that run, so a
+#   passing re-run after failures is allowed: re-running a test to check for flakiness is not a failure loop.
+# - Whatever the outcomes, the TOTAL identical streak is capped at max(SUCCESS_REPEAT_LIMIT, max_identical_retries)
+#   calls, so alternating or always-passing repeats are bounded too and a user-set higher limit is never undercut.
+SUCCESS_REPEAT_LIMIT = READONLY_POLL_LIMIT
 _READONLY_GIT = re.compile(
     r"^git(?:\s+-C\s+(?:\"[^\"]*\"|'[^']*'|[^\s\"']\S*))?\s+(?:"
     r"(?:status|log|diff|show|rev-parse|ls-files|describe)(?:\s+(?:--?[A-Za-z][\w-]*(?:=[\w./:@^~-]+)?|[\w./:@^~-]+))*"
@@ -147,6 +154,7 @@ class LoopDecision:
     reason: str = ""
     loop_type: str = ""
     target_key: str = ""
+    call_id: int | None = None  # row id of the recorded call, when the call was allowed and recorded
 
 
 def _normalize_target_key(event: HookEvent) -> str:
@@ -206,17 +214,25 @@ def evaluate_pre_tool_loop(
     target_key = _normalize_target_key(event)
     tool_lower = event.tool_name.strip().lower()
 
-    recent = store.recent_calls(event.session_id, limit=max(12, READONLY_POLL_LIMIT + 2))
+    # The history window must be longer than the largest streak limit, or a limit above it could never be reached.
+    history = max(12, READONLY_POLL_LIMIT + 2, config.max_identical_retries + 2)
+    recent = store.recent_calls(event.session_id, limit=history)
 
     # 1. Consecutive identical retry loop in the same working-tree state
     # Each earlier call must have LEFT the tree in the state the next call found it in. Using the post-run fingerprint
     # means a command's own outputs (logs, caches) are not counted as progress; only changes made between calls are.
     consec_same = 0
+    unproven_run = 0  # trailing identical calls without a verified success
+    run_open = True
     next_pre = resolved_git
     for rec in reversed(recent):
         settled = rec.post_git_hash or rec.git_hash
         if rec.tool_name.lower() == tool_lower and rec.args_hash == args_hash and settled == next_pre:
             consec_same += 1
+            if run_open and rec.outcome != "success":
+                unproven_run += 1
+            else:
+                run_open = False
             next_pre = rec.git_hash
         else:
             break
@@ -224,7 +240,7 @@ def evaluate_pre_tool_loop(
     retry_limit = max(1, config.max_identical_retries - 1)
     if _is_readonly_poll(event, config):
         retry_limit = max(retry_limit, READONLY_POLL_LIMIT - 1)
-    if consec_same >= retry_limit:
+    if unproven_run >= retry_limit or consec_same >= max(SUCCESS_REPEAT_LIMIT, config.max_identical_retries) - 1:
         return (
             LoopDecision(
                 allowed=False,
@@ -297,13 +313,14 @@ def check_loop_breaker(event: HookEvent, store: StateStore, config: HookBrakeCon
     """Check loop state and record allowed calls in the StateStore."""
     decision, args_hash, git_hash, target_key = evaluate_pre_tool_loop(event, store, config)
     if decision.allowed:
-        store.record_call(
+        call_id = store.record_call(
             session_id=event.session_id,
             tool_name=event.tool_name,
             args_hash=args_hash,
             git_hash=git_hash,
             target_key=target_key,
         )
+        decision.call_id = call_id
     else:
         store.record_metric(
             session_id=event.session_id,
