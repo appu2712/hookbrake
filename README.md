@@ -22,8 +22,6 @@ Autonomous coding agents (**Claude Code**, **OpenAI Codex CLI**, **Gemini CLI**,
 
 ---
 
-> **Gemini CLI compatibility.** Google states that since June 18, 2026 "Login with Google" no longer works for Gemini CLI on consumer accounts (Gemini Code Assist for individuals, Google AI Pro, Google AI Ultra), which are directed to Antigravity CLI. Standard and Enterprise subscriptions follow a separate schedule ([Google notice](https://developers.google.com/gemini-code-assist/resources/privacy-notice-gemini-code-assist-individuals), [announcement of 2026-05-19](https://developers.googleblog.com/en/an-important-update-transitioning-gemini-cli-to-antigravity-cli/)). HookBrake's Gemini adapter targets Gemini CLI hooks only. It has not been run against a live Gemini CLI, and there is no Antigravity CLI adapter.
-
 ## Quickstart
 
 ### 1. Audit your existing local sessions first (read-only)
@@ -61,7 +59,23 @@ hookbrake install --claude
 hookbrake install --claude --gemini --cursor
 ```
 
+Gemini CLI note: Google ended "Login with Google" for consumer Gemini CLI accounts on 2026-06-18 (see the table below).
+
 *(Backups are automatically saved to `*.hookbrake.bak`. Remove cleanly anytime with `hookbrake install --claude --uninstall`.)*
+
+---
+
+## Supported tools
+
+| Tool | How HookBrake works with it | Live-tested |
+| --- | --- | --- |
+| Claude Code | Native hooks: `hookbrake install --claude` | No |
+| Gemini CLI | Native hooks: `hookbrake install --gemini`. Google ended "Login with Google" for consumer accounts on 2026-06-18 and points them to Antigravity CLI; Standard and Enterprise follow a separate schedule ([notice](https://developers.google.com/gemini-code-assist/resources/privacy-notice-gemini-code-assist-individuals), [announcement](https://developers.googleblog.com/en/an-important-update-transitioning-gemini-cli-to-antigravity-cli/)) | No |
+| Cursor | Native hooks: `hookbrake install --cursor` | No |
+| Codex CLI | No hook adapter. Use `hookbrake wrap` around commands; `hookbrake audit --agent codex` reads past sessions | No |
+| Antigravity CLI | Not supported | No |
+
+"Live-tested: No" means the adapters follow each tool's documented hook format but have not been run in live sessions by the maintainers.
 
 ---
 
@@ -164,7 +178,7 @@ Run `python benchmarks/run_benchmarks.py` from the repository root to reproduce 
 * Identical read-only git inspection commands are blocked on the 20th identical call in a row; any other command repeated 3 times in an unchanged working tree is counted as a retry loop.
 * The advisory MCP server (`hookbrake mcp`) only answers check and redact requests; it does not enforce anything.
 * The retry-loop, compaction and redaction behaviour described above is design intent covered by the unit tests and a synthetic behaviour matrix in `tests/`, not a measured result on real sessions.
-* The hook adapters follow each tool's documented hook format but have not been run in live Claude Code, Gemini CLI, Cursor or Codex CLI sessions by the maintainers, and hook behaviour can differ between tool versions (for example, hooks may not fire for subagent tool calls in some Claude Code versions).
+* The hook adapters follow each tool's documented hook format but have not been run in live Claude Code, Gemini CLI or Cursor sessions by the maintainers, and `hookbrake wrap` has not been run in live Codex CLI sessions, and hook behaviour can differ between tool versions (for example, hooks may not fire for subagent tool calls in some Claude Code versions).
 * Secrets already in logs, prompts or git history are not removed.
 
 ---
