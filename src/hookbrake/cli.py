@@ -111,7 +111,7 @@ def _handle_hook(args: argparse.Namespace) -> int:
     secrets_count = 0
     secret_warning = ""
     if config.redact_secrets:
-        red = redact_secrets(text)
+        red = redact_secrets(text, strict=config.strict_policy)
         text = red.text
         secrets_count = red.count
         if secrets_count > 0:
@@ -302,6 +302,14 @@ def _handle_stats(args: argparse.Namespace) -> int:
     return 0
 
 
+def _handle_doctor(args: argparse.Namespace) -> int:
+    from .doctor import format_report, run_doctor
+
+    rows = run_doctor(Path.home(), load_config())
+    print(json.dumps(rows, indent=2) if args.json else format_report(rows))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="hookbrake",
@@ -336,6 +344,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_inst.add_argument("--uninstall", action="store_true")
     p_inst.add_argument("--json", action="store_true")
 
+    p_doc = sub.add_parser("doctor", help="Read-only setup report. Reports unknown for anything it cannot verify.")
+    p_doc.add_argument("--json", action="store_true")
+
     sub.add_parser("mcp", help="Run the advisory MCP server over stdio (check a command, redact text). Not enforcement.")
 
     p_stats = sub.add_parser("stats", help="Display cumulative tokens saved, secrets redacted, and loops blocked.")
@@ -367,6 +378,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "stats": _handle_stats,
         "wrap": _handle_wrap,
         "mcp": _handle_mcp,
+        "doctor": _handle_doctor,
     }
     try:
         return handlers[args.command](args)
