@@ -30,15 +30,115 @@ _READONLY_GIT = re.compile(
 )
 
 
-def _is_readonly_poll(event: HookEvent) -> bool:
+# Read-only status commands that agents poll while waiting for CI, a rollout or a container. Matching is a positive
+# allowlist: a command is a poll only if its subcommand and EVERY flag are listed here. Each list was taken from the
+# vendor's current reference (cli.github.com/manual, kubernetes.io kubectl reference, docs.docker.com CLI reference)
+# and keeps only flags that select or format what is shown. Anything else (browser, watch, follow, raw API, file or
+# credential flags, -o/--output, global flags) is not a poll and counts toward the normal 3-call retry stop.
+# flag -> takes a value
+_KUBECTL_OUTPUTS = frozenset({"wide", "name", "json", "yaml"})  # not jsonpath/go-template/custom-columns
+_GH_JSON = {"--json": True, "-q": True, "--jq": True}
+_POLL_COMMANDS = {
+    ("gh", "run", "view"): {**_GH_JSON, "-a": True, "--attempt": True, "-j": True, "--job": True, "--exit-status": False,
+                            "-v": False, "--verbose": False, "--log": False, "--log-failed": False},
+    ("gh", "run", "list"): {**_GH_JSON, "-a": False, "--all": False, "-b": True, "--branch": True, "-c": True,
+                            "--commit": True, "--created": True, "-e": True, "--event": True, "-L": True, "--limit": True,
+                            "-s": True, "--status": True, "-u": True, "--user": True, "--workflow": True},
+    ("gh", "pr", "checks"): {**_GH_JSON, "--required": False},
+    ("gh", "pr", "status"): {**_GH_JSON, "-c": False, "--conflict-status": False},
+    ("gh", "pr", "view"): {**_GH_JSON, "-c": False, "--comments": False},
+    ("gh", "pr", "list"): {**_GH_JSON, "-a": True, "--assignee": True, "-A": True, "--author": True, "-B": True,
+                           "--base": True, "-d": False, "--draft": False, "-H": True, "--head": True, "-l": True,
+                           "--label": True, "-L": True, "--limit": True, "-S": True, "--search": True, "-s": True,
+                           "--state": True},
+    ("gh", "issue", "view"): {**_GH_JSON, "-c": False, "--comments": False},
+    ("gh", "issue", "list"): {**_GH_JSON, "-a": True, "--assignee": True, "-A": True, "--author": True, "-l": True,
+                              "--label": True, "-L": True, "--limit": True, "-S": True, "--search": True,
+                              "-s": True, "--state": True},
+    ("kubectl", "get"): {"-A": False, "--all-namespaces": False, "-n": True, "--namespace": True, "-l": True,
+                         "--selector": True, "--field-selector": True, "--ignore-not-found": False,
+                         "--no-headers": False, "--show-kind": False, "--show-labels": False, "--sort-by": True,
+                         "-o": _KUBECTL_OUTPUTS, "--output": _KUBECTL_OUTPUTS},
+    ("kubectl", "describe"): {"-A": False, "--all-namespaces": False, "-n": True, "--namespace": True, "-l": True,
+                              "--selector": True, "--show-events": False},
+    ("docker", "ps"): {"-a": False, "--all": False, "-q": False, "--quiet": False, "--no-trunc": False,
+                       "-f": True, "--filter": True, "-s": False, "--size": False},
+    ("docker", "images"): {"-a": False, "--all": False, "-q": False, "--quiet": False, "--no-trunc": False,
+                           "--digests": False, "-f": True, "--filter": True},
+    ("docker", "compose", "ps"): {"-a": False, "--all": False, "-q": False, "--quiet": False, "--no-trunc": False,
+                                  "--services": False, "--status": True, "--filter": True},
+}
+_PLAIN_TOKEN = re.compile(r"^[\w./:@^~,=+-]+$")
+
+
+def _is_status_poll(cmd: str) -> bool:
+    try:
+        tokens = shlex.split(cmd)
+    except ValueError:
+        return False
+    for key, flags in _POLL_COMMANDS.items():
+        n = len(key)
+        if tuple(tokens[:n]) != key:
+            continue
+        rest = tokens[n:]
+        i = 0
+        while i < len(rest):
+            tok = rest[i]
+            if tok.startswith("-"):
+                name, eq, val = tok.partition("=")
+                if name not in flags:
+                    return False
+                allowed = flags[name]
+                if allowed:
+                    if not eq:
+                        i += 1
+                        if i >= len(rest) or rest[i].startswith("-"):
+                            return False
+                        val = rest[i]
+                    if not _PLAIN_TOKEN.match(val):
+                        return False
+                    if isinstance(allowed, frozenset) and val not in allowed:
+                        return False
+                elif eq:
+                    return False
+            elif not _PLAIN_TOKEN.match(tok):
+                return False
+            i += 1
+        return True
+    return False
+
+
+def _matches_user_poll_prefix(cmd: str, prefixes: list) -> bool:
+    """Literal token-prefix match against the user's own readonly_poll_commands (global config only)."""
+    try:
+        tokens = shlex.split(cmd)
+    except ValueError:
+        return False
+    for pref in prefixes:
+        try:
+            ptoks = shlex.split(pref)
+        except ValueError:
+            continue
+        if ptoks and tokens[: len(ptoks)] == ptoks:
+            return True
+    return False
+
+
+def _is_readonly_poll(event: HookEvent, config: HookBrakeConfig | None = None) -> bool:
     if event.tool_name.strip().lower() not in {"bash", "run_command", "run_shell_command", "shell", "execute_command", "terminal"}:
         return False
     cmd = str(event.tool_input.get("command") or event.tool_input.get("CommandLine") or "").strip()
     if not cmd or len(cmd) > 300 or re.search(r"[;&|<>`$()\n\\]", cmd):
         return False
+    if _is_status_poll(cmd):
+        return True
     if re.search(r"\s--output(?:=|\s)|\s-o\s|\s--ext-diff|\s--textconv", cmd):
         return False
-    return bool(_READONLY_GIT.match(cmd))
+    if _READONLY_GIT.match(cmd):
+        return True
+    if config is not None and config.readonly_poll_commands and _matches_user_poll_prefix(cmd, config.readonly_poll_commands):
+        return True
+    return False
 
 
 @dataclass
@@ -109,15 +209,20 @@ def evaluate_pre_tool_loop(
     recent = store.recent_calls(event.session_id, limit=max(12, READONLY_POLL_LIMIT + 2))
 
     # 1. Consecutive identical retry loop in the same working-tree state
+    # Each earlier call must have LEFT the tree in the state the next call found it in. Using the post-run fingerprint
+    # means a command's own outputs (logs, caches) are not counted as progress; only changes made between calls are.
     consec_same = 0
+    next_pre = resolved_git
     for rec in reversed(recent):
-        if rec.tool_name.lower() == tool_lower and rec.args_hash == args_hash and rec.git_hash == resolved_git:
+        settled = rec.post_git_hash or rec.git_hash
+        if rec.tool_name.lower() == tool_lower and rec.args_hash == args_hash and settled == next_pre:
             consec_same += 1
+            next_pre = rec.git_hash
         else:
             break
 
     retry_limit = max(1, config.max_identical_retries - 1)
-    if _is_readonly_poll(event):
+    if _is_readonly_poll(event, config):
         retry_limit = max(retry_limit, READONLY_POLL_LIMIT - 1)
     if consec_same >= retry_limit:
         return (
