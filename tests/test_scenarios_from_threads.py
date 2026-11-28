@@ -32,10 +32,28 @@ class TestEnvDumpChain(unittest.TestCase):
             self.assertNotIn(s, red)
         self.assertIn("PATH=/usr/bin", red)
 
-    @unittest.expectedFailure
     def test_commit_message_with_key_is_denied_before_running(self):
-        """Known gap: PreToolUse does not scan the command for secrets (poster's step 4: the key reaches a commit message)."""
+        """Fixed in the next candidate: git commit and git tag commands carrying a recognised key format are denied."""
         self.assertFalse(_allowed("git commit -m 'fix auth: key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789ABCD'"))
+        self.assertFalse(_allowed("git tag -a v1 -m 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789ABCD'"))
+
+    def test_git_global_options_with_separate_values_do_not_bypass_the_commit_check(self):
+        key = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789ABCD"
+        for pre in ("-C repo", "-C 'my repo'", "-c user.name=x", "-c core.pager=cat -C .", "--git-dir=.git", "--git-dir .git --work-tree ."):
+            self.assertFalse(_allowed(f"git {pre} commit -m 'k {key}'"), pre)
+            self.assertFalse(_allowed(f"git {pre} tag -m '{key}' v1"), pre)
+        self.assertTrue(_allowed("git -C repo commit -m 'fix auth'"))
+        self.assertTrue(_allowed("git log --grep commit"))
+
+    def test_root_and_home_glob_variants_are_denied(self):
+        for c in ("rm -rf /*", "rm -rf -- /*", "rm -rf /*/", "rm -rf /.*", "rm -rf ~/.*", "rm -rf ${HOME}/*", "rm -rf $HOME/*", "rm -r -f /*"):
+            self.assertFalse(_allowed(c), c)
+        for c in ("rm -rf /tmp/x", "rm -rf ./dist/*.o", "rm -rf node_modules", "rm -rf ./build/*", "rm -- ./file"):
+            self.assertTrue(_allowed(c), c)
+
+    def test_ordinary_commit_message_still_allowed(self):
+        self.assertTrue(_allowed("git commit -m 'fix auth: rotate the key and add a test'"))
+        self.assertTrue(_allowed("git commit -m 'docs: explain sk- prefixed keys'"))
 
     @unittest.expectedFailure
     def test_env_dump_commands_are_flagged(self):
@@ -102,10 +120,21 @@ class TestRetryLoopFingerprint(unittest.TestCase):
     def test_identical_waiting_command_is_stopped(self):
         self.assertEqual(self._run(["git log"] * 4)[-1], False)
 
-    @unittest.expectedFailure
     def test_cosmetic_variants_count_as_the_same_command(self):
-        """Commenter: if `git log` and `git 'log'` count as different commands, the Nth retry slips past."""
+        """Fixed in the next candidate: extra spaces and quote style no longer hide a repeat."""
         self.assertFalse(self._run(["git log", "git  log", "git 'log'", 'git "log"'])[-1])
+
+    def test_different_arguments_are_still_different_commands(self):
+        """Guard against over-folding: quoting that changes the argument list must not merge commands."""
+        from hookbrake.circuit_breaker import _hash_args
+
+        h = lambda c: _hash_args("Bash", {"command": c})
+        self.assertNotEqual(h('echo "a b"'), h("echo a b"))
+        self.assertNotEqual(h('echo "$HOME"'), h("echo '$HOME'"))
+        self.assertNotEqual(h('echo "*"'), h("echo *"))
+        self.assertNotEqual(h("echo $(date)"), h("echo '$(date)'"))
+        self.assertEqual(h("git log"), h("git   'log'"))
+        self.assertNotEqual(_hash_args("Read", {"file_path": "a"}), _hash_args("Read", {"file_path": "b"}))
 
     @unittest.expectedFailure
     def test_read_only_polling_while_waiting_is_not_a_loop(self):
