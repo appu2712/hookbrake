@@ -17,7 +17,7 @@ from .config import ConfigError, HookBrakeConfig, load_config
 from .firewall import check_pre_tool_firewall
 from .installer import install_hooks
 from .redactor import redact_secrets
-from .state import StateStore
+from .state import StateStore, compute_git_state_hash
 from .wrapper import run_wrapped_command
 
 
@@ -105,6 +105,18 @@ def _handle_hook(args: argparse.Namespace) -> int:
 
     # post_tool phase: redact secrets, then compact oversized noise
     text = event.tool_output
+    if store is not None:
+        try:
+            # Post-run baseline: see StateStore.attach_post_result. Done even when the tool printed nothing.
+            store.attach_post_result(
+                session_id=event.session_id,
+                tool_name=event.tool_name,
+                output_hash=str(hash(text or "")),
+                is_error=event.is_error,
+                git_hash=compute_git_state_hash(event.cwd),
+            )
+        except Exception:
+            pass
     if not text:
         return 0
 
