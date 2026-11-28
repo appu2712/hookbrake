@@ -98,6 +98,7 @@ def run_wrapped_command(
         comp = compact_output(
             combined,
             threshold_chars=cfg.compact_threshold_chars,
+            min_input_chars=cfg.compact_min_input_chars,
             artifacts_dir=cfg.artifacts_dir,
         )
         combined = comp.text
