@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shlex
 from dataclasses import dataclass
 from typing import Tuple
 
@@ -37,8 +38,32 @@ def _normalize_target_key(event: HookEvent) -> str:
     return tool
 
 
+_SHELL_COMMAND_KEYS = ("command", "CommandLine")
+
+
+def _canonical_input(tool_name: str, tool_input: dict) -> dict:
+    """Fold cosmetic shell differences (extra spaces, quote style) so retries of one command hash alike.
+
+    Only the command string of shell tools changes. Tokens are compared after shell parsing, so `git 'log'` and
+    `git log` match, while `echo "a b"` and `echo a b` stay different. Unparseable commands keep their raw text."""
+    if tool_name.strip().lower() not in {"bash", "run_command", "run_shell_command", "shell", "execute_command", "terminal"}:
+        return tool_input
+    out = dict(tool_input)
+    for key in _SHELL_COMMAND_KEYS:
+        val = out.get(key)
+        if isinstance(val, str) and not any(ch in val for ch in "$`*?[~{"):
+            # Quoting changes the meaning of expansions and globs, so only fold commands that have none.
+            try:
+                out[key] = ["tokens", *shlex.split(val)]
+            except ValueError:
+                pass
+    return out
+
+
 def _hash_args(tool_name: str, tool_input: dict) -> str:
-    canonical = json.dumps({"tool": tool_name.lower(), "input": tool_input}, sort_keys=True, default=str)
+    canonical = json.dumps(
+        {"tool": tool_name.lower(), "input": _canonical_input(tool_name, tool_input)}, sort_keys=True, default=str
+    )
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
 
 
