@@ -213,6 +213,7 @@ class HookBrakeConfig:
     max_unchanged_rereads: int = 3
     max_ping_pong_cycles: int = 4
     compact_threshold_chars: int = 4000
+    compact_min_input_chars: int = 0  # 0 = off. Outputs up to this many chars pass through unchanged.
     redact_secrets: bool = True
     block_destructive_commands: bool = True
     block_exfiltration: bool = True
@@ -254,6 +255,7 @@ _INT_FIELDS = (
     "max_unchanged_rereads",
     "max_ping_pong_cycles",
     "compact_threshold_chars",
+    "compact_min_input_chars",
 )
 _LIST_FIELDS = ("custom_block_patterns", "readonly_poll_commands")
 
@@ -272,7 +274,7 @@ def _valid(name: str, value: Any) -> bool:
     if name in _BOOL_FIELDS:
         return isinstance(value, bool)
     if name in _INT_FIELDS:
-        return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+        return isinstance(value, int) and not isinstance(value, bool) and value >= (0 if name == "compact_min_input_chars" else 1)
     if name in _LIST_FIELDS:
         return isinstance(value, list) and all(isinstance(x, str) for x in value)
     return False
