@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -291,11 +292,28 @@ def compact_output(
 
     artifact_path: Optional[Path] = None
     if artifacts_dir is not None:
+        _existed = artifacts_dir.exists()
         artifacts_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            if os.name == "posix" and not _existed:  # never chmod a pre-existing dir
+                os.chmod(artifacts_dir, 0o700)
+        except OSError:
+            pass
         digest = hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()[:12]
         artifact_path = artifacts_dir / f"{digest}.log"
-        if not artifact_path.exists():
+        if artifact_path.exists():
+            try:
+                if os.name == "posix":
+                    os.chmod(artifact_path, 0o600)  # tighten files written by older versions
+            except OSError:
+                pass
+        else:
             artifact_path.write_text(text, encoding="utf-8", errors="replace")
+            try:
+                if os.name == "posix":
+                    os.chmod(artifact_path, 0o600)
+            except OSError:
+                pass
 
     pct = round((1.0 - (len(candidate) / orig_len)) * 100.0, 1)
     pointer = f"\n[hookbrake: compacted {orig_len:,} -> {len(candidate):,} chars (-{pct}%)"
