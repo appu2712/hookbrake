@@ -43,7 +43,7 @@ pip install hookbrake
 hookbrake audit
 ```
 
-Illustrative output (numbers are an example, not a measurement):
+Illustrative output (an excerpt; numbers are an example, not a measurement):
 
 ```text
 === HookBrake Session Waste Audit ===
@@ -54,10 +54,20 @@ Illustrative output (numbers are an example, not a measurement):
   Secrets exposed:        2
     Breakdown:            {'GITHUB_PAT': 1, 'OPENAI_KEY': 1}
   Stalled loops detected: 5
-    - Bash repeated 4x in session-a18f.jsonl
+    - Bash repeated 4x in session-a18f.jsonl (4 failed, 0 result unknown)
+  Repeats with unknown result (not counted as stalled): 1
+  Long runs of identical successful calls: 0
   Cache-break events:     3
     - Turn 19 (session-a18f.jsonl): cache_read dropped 42,100 -> 1,800 while cache_creation spiked to 41,200
 ```
+
+How the audit classifies repeated calls (identical tool name and arguments, with no edit or write call in between):
+
+* Each call gets the outcome recorded for it in the transcript, matched by the call id when both sides have one. Without ids, results are paired with id-less calls in the order they arrive; a call that has an id but no result stays unknown and never takes another call's result.
+* Claude Code transcripts: `is_error: true` is an error and `is_error: false` is a success. A missing flag is **unknown**, not success, and the flag is the tool's own error report, not a verified exit code. Codex transcripts: `metadata.exit_code` of 0 is a success and any other integer is an error; output without it is unknown. Gemini transcripts go through the same fallback and have not been checked. Outcomes are never guessed from the output text.
+* A known success ends a failure streak; later failures of the same command start a new count. Each stretch of 3 or more identical calls without a success is reported on its own: as a stalled loop if it contains a confirmed error (with its failed and unknown counts), or as a repeat with unknown result if it contains none. Unknown calls count toward the stretch length (so 2 errors and 1 unknown call is a stalled loop of 3); a stretch of only unknown calls is never called a stalled loop.
+* "Long runs of identical successful calls" counts calls with a recorded success inside one identical streak (20 or more); they need not be consecutive. They are reported separately and are not stalled loops.
+* Validated only on synthetic transcripts written to these formats, not on real sessions. Real transcript versions may differ.
 
 ### 2. Install hooks for your coding agent
 
