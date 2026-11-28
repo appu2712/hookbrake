@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -21,52 +22,185 @@ def _default_home() -> Path:
     return Path.home() / ".hookbrake"
 
 
-def _parse_toml_fallback(text: str) -> Dict[str, Any]:
+def _strip_toml_comment(line: str) -> str:
+    """Remove a trailing # comment, ignoring # inside single/double-quoted strings."""
+    quote = ""
+    i = 0
+    while i < len(line):
+        ch = line[i]
+        if quote:
+            if quote == '"' and ch == "\\":
+                i += 2
+                continue
+            if ch == quote:
+                quote = ""
+        elif ch in ('"', "'"):
+            quote = ch
+        elif ch == "#":
+            return line[:i]
+        i += 1
+    if quote:
+        raise ValueError(f"unterminated string: {line!r}")
+    return line
+
+
+_ARRAY_ITEM = re.compile(r'''\s*(?:"((?:[^"\\]|\\.)*)"|'([^']*)')\s*(,|$)''')
+
+
+def _parse_array(val: str) -> List[str]:
+    """Parse a single-line array of strings. Anything else raises ValueError."""
+    inner = val[1:-1].strip()
+    items: List[str] = []
+    pos = 0
+    while pos < len(inner):
+        m = _ARRAY_ITEM.match(inner, pos)
+        if not m or m.end() == pos:
+            raise ValueError(f"unsupported TOML array: {val!r}")
+        if m.group(1) is not None:
+            items.append(m.group(1).replace('\\"', '"').replace("\\\\", "\\"))
+        else:
+            items.append(m.group(2))
+        pos = m.end()
+    return items
+
+
+def _bracket_depth(text: str) -> int:
+    """Net [ ] depth outside quoted strings."""
+    depth, quote, i = 0, "", 0
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            if quote == '"' and ch == "\\":
+                i += 2
+                continue
+            if ch == quote:
+                quote = ""
+        elif ch in ('"', "'"):
+            quote = ch
+        elif ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+        i += 1
+    return depth
+
+
+def _join_multiline_arrays(text: str) -> str:
+    """Fold `key = [` ... `]` arrays spread over several lines into one line (comments stripped)."""
+    out: List[str] = []
+    buf = ""
+    for raw in text.splitlines():
+        if buf:
+            piece = _strip_toml_comment(raw).strip()
+            buf += " " + piece
+            if _bracket_depth(buf) <= 0:
+                out.append(buf)
+                buf = ""
+            continue
+        try:
+            stripped = _strip_toml_comment(raw)
+        except ValueError:
+            out.append(raw)
+            continue
+        if re.match(r"\s*[^=\[\s][^=]*=\s*\[", stripped) and _bracket_depth(stripped) > 0:
+            buf = stripped.strip()
+        else:
+            out.append(raw)
+    if buf:
+        out.append(buf)  # unterminated: let the line parser report it
+    return "\n".join(out)
+
+
+def _parse_toml_fallback(text: str, errors: List[str] | None = None) -> Dict[str, Any]:
     """Minimal key=value / section TOML subset parser for Python 3.10 compatibility."""
     root: Dict[str, Any] = {}
     current = root
-    for raw_line in text.splitlines():
-        line = raw_line.split("#", 1)[0].strip()
-        if not line:
-            continue
-        if line.startswith("[") and line.endswith("]"):
-            section = line[1:-1].strip()
-            target = root
-            for part in section.split("."):
-                target = target.setdefault(part.strip(), {})
-            current = target
-            continue
-        if "=" not in line:
-            continue
-        k, v = line.split("=", 1)
-        key = k.strip()
-        val = v.strip()
-        if val.lower() == "true":
-            current[key] = True
-        elif val.lower() == "false":
-            current[key] = False
-        elif (val.startswith('"') and val.endswith('"')) or (val.startswith("'") and val.endswith("'")):
-            current[key] = val[1:-1]
-        else:
-            try:
-                current[key] = int(val)
-            except ValueError:
+    for raw_line in _join_multiline_arrays(text).splitlines():
+        try:
+            line = _strip_toml_comment(raw_line).strip()
+            if not line:
+                continue
+            if line.startswith("[[") :
+                raise ValueError(f"array-of-tables unsupported: {line!r}")
+            if line.startswith("[") and line.endswith("]"):
+                section = line[1:-1].strip()
+                target = root
+                for part in section.split("."):
+                    target = target.setdefault(part.strip(), {})
+                current = target
+                continue
+            if line.startswith("["):
+                raise ValueError(f"invalid TOML section header: {line!r}")
+            if "=" not in line:
+                raise ValueError(f"invalid TOML line (no '='): {line!r}")
+            k, v = line.split("=", 1)
+            key = k.strip()
+            if len(key) >= 2 and key[0] == key[-1] and key[0] in ('"', "'"):
+                key = key[1:-1]
+            val = v.strip()
+            if not key or not val:
+                raise ValueError(f"invalid TOML key/value: {line!r}")
+            if val.lower() == "true":
+                current[key] = True
+            elif val.lower() == "false":
+                current[key] = False
+            elif val.startswith("[") and val.endswith("]"):
+                current[key] = _parse_array(val)
+            elif (val.startswith('"') and val.endswith('"')) or (val.startswith("'") and val.endswith("'")):
+                if val.startswith('"""') or val.startswith("'''"):
+                    raise ValueError(f"multi-line strings unsupported for {key!r}")
+                body = val[1:-1]
+                if val[0] == '"':
+                    if re.search(r'(?<!\\)"', body):
+                        raise ValueError(f"unexpected characters after string for {key!r}: {val!r}")
+                    _esc = {"n": "\n", "t": "\t", '"': '"', "\\": "\\"}
+                    body = re.sub(r"\\(.)", lambda m: _esc.get(m.group(1), m.group(0)), body)
+                elif "'" in body:
+                    raise ValueError(f"unexpected characters after string for {key!r}: {val!r}")
+                current[key] = body
+            else:
                 try:
-                    current[key] = float(val)
+                    current[key] = int(val)
                 except ValueError:
-                    current[key] = val
+                    try:
+                        current[key] = float(val)
+                    except ValueError:
+                        raise ValueError(f"unsupported TOML value for {key!r}: {val!r}")
+        except ValueError as exc:
+            if errors is None:
+                raise
+            errors.append(str(exc))
     return root
 
 
-def _read_toml_file(path: Path) -> Dict[str, Any]:
+class ConfigError(ValueError):
+    """The user's own (global) config cannot be read safely. Hooks answer this with a deliberate deny."""
+
+
+def _read_toml_file(path: Path, strict: bool = False) -> Dict[str, Any]:
+    """Read a TOML file. strict=True (global config): any problem raises ConfigError, so policy is never
+    silently dropped. strict=False (repo config, untrusted and tighten-only): warn and skip."""
     if not path.is_file():
         return {}
     try:
         raw = path.read_bytes().decode("utf-8", errors="replace")
         if tomllib is not None:
             return tomllib.loads(raw)
-        return _parse_toml_fallback(raw)
+        errs: List[str] = []
+        data = _parse_toml_fallback(raw, errs)
+        if errs and strict:
+            raise ConfigError(
+                f"unsupported TOML in '{path}' on Python {sys.version_info.major}.{sys.version_info.minor} "
+                f"(no tomllib): {errs[0]}. Fix or simplify that line, or use Python 3.11+."
+            )
+        for e in errs:
+            sys.stderr.write(f"[hookbrake] Warning: ignoring malformed config line in '{path}': {e}\n")
+        return data
+    except ConfigError:
+        raise
     except Exception as exc:
+        if strict:
+            raise ConfigError(f"malformed config '{path}': {exc}") from exc
         sys.stderr.write(f"[hookbrake] Warning: ignoring malformed config '{path}': {exc}\n")
         return {}
 
@@ -99,46 +233,104 @@ class HookBrakeConfig:
         return self.home_dir / "artifacts"
 
 
-def load_config(cwd: str | Path | None = None) -> HookBrakeConfig:
-    """Load configuration merging global (~/.hookbrake/config.toml) and local (hookbrake.toml)."""
-    cfg = HookBrakeConfig()
-    merged: Dict[str, Any] = {}
+# Repo-local hookbrake.toml comes from a cloned checkout, i.e. untrusted input. Unless the user's own
+# global config sets allow_repo_policy_overrides = true, a repo file may only TIGHTEN policy:
+#  - booleans below may only be set to True,
+#  - numeric thresholds may only be lowered,
+#  - custom_block_patterns is ignored (repo-supplied regexes run on every command: ReDoS risk).
+_BOOL_FIELDS = (
+    "redact_secrets",
+    "block_destructive_commands",
+    "block_exfiltration",
+    "strict_tests",
+    "check_test_tampering",
+)
+_INT_FIELDS = (
+    "max_identical_retries",
+    "max_unchanged_rereads",
+    "max_ping_pong_cycles",
+    "compact_threshold_chars",
+)
+_LIST_FIELDS = ("custom_block_patterns",)
 
-    global_cfg = cfg.home_dir / "config.toml"
-    if global_cfg.is_file():
-        merged.update(_read_toml_file(global_cfg))
 
-    search_dir = Path(cwd) if cwd else Path.cwd()
-    local_cfg = search_dir / "hookbrake.toml"
-    if local_cfg.is_file():
-        local_data = _read_toml_file(local_cfg)
-        for k, v in local_data.items():
-            if isinstance(v, dict) and isinstance(merged.get(k), dict):
-                merged[k].update(v)
-            else:
-                merged[k] = v
-
-    # Flatten nested [hookbrake] or [circuit_breaker] / [firewall] / [compactor] sections
+def _flatten_for_lookup(data: Dict[str, Any]) -> Dict[str, Any]:
     flat: Dict[str, Any] = {}
-    for k, v in merged.items():
+    for k, v in data.items():
         if isinstance(v, dict):
             flat.update(v)
         else:
             flat[k] = v
+    return flat
 
-    for field_name in (
-        "max_identical_retries",
-        "max_unchanged_rereads",
-        "max_ping_pong_cycles",
-        "compact_threshold_chars",
-        "redact_secrets",
-        "block_destructive_commands",
-        "block_exfiltration",
-        "strict_tests",
-        "check_test_tampering",
-        "custom_block_patterns",
-    ):
-        if field_name in flat:
-            setattr(cfg, field_name, flat[field_name])
 
+def _valid(name: str, value: Any) -> bool:
+    if name in _BOOL_FIELDS:
+        return isinstance(value, bool)
+    if name in _INT_FIELDS:
+        return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+    if name in _LIST_FIELDS:
+        return isinstance(value, list) and all(isinstance(x, str) for x in value)
+    return False
+
+
+def _warn(msg: str) -> None:
+    sys.stderr.write(f"[hookbrake] Warning: {msg}\n")
+
+
+def _restrict_repo(repo: Dict[str, Any], baseline: Dict[str, Any], path: Path) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    hint = "Set allow_repo_policy_overrides = true in ~/.hookbrake/config.toml to allow it."
+    for k, v in repo.items():
+        if k == "allow_repo_policy_overrides":
+            continue
+        if k in _BOOL_FIELDS:
+            if _valid(k, v) and v is True:
+                out[k] = v
+            elif _valid(k, v) and baseline.get(k) is True:
+                _warn(f"ignoring {k}={v!r} from repo config '{path}'. {hint}")
+            elif _valid(k, v):
+                pass  # baseline already False; repo False changes nothing
+        elif k in _INT_FIELDS:
+            if _valid(k, v) and v <= baseline[k]:
+                out[k] = v
+            elif _valid(k, v):
+                _warn(f"ignoring {k}={v!r} from repo config '{path}' (repo may only lower it below {baseline[k]}). {hint}")
+        elif k in _LIST_FIELDS:
+            _warn(f"ignoring {k} from repo config '{path}' (repo-supplied patterns are not trusted). {hint}")
+    return out
+
+
+def load_config(cwd: str | Path | None = None) -> HookBrakeConfig:
+    """Load configuration: global (~/.hookbrake/config.toml) plus repo-local hookbrake.toml (restricted)."""
+    cfg = HookBrakeConfig()
+    global_flat: Dict[str, Any] = {}
+    global_cfg = cfg.home_dir / "config.toml"
+    if global_cfg.is_file():
+        global_flat = _flatten_for_lookup(_read_toml_file(global_cfg, strict=True))
+
+    baseline: Dict[str, Any] = {n: getattr(cfg, n) for n in _BOOL_FIELDS + _INT_FIELDS + _LIST_FIELDS}
+    for name in baseline:
+        if name in global_flat:
+            if _valid(name, global_flat[name]):
+                baseline[name] = global_flat[name]
+            else:
+                _warn(f"ignoring invalid value for {name} in '{global_cfg}': {global_flat[name]!r}")
+
+    search_dir = Path(cwd) if cwd else Path.cwd()
+    local_cfg = search_dir / "hookbrake.toml"
+    if local_cfg.is_file():
+        repo_flat = _flatten_for_lookup(_read_toml_file(local_cfg))
+        if global_flat.get("allow_repo_policy_overrides") is True:
+            for name in baseline:
+                if name in repo_flat:
+                    if _valid(name, repo_flat[name]):
+                        baseline[name] = repo_flat[name]
+                    else:
+                        _warn(f"ignoring invalid value for {name} in '{local_cfg}': {repo_flat[name]!r}")
+        else:
+            baseline.update(_restrict_repo(repo_flat, baseline, local_cfg))
+
+    for name, value in baseline.items():
+        setattr(cfg, name, value)
     return cfg
