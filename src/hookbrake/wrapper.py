@@ -12,10 +12,64 @@ from .adapters import HarnessType, HookEvent
 from .circuit_breaker import check_loop_breaker
 from .state import compute_git_state_hash
 from .compactor import compact_output
-from .config import HookBrakeConfig, load_config
+from .config import ConfigError, HookBrakeConfig, load_config
 from .firewall import check_pre_tool_firewall
 from .redactor import redact_secrets
 from .state import StateStore
+
+
+def _probe(path: str) -> str:
+    """"present", "absent" (ENOENT or ENOTDIR) or "unknown" (access blocked or any other error)."""
+    try:
+        os.lstat(path)
+        return "present"
+    except (FileNotFoundError, NotADirectoryError):
+        return "absent"
+    except OSError:
+        return "unknown"
+
+
+def _launch_failure(name: str, cwd: str, exc: OSError) -> "tuple[int, str]":
+    """Exit code and one-line message for a command that could not be started. Conservative: "not found" (127)
+    only when every place it could be was checked and was definitely absent; blocked access is 126."""
+    cwd_state = _probe(cwd)
+    if cwd_state == "absent":
+        return 126, f"Error: Cannot run '{name}': working directory '{cwd}' does not exist"
+    if cwd_state == "unknown":
+        return 126, f"Error: Cannot run '{name}': working directory '{cwd}' is not accessible"
+    if not os.path.isdir(cwd):
+        return 126, f"Error: Cannot run '{name}': working directory '{cwd}' is not a directory"
+    unknown = False
+    existing = False
+    if os.sep in name or (os.altsep and os.altsep in name):
+        candidates = [name if os.path.isabs(name) else os.path.join(cwd, name)]
+    else:
+        candidates = []
+        for d in os.environ.get("PATH", os.defpath).split(os.pathsep):
+            d = d or "."
+            d = d if os.path.isabs(d) else os.path.join(cwd, d)
+            state = _probe(d)
+            if state == "absent":
+                continue
+            if state == "unknown" or not os.access(d, os.X_OK):  # search permission is what a lookup by name needs
+                unknown = True
+                continue
+            candidates.append(os.path.join(d, name))
+    for c in candidates:
+        state = _probe(c)
+        if state == "present":
+            existing = True
+        elif state == "unknown":
+            unknown = True
+    if existing:
+        if isinstance(exc, FileNotFoundError):
+            return 127, f"Error: Cannot run '{name}': file, interpreter or link target not found ({exc.strerror})"
+        return 126, f"Error: Cannot run '{name}': {exc.strerror or exc.__class__.__name__}"
+    if unknown:
+        return 126, f"Error: Cannot tell whether '{name}' exists: a directory on its path is not accessible"
+    if isinstance(exc, FileNotFoundError):
+        return 127, f"Error: Command not found: '{name}'"
+    return 126, f"Error: Cannot run '{name}': {exc.strerror or exc.__class__.__name__}"
 
 
 def run_wrapped_command(
@@ -36,7 +90,11 @@ def run_wrapped_command(
         return 1
 
     resolved_cwd = cwd or os.getcwd()
-    cfg = config or load_config(resolved_cwd)
+    try:
+        cfg = config or load_config(resolved_cwd)
+    except ConfigError as exc:
+        sys.stderr.write(f"[hookbrake:config-error] {exc}\n")
+        return 126
     if threshold is not None:
         cfg.compact_threshold_chars = threshold
     try:
@@ -75,9 +133,10 @@ def run_wrapped_command(
             encoding="utf-8",
             errors="replace",
         )
-    except FileNotFoundError:
-        sys.stderr.write(f"Error: Command not found: '{cmd[0]}'\n")
-        return 127
+    except OSError as exc:
+        code, message = _launch_failure(cmd[0], resolved_cwd, exc)
+        sys.stderr.write(message + "\n")
+        return code
 
     parts = [p for p in (proc.stdout, proc.stderr) if p]
     combined = "\n".join(parts)
@@ -126,4 +185,7 @@ def run_wrapped_command(
     if combined:
         sys.stdout.write(combined if combined.endswith("\n") else combined + "\n")
 
+    # POSIX: a signal-killed child has a negative code; report it as a shell does (128 + signal number).
+    if os.name == "posix" and proc.returncode < 0:
+        return 128 - proc.returncode
     return proc.returncode
