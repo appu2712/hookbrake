@@ -10,6 +10,7 @@ from typing import List, Tuple
 
 from .adapters import HookEvent
 from .config import HookBrakeConfig
+from .redactor import redact_secrets
 
 _SHELL_TOOLS = {"bash", "run_command", "run_shell_command", "shell", "execute_command", "terminal"}
 _WRITE_TOOLS = {"write", "edit", "multiedit", "replace", "write_file", "write_to_file", "replace_file_content", "multi_replace_file_content"}
@@ -22,8 +23,8 @@ _CATASTROPHIC_SHELL_RULES: List[Tuple[str, re.Pattern[str], str]] = [
     (
         "destructive-rm",
         re.compile(
-            r"\brm\s+(?:(?:--(?:recursive|force|no-preserve-root)|-[a-zA-Z]*[rfRF][a-zA-Z]*)\s+)+"
-            r"[\"']?(?:/|~|\$HOME|\$USERPROFILE|\$env:USERPROFILE|\*|\.\.)[\"']?(?:\s|$|/|\")"
+            r"\brm\s+(?:(?:--(?:recursive|force|no-preserve-root)|--(?=\s)|-[a-zA-Z]*[rfRF][a-zA-Z]*)\s+)+"
+            r"[\"']?(?:/|~|\$HOME|\$\{HOME\}|\$USERPROFILE|\$env:USERPROFILE|\*|\.\.)[\"']?(?:\s|$|/|\"|\*(?=[\"']?(?:\s|$|/))|\.\*(?=[\"']?(?:\s|$)))"
         ),
         "Recursive force-delete targeting root, home, parent, or wildcard path.",
     ),
@@ -134,6 +135,12 @@ class FirewallResult:
     rule_id: str = ""
 
 
+_GIT_ARG = r"(?:\"[^\"]*\"|'[^']*'|\S+)"
+_GIT_RECORD_PATTERN = re.compile(
+    r"\bgit\s+(?:(?:-[Cc]|--git-dir|--work-tree|--namespace|--exec-path|--super-prefix|--config-env)\s+" + _GIT_ARG + r"\s+|-\S+\s+)*(?:commit|tag)\b"
+)
+
+
 def _normalize_shell_cmd(cmd: str) -> str:
     return re.sub(r"\\\r?\n", " ", cmd)
 
@@ -203,6 +210,14 @@ def check_pre_tool_firewall(event: HookEvent, config: HookBrakeConfig) -> Firewa
                     "[hookbrake:force-push-primary] Force-push against primary branch (main/master).",
                     "force-push-primary",
                 )
+        if config.block_exfiltration and _GIT_RECORD_PATTERN.search(cmd) and redact_secrets(cmd).count:
+            return FirewallResult(
+                False,
+                "deny",
+                "[hookbrake:secret-in-commit] A git commit or tag command contains text that looks like a credential. "
+                "Remove it from the message first.",
+                "secret-in-commit",
+            )
         if config.block_exfiltration:
             for rule_id, pat, msg in _EXFIL_SHELL_RULES:
                 if pat.search(cmd):
