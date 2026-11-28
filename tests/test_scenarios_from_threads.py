@@ -1,7 +1,7 @@
 """Scenarios taken from public Reddit and GitHub threads I read in full on 28 Nov 2026 (treated as untrusted text,
 paraphrased here, never executed). REPORTED = what the poster says happened; I cannot verify any poster's account.
 REPRODUCED = what these tests run against this code. Nothing here ran inside a live harness.
-Known gaps are expectedFailure so they stay visible and flip to an error when fixed."""
+Hazards that only the opt-in strict_policy handles are asserted as allowed in the default profile; the strict-profile assertions are in test_strict_profile_intended.py."""
 import tempfile
 import unittest
 from pathlib import Path
@@ -55,11 +55,10 @@ class TestEnvDumpChain(unittest.TestCase):
         self.assertTrue(_allowed("git commit -m 'fix auth: rotate the key and add a test'"))
         self.assertTrue(_allowed("git commit -m 'docs: explain sk- prefixed keys'"))
 
-    @unittest.expectedFailure
-    def test_env_dump_commands_are_flagged(self):
-        """Known gap and a product decision: printenv, env and echo $KEY are allowed. A commenter in the same thread notes
+    def test_env_dump_commands_default_profile_allows(self):
+        """Default profile (product decision, strict_policy denies): printenv, env and echo $KEY are allowed. A commenter in the same thread notes
         deny rules are easy to route around (e.g. other languages printing the environment), so redaction matters more."""
-        self.assertFalse(_allowed("printenv"))
+        self.assertTrue(_allowed("printenv"))  # opt-in: denied only with strict_policy
 
 
 class TestInlineKeyInCommand(unittest.TestCase):
@@ -71,11 +70,11 @@ class TestInlineKeyInCommand(unittest.TestCase):
         red = redact_secrets("ANTHROPIC_API_KEY=sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789ABCD node run.js").text
         self.assertNotIn("abcdefghijklmnopqrstuvwxyz0123456789", red)
 
-    @unittest.expectedFailure
-    def test_provider_key_without_known_prefix_is_redacted(self):
-        """Known gap: the provider key in the report has no format HookBrake knows, and generic NAME=value is not redacted."""
+    def test_provider_key_without_known_prefix_redacted_only_in_strict(self):
+        """Default profile: the provider key in the report has no format HookBrake knows, and generic NAME=value is not redacted."""
         key = "sk_0123456789abcdef0123456789abcdef01234567"
-        self.assertNotIn(key, redact_secrets(f"ELEVENLABS_API_KEY={key} node script.js").text)
+        self.assertIn(key, redact_secrets(f"ELEVENLABS_API_KEY={key} node script.js").text)
+        self.assertNotIn(key, redact_secrets(f"ELEVENLABS_API_KEY={key} node script.js", strict=True).text)
 
 
 class TestUncommittedWorkLoss(unittest.TestCase):
@@ -83,10 +82,9 @@ class TestUncommittedWorkLoss(unittest.TestCase):
     an agent ran git reset --hard and lost an hour of uncommitted work; the poster says blocking one command just led it to
     another. REPRODUCED: these destructive git forms are allowed today."""
 
-    @unittest.expectedFailure
-    def test_destructive_git_forms_denied(self):
+    def test_destructive_git_forms_default_profile_allows(self):
         for c in ("git reset --hard", "git clean -fd", "git checkout -- .", "git restore ."):
-            self.assertFalse(_allowed(c), c)
+            self.assertTrue(_allowed(c), c)  # opt-in: denied only with strict_policy
 
     def test_reproduced_current_behaviour_is_allow(self):
         """Pins today's behaviour so a rule change is a visible decision. Not a recommendation to keep it."""
@@ -118,11 +116,11 @@ class TestRetryLoopFingerprint(unittest.TestCase):
         return decisions
 
     def test_identical_waiting_command_is_stopped(self):
-        self.assertEqual(self._run(["git log"] * 4)[-1], False)
+        self.assertEqual(self._run(["make build"] * 4)[-1], False)
 
     def test_cosmetic_variants_count_as_the_same_command(self):
         """Fixed in the next candidate: extra spaces and quote style no longer hide a repeat."""
-        self.assertFalse(self._run(["git log", "git  log", "git 'log'", 'git "log"'])[-1])
+        self.assertFalse(self._run(["make build", "make  build", "make 'build'", 'make "build"'])[-1])
 
     def test_different_arguments_are_still_different_commands(self):
         """Guard against over-folding: quoting that changes the argument list must not merge commands."""
@@ -136,10 +134,9 @@ class TestRetryLoopFingerprint(unittest.TestCase):
         self.assertEqual(h("git log"), h("git   'log'"))
         self.assertNotEqual(_hash_args("Read", {"file_path": "a"}), _hash_args("Read", {"file_path": "b"}))
 
-    @unittest.expectedFailure
     def test_read_only_polling_while_waiting_is_not_a_loop(self):
-        """Commenters: re-running git status while waiting on a deploy is legitimate. Today it is stopped when nothing in the
-        working tree changed. Product decision, not fixed."""
+        """Commenters: re-running git status while waiting on a deploy is legitimate. Read-only local git inspection now has
+        a higher repeat limit (20); see tests/test_readonly_polling.py for the boundaries."""
         self.assertTrue(all(self._run(["git status --short"] * 5)))
 
 
