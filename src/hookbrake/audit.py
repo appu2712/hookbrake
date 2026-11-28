@@ -334,7 +334,7 @@ def _audit_single_file(path: Path, agent_hint: str, config: HookBrakeConfig, rep
                     report.secret_types[kind] = report.secret_types.get(kind, 0) + 1
 
             # Check compaction savings (pure in-memory, artifacts_dir=None)
-            comp = compact_output(out_txt, threshold_chars=config.compact_threshold_chars, artifacts_dir=None)
+            comp = compact_output(out_txt, threshold_chars=config.compact_threshold_chars, artifacts_dir=None, min_input_chars=config.compact_min_input_chars)
             if comp.was_compacted:
                 report.oversized_outputs += 1
                 report.compacted_chars_saved += comp.chars_saved
