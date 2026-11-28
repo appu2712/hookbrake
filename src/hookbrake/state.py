@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import uuid
 import random
 import os
 import sqlite3
@@ -26,6 +27,7 @@ class CallRecord:
     output_hash: str
     is_error: bool
     target_key: str
+    post_git_hash: str = ""  # fingerprint taken after the call finished; empty when the post phase never ran
 
 
 def _find_git_root(start: Path) -> Path | None:
@@ -56,19 +58,86 @@ def _read_git_head_fast(git_root: Path) -> str:
         return ""
 
 
+# Tools such as pytest rewrite these on every run. When a repo does not ignore them (untracked) or even committed them
+# (tracked, shown as modified), they change each time, which would make an unchanged project look "changed" and hide a retry loop. They are left out
+# of the fingerprint. Any other file, tracked or untracked, still counts, so creating or editing real source resets the loop count.
+_GENERATED_DIRS = frozenset({
+    "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".hypothesis", ".tox", ".nox", "htmlcov",
+    ".ipynb_checkpoints", ".eggs",
+})
+_GENERATED_FILES = frozenset({".coverage", ".DS_Store", "Thumbs.db"})
+_CONTENT_HASH_MAX = 1_000_000  # bytes; larger changed files fall back to mtime and size
+_GENERATED_SUFFIXES = (".pyc", ".pyo")
+
+
+def _is_generated_artifact(rel_path: str) -> bool:
+    parts = [p for p in rel_path.replace("\\", "/").split("/") if p]
+    if not parts:
+        return False
+    name = parts[-1]
+    if name in _GENERATED_FILES or name.endswith(_GENERATED_SUFFIXES) or name.startswith(".coverage."):
+        return True
+    return any(part in _GENERATED_DIRS or part.endswith(".egg-info") for part in parts[:-1]) or parts[-1] in _GENERATED_DIRS
+
+
+def _unknown_state() -> str:
+    """A fingerprint that never equals another one. Used when the worktree state cannot be read (not a git repo, no
+    cwd, git timeout or failure), so the retry check cannot claim "zero workspace changes" without evidence."""
+    return "unknown-" + uuid.uuid4().hex[:12]
+
+
+_FS_SKIP_DIRS = _GENERATED_DIRS | {".git", ".hg", ".svn", "node_modules", ".venv", "venv", "env", "target", ".cache"}
+_FS_MAX_FILES = 5000
+_FS_MAX_CONTENT_BYTES = 20_000_000
+_FS_FILE_CONTENT_MAX = 256_000
+_FS_TIME_BUDGET_S = 1.0
+
+
+def _fs_fingerprint(root: Path) -> str:
+    """Bounded fingerprint for a directory that is not a git repo: relative path, size, mtime and (for small files)
+    content, skipping generated artifacts and dependency directories. Any failure or exceeded cap (too many files, too
+    many bytes, out of time) returns an unknown state, never a constant, so the retry check cannot claim "unchanged"
+    without evidence."""
+    try:
+        deadline = time.monotonic() + _FS_TIME_BUDGET_S
+        h = hashlib.sha256(b"fs")
+        files = 0
+        content_bytes = 0
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = sorted(d for d in dirnames if d not in _FS_SKIP_DIRS and not d.endswith(".egg-info"))
+            for name in sorted(filenames):
+                fp = Path(dirpath) / name
+                rel = fp.relative_to(root).as_posix()
+                if _is_generated_artifact(rel):
+                    continue
+                files += 1
+                if files > _FS_MAX_FILES or time.monotonic() > deadline:
+                    return _unknown_state()
+                st = fp.lstat()
+                h.update(f"{rel}:{st.st_mtime_ns}:{st.st_size}".encode("utf-8", "replace"))
+                if st.st_size <= _FS_FILE_CONTENT_MAX and fp.is_file() and not fp.is_symlink():
+                    content_bytes += st.st_size
+                    if content_bytes > _FS_MAX_CONTENT_BYTES:
+                        return _unknown_state()
+                    h.update(hashlib.sha256(fp.read_bytes()).digest())
+        return "fs-" + h.hexdigest()[:16]
+    except Exception:
+        return _unknown_state()
+
+
 def compute_git_state_hash(cwd: str) -> str:
     """
     Compute a fast fingerprint of the current git working tree.
     Resolves git root directly so subdirectories and untracked nested files hash accurately.
     """
     if not cwd:
-        return "nocwd"
+        return _unknown_state()
     cwd_path = Path(cwd)
     if not cwd_path.exists():
-        return "nocwd"
+        return _unknown_state()
     git_root = _find_git_root(cwd_path)
     if git_root is None:
-        return "nogit"
+        return _fs_fingerprint(cwd_path)
 
     try:
         head_sig = _read_git_head_fast(git_root)
@@ -80,7 +149,7 @@ def compute_git_state_hash(cwd: str) -> str:
                 timeout=1.5,
             )
             if head_proc.returncode != 0:
-                return "nogit"
+                return _unknown_state()
             head_sig = head_proc.stdout.strip()
 
         status_proc = subprocess.run(
@@ -89,19 +158,31 @@ def compute_git_state_hash(cwd: str) -> str:
             text=True,
             timeout=1.5,
         )
+        if status_proc.returncode != 0:
+            return _unknown_state()
         h = hashlib.sha256()
         h.update(head_sig.encode("utf-8"))
         for line in status_proc.stdout.splitlines():
-            h.update(line.encode("utf-8"))
             if len(line) > 3:
                 rel_path = line[3:].strip().strip('"').split(" -> ")[-1]
+                if _is_generated_artifact(rel_path):
+                    continue
+            h.update(line.encode("utf-8"))
+            if len(line) > 3:
                 fp = git_root / rel_path
                 if fp.is_file():
                     st = fp.stat()
                     h.update(f":{st.st_mtime_ns}:{st.st_size}".encode("utf-8"))
+                    if st.st_size <= _CONTENT_HASH_MAX:
+                        # Same size and same mtime can still hide an edit (coarse timestamps, restored mtimes).
+                        try:
+                            h.update(hashlib.sha256(fp.read_bytes()).digest())
+                        except OSError:
+                            pass
         return h.hexdigest()[:16]
     except Exception:
-        return "nogit"
+        # git timed out, is missing, or failed: the state is unknown, which must never be reported as "unchanged".
+        return _unknown_state()
 
 
 class StateStore:
@@ -176,6 +257,9 @@ class StateStore:
                     )
                     """
                 )
+                cols = {r[1] for r in conn.execute("PRAGMA table_info(tool_calls)").fetchall()}
+                if "post_git_hash" not in cols:
+                    conn.execute("ALTER TABLE tool_calls ADD COLUMN post_git_hash TEXT NOT NULL DEFAULT ''")
                 conn.execute(
                     """
                     CREATE INDEX IF NOT EXISTS idx_calls_session
@@ -220,8 +304,15 @@ class StateStore:
 
         self._run_with_retry(_op)
 
-    def attach_post_result(self, session_id: str, tool_name: str, output_hash: str, is_error: bool) -> None:
-        """Attach execution outcome hash to the most recent matching call in the session."""
+    def attach_post_result(
+        self, session_id: str, tool_name: str, output_hash: str, is_error: bool, git_hash: str | None = None
+    ) -> None:
+        """Attach execution outcome hash to the most recent matching call in the session.
+
+        git_hash, when given, is the worktree fingerprint taken AFTER the call (stored as post_git_hash). The retry check
+        compares the next call's pre-call fingerprint with it, so the state this call left behind is the baseline: a
+        command that rewrites its own outputs does not look like progress, while an edit made between calls still does.
+        """
         def _op() -> None:
             with self._connect() as conn:
                 row = conn.execute(
@@ -237,6 +328,8 @@ class StateStore:
                         "UPDATE tool_calls SET output_hash = ?, is_error = ? WHERE id = ?",
                         (output_hash, int(is_error), row[0]),
                     )
+                    if git_hash:
+                        conn.execute("UPDATE tool_calls SET post_git_hash = ? WHERE id = ?", (git_hash, row[0]))
 
         self._run_with_retry(_op)
 
@@ -245,7 +338,7 @@ class StateStore:
             with self._connect() as conn:
                 rows = conn.execute(
                     """
-                    SELECT session_id, ts, tool_name, args_hash, git_hash, output_hash, is_error, target_key
+                    SELECT session_id, ts, tool_name, args_hash, git_hash, output_hash, is_error, target_key, post_git_hash
                     FROM tool_calls
                     WHERE session_id = ?
                     ORDER BY id DESC LIMIT ?
@@ -262,6 +355,7 @@ class StateStore:
                     output_hash=r[5],
                     is_error=bool(r[6]),
                     target_key=r[7],
+                    post_git_hash=r[8],
                 )
                 for r in reversed(rows)
             ]
