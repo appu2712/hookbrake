@@ -74,7 +74,11 @@ def _read_json(path: Path) -> Dict[str, Any]:
     raw_bytes = path.read_bytes()
     if not raw_bytes.strip():
         return {}
-    raw = raw_bytes.decode("utf-8-sig", errors="replace").strip()
+    try:
+        raw = raw_bytes.decode("utf-8-sig").strip()
+    except UnicodeDecodeError as exc:
+        # Rewriting would turn the bad bytes into U+FFFD and change the user's settings.
+        raise ValueError(f"'{path}' is not valid UTF-8 ({exc.reason} at byte {exc.start}). File not changed; fix it first.") from exc
     if not raw:
         return {}
     try:
@@ -121,7 +125,7 @@ def _upsert_claude_or_gemini(
     for ev in event_names:
         entries = hooks.get(ev, [])
         if not isinstance(entries, list):
-            entries = []
+            raise ValueError(f"Expected hooks.{ev} in '%s' to be a JSON list, got {type(entries).__name__}. File not changed; fix it first." % settings_path)
         cleaned = []
         for entry in entries:
             inner = entry.get("hooks", []) if isinstance(entry, dict) else []
@@ -167,7 +171,7 @@ def _upsert_cursor(hooks_path: Path, uninstall: bool = False) -> str:
     for ev in ("beforeShellExecution", "afterShellExecution", "beforeMCPExecution", "afterMCPExecution"):
         entries = hooks.get(ev, [])
         if not isinstance(entries, list):
-            entries = []
+            raise ValueError(f"Expected hooks.{ev} in '%s' to be a JSON list, got {type(entries).__name__}. File not changed; fix it first." % hooks_path)
         cleaned = [e for e in entries if not (isinstance(e, dict) and _is_hookbrake_command(e.get("command", "")))]
         if not uninstall:
             cleaned.append({"command": cmd})
