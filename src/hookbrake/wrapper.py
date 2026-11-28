@@ -38,7 +38,11 @@ def run_wrapped_command(
     cfg = config or load_config(resolved_cwd)
     if threshold is not None:
         cfg.compact_threshold_chars = threshold
-    store = StateStore(cfg.db_path)
+    try:
+        store = StateStore(cfg.db_path)
+    except Exception as exc:
+        sys.stderr.write(f"[hookbrake] Error: cannot open state store at '{cfg.db_path}': {exc}\n")
+        return 1
 
     cmd_str = subprocess.list2cmdline(cmd) if os.name == "nt" else " ".join(cmd)
     event = HookEvent(
