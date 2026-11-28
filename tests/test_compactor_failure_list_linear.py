@@ -1,0 +1,28 @@
+"""The failure-list view split the candidate lines into test ids and other lines with a set rebuilt for every line
+(quadratic on logs with tens of thousands of distinct failure lines). The set is built once. Output is unchanged."""
+import time
+import unittest
+
+from hookbrake.compactor import compact_output
+
+
+class TestFailureListLinear(unittest.TestCase):
+    def test_many_failure_lines_stay_fast_and_keep_ends(self):
+        text = "\n".join("FAILED tests/test_a.py::test_%d - AssertionError" % i for i in range(40000))
+        t = time.time()
+        res = compact_output(text)
+        self.assertLess(time.time() - t, 5)
+        self.assertIn("FAILED tests/test_a.py::test_0 ", res.text)
+        self.assertIn("test_39999", res.text)
+        self.assertIn("lines that look like failures", res.text)
+
+    def test_ids_and_other_failure_lines_both_listed(self):
+        lines = ["FAILED tests/test_a.py::test_%d" % i for i in range(300)] + ["error: bad thing %d" % i for i in range(300)]
+        res = compact_output("\n".join(lines * 3), threshold_chars=2000)
+        self.assertIn("lines that look like failures", res.text)
+        self.assertIn("FAILED tests/test_a.py::test_", res.text)
+        self.assertIn("error: bad thing", res.text)
+
+
+if __name__ == "__main__":
+    unittest.main()
