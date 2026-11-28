@@ -217,6 +217,7 @@ class HookBrakeConfig:
     block_destructive_commands: bool = True
     block_exfiltration: bool = True
     strict_tests: bool = False
+    strict_policy: bool = False
     check_test_tampering: bool = True
     home_dir: Path = field(default_factory=_default_home)
     custom_block_patterns: List[str] = field(default_factory=list)
@@ -243,6 +244,7 @@ _BOOL_FIELDS = (
     "block_destructive_commands",
     "block_exfiltration",
     "strict_tests",
+    "strict_policy",
     "check_test_tampering",
 )
 _INT_FIELDS = (
