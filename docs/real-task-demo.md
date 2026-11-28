@@ -8,7 +8,9 @@ Measures how much of one real test run's output reaches the agent through `hookb
 git clone https://github.com/python-attrs/attrs && cd attrs
 git checkout af29c2a
 python3 -m venv /tmp/venv && . /tmp/venv/bin/activate
-pip install -e . pytest hypothesis tiktoken hookbrake
+pip install -e . pytest hypothesis tiktoken
+# the loop breaker below needs this branch; PyPI 0.3.0 does not have it
+pip install "git+https://github.com/appu2712/hookbrake@review/outcome-aware-retry"
 
 # raw output
 python -m pytest -v -p no:cacheprovider tests > /tmp/raw.txt 2>&1
@@ -25,7 +27,7 @@ for name in ("raw", "wrapped"):
 PY
 ```
 
-Pin the project at commit af29c2a. The failing tests depend on the environment; with another Python or install method the count can differ.
+Pin the project at commit af29c2a. The failing tests depend on the environment. The 3 failures recorded below came from a checkout whose version string was "dev1". A fresh full clone with tags on 2026-11-28 gave 1416 passed, 15 skipped, 1 xfailed and no failures, with raw 134,076 chars / 1,455 lines / 38,390 tokens and wrapped 2,358 / 32 / 679 (one run). The numbers below are from the first environment.
 
 ## Result recorded on 2026-11-28
 
@@ -40,13 +42,17 @@ Environment: Linux, Python 3.10.12, tiktoken 0.14.0 `o200k_base`. The run gives 
 - Kept: all 3 failing test ids, all 3 `E ValueError: invalid literal for int() ...` lines and the summary line, checked by exact line match against the raw log.
 - Cut: 1,420 passing-test lines and the middle of each of the 3 tracebacks (36, 22 and 24 lines omitted). The full log is saved under `~/.hookbrake/artifacts/` and the path is printed in the footer.
 
-## Loop breaker on a real failing command
+## Loop breaker on a failing command
+
+Needs the branch install above. A command that always fails:
 
 ```bash
-hookbrake wrap --session demo1 -- python -m pytest -q tests/test_packaging.py
+for i in 1 2 3 4; do hookbrake wrap --session demo2 -- python -c "import sys; print('boom'); sys.exit(1)"; echo "call $i exit $?"; done
 ```
 
-With the repository unchanged: calls 1 and 2 ran (exit 1). Calls 3 and 4 were blocked with exit 2 and the test did not run. After a new file was added to the repository, the next call ran. The caller was a script, not an agent.
+With the repository unchanged: calls 1 and 2 ran (exit 1). Calls 3 and 4 were blocked with exit 2 and the command did not run. After a new file was added to the repository, the next call ran (exit 1). Checked in a fresh virtualenv with the branch installed, 2026-11-28. The caller was a script, not an agent.
+
+An earlier run of the same behavior used `pytest -q tests/test_packaging.py` in the first environment, where it failed; in the fresh clone that test passes, so use the command above.
 
 ## Not measured
 
