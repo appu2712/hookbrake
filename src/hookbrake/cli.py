@@ -197,8 +197,15 @@ def _handle_audit(args: argparse.Namespace) -> int:
     print(f"  Secrets exposed:        {report.secrets_exposed}")
     if report.secret_types:
         print(f"    Breakdown:            {dict(report.secret_types)}")
-    print(f"  Stalled loops detected: {len(report.stalled_loops)}")
-    for item in report.stalled_loops[:5]:
+    by_kind = {k: [x for x in report.stalled_loops if x.kind == k] for k in ("confirmed_failure", "unknown_result", "successful_repeat")}
+    print(f"  Stalled loops detected: {len(by_kind['confirmed_failure'])}")
+    for item in by_kind["confirmed_failure"][:5]:
+        print(f"    - {item.tool_name} repeated {item.repeats}x in {Path(item.session_file).name} ({item.failed} failed, {item.unknown} result unknown)")
+    print(f"  Repeats with unknown result (not counted as stalled): {len(by_kind['unknown_result'])}")
+    for item in by_kind["unknown_result"][:5]:
+        print(f"    - {item.tool_name} repeated {item.repeats}x in {Path(item.session_file).name}")
+    print(f"  Long runs of identical successful calls: {len(by_kind['successful_repeat'])}")
+    for item in by_kind["successful_repeat"][:5]:
         print(f"    - {item.tool_name} repeated {item.repeats}x in {Path(item.session_file).name}")
     print(f"  Cache-break events:     {len(report.cache_breaks)}")
     for br in report.cache_breaks[:5]:
