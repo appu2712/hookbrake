@@ -67,13 +67,13 @@ Gemini CLI note: Google ended "Login with Google" for consumer Gemini CLI accoun
 
 ## Supported tools
 
-| Tool | How HookBrake works with it | Live-tested |
+| Tool | How HookBrake works with it (hooks, wrap or MCP) | Live-tested |
 | --- | --- | --- |
 | Claude Code | Native hooks: `hookbrake install --claude` | No |
 | Gemini CLI | Native hooks: `hookbrake install --gemini`. Google ended "Login with Google" for consumer accounts on 2026-06-18 and points them to Antigravity CLI; Standard and Enterprise follow a separate schedule ([notice](https://developers.google.com/gemini-code-assist/resources/privacy-notice-gemini-code-assist-individuals), [announcement](https://developers.googleblog.com/en/an-important-update-transitioning-gemini-cli-to-antigravity-cli/)) | No |
 | Cursor | Native hooks: `hookbrake install --cursor` | No |
 | Codex CLI | No hook adapter. Use `hookbrake wrap` around commands; `hookbrake audit --agent codex` reads past sessions | No |
-| Antigravity CLI | Not supported | No |
+| Antigravity CLI | No native hook adapter. The advisory MCP server (`hookbrake mcp`, stdio) can be added through Antigravity's [documented MCP config](https://antigravity.google/docs/mcp/); advisory only, not enforcement, not tested in a live Antigravity session | No |
 
 "Live-tested: No" means the adapters follow each tool's documented hook format but have not been run in live sessions by the maintainers.
 
