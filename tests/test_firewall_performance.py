@@ -81,8 +81,12 @@ class TestRepeatedTokenTiming(unittest.TestCase):
                 self.assertTrue(run(c)[0].allowed)
 
     def test_cli_hook_path_is_bounded(self):
-        import json, os, subprocess, sys
-        env = dict(os.environ, PYTHONPATH=os.path.join(os.path.dirname(__file__), "..", "src"), HOME="/tmp/hb_perf_home")
+        import json, os, subprocess, sys, tempfile
+        # Fresh state dir per run: a fixed HOME kept the retry state between runs and blocked the repeated command.
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        env = dict(os.environ, PYTHONPATH=os.path.join(os.path.dirname(__file__), "..", "src"), HOME=home.name)
+        env.pop("HOOKBRAKE_DB", None)
         code = "import sys; from hookbrake.cli import main; sys.exit(main(['hook', '--harness', 'claude']))"
         for cmd, expect in (("rm " + "-rf " * 1000 + "x", 0), ("rm -rf /", 2)):
             payload = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "session_id": "s", "tool_input": {"command": cmd}})
