@@ -628,7 +628,8 @@ def _failure_list_trim(lines: List[str], clipped: List[str], fail_idx: List[int]
         seen.add(txt)
         cand.append(i)
     ids = [i for i in cand if _FAILURE_ID_LINE.match(lines[i])]
-    others = [i for i in cand if i not in set(ids)]
+    id_set = set(ids)
+    others = [i for i in cand if i not in id_set]
 
     def _alt(seq: List[int]) -> List[int]:
         res: List[int] = []
