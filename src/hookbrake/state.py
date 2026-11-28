@@ -186,6 +186,16 @@ def compute_git_state_hash(cwd: str) -> str:
         return _unknown_state()
 
 
+def _add_column(conn: sqlite3.Connection, sql: str) -> None:
+    """Run an ALTER TABLE ADD COLUMN. Two processes opening a fresh or old state.db at the same moment can both see the
+    column missing; the loser gets "duplicate column name", which means the column now exists, so it is not an error."""
+    try:
+        conn.execute(sql)
+    except sqlite3.OperationalError as exc:
+        if "duplicate column name" not in str(exc).lower():
+            raise
+
+
 class StateStore:
     """Lightweight WAL-mode SQLite persistence with lock-retry backoff for concurrent agents."""
 
@@ -260,9 +270,9 @@ class StateStore:
                 )
                 cols = {r[1] for r in conn.execute("PRAGMA table_info(tool_calls)").fetchall()}
                 if "post_git_hash" not in cols:
-                    conn.execute("ALTER TABLE tool_calls ADD COLUMN post_git_hash TEXT NOT NULL DEFAULT ''")
+                    _add_column(conn, "ALTER TABLE tool_calls ADD COLUMN post_git_hash TEXT NOT NULL DEFAULT ''")
                 if "outcome" not in cols:
-                    conn.execute("ALTER TABLE tool_calls ADD COLUMN outcome TEXT NOT NULL DEFAULT 'unknown'")
+                    _add_column(conn, "ALTER TABLE tool_calls ADD COLUMN outcome TEXT NOT NULL DEFAULT 'unknown'")
                 conn.execute(
                     """
                     CREATE INDEX IF NOT EXISTS idx_calls_session
