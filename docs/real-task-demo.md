@@ -58,6 +58,8 @@ An earlier run of the same behavior used `pytest -q tests/test_packaging.py` in 
 
 One AI agent was run on one artificial task, once with and once without `hookbrake wrap`. This is a single pair, not a benchmark.
 
+**Build identity: these runs did not use the code on this branch.** They used an older candidate build that the tester identified as `8381ab7e`. A later comparison of the two builds found it differs from this branch (`a64be00`) in 4 source files and has 200 unit tests where this branch has 221. The token figures below describe that older build only. They are not a measurement of the current review branch, and this pair has not been re-run on it. A paired run on a known, recorded build is still to be done.
+
 - Task: a small Python project with one deliberate bug (`add()` subtracts) and a 2-test suite (1 failing). The check script `run_checks.sh` prints about 167 KB / 3,000 lines of build noise before the test result. The task was to fix the failing test and verify with the check script. The test report says "same task" for both runs, not the exact prompt text; in run B the verify command was `hookbrake wrap --session armb -- ./run_checks.sh`.
 - Agent: Codex CLI 0.172.0 on a ChatGPT Free account, model as reported by the CLI (`gpt-6-luna`), same in both runs. Linux container, sandbox bypassed for the container (HookBrake is not a sandbox).
 - Run A, plain: fixed `add()`, 2 passed. 12,731 tokens.
