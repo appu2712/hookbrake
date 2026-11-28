@@ -164,7 +164,7 @@ def format_hook_decision(
             elif event.harness == HarnessType.GEMINI:
                 payload = {"decision": "deny", "reason": reason}
             elif event.harness == HarnessType.CURSOR:
-                payload = {"permission": "deny", "userMessage": reason, "agentMessage": reason}
+                payload = {"permission": "deny", "user_message": reason, "agent_message": reason}
             else:
                 payload = {"decision": "deny", "reason": reason}
             return 2, json.dumps(payload)
@@ -180,6 +180,8 @@ def format_hook_decision(
                         }
                     }
                 )
+            if event.harness == HarnessType.GEMINI:
+                return 0, json.dumps({"decision": "allow", "systemMessage": warning})
             return 0, json.dumps({"decision": "allow", "warning": warning})
         return 0, ""
 
@@ -196,8 +198,12 @@ def format_hook_decision(
                 payload["updatedMCPToolOutput"] = modified_output
         payload["hookSpecificOutput"] = hook_out
     elif event.harness == HarnessType.GEMINI:
+        # Gemini CLI AfterTool has no output-replacement field. The documented way to replace what
+        # the model sees is decision "deny" + reason ("This text replaces the tool result").
+        # https://geminicli.com/docs/hooks/reference/
         if modified_output is not None:
-            payload["modifiedResponse"] = modified_output
+            payload["decision"] = "deny"
+            payload["reason"] = modified_output
         if notes:
             payload["systemMessage"] = "\n".join(notes)
     else:
