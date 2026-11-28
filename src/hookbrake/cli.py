@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sqlite3
 import sys
 from pathlib import Path
 from typing import List, Optional
@@ -313,7 +314,11 @@ def _handle_stats(args: argparse.Namespace) -> int:
             "firewall_blocks": 0,
         }
     else:
-        stats = StateStore(cfg.db_path).get_lifetime_stats()
+        try:
+            stats = StateStore(cfg.db_path).get_lifetime_stats()
+        except sqlite3.Error as exc:
+            sys.stderr.write(f"[hookbrake] Error: cannot read state store at '{cfg.db_path}': {exc}\n")
+            return 1
     if args.json:
         print(json.dumps(stats, indent=2))
         return 0
