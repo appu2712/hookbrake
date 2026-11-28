@@ -1,6 +1,6 @@
 # HookBrake
 
-**Git-aware loop circuit-breaker, `PostToolUse` secret vault, lossless-pointer test/diff compactor, and local session waste auditor for AI coding agents.**
+**Guardrails for AI coding agents: stops runaway retry loops, redacts secrets in tool output, blocks a short list of destructive commands, and trims noisy test and diff output.**
 
 [![PyPI Version](https://img.shields.io/pypi/v/hookbrake.svg?color=blue)](https://pypi.org/project/hookbrake/)
 [![CI](https://github.com/appu2712/hookbrake/actions/workflows/ci.yml/badge.svg)](https://github.com/appu2712/hookbrake/actions/workflows/ci.yml)
@@ -18,9 +18,11 @@ Autonomous coding agents (**Claude Code**, **OpenAI Codex CLI**, **Gemini CLI**,
 3. **Secrets leaking via tool stdout**: `PreToolUse` command checks miss secrets printed at runtime (`cat` output, verbose `env` traces, debug HTTP responses), writing raw tokens straight into cloud LLM context and `.jsonl` transcripts.
 4. **Silent cache invalidations**: One volatile prefix change breaks prompt caching across turns, multiplying input costs invisibly.
 
-Instead of shipping another static token counter or regex one-liner, **HookBrake** handles both **retroactive proof** (`hookbrake audit`) and **real-time runtime interception** (`hookbrake hook`) in one pure-stdlib Python CLI (`<30ms` per hook call, zero external dependencies).
+**HookBrake** offers a retroactive audit of past sessions (`hookbrake audit`) and real-time hook interception (`hookbrake hook`) in one pure-stdlib Python CLI with no external dependencies. Speed is measured by the benchmark script below and varies by machine.
 
 ---
+
+> **Gemini CLI compatibility.** Google states that since June 18, 2026 "Login with Google" no longer works for Gemini CLI on consumer accounts (Gemini Code Assist for individuals, Google AI Pro, Google AI Ultra), which are directed to Antigravity CLI. Standard and Enterprise subscriptions follow a separate schedule ([Google notice](https://developers.google.com/gemini-code-assist/resources/privacy-notice-gemini-code-assist-individuals), [announcement of 2026-05-19](https://developers.googleblog.com/en/an-important-update-transitioning-gemini-cli-to-antigravity-cli/)). HookBrake's Gemini adapter targets Gemini CLI hooks only. It has not been run against a live Gemini CLI, and there is no Antigravity CLI adapter.
 
 ## Quickstart
 
@@ -32,6 +34,8 @@ Before enabling any hook, measure how much waste happened in your past Claude Co
 pip install hookbrake
 hookbrake audit
 ```
+
+Illustrative output (numbers are an example, not a measurement):
 
 ```text
 === HookBrake Session Waste Audit ===
@@ -66,7 +70,7 @@ hookbrake install --claude --gemini --cursor
 ### `PreToolUse` — Git-Aware Loop Breaker & Firewall
 * **Real TDD vs. Thrashing**: HookBrake hashes `(tool_name, args, git_state_hash)` in SQLite (`~/.hookbrake/state.db`), including mtime/size of dirty files. Editing code and re-running `pytest` is **allowed**; re-running the identical failing command 3 times with zero file edits **trips the breaker** (exit code `2`) and prompts the agent to change strategy.
 * **Read-thrash & Ping-Pong detection**: Catches repeated reads of unchanged files and alternating `A -> B -> A -> B` non-edit cycles.
-* **Blast-radius & exfiltration rules**: Blocks `rm -rf /|~`, `curl | bash`, `git push --force main|master`, `.env`/SSH key exfiltration, and tampering with hook config files.
+* **Blast-radius & exfiltration rules**: Pattern rules that deny common forms of `rm -rf` on `/`, `~`, `$HOME` and wildcards, `curl | bash`, `git push --force main|master`, `.env`/SSH key reads, and edits to hook config files. They are regex rules, not a shell parser or a sandbox; see Limits below. Commands longer than 5000 characters are denied with an explicit reason rather than checked.
 * **Test-integrity check**: Warns (or hard-blocks with `--strict-tests`) if an agent writes `@pytest.mark.skip`, `it.skip`, `assert True`, or `except Exception: pass` into test files.
 
 ### `PostToolUse` — Secret Vault & Lossless-Pointer Diet
@@ -86,6 +90,7 @@ hookbrake wrap -- <command> [args...]   # Guard any CLI/agent command without na
 hookbrake compact <file|-> [--threshold 4000] [--save-artifacts] [--json]
 hookbrake redact <file|-> [--json]
 hookbrake install [--claude] [--gemini] [--cursor] [--uninstall]
+hookbrake doctor                        # read-only setup report
 hookbrake stats [--json]
 ```
 
@@ -97,7 +102,7 @@ For agents or scripts without native `PreToolUse` / `PostToolUse` hooks (such as
 hookbrake wrap -- pytest -q
 ```
 
-HookBrake enforces the firewall + git-aware loop breaker before running the command, scrubs leaked secrets from stdout/stderr, and compacts passing noise while preserving failure tracebacks and saving the raw log to `~/.hookbrake/artifacts/`.
+HookBrake applies the firewall and git-aware loop breaker to the command line it is given before running it (not to what the wrapped program does internally), scrubs leaked secrets from stdout/stderr, and compacts passing noise while preserving failure tracebacks and saving the raw log to `~/.hookbrake/artifacts/`.
 
 ## Configuration (`hookbrake.toml`)
 
@@ -113,11 +118,31 @@ block_destructive_commands = true
 block_exfiltration = true
 check_test_tampering = true
 strict_tests = false
+strict_policy = false   # opt-in, see Modes below
 ```
+
+## Modes
+
+| | Default | `strict_policy = true` |
+| :--- | :--- | :--- |
+| Loops, firewall, redaction of known key formats | On | On |
+| `rm -rf` on `/`, `~`, wildcards and top-level system directories (`/usr`, `/etc`, ...) | Denied | Denied |
+| Reads and copies of `.env`, SSH keys, `.npmrc`, `.kube/config` (a package's own `node_modules/**/.npmrc` is allowed) | Denied | Denied |
+| Recursive `chmod`/`chown` on `/`, `~` or a top-level system directory | Denied | Denied |
+| Identical read-only git inspection commands (`git status`, `log`, `diff`, ...) | The 20th identical call in a row is blocked | Same |
+| `git reset --hard`, `git clean -fd`, `git checkout -- .`, `git restore .` | Allowed | Denied |
+| `terraform`/`tofu`/`pulumi destroy`, `kubectl delete namespace`, SQL `DROP` | Allowed | Denied |
+| `printenv`, `env`, `export -p` | Allowed | Denied |
+| Generic `NAME=value` secrets (8+ characters unquoted, 8+ quoted), `mysql -pPASS`, `sshpass -p`, `--password VALUE`, `redis-cli -a`, `curl -u user:pass`, `docker login -p`, `aws configure set aws_secret_access_key`, `openssl -k` / `-pass pass:` | Not redacted | Redacted |
+| `aws s3 rm --recursive`, `aws s3 rb --force`, `docker system prune`, `docker volume prune` | Allowed | Denied |
+
+Redaction patterns cover the listed command forms only; unquoted passwords with spaces, `PASSWORD: some words` lines and other tools are not covered. Strict mode is pattern-based and can still be wrong: `git clean -n`, `git restore --staged` and `env | grep NAME` are allowed, but a SQL `DROP` mentioned inside `echo` is denied and environment dumps built through shell loops or other languages are not caught. A repository config can turn strict mode on but never off.
 
 ## Reproducible Benchmarks
 
-Run `python benchmarks/run_benchmarks.py` from the repository root to reproduce these measurements (`Python 3.14.7`, Windows, zero external dependencies):
+These numbers are character reductions on synthetic logs. They do not measure agent accuracy or total token savings, and they have not been measured on real agent sessions. Compaction is lossy and bounded: output over the threshold is cut to about 4,000 characters, so it cannot keep unlimited detail. It keeps the first 3 and last 8 lines and lines that look like failures or warnings (a fixed list of markers such as `error`, `FAILED`, `panic`, `Exception`, `npm ERR!`). When many tests fail it lists every failing test id in log order (shortened to the bare id if needed), and when even that does not fit it lists as many as fit from both ends and prints "N lines that look like failures; listing X, the rest are only in the raw log". Measured at the default 4,000-character threshold: with short pytest ids every failing test id and the "N failed" line are kept up to about 90 failures; with long ids (about 110 characters, with the assertion message) about 30; Go, unittest and jest ids were all kept up to 100 in the reviewer's sweep. Above that, ids are shortened to the bare test id and then listed as many as fit, with a count of how many are only in the raw log. A single very long line keeps its start plus windows around its first, middle and last marker (or start, middle and end if it has no marker), so a cause that sits between those windows can still be lost. Lockfile diffs are collapsed by exact file name (`package-lock.json`, `yarn.lock`, ...). Anything else that matches no marker is dropped from the middle. When run by the hooks, `hookbrake wrap` or `compact --save-artifacts`, HookBrake saves the full raw log to `~/.hookbrake/artifacts/`.
+
+Run `python benchmarks/run_benchmarks.py` from the repository root to reproduce these measurements on synthetic logs (first recorded by the author on `Python 3.14.7`, Windows; re-run on Linux with Python 3.10.12 with the same compaction ratios, 19/19, 0/5, 8/8, 4/4 and 500/500 results, but different latencies):
 
 | Workload (`threshold=4000`) | Original Chars | Compacted Chars | Reduction | Failure / Code Preserved? | Latency |
 | :--- | ---: | ---: | ---: | :---: | ---: |
@@ -126,19 +151,21 @@ Run `python benchmarks/run_benchmarks.py` from the repository root to reproduce 
 | `jest` / `vitest` (200 tests + 19 suites) | 7,861 | 217 | **-97.2%** | Yes | 32.68 ms |
 | Mixed `git diff` (4,000 lockfile + source lines) | 105,303 | 590 | **-99.4%** | Yes | 2.14 ms |
 
-* **Secret Redactor**: Caught **19/19** enterprise secret formats (AWS AKIA/ASIA/Secret, OpenAI, Anthropic, GitHub PAT, Slack webhook, SendGrid, npm, Docker PAT, Vercel, Supabase, Google OAuth, Stripe webhook, HuggingFace, JWT, DB URL passwords with `@`, Basic/Bearer auth) with **0/5** false positives on prose and camelCase/hyphenated identifiers.
-* **Firewall**: Blocked **8/8** adversarial bypasses (`bash -c "rm -rf /"`, PowerShell `Remove-Item`, flag-after-branch force-push, `+main`, `python -c open('.env')`, `<.env`, Windows backslash exfil) while allowing **4/4** safe commands (`--force-with-lease`, `feature/main-fix`, `.env.example`).
+* **Secret Redactor**: In the project's own test cases it caught **19/19** listed secret formats (AWS AKIA/ASIA/Secret, OpenAI, Anthropic, GitHub PAT, Slack webhook, SendGrid, npm, Docker PAT, Vercel, Supabase, Google OAuth, Stripe webhook, HuggingFace, JWT, DB URL passwords with `@`, Basic/Bearer auth) with **0/5** false positives on the sample prose and identifiers. Unlisted or unprefixed secret formats are not detected.
+* **Firewall**: In the project's own test cases it blocked **8/8** bypass attempts (`bash -c "rm -rf /"`, PowerShell `Remove-Item`, flag-after-branch force-push, `+main`, `python -c open('.env')`, `<.env`, Windows backslash exfil) while allowing **4/4** safe commands (e.g. `--force-with-lease`, `feature/main-fix`, `.env.example`). These are example cases, not a guarantee against all bypasses.
 * **SQLite Concurrency**: **500/500** barrier-synchronized calls across 10 parallel threads recorded with **0** lock errors.
 
-## How HookBrake Compares
+## Limits
 
-| Focus | Existing Single-Purpose Scripts | HookBrake |
-| :--- | :--- | :--- |
-| **Loop Detection** | Naive consecutive command counting | SQLite + `git status`/mtime state fingerprint (allows real TDD edits) |
-| **PostToolUse Diet** | Truncation cuts off bottom tracebacks | Lockfile-aware + test-failure-preserving + raw log artifact pointer |
-| **Secret Safety** | Blocks `cat .env` in `PreToolUse` only | Scrubs leaked tokens inside runtime tool stdout in `PostToolUse` |
-| **Harness Scope** | Single agent (usually Claude-only) | Normalized adapters for Claude Code, Gemini CLI, Cursor, generic JSON |
-| **Audit Before Install** | Separate log viewer script | Built-in `hookbrake audit` across Claude, Codex, and Gemini logs |
+* HookBrake is a guardrail, not a sandbox. A hook only sees tool calls the agent routes through it. Real containment needs the tool's own sandbox, a container or a restricted account.
+* The firewall and redactor are pattern rules. Commands built through command substitution, `eval`, encoding or other tools (for example `find -delete`) can get past them.
+* Some routine but risky commands are allowed by default, for example `git reset --hard`, `git clean -fd`, `terraform destroy` and `printenv`; the opt-in `strict_policy` setting denies them (see Modes). `rm -rf` on top-level system directories such as `/usr` or `/etc` is denied by default.
+* Commands over 5000 characters are denied, including large heredocs, while command blocking is on. The limit is not configurable.
+* Identical read-only git inspection commands are blocked on the 20th identical call in a row; any other command repeated 3 times in an unchanged working tree is counted as a retry loop.
+* The advisory MCP server (`hookbrake mcp`) only answers check and redact requests; it does not enforce anything.
+* The retry-loop, compaction and redaction behaviour described above is design intent covered by the unit tests and a synthetic behaviour matrix in `tests/`, not a measured result on real sessions.
+* The hook adapters follow each tool's documented hook format but have not been run in live Claude Code, Gemini CLI, Cursor or Codex CLI sessions by the maintainers, and hook behaviour can differ between tool versions (for example, hooks may not fire for subagent tool calls in some Claude Code versions).
+* Secrets already in logs, prompts or git history are not removed.
 
 ---
 

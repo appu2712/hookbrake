@@ -15,6 +15,28 @@ def _hook_command(harness: str) -> str:
     return f'"{exe}" -m hookbrake.cli hook --harness {harness}'
 
 
+def _is_hookbrake_command(command: object) -> bool:
+    """True only for commands that ARE HookBrake's hook entry point:
+    `<python> -m hookbrake[.cli] hook ...` or `hookbrake[.exe] hook ...`.
+    Not `hookbrake audit/stats`, not other programs or text that merely mention hookbrake."""
+    import os
+    import shlex
+
+    text = str(command).strip()
+    try:
+        tokens = shlex.split(text, posix=(os.name != "nt"))
+    except ValueError:
+        return False
+    tokens = [t.strip('"\'') for t in tokens]
+    if len(tokens) >= 4 and tokens[1] == "-m" and tokens[2] in ("hookbrake", "hookbrake.cli") and tokens[3] == "hook":
+        return True
+    if len(tokens) >= 2:
+        base = re.split(r"[\\/]", tokens[0])[-1].lower()
+        if base in ("hookbrake", "hookbrake.exe") and tokens[1] == "hook":
+            return True
+    return False
+
+
 def _backup_file(path: Path) -> None:
     if path.is_file():
         bak = path.with_suffix(path.suffix + ".hookbrake.bak")
@@ -60,6 +82,11 @@ def _write_json(path: Path, data: Dict[str, Any]) -> None:
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
+# Units differ per vendor: Claude Code hook timeout is seconds; Gemini CLI hook timeout is milliseconds
+# (https://geminicli.com/docs/hooks/reference/). Both mean a 5 second budget.
+_HOOK_TIMEOUT = {"claude": 5, "gemini": 5000}
+
+
 def _upsert_claude_or_gemini(
     settings_path: Path,
     harness: str,
@@ -78,7 +105,15 @@ def _upsert_claude_or_gemini(
         cleaned = []
         for entry in entries:
             inner = entry.get("hooks", []) if isinstance(entry, dict) else []
-            if any("hookbrake" in str(h.get("command", "")) for h in inner if isinstance(h, dict)):
+            if isinstance(entry, dict) and isinstance(inner, list) and any(
+                isinstance(h, dict) and _is_hookbrake_command(h.get("command", "")) for h in inner
+            ):
+                # Remove only HookBrake's own hook; keep any foreign hooks sharing the entry.
+                kept = [h for h in inner if not (isinstance(h, dict) and _is_hookbrake_command(h.get("command", "")))]
+                if kept:
+                    new_entry = dict(entry)
+                    new_entry["hooks"] = kept
+                    cleaned.append(new_entry)
                 continue
             cleaned.append(entry)
 
@@ -86,7 +121,7 @@ def _upsert_claude_or_gemini(
             cleaned.append(
                 {
                     "matcher": ".*",
-                    "hooks": [{"type": "command", "command": cmd, "timeout": 5}],
+                    "hooks": [{"type": "command", "command": cmd, "timeout": _HOOK_TIMEOUT[harness]}],
                 }
             )
         if cleaned:
@@ -113,7 +148,7 @@ def _upsert_cursor(hooks_path: Path, uninstall: bool = False) -> str:
         entries = hooks.get(ev, [])
         if not isinstance(entries, list):
             entries = []
-        cleaned = [e for e in entries if not (isinstance(e, dict) and "hookbrake" in str(e.get("command", "")))]
+        cleaned = [e for e in entries if not (isinstance(e, dict) and _is_hookbrake_command(e.get("command", "")))]
         if not uninstall:
             cleaned.append({"command": cmd})
         if cleaned:

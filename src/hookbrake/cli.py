@@ -13,7 +13,7 @@ from .adapters import format_hook_decision, parse_hook_event
 from .audit import audit_sessions
 from .circuit_breaker import check_loop_breaker
 from .compactor import compact_output
-from .config import load_config
+from .config import ConfigError, HookBrakeConfig, load_config
 from .firewall import check_pre_tool_firewall
 from .installer import install_hooks
 from .redactor import redact_secrets
@@ -48,15 +48,38 @@ def _handle_hook(args: argparse.Namespace) -> int:
         # Never break the host harness on malformed stdin
         return 0
 
-    config = load_config(event.cwd)
+    try:
+        config = load_config(event.cwd)
+    except ConfigError as exc:
+        # Do not silently run without the user's policy: deny tool calls until the config is fixed.
+        msg = f"[hookbrake:config-error] {exc}"
+        sys.stderr.write(msg + "\n")
+        if event.phase == "pre_tool":
+            code, out = format_hook_decision(event, "deny", reason=msg)
+            if out:
+                print(out)
+            return code
+        # Post-tool: the user's config is unavailable, but redaction needs no config. Fall back to
+        # built-in defaults so secrets are still scrubbed while the config is broken.
+        config = HookBrakeConfig()
     if args.strict_tests:
         config.strict_tests = True
-    store = StateStore(config.db_path)
+    # Firewall decisions must not depend on state storage: open the store lazily and
+    # tolerate failures (unwritable home, locked or corrupt db) instead of failing open.
+    try:
+        store = StateStore(config.db_path)
+    except Exception as exc:
+        store = None
+        sys.stderr.write(f"[hookbrake] Warning: state store unavailable ({exc}); loop breaker disabled.\n")
 
     if event.phase == "pre_tool":
         fw = check_pre_tool_firewall(event, config)
         if not fw.allowed:
-            store.record_metric(event.session_id, "firewall_blocked", reason=fw.rule_id)
+            if store is not None:
+                try:
+                    store.record_metric(event.session_id, "firewall_blocked", reason=fw.rule_id)
+                except Exception:
+                    pass
             code, out = format_hook_decision(event, "deny", reason=fw.reason)
             if out:
                 print(out)
@@ -64,7 +87,7 @@ def _handle_hook(args: argparse.Namespace) -> int:
                 sys.stderr.write(fw.reason + "\n")
             return code
 
-        loop = check_loop_breaker(event, store, config)
+        loop = check_loop_breaker(event, store, config) if store is not None else fw
         if not loop.allowed:
             code, out = format_hook_decision(event, "deny", reason=loop.reason)
             if out:
@@ -88,7 +111,7 @@ def _handle_hook(args: argparse.Namespace) -> int:
     secrets_count = 0
     secret_warning = ""
     if config.redact_secrets:
-        red = redact_secrets(text)
+        red = redact_secrets(text, strict=config.strict_policy)
         text = red.text
         secrets_count = red.count
         if secrets_count > 0:
@@ -99,21 +122,29 @@ def _handle_hook(args: argparse.Namespace) -> int:
         threshold_chars=config.compact_threshold_chars,
         artifacts_dir=config.artifacts_dir,
     )
-    store.attach_post_result(
-        session_id=event.session_id,
-        tool_name=event.tool_name,
-        output_hash=str(hash(text)),
-        is_error=event.is_error,
-    )
+    if store is not None:
+        try:
+            store.attach_post_result(
+                session_id=event.session_id,
+                tool_name=event.tool_name,
+                output_hash=str(hash(text)),
+                is_error=event.is_error,
+            )
+        except Exception:
+            pass
 
     if secrets_count > 0 or comp.was_compacted:
-        store.record_metric(
-            session_id=event.session_id,
-            event_type="post_processed",
-            chars_saved=comp.chars_saved,
-            secrets_redacted=secrets_count,
-            reason=comp.strategy,
-        )
+        if store is not None:
+            try:
+                store.record_metric(
+                    session_id=event.session_id,
+                    event_type="post_processed",
+                    chars_saved=comp.chars_saved,
+                    secrets_redacted=secrets_count,
+                    reason=comp.strategy,
+                )
+            except Exception:
+                pass
         modified = comp.text if (comp.was_compacted or secrets_count > 0) else None
         compact_note = ""
         if comp.was_compacted and comp.artifact_path is not None:
@@ -167,6 +198,9 @@ def _handle_compact(args: argparse.Namespace) -> int:
     raw = _read_text_input(args.target)
     cfg = load_config()
     artifacts = cfg.artifacts_dir if args.save_artifacts else None
+    if artifacts is not None and cfg.redact_secrets:
+        # Never persist raw secrets to the shared artifacts dir.
+        raw = redact_secrets(raw).text
     res = compact_output(raw, threshold_chars=args.threshold, artifacts_dir=artifacts)
     if args.json:
         out = {
@@ -213,13 +247,31 @@ def _handle_install(args: argparse.Namespace) -> int:
     return 0
 
 
+def _default_wrap_session() -> str:
+    """Per-project (and per-CI-run) default so unrelated wrap calls do not share loop history."""
+    import hashlib
+    import os
+
+    parts = [os.getcwd()]
+    for var in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "CI_PIPELINE_ID", "BUILD_ID", "BUILDKITE_BUILD_ID"):
+        if os.environ.get(var):
+            parts.append(f"{var}={os.environ[var]}")
+    return "wrap-" + hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:12]
+
+
+def _handle_mcp(args: argparse.Namespace) -> int:
+    from .mcp_server import serve
+
+    return serve()
+
+
 def _handle_wrap(args: argparse.Namespace) -> int:
     cmd = list(args.cmd or [])
     if cmd and cmd[0] == "--":
         cmd = cmd[1:]
     return run_wrapped_command(
         cmd=cmd,
-        session_id=args.session,
+        session_id=args.session or _default_wrap_session(),
         compact=not args.no_compact,
         redact=not args.no_redact,
         threshold=args.threshold,
@@ -247,6 +299,14 @@ def _handle_stats(args: argparse.Namespace) -> int:
     for k, v in stats.items():
         print(f"  {k:<25}: {v:,}")
     print()
+    return 0
+
+
+def _handle_doctor(args: argparse.Namespace) -> int:
+    from .doctor import format_report, run_doctor
+
+    rows = run_doctor(Path.home(), load_config())
+    print(json.dumps(rows, indent=2) if args.json else format_report(rows))
     return 0
 
 
@@ -284,11 +344,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_inst.add_argument("--uninstall", action="store_true")
     p_inst.add_argument("--json", action="store_true")
 
+    p_doc = sub.add_parser("doctor", help="Read-only setup report. Reports unknown for anything it cannot verify.")
+    p_doc.add_argument("--json", action="store_true")
+
+    sub.add_parser("mcp", help="Run the advisory MCP server over stdio (check a command, redact text). Not enforcement.")
+
     p_stats = sub.add_parser("stats", help="Display cumulative tokens saved, secrets redacted, and loops blocked.")
     p_stats.add_argument("--json", action="store_true")
 
     p_wrap = sub.add_parser("wrap", help="Run any command with HookBrake firewall, loop breaker, redactor, and compactor.")
-    p_wrap.add_argument("--session", default="wrap", help="Session ID for stateful loop tracking.")
+    p_wrap.add_argument("--session", default=None, help="Session ID for stateful loop tracking (default: derived from the working directory and CI run id, if any).")
     p_wrap.add_argument("--threshold", type=int, default=None, help="Compaction character threshold override.")
     p_wrap.add_argument("--no-compact", action="store_true", help="Disable output compaction.")
     p_wrap.add_argument("--no-redact", action="store_true", help="Disable secret redaction.")
@@ -312,6 +377,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         "install": _handle_install,
         "stats": _handle_stats,
         "wrap": _handle_wrap,
+        "mcp": _handle_mcp,
+        "doctor": _handle_doctor,
     }
     try:
         return handlers[args.command](args)

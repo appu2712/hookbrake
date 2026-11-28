@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shlex
 from dataclasses import dataclass
 from typing import Tuple
 
@@ -14,6 +15,30 @@ from .state import StateStore, compute_git_state_hash
 
 _READ_TOOLS = {"read", "read_file", "view_file"}
 _WRITE_TOOLS = {"write", "edit", "multiedit", "write_to_file", "replace_file_content", "multi_replace_file_content"}
+
+
+# Repeating a read-only local git inspection (waiting for CI, a deploy or another process) is legitimate, so it gets a
+# higher identical-repeat limit than other commands. Anything with shell operators, redirects or substitution is not
+# treated as read-only. Mutating or failing commands keep the normal limit (config.max_identical_retries).
+READONLY_POLL_LIMIT = 20
+_READONLY_GIT = re.compile(
+    r"^git(?:\s+-C\s+(?:\"[^\"]*\"|'[^']*'|[^\s\"']\S*))?\s+(?:"
+    r"(?:status|log|diff|show|rev-parse|ls-files|describe)(?:\s+(?:--?[A-Za-z][\w-]*(?:=[\w./:@^~-]+)?|[\w./:@^~-]+))*"
+    r"|remote\s+-v"
+    r"|branch(?:\s+(?:--list|-a|-r|-v|-vv))*"
+    r")\s*$"
+)
+
+
+def _is_readonly_poll(event: HookEvent) -> bool:
+    if event.tool_name.strip().lower() not in {"bash", "run_command", "run_shell_command", "shell", "execute_command", "terminal"}:
+        return False
+    cmd = str(event.tool_input.get("command") or event.tool_input.get("CommandLine") or "").strip()
+    if not cmd or len(cmd) > 300 or re.search(r"[;&|<>`$()\n\\]", cmd):
+        return False
+    if re.search(r"\s--output(?:=|\s)|\s-o\s|\s--ext-diff|\s--textconv", cmd):
+        return False
+    return bool(_READONLY_GIT.match(cmd))
 
 
 @dataclass
@@ -37,8 +62,32 @@ def _normalize_target_key(event: HookEvent) -> str:
     return tool
 
 
+_SHELL_COMMAND_KEYS = ("command", "CommandLine")
+
+
+def _canonical_input(tool_name: str, tool_input: dict) -> dict:
+    """Fold cosmetic shell differences (extra spaces, quote style) so retries of one command hash alike.
+
+    Only the command string of shell tools changes. Tokens are compared after shell parsing, so `git 'log'` and
+    `git log` match, while `echo "a b"` and `echo a b` stay different. Unparseable commands keep their raw text."""
+    if tool_name.strip().lower() not in {"bash", "run_command", "run_shell_command", "shell", "execute_command", "terminal"}:
+        return tool_input
+    out = dict(tool_input)
+    for key in _SHELL_COMMAND_KEYS:
+        val = out.get(key)
+        if isinstance(val, str) and not any(ch in val for ch in "$`*?[~{"):
+            # Quoting changes the meaning of expansions and globs, so only fold commands that have none.
+            try:
+                out[key] = ["tokens", *shlex.split(val)]
+            except ValueError:
+                pass
+    return out
+
+
 def _hash_args(tool_name: str, tool_input: dict) -> str:
-    canonical = json.dumps({"tool": tool_name.lower(), "input": tool_input}, sort_keys=True, default=str)
+    canonical = json.dumps(
+        {"tool": tool_name.lower(), "input": _canonical_input(tool_name, tool_input)}, sort_keys=True, default=str
+    )
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
 
 
@@ -57,7 +106,7 @@ def evaluate_pre_tool_loop(
     target_key = _normalize_target_key(event)
     tool_lower = event.tool_name.strip().lower()
 
-    recent = store.recent_calls(event.session_id, limit=12)
+    recent = store.recent_calls(event.session_id, limit=max(12, READONLY_POLL_LIMIT + 2))
 
     # 1. Consecutive identical retry loop in the same working-tree state
     consec_same = 0
@@ -67,7 +116,10 @@ def evaluate_pre_tool_loop(
         else:
             break
 
-    if consec_same >= max(1, config.max_identical_retries - 1):
+    retry_limit = max(1, config.max_identical_retries - 1)
+    if _is_readonly_poll(event):
+        retry_limit = max(retry_limit, READONLY_POLL_LIMIT - 1)
+    if consec_same >= retry_limit:
         return (
             LoopDecision(
                 allowed=False,

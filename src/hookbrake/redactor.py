@@ -28,7 +28,7 @@ _SECRET_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
     ("HF_TOKEN", re.compile(r"\bhf_(?=(?:[^-\s]*\d){2,})[A-Za-z0-9]{20,}\b")),
     ("REPLICATE_TOKEN", re.compile(r"\br8_(?=(?:[^-\s]*\d){2,})[A-Za-z0-9]{20,}\b")),
     ("JWT_TOKEN", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}\b")),
-    ("DB_URL_PASSWORD", re.compile(r"((?:postgres|postgresql|mysql|mongodb\+srv|mongodb|redis|amqp)://[^:\s/@]*:)(.+)(?=@[A-Za-z0-9._-]+)")),
+    ("DB_URL_PASSWORD", re.compile(r"((?:postgres|postgresql|mysql|mongodb\+srv|mongodb|redis|amqp)://[^:\s/@]*:)(?!<REDACTED:)(.+)(?=@[A-Za-z0-9._-]+)")),
     ("BASIC_AUTH", re.compile(r"(?i)(Authorization\s*:\s*Basic\s+)([A-Za-z0-9+/=]{12,})")),
     ("BEARER_TOKEN", re.compile(r"(?i)(Bearer\s+)((?=.*[\d._-])[A-Za-z0-9._-]{14,})\b")),
 ]
@@ -41,7 +41,80 @@ class RedactionResult:
     types_found: List[str] = field(default_factory=list)
 
 
-def redact_secrets(text: str) -> RedactionResult:
+# Generic NAME=value secrets. Off by default because ordinary configuration text can match; enabled by strict_policy.
+_BENIGN_NAME_SUFFIX = re.compile(r"(?i)(?:COUNT|LIMIT|LENGTH|SIZE|TTL|FILE|PATH|DIR|NAME|PREFIX|SUFFIX|LABEL|REF)[A-Z0-9_.-]{0,8}\s*[=:]\s*[\"']?$")
+_GENERIC_SECRET_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
+    (
+        "GENERIC_ASSIGNMENT",
+        re.compile(
+            r"(?i)(\b[A-Z0-9_.-]{0,40}(?:PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY)(?:[_.-][A-Z0-9_.-]{0,39})?\s*[=:]\s*[\"']?)"
+            r"(?!<REDACTED:|\$|\{\{|<|your[_-]|xxx|changeme|example|placeholder)([A-Za-z0-9/+_.~=-]{8,})([\"']?)"
+        ),
+    ),
+    (
+        "PASSWORD_FLAG",
+        re.compile(
+            r"(?i)(\b(?:mysql|mysqldump|mariadb)\b[^\n]{0,200}?\s-p)(?!<REDACTED:|\$|<)([^\s'\"-][^\s'\"]*)"
+        ),
+    ),
+    (
+        "PASSWORD_FLAG",
+        re.compile(r"(?i)(\bsshpass\s+-p\s+)(?!<REDACTED:|\$|<)(\S{4,})"),
+    ),
+    (
+        "GENERIC_ASSIGNMENT",
+        re.compile(
+            r"(?i)(\b[A-Z0-9_.-]{0,40}(?:PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY)(?:[_.-][A-Z0-9_.-]{0,39})?\s*[=:]\s*\")"
+            r"(?!<REDACTED:|\$|\{\{|<|your[_-]|xxx|changeme|example|placeholder)([^\"\n]{8,200})(\")"
+        ),
+    ),
+    (
+        "GENERIC_ASSIGNMENT",
+        re.compile(
+            r"(?i)(\b[A-Z0-9_.-]{0,40}(?:PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY)(?:[_.-][A-Z0-9_.-]{0,39})?\s*[=:]\s*')"
+            r"(?!<REDACTED:|\$|\{\{|<|your[_-]|xxx|changeme|example|placeholder)([^'\n]{8,200})(')"
+        ),
+    ),
+    (
+        "PASSWORD_FLAG",
+        re.compile(r"(?i)(\b(?:mysql|mysqldump|mariadb)\b[^\n]{0,200}?\s-p['\"])(?!<REDACTED:|\$|<)([^'\"\n]{4,})(['\"])"),
+    ),
+    (
+        "PASSWORD_FLAG",
+        re.compile(r"(?i)(\bsshpass\s+-p\s+['\"])(?!<REDACTED:|\$|<)([^'\"\n]{1,200})(['\"])"),
+    ),
+    (
+        "PASSWORD_FLAG",
+        re.compile(r"(?i)(\bredis-cli\b[^\n]{0,200}?\s-a\s+)(?!<REDACTED:|\$|<|['\"])(\S+)"),
+    ),
+    (
+        "PASSWORD_FLAG",
+        re.compile(r"(?i)(\bdocker\s+login\b[^\n]{0,200}?\s(?:-p|--password)[=\s]+)(?!<REDACTED:|\$|<|-|['\"])(\S+)"),
+    ),
+    (
+        "PASSWORD_FLAG",
+        re.compile(r"(?i)(\bcurl\b[^\n]{0,200}?\s(?:-u|--user)[=\s]+['\"]?[^\s:'\"]+:)(?!<REDACTED:|\$|<)([^\s'\"]+)"),
+    ),
+    (
+        "PASSWORD_FLAG",
+        re.compile(r"(?i)(\baws\s+configure\s+set\s+aws_secret_access_key\s+)(?!<REDACTED:|\$|<)(\S+)"),
+    ),
+    (
+        "PASSWORD_FLAG",
+        re.compile(r"(?i)(\bopenssl\b[^\n]{0,200}?\s(?:-k|-pass\s+pass:|-passin\s+pass:|-passout\s+pass:)\s*)(?!<REDACTED:|\$|<|-|env:|file:)(\S+)"),
+    ),
+    (
+        "PASSWORD_OPTION",
+        re.compile(r"(?i)(--(?:password|passwd|pass)(?:=|\s+)['\"])(?!<REDACTED:|\$|<)([^'\"\n]{4,})(['\"])"),
+    ),
+    (
+        "PASSWORD_OPTION",
+        re.compile(r"(?i)(--(?:password|passwd|pass)(?:=|\s+))(?!<REDACTED:|\$|<|-)([^\s'\"]{4,})"),
+    ),
+]
+
+
+def redact_secrets(text: str, strict: bool = False) -> RedactionResult:
     """Scrub recognized provider secrets, tokens, and private keys before LLM ingestion."""
     if not text:
         return RedactionResult(text="", count=0)
@@ -50,7 +123,8 @@ def redact_secrets(text: str) -> RedactionResult:
     total = 0
     found_types: List[str] = []
 
-    for label, pattern in _SECRET_PATTERNS:
+    patterns = _SECRET_PATTERNS + (_GENERIC_SECRET_PATTERNS if strict else [])
+    for label, pattern in patterns:
         def _replacer(match: re.Match[str], kind: str = label) -> str:
             nonlocal total
             # Avoid false-matching English snake_case identifiers on Bearer unless mixed with digits/JWTs/dots
@@ -59,6 +133,8 @@ def redact_secrets(text: str) -> RedactionResult:
                 if not any(ch.isdigit() for ch in tok) and "." not in tok:
                     return match.group(0)
 
+            if kind == "GENERIC_ASSIGNMENT" and _BENIGN_NAME_SUFFIX.search(match.group(1)):
+                return match.group(0)  # settings such as TOKEN_COUNT=..., API_KEY_FILE=/path are not secrets
             total += 1
             if kind not in found_types:
                 found_types.append(kind)

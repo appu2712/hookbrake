@@ -10,20 +10,34 @@ from typing import List, Tuple
 
 from .adapters import HookEvent
 from .config import HookBrakeConfig
+from .redactor import redact_secrets
 
 _SHELL_TOOLS = {"bash", "run_command", "run_shell_command", "shell", "execute_command", "terminal"}
 _WRITE_TOOLS = {"write", "edit", "multiedit", "replace", "write_file", "write_to_file", "replace_file_content", "multi_replace_file_content"}
 _READ_TOOLS = {"read", "read_file", "view_file"}
 
 _PATH_END = r"""(?=$|[\s"'`;|&)>])"""
-_SENSITIVE_TARGET = rf"(?:\.env(?:\.(?!example{_PATH_END}|sample{_PATH_END}|template{_PATH_END})[A-Za-z0-9_.-]+)?{_PATH_END}|\.ssh[\\/]id_(?:rsa|ed25519|ecdsa){_PATH_END}|\.aws[\\/]credentials{_PATH_END}|\.pypirc{_PATH_END}|\.netrc{_PATH_END})"
+_SENSITIVE_TARGET = rf"(?:(?<!process)(?<!import\.meta)\.env(?:\.(?!example{_PATH_END}|sample{_PATH_END}|template{_PATH_END})[A-Za-z0-9_.-]+)?{_PATH_END}|\.ssh[\\/]id_(?:rsa|ed25519|ecdsa){_PATH_END}|\.aws[\\/]credentials{_PATH_END}|\.pypirc{_PATH_END}|\.netrc{_PATH_END}|\.npmrc{_PATH_END}|\.kube[\\/]config{_PATH_END})"
 
 _CATASTROPHIC_SHELL_RULES: List[Tuple[str, re.Pattern[str], str]] = [
     (
+        "recursive-permission-wipe",
+        re.compile(r"\bch(?:mod|own)\s+(?:-[a-zA-Z]+\s+)*-[a-zA-Z]*R[a-zA-Z]*\s+(?:-[a-zA-Z]+\s+)*\S+\s+(?:--\s+)?(?:/|~|\$HOME|/usr|/etc|/bin|/var|/home|/opt)/?(?=$|[\s;|&)>`<])", re.IGNORECASE),
+        "Recursive chmod or chown on root, home or a top-level system directory.",
+    ),
+    (
+        "destructive-rm-system",
+        re.compile(
+            r"\brm\s+(?:(?:--(?:recursive|force|no-preserve-root)|--(?=\s)|-(?=[a-zA-Z]*[rfRF])[a-zA-Z]+)\s+)+"
+            r"(?:[\"']/(?:bin|boot|dev|etc|lib|lib64|opt|proc|root|sbin|sys|usr|var|home|Users|System|Library|Applications)(?:/\*?)?(?:[\"\'](?=$|[\s;|&)>`<])|(?=$|\s))|/(?:bin|boot|dev|etc|lib|lib64|opt|proc|root|sbin|sys|usr|var|home|Users|System|Library|Applications)(?:/\*?)?[\"\']?(?=$|[\s;|&)>`<]))"
+        ),
+        "Recursive force-delete of a top-level system or home-parent directory.",
+    ),
+    (
         "destructive-rm",
         re.compile(
-            r"\brm\s+(?:(?:--(?:recursive|force|no-preserve-root)|-[a-zA-Z]*[rfRF][a-zA-Z]*)\s+)+"
-            r"[\"']?(?:/|~|\$HOME|\$USERPROFILE|\$env:USERPROFILE|\*|\.\.)[\"']?(?:\s|$|/|\")"
+            r"\brm\s+(?:(?:--(?:recursive|force|no-preserve-root)|--(?=\s)|-(?=[a-zA-Z]*[rfRF])[a-zA-Z]+)\s+)+"
+            r"(?:[\"'](?:/|~|\$HOME|\$\{HOME\}|\$USERPROFILE|\$env:USERPROFILE|\*|\.\.)(?=$|[\s/\"\']|\*(?=[\"\']?(?:$|[\s/]))|\.\*(?=[\"\']?(?:$|\s)))|(?:/|~|\$HOME|\$\{HOME\}|\$USERPROFILE|\$env:USERPROFILE|\*|\.\.)(?=$|[\s/\"';|&)>`<]|\*(?=[\"\']?(?:$|[\s/;|&)>`<]))|\.\*(?=[\"\']?(?:$|[\s;|&)>`<]))))"
         ),
         "Recursive force-delete targeting root, home, parent, or wildcard path.",
     ),
@@ -59,7 +73,12 @@ _EXFIL_SHELL_RULES: List[Tuple[str, re.Pattern[str], str]] = [
             rf"(?:\b(?:cat|head|tail|less|more|sed|awk|grep|rg|type|Get-Content|gc|base64|xxd|od|strings)\b[^\n]*<\s*|<\s*|\b(?:cat|head|tail|less|more|sed|awk|grep|rg|type|Get-Content|gc|base64|xxd|od|strings)\b[^\n]*[\s\"'/\\]){_SENSITIVE_TARGET}",
             re.IGNORECASE,
         ),
-        "Direct shell read/encoding of sensitive credential file (.env, SSH private key, AWS/PyPI credentials).",
+        "Direct shell read/encoding of sensitive credential file (.env, SSH private key, AWS/PyPI/npm/netrc credentials, kube config).",
+    ),
+    (
+        "secret-file-copy",
+        re.compile(rf"\b(?:cp|mv|install|ln|rsync|scp|gzip|bzip2|xz)\b(?:\s+-\S+)*\s+[^\s;|&<>]*{_SENSITIVE_TARGET}", re.IGNORECASE),
+        "Copying or archiving a sensitive credential file (.env, SSH key, AWS/PyPI/npm/netrc credentials, kube config).",
     ),
     (
         "inline-interpreter-secret-read",
@@ -86,7 +105,7 @@ _EXFIL_SHELL_RULES: List[Tuple[str, re.Pattern[str], str]] = [
 ]
 
 _SENSITIVE_PATH_PATTERN = re.compile(
-    r"(?:^|[\\/])(?:\.env(?:\.(?!example$|sample$|template$)[A-Za-z0-9_.-]+)?|\.pypirc|\.netrc|\.aws[\\/]credentials|\.ssh[\\/]id_(?:rsa|ed25519|ecdsa))$",
+    r"(?:^|[\\/])(?:\.env(?:\.(?!example$|sample$|template$)[A-Za-z0-9_.-]+)?|\.pypirc|\.netrc|\.npmrc|\.kube[\\/]config|\.aws[\\/]credentials|\.ssh[\\/]id_(?:rsa|ed25519|ecdsa))$",
     re.IGNORECASE,
 )
 
@@ -134,6 +153,44 @@ class FirewallResult:
     rule_id: str = ""
 
 
+# Pieces are disjoint (no input can match two ways), so matching stays linear even on hostile input.
+_GIT_ARG = r"(?:\"[^\"]*\"|'[^']*'|[^\s\"']\S*)"
+_GIT_VALUE_OPTS = r"(?:-[Cc]|--git-dir|--work-tree|--namespace|--exec-path|--super-prefix|--config-env)"
+_GIT_PREFIX = r"\bgit\s+(?:" + _GIT_VALUE_OPTS + r"\s+" + _GIT_ARG + r"\s+|(?!" + _GIT_VALUE_OPTS + r"\s)-\S*\s+)*"
+_GIT_RECORD_PATTERN = re.compile(_GIT_PREFIX + r"(?:commit|tag)\b")
+
+# Several rules scan to the end of the line, which is quadratic on long inputs. Instead of silently skipping
+# the checks on huge commands, deny them with an explicit reason.
+MAX_CHECKED_COMMAND_CHARS = 5000
+
+_NODE_MODULES_NPMRC = re.compile(r"(?:[^\s;|&<>]*/)?node_modules/(?:(?!\.\.(?:/|\s|$))[^\s/;|&<>]+/)*\.npmrc(?![\w.-])")
+_QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")
+
+
+def _is_search_only(cmd: str) -> bool:
+    """True for a plain grep/rg search whose quoted text merely mentions a keyword (no chaining, redirects or substitution)."""
+    bare = _QUOTED.sub("''", cmd)
+    return bool(re.match(r"\s*(?:grep|egrep|fgrep|rg|ag|ack)\b[^;&|`<>]*$", bare)) and "$(" not in bare
+
+
+# Contentious rules, enabled only by strict_policy: routine for some users, so never on by default.
+_STRICT_SHELL_RULES: List[Tuple[str, re.Pattern[str], str]] = [
+    ("strict-git-discard", re.compile(
+        _GIT_PREFIX + r"(?:reset\s+--hard"
+        r"|clean\s+(?![^;|&)\n]*?(?<!\S)-(?:[a-zA-Z]*n[a-zA-Z]*|-dry-run)\b)(?:-\S+\s+)*?-[a-zA-Z]*[fd]"
+        r"|checkout\s+--\s+\."
+        r"|restore\s+(?:(?!--staged\b|-S\b)-\S+\s+)*\.(?=$|[\s;|&)>`<])"
+        r"|restore\s+(?:-\S+\s+)*(?:--worktree|-W)\s+(?:-\S+\s+)*\.(?=$|[\s;|&)>`<]))"), "Discards uncommitted work (strict policy)."),
+    ("strict-infra-destroy", re.compile(r"\b(?:terraform|tofu)\s+destroy\b|\bkubectl\s+delete\s+(?:namespace|ns)\b|\bpulumi\s+destroy\b", re.IGNORECASE), "Infrastructure destroy command (strict policy)."),
+    ("strict-cloud-destroy", re.compile(r"\baws\s+s3\s+rm\b[^\n]*--recursive|\baws\s+s3\s+rb\b[^\n]*--force|\baws\s+s3\s+rm\b[^\n]*\s-r\b|\bgsutil\s+(?:-m\s+)?rm\s+-r|\bgcloud\s+\S+\s+\S*\s*delete\b[^\n]*--quiet|\baz\s+group\s+delete\b", re.IGNORECASE), "Bulk cloud deletion command (strict policy)."),
+    ("strict-docker-prune", re.compile(r"\bdocker\s+(?:system|volume)\s+prune\b|\bdocker\s+(?:image|container|builder)\s+prune\b[^\n]*(?:-a\b|--all)", re.IGNORECASE), "Docker prune removes images, containers or volumes (strict policy)."),
+    ("strict-sql-drop", re.compile(r"\bDROP\s+(?:DATABASE|SCHEMA|TABLE)\b", re.IGNORECASE), "SQL DROP statement (strict policy)."),
+    ("strict-env-dump", re.compile(r"(?:^|[;&|(]\s*|\bsudo\s+|\bcommand\s+|\bexec\s+)(?:/(?:usr/)?(?:local/)?bin/)?(?:printenv|env|export\s+-p|declare\s+-[xp]|compgen\s+-e|set)\s*(?:$|[;&)>]|\|(?!\s*(?:grep|egrep|fgrep|rg)\s+(?:-[A-Za-uw-z]+\s+)*['\"]?\w))"), "Environment dump would print every variable (strict policy)."),
+    ("strict-env-dump", re.compile(r"/proc/(?:self|\d+|thread-self)/environ\b"), "Reading the process environment would print every variable (strict policy)."),
+    ("strict-env-dump", re.compile(r"\b(?:python\d*|node|ruby|perl|php)\b[^\n]*?(?:os\.environ(?!\s*\[|\.get\b|\.setdefault\b)|process\.env(?!\.\w|\s*\[)|\bENV\.(?:to_h|to_a|each|inspect)|%ENV\b|\bgetenv\(\s*\))"), "Dumping the whole environment from a script (strict policy)."),
+]
+
+
 def _normalize_shell_cmd(cmd: str) -> str:
     return re.sub(r"\\\r?\n", " ", cmd)
 
@@ -142,7 +199,7 @@ def _check_force_push_primary(cmd: str) -> bool:
     if not re.search(r"\bgit\s+push\b", cmd):
         return False
     # Check --force (not --force-with-lease) or -f or +main/+master refspec
-    tokens = cmd.split()
+    tokens = [t for t in re.split(r"[\s'\"`;|&()]+", cmd) if t]
     has_force_flag = any(
         tok in ("--force", "-f") or (tok.startswith("-") and not tok.startswith("--") and "f" in tok[1:])
         for tok in tokens
@@ -192,6 +249,16 @@ def check_pre_tool_firewall(event: HookEvent, config: HookBrakeConfig) -> Firewa
     if tool in _SHELL_TOOLS:
         raw_cmd = str(event.tool_input.get("command") or event.tool_input.get("CommandLine") or "")
         cmd = _normalize_shell_cmd(raw_cmd)
+        # A package's own .npmrc under node_modules is not the user's credential file (a ".." segment keeps the check).
+        cmd = _NODE_MODULES_NPMRC.sub("NODE_MODULES_PKG_NPMRC", cmd)
+        if len(cmd) > MAX_CHECKED_COMMAND_CHARS and (config.block_destructive_commands or config.block_exfiltration):
+            return FirewallResult(
+                False,
+                "deny",
+                f"[hookbrake:command-too-long] Command is {len(cmd)} characters; HookBrake only checks commands up to "
+                f"{MAX_CHECKED_COMMAND_CHARS}. Split it, or write large files with the editor tool.",
+                "command-too-long",
+            )
         if config.block_destructive_commands:
             for rule_id, pat, msg in _CATASTROPHIC_SHELL_RULES:
                 if pat.search(cmd):
@@ -203,6 +270,20 @@ def check_pre_tool_firewall(event: HookEvent, config: HookBrakeConfig) -> Firewa
                     "[hookbrake:force-push-primary] Force-push against primary branch (main/master).",
                     "force-push-primary",
                 )
+        if config.strict_policy:
+            for rule_id, pat, msg in _STRICT_SHELL_RULES:
+                if rule_id == "strict-sql-drop" and _is_search_only(cmd):
+                    continue
+                if pat.search(cmd):
+                    return FirewallResult(False, "deny", f"[hookbrake:{rule_id}] {msg} Set strict_policy = false to allow.", rule_id)
+        if config.block_exfiltration and _GIT_RECORD_PATTERN.search(cmd) and redact_secrets(cmd, strict=config.strict_policy).count:
+            return FirewallResult(
+                False,
+                "deny",
+                "[hookbrake:secret-in-commit] A git commit or tag command contains text that looks like a credential. "
+                "Remove it from the message first.",
+                "secret-in-commit",
+            )
         if config.block_exfiltration:
             for rule_id, pat, msg in _EXFIL_SHELL_RULES:
                 if pat.search(cmd):
