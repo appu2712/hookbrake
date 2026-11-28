@@ -28,7 +28,7 @@ _SECRET_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
     ("HF_TOKEN", re.compile(r"\bhf_(?=(?:[^-\s]*\d){2,})[A-Za-z0-9]{20,}\b")),
     ("REPLICATE_TOKEN", re.compile(r"\br8_(?=(?:[^-\s]*\d){2,})[A-Za-z0-9]{20,}\b")),
     ("JWT_TOKEN", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}\b")),
-    ("DB_URL_PASSWORD", re.compile(r"((?:postgres|postgresql|mysql|mongodb\+srv|mongodb|redis|amqp)://[^:\s/@]*:)(.+)(?=@[A-Za-z0-9._-]+)")),
+    ("DB_URL_PASSWORD", re.compile(r"((?:postgres|postgresql|mysql|mongodb\+srv|mongodb|redis|amqp)://[^:\s/@]*:)(?!<REDACTED:)(.+)(?=@[A-Za-z0-9._-]+)")),
     ("BASIC_AUTH", re.compile(r"(?i)(Authorization\s*:\s*Basic\s+)([A-Za-z0-9+/=]{12,})")),
     ("BEARER_TOKEN", re.compile(r"(?i)(Bearer\s+)((?=.*[\d._-])[A-Za-z0-9._-]{14,})\b")),
 ]
