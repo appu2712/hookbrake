@@ -42,15 +42,10 @@ class RedactionResult:
 
 
 # Generic NAME=value secrets. Off by default because ordinary configuration text can match; enabled by strict_policy.
-_BENIGN_NAME_SUFFIX = re.compile(r"(?i)(?:COUNT|LIMIT|LENGTH|SIZE|TTL|FILE|PATH|DIR|NAME|PREFIX|SUFFIX|LABEL|REF)[A-Z0-9_.-]{0,8}\s*[=:]\s*[\"']?$")
+_BENIGN_NAME_SUFFIX = re.compile(r"(?i)(?:COUNT|LIMIT|LENGTH|SIZE|TTL|FILE|PATH|DIR|NAME|PREFIX|SUFFIX|LABEL|REF)[A-Z0-9_.-]{0,8}\\?[\"']?\s*[=:]\s*\\?[\"']?$")
 _GENERIC_SECRET_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
-    (
-        "GENERIC_ASSIGNMENT",
-        re.compile(
-            r"(?i)(\b[A-Z0-9_.-]{0,40}(?:PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY)(?:[_.-][A-Z0-9_.-]{0,39})?\s*[=:]\s*[\"']?)"
-            r"(?!<REDACTED:|\$|\{\{|<|your[_-]|xxx|changeme|example|placeholder)([A-Za-z0-9/+_.~=-]{8,})([\"']?)"
-        ),
-    ),
+    # Order matters: the quoted-value patterns run before the unquoted one so a quoted value is redacted whole. The unquoted
+    # pattern stops at the first character outside its charset and would leave the rest of a quoted value behind.
     (
         "PASSWORD_FLAG",
         re.compile(
@@ -64,15 +59,46 @@ _GENERIC_SECRET_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
     (
         "GENERIC_ASSIGNMENT",
         re.compile(
-            r"(?i)(\b[A-Z0-9_.-]{0,40}(?:PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY)(?:[_.-][A-Z0-9_.-]{0,39})?\s*[=:]\s*\")"
-            r"(?!<REDACTED:|\$|\{\{|<|your[_-]|xxx|changeme|example|placeholder)([^\"\n]{8,200})(\")"
+            r"(?i)(\b[A-Z0-9_.-]{0,40}(?:PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY)(?:[_.-][A-Z0-9_.-]{0,39})?[\"']?\s*[=:]\s*\")"
+            r"(?!<REDACTED:|\$|\{\{|<|your[_-]|xxx|changeme|example|placeholder)((?:[^\"\\]|\\.){8,20000})(\")"
         ),
     ),
     (
         "GENERIC_ASSIGNMENT",
         re.compile(
-            r"(?i)(\b[A-Z0-9_.-]{0,40}(?:PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY)(?:[_.-][A-Z0-9_.-]{0,39})?\s*[=:]\s*')"
-            r"(?!<REDACTED:|\$|\{\{|<|your[_-]|xxx|changeme|example|placeholder)([^'\n]{8,200})(')"
+            r"(?i)(\b[A-Z0-9_.-]{0,40}(?:PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY)(?:[_.-][A-Z0-9_.-]{0,39})?[\"']?\s*[=:]\s*')"
+            r"(?!<REDACTED:|\$|\{\{|<|your[_-]|xxx|changeme|example|placeholder)((?:[^'\\]|\\.){8,20000})(')"
+        ),
+    ),
+    # JSON inside a JSON string (one level of escaping): {\"password\": \"value\"}. Deeper nesting is not covered.
+    (
+        "GENERIC_ASSIGNMENT",
+        re.compile(
+            r"(?i)(\b[A-Z0-9_.-]{0,40}(?:PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY)(?:[_.-][A-Z0-9_.-]{0,39})?\\\"\s*[=:]\s*\\\")"
+            r"(?!<REDACTED:|\$|\{\{|<|your[_-]|xxx|changeme|example|placeholder)((?:[^\\]|\\\\\\\"|\\\\(?!\\\")|\\(?![\\\"])){8,20000}?)(\\\")"
+        ),
+    ),
+    # Fail closed: a quoted value with no closing quote within 20,000 characters is redacted to the end of the output
+    # instead of leaving a marker followed by the rest of the secret.
+    (
+        "GENERIC_ASSIGNMENT",
+        re.compile(
+            r"(?i)(\b[A-Z0-9_.-]{0,40}(?:PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY)(?:[_.-][A-Z0-9_.-]{0,39})?[\"']?\s*[=:]\s*\")"
+            r"(?!<REDACTED:|\$|\{\{|<|your[_-]|xxx|changeme|example|placeholder)(?!(?:[^\"\\]|\\.){0,20000}\")([\s\S]{8,})\Z"
+        ),
+    ),
+    (
+        "GENERIC_ASSIGNMENT",
+        re.compile(
+            r"(?i)(\b[A-Z0-9_.-]{0,40}(?:PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY)(?:[_.-][A-Z0-9_.-]{0,39})?[\"']?\s*[=:]\s*')"
+            r"(?!<REDACTED:|\$|\{\{|<|your[_-]|xxx|changeme|example|placeholder)(?!(?:[^'\\]|\\.){0,20000}')([\s\S]{8,})\Z"
+        ),
+    ),
+    (
+        "GENERIC_ASSIGNMENT",
+        re.compile(
+            r"(?i)(\b[A-Z0-9_.-]{0,40}(?:PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY)(?:[_.-][A-Z0-9_.-]{0,39})?[\"']?\s*[=:]\s*[\"']?)"
+            r"(?!<REDACTED:|\$|\{\{|<|your[_-]|xxx|changeme|example|placeholder)([A-Za-z0-9/+_.~=-]{8,}[^\s\"',;}\])]*)([\"']?)"
         ),
     ),
     (
