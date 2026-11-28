@@ -10,10 +10,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List
 
+_TOMLI_BROKEN = None
 try:
     import tomllib  # Python 3.11+
-except ImportError:  # pragma: no cover - Python 3.10 fallback
-    tomllib = None  # type: ignore[assignment]
+except ImportError:  # pragma: no cover - Python 3.10
+    try:
+        import tomli as tomllib  # type: ignore[no-redef]  # optional full TOML parser for 3.10
+    except ImportError:
+        tomllib = None  # type: ignore[assignment]  # not installed: the built-in simple parser is used
+    except Exception as _exc:  # installed but broken: do not guess, config reads fail closed (see _read_toml_file)
+        tomllib = None  # type: ignore[assignment]
+        _TOMLI_BROKEN = f"{_exc.__class__.__name__}: {_exc}"
 
 
 def _default_home() -> Path:
@@ -207,6 +214,11 @@ def _read_toml_file(path: Path, strict: bool = False) -> Dict[str, Any]:
     if not _policy_file_exists(path, "config" if strict else "repo config"):
         return {}
     which = "config" if strict else "repo config"
+    if tomllib is None and _TOMLI_BROKEN:
+        raise ConfigError(
+            f"cannot read {which} '{path}': the optional 'tomli' package is installed but failed to import "
+            f"({_TOMLI_BROKEN}); refusing to continue without knowing the policy. Reinstall or uninstall tomli."
+        )
     try:
         raw = path.read_bytes().decode("utf-8", errors="replace")
     except OSError as exc:
