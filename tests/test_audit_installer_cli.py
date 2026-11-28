@@ -91,14 +91,14 @@ class TestAuditInstallerAndCLI(unittest.TestCase):
             res = install_hooks(claude=True, home_override=home)
             self.assertEqual(res["claude"], "installed")
 
-            # Malformed hookbrake.toml must warn and fall back cleanly instead of crashing
+            # A malformed hookbrake.toml must fail closed with a clear ConfigError, not crash and not be skipped
             bad_toml = Path(tmp) / "hookbrake.toml"
             bad_toml.write_text("broken = [\n", encoding="utf-8")
-            from hookbrake.config import load_config
-            with redirect_stderr(io.StringIO()) as err:
-                cfg = load_config(tmp)
-            self.assertEqual(cfg.compact_threshold_chars, 4000)
-            self.assertIn("Warning: ignoring malformed config", err.getvalue())
+            from hookbrake.config import ConfigError, load_config
+            # A repo policy that cannot be parsed is not guessed at: ConfigError (hooks deny, wrap refuses).
+            with self.assertRaises(ConfigError) as ctx:
+                load_config(tmp)
+            self.assertIn("repo config", str(ctx.exception))
 
     def test_audit_codex_rollout_json_string_arguments(self):
         with tempfile.TemporaryDirectory() as tmp:
