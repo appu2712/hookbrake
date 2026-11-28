@@ -10,6 +10,7 @@ from typing import List, Optional
 
 from .adapters import HarnessType, HookEvent
 from .circuit_breaker import check_loop_breaker
+from .state import compute_git_state_hash
 from .compactor import compact_output
 from .config import HookBrakeConfig, load_config
 from .firewall import check_pre_tool_firewall
@@ -108,6 +109,7 @@ def run_wrapped_command(
         tool_name="Bash",
         output_hash=str(hash(combined)),
         is_error=(proc.returncode != 0),
+        git_hash=compute_git_state_hash(resolved_cwd),
     )
     if secrets_count > 0 or chars_saved > 0:
         store.record_metric(
