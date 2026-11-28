@@ -24,7 +24,11 @@ def run_doctor(home: Path, config: HookBrakeConfig) -> List[Dict[str, str]]:
                 text = path.read_text(encoding="utf-8")
                 found = "hookbrake" in text
                 status = "hook entry present" if found else "not installed"
-                note = "file text mentions hookbrake; HookBrake did not run the tool to confirm the hook fires"
+                note = (
+                    "file text mentions hookbrake; HookBrake did not run the tool to confirm the hook fires"
+                    if found
+                    else "settings file exists and does not mention hookbrake"
+                )
             except OSError as exc:
                 status, note = "unknown", f"unreadable: {exc.__class__.__name__}"
         rows.append({"check": f"{name} hook", "status": status, "detail": f"{path}: {note}"})
