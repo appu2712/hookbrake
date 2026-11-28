@@ -42,6 +42,44 @@ _SECRET_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
 _ASSIGNMENT_KEYWORD = re.compile(r"(?i)PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY")
 
 
+_KEYWORD_AT = re.compile(r"(?i)(?=(?:PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY))")
+_START = re.compile(r"(?i)\b(?=[A-Z0-9_.-]*\Z)")  # a word boundary, then name characters up to the end
+
+
+def _sub_assignment(pattern: "re.Pattern[str]", repl, text: str) -> str:
+    """pattern.sub for the GENERIC_ASSIGNMENT patterns that does not try every word boundary.
+
+    Every one of those patterns is: a word boundary, up to 40 name characters, a keyword, then a suffix that does not
+    depend on where the match started. So for each keyword position the only start worth trying is the first word
+    boundary inside the run of name characters that ends at the keyword (at most 40 back, and not before the previous
+    replacement), and one pattern.match from there decides it. Keywords are visited left to right and the search
+    resumes after each replacement, as sub does. Only the 40 characters before a keyword are looked at.
+    Checked against pattern.sub in tests/test_redactor_assignment_equivalence.py."""
+    out: List[str] = []
+    last = 0
+    start = _START.search
+    for km in _KEYWORD_AT.finditer(text):
+        k = km.start()
+        if k < last:
+            continue
+        # leftmost word boundary within 40 characters before the keyword (not before the previous replacement) such
+        # that everything from it through the keyword's first character is a name character
+        sm = start(text, max(last, k - 40), k + 1)
+        if not sm:
+            continue
+        j = sm.start()
+        m = pattern.match(text, j)
+        if not m:
+            continue
+        out.append(text[last:m.start()])
+        out.append(repl(m))
+        last = m.end()
+    if not out:
+        return text
+    out.append(text[last:])
+    return "".join(out)
+
+
 @dataclass
 class RedactionResult:
     text: str
@@ -186,6 +224,9 @@ def redact_secrets(text: str, strict: bool = False) -> RedactionResult:
             digest = hashlib.sha256(secret.encode("utf-8")).hexdigest()[:6]
             return f"{prefix}<REDACTED:{kind}:{digest}>{suffix}"
 
-        redacted = pattern.sub(_replacer, redacted)
+        if label == "GENERIC_ASSIGNMENT":
+            redacted = _sub_assignment(pattern, _replacer, redacted)
+        else:
+            redacted = pattern.sub(_replacer, redacted)
 
     return RedactionResult(text=redacted, count=total, types_found=found_types)
