@@ -17,6 +17,30 @@ _READ_TOOLS = {"read", "read_file", "view_file"}
 _WRITE_TOOLS = {"write", "edit", "multiedit", "write_to_file", "replace_file_content", "multi_replace_file_content"}
 
 
+# Repeating a read-only local git inspection (waiting for CI, a deploy or another process) is legitimate, so it gets a
+# higher identical-repeat limit than other commands. Anything with shell operators, redirects or substitution is not
+# treated as read-only. Mutating or failing commands keep the normal limit (config.max_identical_retries).
+READONLY_POLL_LIMIT = 20
+_READONLY_GIT = re.compile(
+    r"^git(?:\s+-C\s+(?:\"[^\"]*\"|'[^']*'|[^\s\"']\S*))?\s+(?:"
+    r"(?:status|log|diff|show|rev-parse|ls-files|describe)(?:\s+(?:--?[A-Za-z][\w-]*(?:=[\w./:@^~-]+)?|[\w./:@^~-]+))*"
+    r"|remote\s+-v"
+    r"|branch(?:\s+(?:--list|-a|-r|-v|-vv))*"
+    r")\s*$"
+)
+
+
+def _is_readonly_poll(event: HookEvent) -> bool:
+    if event.tool_name.strip().lower() not in {"bash", "run_command", "run_shell_command", "shell", "execute_command", "terminal"}:
+        return False
+    cmd = str(event.tool_input.get("command") or event.tool_input.get("CommandLine") or "").strip()
+    if not cmd or len(cmd) > 300 or re.search(r"[;&|<>`$()\n\\]", cmd):
+        return False
+    if re.search(r"\s--output(?:=|\s)|\s-o\s|\s--ext-diff|\s--textconv", cmd):
+        return False
+    return bool(_READONLY_GIT.match(cmd))
+
+
 @dataclass
 class LoopDecision:
     allowed: bool
@@ -82,7 +106,7 @@ def evaluate_pre_tool_loop(
     target_key = _normalize_target_key(event)
     tool_lower = event.tool_name.strip().lower()
 
-    recent = store.recent_calls(event.session_id, limit=12)
+    recent = store.recent_calls(event.session_id, limit=max(12, READONLY_POLL_LIMIT + 2))
 
     # 1. Consecutive identical retry loop in the same working-tree state
     consec_same = 0
@@ -92,7 +116,10 @@ def evaluate_pre_tool_loop(
         else:
             break
 
-    if consec_same >= max(1, config.max_identical_retries - 1):
+    retry_limit = max(1, config.max_identical_retries - 1)
+    if _is_readonly_poll(event):
+        retry_limit = max(retry_limit, READONLY_POLL_LIMIT - 1)
+    if consec_same >= retry_limit:
         return (
             LoopDecision(
                 allowed=False,
