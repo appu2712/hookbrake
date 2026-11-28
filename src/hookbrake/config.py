@@ -221,6 +221,7 @@ class HookBrakeConfig:
     check_test_tampering: bool = True
     home_dir: Path = field(default_factory=_default_home)
     custom_block_patterns: List[str] = field(default_factory=list)
+    readonly_poll_commands: List[str] = field(default_factory=list)
 
     @property
     def db_path(self) -> Path:
@@ -239,6 +240,7 @@ class HookBrakeConfig:
 #  - booleans below may only be set to True,
 #  - numeric thresholds may only be lowered,
 #  - custom_block_patterns is ignored (repo-supplied regexes run on every command: ReDoS risk).
+#  - readonly_poll_commands is ignored (it raises the loop limit for commands a repo names).
 _BOOL_FIELDS = (
     "redact_secrets",
     "block_destructive_commands",
@@ -253,7 +255,7 @@ _INT_FIELDS = (
     "max_ping_pong_cycles",
     "compact_threshold_chars",
 )
-_LIST_FIELDS = ("custom_block_patterns",)
+_LIST_FIELDS = ("custom_block_patterns", "readonly_poll_commands")
 
 
 def _flatten_for_lookup(data: Dict[str, Any]) -> Dict[str, Any]:
