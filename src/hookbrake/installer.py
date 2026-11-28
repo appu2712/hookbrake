@@ -89,6 +89,14 @@ def _read_json(path: Path) -> Dict[str, Any]:
     return parsed
 
 
+def _hooks_object(data: Dict[str, Any], path: Path) -> Dict[str, Any]:
+    """Return data["hooks"], creating it when absent; a value that is not an object is an error, not a crash."""
+    hooks = data.setdefault("hooks", {})
+    if not isinstance(hooks, dict):
+        raise ValueError(f"Expected 'hooks' in '{path}' to be a JSON object, got {type(hooks).__name__}. File not changed; fix it first.")
+    return hooks
+
+
 def _write_json(path: Path, data: Dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
@@ -107,7 +115,7 @@ def _upsert_claude_or_gemini(
 ) -> str:
     _backup_file(settings_path)
     data = _read_json(settings_path)
-    hooks = data.setdefault("hooks", {})
+    hooks = _hooks_object(data, settings_path)
     cmd = _hook_command(harness)
 
     for ev in event_names:
@@ -153,7 +161,7 @@ def _upsert_cursor(hooks_path: Path, uninstall: bool = False) -> str:
     data = _read_json(hooks_path)
     if "version" not in data:
         data["version"] = 1
-    hooks = data.setdefault("hooks", {})
+    hooks = _hooks_object(data, hooks_path)
     cmd = _hook_command("cursor")
 
     for ev in ("beforeShellExecution", "afterShellExecution", "beforeMCPExecution", "afterMCPExecution"):
