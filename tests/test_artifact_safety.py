@@ -25,6 +25,11 @@ KINDS = ["compact"]
 @unittest.skipUnless(_POSIX_NON_ROOT, "needs POSIX non-root")
 class ArtifactSafety(unittest.TestCase):
     def test_planted_symlink_to_existing_file_is_not_followed(self):
+        # Contract change (2026-11-29): the writer is no-clobber. Previously the
+        # planted symlink was atomically
+        # REPLACED by the fresh 0600 file. Now nothing is written through or over a planted
+        # link: the victim and the link stay exactly as they are, and the compacted output
+        # honestly advertises "full output could not be saved".
         for kind in KINDS:
             with self.subTest(kind=kind), tempfile.TemporaryDirectory() as td:
                 tmp_path = Path(td)
@@ -34,7 +39,8 @@ class ArtifactSafety(unittest.TestCase):
                 out, full = _run(kind, d)
                 self.assertEqual(victim.read_text(), "VICTIM"); self.assertEqual(stat.S_IMODE(os.stat(victim).st_mode), 0o644)
                 f = d / _name(text)
-                self.assertFalse(f.is_symlink()); self.assertEqual(f.read_text(), full); self.assertEqual(stat.S_IMODE(os.stat(f).st_mode), 0o600)
+                self.assertTrue(f.is_symlink(), "planted symlink must be left in place, not replaced")
+                self.assertIn("could not be saved", out)
 
     def test_dangling_symlink_creates_nothing_outside(self):
         for kind in KINDS:
@@ -45,14 +51,19 @@ class ArtifactSafety(unittest.TestCase):
                 os.symlink(target, d / _name(text)); _run(kind, d)
                 self.assertFalse(target.exists())
 
-    def test_stale_same_name_file_is_replaced(self):
+    def test_stale_same_name_file_is_not_clobbered(self):
+        # Contract change (2026-11-29): a file already at the
+        # content-derived name with DIFFERENT content (stale partial, hash-prefix collision,
+        # or plant) is never overwritten; the write fails safe and the marker says the output
+        # could not be saved. Same-content files are reused (see test_artifact_writer.py).
         for kind in KINDS:
             with self.subTest(kind=kind), tempfile.TemporaryDirectory() as td:
                 tmp_path = Path(td)
                 text = DENSE if kind == "window" else LOG
                 d = tmp_path / "a"; d.mkdir(); (d / _name(text)).write_text("OLD PARTIAL")
                 out, full = _run(kind, d)
-                self.assertEqual((d / _name(text)).read_text(), full)
+                self.assertEqual((d / _name(text)).read_text(), "OLD PARTIAL")
+                self.assertIn("could not be saved", out)
 
     def test_unwritable_dir_does_not_raise_and_advertises_no_file(self):
         for kind in KINDS:

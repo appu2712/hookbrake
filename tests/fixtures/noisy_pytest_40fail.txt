@@ -1,0 +1,450 @@
+============================= test session starts ==============================
+platform linux -- Python 3.10.12, pytest-7.2.2, pluggy-1.7.0 -- /venv/bin/python
+cachedir: .pytest_cache
+rootdir: /repo
+collecting ... collected 40 items
+
+tests/test_many_fail.py::test_check_00 FAILED                            [  2%]
+tests/test_many_fail.py::test_check_01 FAILED                            [  5%]
+tests/test_many_fail.py::test_check_02 FAILED                            [  7%]
+tests/test_many_fail.py::test_check_03 FAILED                            [ 10%]
+tests/test_many_fail.py::test_check_04 FAILED                            [ 12%]
+tests/test_many_fail.py::test_check_05 FAILED                            [ 15%]
+tests/test_many_fail.py::test_check_06 FAILED                            [ 17%]
+tests/test_many_fail.py::test_check_07 FAILED                            [ 20%]
+tests/test_many_fail.py::test_check_08 FAILED                            [ 22%]
+tests/test_many_fail.py::test_check_09 FAILED                            [ 25%]
+tests/test_many_fail.py::test_check_10 FAILED                            [ 27%]
+tests/test_many_fail.py::test_check_11 FAILED                            [ 30%]
+tests/test_many_fail.py::test_check_12 FAILED                            [ 32%]
+tests/test_many_fail.py::test_check_13 FAILED                            [ 35%]
+tests/test_many_fail.py::test_check_14 FAILED                            [ 37%]
+tests/test_many_fail.py::test_check_15 FAILED                            [ 40%]
+tests/test_many_fail.py::test_check_16 FAILED                            [ 42%]
+tests/test_many_fail.py::test_check_17 FAILED                            [ 45%]
+tests/test_many_fail.py::test_check_18 FAILED                            [ 47%]
+tests/test_many_fail.py::test_check_19 FAILED                            [ 50%]
+tests/test_many_fail.py::test_check_20 FAILED                            [ 52%]
+tests/test_many_fail.py::test_check_21 FAILED                            [ 55%]
+tests/test_many_fail.py::test_check_22 FAILED                            [ 57%]
+tests/test_many_fail.py::test_check_23 FAILED                            [ 60%]
+tests/test_many_fail.py::test_check_24 FAILED                            [ 62%]
+tests/test_many_fail.py::test_check_25 FAILED                            [ 65%]
+tests/test_many_fail.py::test_check_26 FAILED                            [ 67%]
+tests/test_many_fail.py::test_check_27 FAILED                            [ 70%]
+tests/test_many_fail.py::test_check_28 FAILED                            [ 72%]
+tests/test_many_fail.py::test_check_29 FAILED                            [ 75%]
+tests/test_many_fail.py::test_check_30 FAILED                            [ 77%]
+tests/test_many_fail.py::test_check_31 FAILED                            [ 80%]
+tests/test_many_fail.py::test_check_32 FAILED                            [ 82%]
+tests/test_many_fail.py::test_check_33 FAILED                            [ 85%]
+tests/test_many_fail.py::test_check_34 FAILED                            [ 87%]
+tests/test_many_fail.py::test_check_35 FAILED                            [ 90%]
+tests/test_many_fail.py::test_check_36 FAILED                            [ 92%]
+tests/test_many_fail.py::test_check_37 FAILED                            [ 95%]
+tests/test_many_fail.py::test_check_38 FAILED                            [ 97%]
+tests/test_many_fail.py::test_check_39 FAILED                            [100%]
+
+=================================== FAILURES ===================================
+________________________________ test_check_00 _________________________________
+
+    def test_check_00():
+        got = 0 * 2
+>       assert got == 0 * 2 + 1, 'mismatch in case 0: got %r' % got
+E       AssertionError: mismatch in case 0: got 0
+E       assert 0 == ((0 * 2) + 1)
+
+tests/test_many_fail.py:4: AssertionError
+________________________________ test_check_01 _________________________________
+
+    def test_check_01():
+        got = 1 * 2
+>       assert got == 1 * 2 + 1, 'mismatch in case 1: got %r' % got
+E       AssertionError: mismatch in case 1: got 2
+E       assert 2 == ((1 * 2) + 1)
+
+tests/test_many_fail.py:8: AssertionError
+________________________________ test_check_02 _________________________________
+
+    def test_check_02():
+        got = 2 * 2
+>       assert got == 2 * 2 + 1, 'mismatch in case 2: got %r' % got
+E       AssertionError: mismatch in case 2: got 4
+E       assert 4 == ((2 * 2) + 1)
+
+tests/test_many_fail.py:12: AssertionError
+________________________________ test_check_03 _________________________________
+
+    def test_check_03():
+        got = 3 * 2
+>       assert got == 3 * 2 + 1, 'mismatch in case 3: got %r' % got
+E       AssertionError: mismatch in case 3: got 6
+E       assert 6 == ((3 * 2) + 1)
+
+tests/test_many_fail.py:16: AssertionError
+________________________________ test_check_04 _________________________________
+
+    def test_check_04():
+        got = 4 * 2
+>       assert got == 4 * 2 + 1, 'mismatch in case 4: got %r' % got
+E       AssertionError: mismatch in case 4: got 8
+E       assert 8 == ((4 * 2) + 1)
+
+tests/test_many_fail.py:20: AssertionError
+________________________________ test_check_05 _________________________________
+
+    def test_check_05():
+        got = 5 * 2
+>       assert got == 5 * 2 + 1, 'mismatch in case 5: got %r' % got
+E       AssertionError: mismatch in case 5: got 10
+E       assert 10 == ((5 * 2) + 1)
+
+tests/test_many_fail.py:24: AssertionError
+________________________________ test_check_06 _________________________________
+
+    def test_check_06():
+        got = 6 * 2
+>       assert got == 6 * 2 + 1, 'mismatch in case 6: got %r' % got
+E       AssertionError: mismatch in case 6: got 12
+E       assert 12 == ((6 * 2) + 1)
+
+tests/test_many_fail.py:28: AssertionError
+________________________________ test_check_07 _________________________________
+
+    def test_check_07():
+        got = 7 * 2
+>       assert got == 7 * 2 + 1, 'mismatch in case 7: got %r' % got
+E       AssertionError: mismatch in case 7: got 14
+E       assert 14 == ((7 * 2) + 1)
+
+tests/test_many_fail.py:32: AssertionError
+________________________________ test_check_08 _________________________________
+
+    def test_check_08():
+        got = 8 * 2
+>       assert got == 8 * 2 + 1, 'mismatch in case 8: got %r' % got
+E       AssertionError: mismatch in case 8: got 16
+E       assert 16 == ((8 * 2) + 1)
+
+tests/test_many_fail.py:36: AssertionError
+________________________________ test_check_09 _________________________________
+
+    def test_check_09():
+        got = 9 * 2
+>       assert got == 9 * 2 + 1, 'mismatch in case 9: got %r' % got
+E       AssertionError: mismatch in case 9: got 18
+E       assert 18 == ((9 * 2) + 1)
+
+tests/test_many_fail.py:40: AssertionError
+________________________________ test_check_10 _________________________________
+
+    def test_check_10():
+        got = 10 * 2
+>       assert got == 10 * 2 + 1, 'mismatch in case 10: got %r' % got
+E       AssertionError: mismatch in case 10: got 20
+E       assert 20 == ((10 * 2) + 1)
+
+tests/test_many_fail.py:44: AssertionError
+________________________________ test_check_11 _________________________________
+
+    def test_check_11():
+        got = 11 * 2
+>       assert got == 11 * 2 + 1, 'mismatch in case 11: got %r' % got
+E       AssertionError: mismatch in case 11: got 22
+E       assert 22 == ((11 * 2) + 1)
+
+tests/test_many_fail.py:48: AssertionError
+________________________________ test_check_12 _________________________________
+
+    def test_check_12():
+        got = 12 * 2
+>       assert got == 12 * 2 + 1, 'mismatch in case 12: got %r' % got
+E       AssertionError: mismatch in case 12: got 24
+E       assert 24 == ((12 * 2) + 1)
+
+tests/test_many_fail.py:52: AssertionError
+________________________________ test_check_13 _________________________________
+
+    def test_check_13():
+        got = 13 * 2
+>       assert got == 13 * 2 + 1, 'mismatch in case 13: got %r' % got
+E       AssertionError: mismatch in case 13: got 26
+E       assert 26 == ((13 * 2) + 1)
+
+tests/test_many_fail.py:56: AssertionError
+________________________________ test_check_14 _________________________________
+
+    def test_check_14():
+        got = 14 * 2
+>       assert got == 14 * 2 + 1, 'mismatch in case 14: got %r' % got
+E       AssertionError: mismatch in case 14: got 28
+E       assert 28 == ((14 * 2) + 1)
+
+tests/test_many_fail.py:60: AssertionError
+________________________________ test_check_15 _________________________________
+
+    def test_check_15():
+        got = 15 * 2
+>       assert got == 15 * 2 + 1, 'mismatch in case 15: got %r' % got
+E       AssertionError: mismatch in case 15: got 30
+E       assert 30 == ((15 * 2) + 1)
+
+tests/test_many_fail.py:64: AssertionError
+________________________________ test_check_16 _________________________________
+
+    def test_check_16():
+        got = 16 * 2
+>       assert got == 16 * 2 + 1, 'mismatch in case 16: got %r' % got
+E       AssertionError: mismatch in case 16: got 32
+E       assert 32 == ((16 * 2) + 1)
+
+tests/test_many_fail.py:68: AssertionError
+________________________________ test_check_17 _________________________________
+
+    def test_check_17():
+        got = 17 * 2
+>       assert got == 17 * 2 + 1, 'mismatch in case 17: got %r' % got
+E       AssertionError: mismatch in case 17: got 34
+E       assert 34 == ((17 * 2) + 1)
+
+tests/test_many_fail.py:72: AssertionError
+________________________________ test_check_18 _________________________________
+
+    def test_check_18():
+        got = 18 * 2
+>       assert got == 18 * 2 + 1, 'mismatch in case 18: got %r' % got
+E       AssertionError: mismatch in case 18: got 36
+E       assert 36 == ((18 * 2) + 1)
+
+tests/test_many_fail.py:76: AssertionError
+________________________________ test_check_19 _________________________________
+
+    def test_check_19():
+        got = 19 * 2
+>       assert got == 19 * 2 + 1, 'mismatch in case 19: got %r' % got
+E       AssertionError: mismatch in case 19: got 38
+E       assert 38 == ((19 * 2) + 1)
+
+tests/test_many_fail.py:80: AssertionError
+________________________________ test_check_20 _________________________________
+
+    def test_check_20():
+        got = 20 * 2
+>       assert got == 20 * 2 + 1, 'mismatch in case 20: got %r' % got
+E       AssertionError: mismatch in case 20: got 40
+E       assert 40 == ((20 * 2) + 1)
+
+tests/test_many_fail.py:84: AssertionError
+________________________________ test_check_21 _________________________________
+
+    def test_check_21():
+        got = 21 * 2
+>       assert got == 21 * 2 + 1, 'mismatch in case 21: got %r' % got
+E       AssertionError: mismatch in case 21: got 42
+E       assert 42 == ((21 * 2) + 1)
+
+tests/test_many_fail.py:88: AssertionError
+________________________________ test_check_22 _________________________________
+
+    def test_check_22():
+        got = 22 * 2
+>       assert got == 22 * 2 + 1, 'mismatch in case 22: got %r' % got
+E       AssertionError: mismatch in case 22: got 44
+E       assert 44 == ((22 * 2) + 1)
+
+tests/test_many_fail.py:92: AssertionError
+________________________________ test_check_23 _________________________________
+
+    def test_check_23():
+        got = 23 * 2
+>       assert got == 23 * 2 + 1, 'mismatch in case 23: got %r' % got
+E       AssertionError: mismatch in case 23: got 46
+E       assert 46 == ((23 * 2) + 1)
+
+tests/test_many_fail.py:96: AssertionError
+________________________________ test_check_24 _________________________________
+
+    def test_check_24():
+        got = 24 * 2
+>       assert got == 24 * 2 + 1, 'mismatch in case 24: got %r' % got
+E       AssertionError: mismatch in case 24: got 48
+E       assert 48 == ((24 * 2) + 1)
+
+tests/test_many_fail.py:100: AssertionError
+________________________________ test_check_25 _________________________________
+
+    def test_check_25():
+        got = 25 * 2
+>       assert got == 25 * 2 + 1, 'mismatch in case 25: got %r' % got
+E       AssertionError: mismatch in case 25: got 50
+E       assert 50 == ((25 * 2) + 1)
+
+tests/test_many_fail.py:104: AssertionError
+________________________________ test_check_26 _________________________________
+
+    def test_check_26():
+        got = 26 * 2
+>       assert got == 26 * 2 + 1, 'mismatch in case 26: got %r' % got
+E       AssertionError: mismatch in case 26: got 52
+E       assert 52 == ((26 * 2) + 1)
+
+tests/test_many_fail.py:108: AssertionError
+________________________________ test_check_27 _________________________________
+
+    def test_check_27():
+        got = 27 * 2
+>       assert got == 27 * 2 + 1, 'mismatch in case 27: got %r' % got
+E       AssertionError: mismatch in case 27: got 54
+E       assert 54 == ((27 * 2) + 1)
+
+tests/test_many_fail.py:112: AssertionError
+________________________________ test_check_28 _________________________________
+
+    def test_check_28():
+        got = 28 * 2
+>       assert got == 28 * 2 + 1, 'mismatch in case 28: got %r' % got
+E       AssertionError: mismatch in case 28: got 56
+E       assert 56 == ((28 * 2) + 1)
+
+tests/test_many_fail.py:116: AssertionError
+________________________________ test_check_29 _________________________________
+
+    def test_check_29():
+        got = 29 * 2
+>       assert got == 29 * 2 + 1, 'mismatch in case 29: got %r' % got
+E       AssertionError: mismatch in case 29: got 58
+E       assert 58 == ((29 * 2) + 1)
+
+tests/test_many_fail.py:120: AssertionError
+________________________________ test_check_30 _________________________________
+
+    def test_check_30():
+        got = 30 * 2
+>       assert got == 30 * 2 + 1, 'mismatch in case 30: got %r' % got
+E       AssertionError: mismatch in case 30: got 60
+E       assert 60 == ((30 * 2) + 1)
+
+tests/test_many_fail.py:124: AssertionError
+________________________________ test_check_31 _________________________________
+
+    def test_check_31():
+        got = 31 * 2
+>       assert got == 31 * 2 + 1, 'mismatch in case 31: got %r' % got
+E       AssertionError: mismatch in case 31: got 62
+E       assert 62 == ((31 * 2) + 1)
+
+tests/test_many_fail.py:128: AssertionError
+________________________________ test_check_32 _________________________________
+
+    def test_check_32():
+        got = 32 * 2
+>       assert got == 32 * 2 + 1, 'mismatch in case 32: got %r' % got
+E       AssertionError: mismatch in case 32: got 64
+E       assert 64 == ((32 * 2) + 1)
+
+tests/test_many_fail.py:132: AssertionError
+________________________________ test_check_33 _________________________________
+
+    def test_check_33():
+        got = 33 * 2
+>       assert got == 33 * 2 + 1, 'mismatch in case 33: got %r' % got
+E       AssertionError: mismatch in case 33: got 66
+E       assert 66 == ((33 * 2) + 1)
+
+tests/test_many_fail.py:136: AssertionError
+________________________________ test_check_34 _________________________________
+
+    def test_check_34():
+        got = 34 * 2
+>       assert got == 34 * 2 + 1, 'mismatch in case 34: got %r' % got
+E       AssertionError: mismatch in case 34: got 68
+E       assert 68 == ((34 * 2) + 1)
+
+tests/test_many_fail.py:140: AssertionError
+________________________________ test_check_35 _________________________________
+
+    def test_check_35():
+        got = 35 * 2
+>       assert got == 35 * 2 + 1, 'mismatch in case 35: got %r' % got
+E       AssertionError: mismatch in case 35: got 70
+E       assert 70 == ((35 * 2) + 1)
+
+tests/test_many_fail.py:144: AssertionError
+________________________________ test_check_36 _________________________________
+
+    def test_check_36():
+        got = 36 * 2
+>       assert got == 36 * 2 + 1, 'mismatch in case 36: got %r' % got
+E       AssertionError: mismatch in case 36: got 72
+E       assert 72 == ((36 * 2) + 1)
+
+tests/test_many_fail.py:148: AssertionError
+________________________________ test_check_37 _________________________________
+
+    def test_check_37():
+        got = 37 * 2
+>       assert got == 37 * 2 + 1, 'mismatch in case 37: got %r' % got
+E       AssertionError: mismatch in case 37: got 74
+E       assert 74 == ((37 * 2) + 1)
+
+tests/test_many_fail.py:152: AssertionError
+________________________________ test_check_38 _________________________________
+
+    def test_check_38():
+        got = 38 * 2
+>       assert got == 38 * 2 + 1, 'mismatch in case 38: got %r' % got
+E       AssertionError: mismatch in case 38: got 76
+E       assert 76 == ((38 * 2) + 1)
+
+tests/test_many_fail.py:156: AssertionError
+________________________________ test_check_39 _________________________________
+
+    def test_check_39():
+        got = 39 * 2
+>       assert got == 39 * 2 + 1, 'mismatch in case 39: got %r' % got
+E       AssertionError: mismatch in case 39: got 78
+E       assert 78 == ((39 * 2) + 1)
+
+tests/test_many_fail.py:160: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_many_fail.py::test_check_00 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_01 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_02 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_03 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_04 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_05 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_06 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_07 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_08 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_09 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_10 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_11 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_12 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_13 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_14 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_15 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_16 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_17 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_18 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_19 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_20 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_21 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_22 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_23 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_24 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_25 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_26 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_27 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_28 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_29 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_30 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_31 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_32 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_33 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_34 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_35 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_36 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_37 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_38 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_39 - AssertionError: mismatch in c...
+============================== 40 failed in 0.16s ==============================

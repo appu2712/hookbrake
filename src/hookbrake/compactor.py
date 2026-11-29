@@ -6,6 +6,7 @@ import hashlib
 import os
 import re
 import shlex
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional, Set, Tuple
@@ -769,6 +770,24 @@ def _failure_preserving_trim(text: str, budget_chars: int) -> str:
 _OMITTED_FAILURES_NOTE = re.compile(r"\[hookbrake: [^\]]*the rest are (?:only )?in the raw log")
 
 
+def _pointer_display(artifact_path: Path, pointer_mode: str) -> str:
+    """Model-visible recovery pointer (no leading separator). "path" prints the absolute path;
+    "handle" prints the artifact-id retrieval command, disclosing no local layout."""
+    if pointer_mode == "handle":
+        return f"recover: hookbrake artifact {artifact_path.stem}"
+    return f"raw log: {artifact_path}"
+
+
+def _raw_log_hint_handle(artifact_id: str) -> str:
+    """Handle-mode equivalent of _raw_log_hint: same guidance, no local path."""
+    tail = ("The E lines are not tied to test ids there: to see one failure, rerun that test or open the "
+            "FAILURES section of the artifact. The size limit is the compact_threshold_chars setting.")
+    how = ("to list the FAILED, ERROR and E lines: "
+           f"hookbrake artifact {artifact_id} --full | grep -E '^(FAILED|ERROR|E  )' "
+           "(matching lines only, no surrounding context)")
+    return f"[hookbrake: some failures are not shown here. {how}. {tail}]"
+
+
 def _raw_log_hint(path: Path) -> str:
     """One-line note on how to find failure lines left out of the compacted text. The path is quoted for the shell."""
     tail = ("The E lines are not tied to test ids there: to see one failure, rerun that test or open the "
@@ -783,13 +802,21 @@ def _raw_log_hint(path: Path) -> str:
 
 def _write_artifact(text: str, artifacts_dir: Path) -> Optional[Path]:
     """
-    Save already-redacted text under artifacts_dir as <sha256 prefix>.log, mode 0600, and return its path, or None when
-    it cannot be saved safely (the caller then advertises no file). Never raises for filesystem problems.
+    Save already-redacted text under artifacts_dir as <sha256 prefix>.log, mode 0600, and return its path, or None
+    when it cannot be saved safely (the caller then advertises "full output could not be saved"). Never raises for
+    filesystem problems.
 
-    The file is written to a fresh temporary name (O_EXCL, never follows a link) and renamed over the final name, so
-    a link or stale file planted at the final name is replaced, never written through, chmodded or trusted. A
-    directory that is itself a symbolic link is refused. The content is always written, not reused by name, so a
-    partial file from an earlier crash is never advertised.
+    Collision- and crash-safe: the content is written to a fresh temporary name in the same directory (O_EXCL,
+    0600 from creation, never follows a link), closed, then hard-linked to the final name. A hard link fails
+    rather than overwrite, so:
+      - a reader never sees a partial file: the final name appears only after the temp file is fully written;
+      - an existing file at the final name is never clobbered. If its content is identical (a concurrent or
+        repeated write of the same output), it is kept and reused; if it differs (hash-prefix collision or a
+        planted file), nothing is written and None is returned, so the marker honestly reports that the output
+        could not be saved instead of pointing at foreign content;
+      - a symlink planted at the final name is never written through.
+    A symlinked artifacts_dir itself is refused. The content is always written fresh, not reused by name, so a
+    partial temp file from an earlier crash is never advertised.
     """
     tmp = None
     try:
@@ -802,19 +829,54 @@ def _write_artifact(text: str, artifacts_dir: Path) -> Optional[Path]:
                 os.chmod(artifacts_dir, 0o700)
             except OSError:
                 pass
-        name = hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()[:12] + ".log"
-        path = artifacts_dir / name
         data = text.encode("utf-8", errors="replace")
+        name = hashlib.sha256(data).hexdigest()[:12] + ".log"
+        path = artifacts_dir / name
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
         tmp = artifacts_dir / (".tmp-" + os.urandom(6).hex())
-        fd = os.open(str(tmp), flags, 0o600)
+        fd = os.open(str(tmp), flags, 0o600)  # 0600 from creation, not chmod after
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
         try:
-            with os.fdopen(fd, "wb") as fh:
-                fh.write(data)
-        except BaseException:
-            raise
-        os.replace(str(tmp), str(path))
-        tmp = None
+            os.link(str(tmp), str(path))  # atomic, fails instead of overwriting
+        except FileExistsError:
+            # Something already sits at the content-derived name. Inspect it through a
+            # no-follow fd: only a regular file owned by this user with identical content is
+            # reused (a concurrent or repeated write of the same output); its mode is tightened
+            # to 0600 via fchmod on that fd if needed. Anything else - different content
+            # (hash-prefix collision or plant), a symlink, another user's file - is left
+            # untouched and the write fails safe with None.
+            try:
+                efd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+            except OSError:
+                return None
+            try:
+                est = os.fstat(efd)
+                if not stat.S_ISREG(est.st_mode):
+                    return None
+                if os.name == "posix" and est.st_uid != os.geteuid():
+                    return None
+                existing = b""
+                while True:
+                    chunk = os.read(efd, 1 << 20)
+                    if not chunk:
+                        break
+                    existing += chunk
+                    if len(existing) > len(data):
+                        return None
+                if existing != data:
+                    return None  # different content at the id: never clobber, advertise no file
+                if os.name == "posix" and stat.S_IMODE(est.st_mode) != 0o600:
+                    os.fchmod(efd, 0o600)  # same content, our file: tighten legacy loose mode
+                return path
+            finally:
+                os.close(efd)
+        finally:
+            try:
+                os.unlink(str(tmp))
+            except OSError:
+                pass
+            tmp = None
         return path
     except OSError:
         return None
@@ -825,12 +887,12 @@ def _write_artifact(text: str, artifacts_dir: Path) -> Optional[Path]:
             except OSError:
                 pass
 
-
 def compact_output(
     text: str,
     threshold_chars: int = 4000,
     artifacts_dir: Optional[Path] = None,
     min_input_chars: int = 0,
+    pointer_mode: str = "path",
 ) -> CompactionResult:
     """
     Compact oversized tool outputs while preserving failures and saving the full raw log
@@ -879,11 +941,14 @@ def compact_output(
     if len(candidate) > threshold_chars:
         # Total-output bound: body + detail + footer + hint <= min(raw size, 2 x threshold). Estimate the footer and hint
         # at their largest (the artifact path length is known before the file is written).
+        if pointer_mode not in ("path", "handle"):
+            raise ValueError(f"unknown pointer_mode: {pointer_mode!r}")
         _fake = (artifacts_dir / ("0" * 12 + ".log")) if artifacts_dir is not None else None
         _overhead = len(f"\n[hookbrake: compacted {orig_len:,} -> {orig_len:,} chars (-100.0%)"
-                        + (f" | raw log: {_fake}" if _fake is not None else "") + "]")
+                        + (f" | {_pointer_display(_fake, pointer_mode)}" if _fake is not None else "") + "]")
         if _fake is not None:
-            _overhead += 1 + len(_raw_log_hint(_fake))
+            _fake_hint = _raw_log_hint(_fake) if pointer_mode == "path" else _raw_log_hint_handle(_fake.stem)
+            _overhead += 1 + len(_fake_hint)
         _total_budget = 2 * threshold_chars - _overhead
         digest = _pytest_failure_digest(candidate, _total_budget)
         if digest is not None:
@@ -915,12 +980,13 @@ def compact_output(
         pct = round((1.0 - (final_len / orig_len)) * 100.0, 1)
         ptr = f"\n[hookbrake: compacted {orig_len:,} -> {final_len:,} chars (-{pct}%)"
         if artifact_path is not None:
-            ptr += f" | raw log: {artifact_path}"
+            ptr += f" | {_pointer_display(artifact_path, pointer_mode)}"
         elif artifacts_dir is not None:
             ptr += " | full output could not be saved"
         ptr += "]"
         if artifact_path is not None and _OMITTED_FAILURES_NOTE.search(candidate):
-            ptr += "\n" + _raw_log_hint(artifact_path)
+            ptr += "\n" + (_raw_log_hint(artifact_path) if pointer_mode == "path"
+                          else _raw_log_hint_handle(artifact_path.stem))
         return ptr
 
     # The reported length is the length of the whole output (body plus footer and hint). The footer contains that
