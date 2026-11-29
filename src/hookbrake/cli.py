@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
 import sqlite3
+import stat
 import sys
 from pathlib import Path
 from typing import List, Optional
@@ -229,7 +232,7 @@ def _handle_compact(args: argparse.Namespace) -> int:
     if artifacts is not None and cfg.redact_secrets:
         # Never persist raw secrets to the shared artifacts dir.
         raw = redact_secrets(raw).text
-    res = compact_output(raw, threshold_chars=args.threshold if args.threshold is not None else cfg.compact_threshold_chars, artifacts_dir=artifacts)
+    res = compact_output(raw, threshold_chars=args.threshold if args.threshold is not None else cfg.compact_threshold_chars, artifacts_dir=artifacts, pointer_mode=cfg.recovery_pointer)
     if args.json:
         out = {
             "was_compacted": res.was_compacted,
@@ -244,6 +247,154 @@ def _handle_compact(args: argparse.Namespace) -> int:
         return 0
     print(res.text)
     return 0
+
+
+_ARTIFACT_ID_RE = re.compile(r"[0-9a-f]{12}")
+_ARTIFACT_ERROR = ("hookbrake: artifact not found or unreadable (id is the 12 lowercase hex "
+                   "characters from a 'recover:' marker; the current HOOKBRAKE_HOME must be the "
+                   "one that wrote the artifact)")
+# Output bounds for the retrieval modes. The bounded default must not re-inject the volume
+# compaction removed, and --lines must not become another way to pull the whole log.
+_ARTIFACT_PREVIEW_BYTES = 2000          # head and tail each, in the bounded default
+_ARTIFACT_SMALL_FILE = 4000             # at or below this the whole artifact is the preview
+_ARTIFACT_LINES_MAX = 400               # most lines --lines will print
+_ARTIFACT_LINES_MAX_BYTES = 20000       # most bytes --lines will print
+_ARTIFACT_CHUNK = 1 << 16
+
+
+def _handle_artifact(args: argparse.Namespace) -> int:
+    """Print a saved raw-log artifact by its recovery id.
+
+    Binary-safe and bounded: bytes are streamed to stdout, never decoded; the default mode and
+    --lines read only what they print (seek/stream, no whole-file load). Deliberately strict: any
+    failure (malformed id, missing, symlink, FIFO/other non-regular file, foreign ownership, read
+    error) produces the same generic message and exit code, so the error path leaks nothing about
+    the local filesystem. Paths are never printed.
+    """
+
+    def _deny() -> int:
+        sys.stderr.write(_ARTIFACT_ERROR + "\n")
+        return 2
+
+    # usage errors are local and leak nothing; validate before touching the filesystem
+    lines_range = None
+    if args.lines is not None and not args.full:
+        m = re.fullmatch(r"(\d+):(\d+)", args.lines)
+        if not m or int(m.group(1)) < 1 or int(m.group(2)) < int(m.group(1)):
+            sys.stderr.write("hookbrake: --lines expects A:B with 1 <= A <= B\n")
+            return 2
+        lines_range = (int(m.group(1)), int(m.group(2)))
+    if not _ARTIFACT_ID_RE.fullmatch(args.id or ""):
+        return _deny()
+    cfg = load_config()
+    target = cfg.artifacts_dir / (args.id + ".log")
+    # O_NONBLOCK: a FIFO planted at the target must fail the regular-file check, not hang the
+    # open. O_NOCTTY: never acquire a controlling terminal from a planted device node.
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
+    if os.name == "posix":
+        flags |= os.O_NOFOLLOW
+    try:
+        fd = os.open(target, flags)
+    except OSError:
+        return _deny()
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return _deny()
+        if os.name == "posix" and st.st_uid != os.geteuid():
+            return _deny()
+        size = st.st_size
+        out = sys.stdout.buffer
+
+        def _copy(offset: int, count: int) -> None:
+            while count > 0:
+                chunk = os.pread(fd, min(_ARTIFACT_CHUNK, count), offset) if hasattr(os, "pread") else None
+                if chunk is None:
+                    os.lseek(fd, offset, os.SEEK_SET)
+                    chunk = os.read(fd, min(_ARTIFACT_CHUNK, count))
+                if not chunk:
+                    break
+                out.write(chunk)
+                offset += len(chunk)
+                count -= len(chunk)
+
+        try:
+            if args.full:
+                _copy(0, size)
+                out.flush()
+                return 0
+            if lines_range is not None:
+                a, b = lines_range
+                last = min(b, a + _ARTIFACT_LINES_MAX - 1)
+                lineno = 0          # lines fully completed so far
+                emitted = 0         # bytes written
+                capped = False
+                done = False
+                # Streaming slice: output is the exact byte range from the start of line a
+                # through the LF ending line `last` (or the capped prefix of it). Memory stays
+                # bounded at one chunk: skipped lines are discarded as bytes arrive, and a
+                # selected line longer than the remaining byte budget is cut mid-line
+                # (partial line + notice) instead of buffered.
+                os.lseek(fd, 0, os.SEEK_SET)
+                while not done:
+                    chunk = os.read(fd, _ARTIFACT_CHUNK)
+                    if not chunk:
+                        break  # EOF; any unterminated final line was already streamed
+                    pos = 0
+                    while pos < len(chunk):
+                        cur = lineno + 1
+                        if cur > last:
+                            done = True
+                            break
+                        nl = chunk.find(b"\n", pos)
+                        seg_end = nl + 1 if nl != -1 else len(chunk)
+                        if cur >= a:
+                            room = _ARTIFACT_LINES_MAX_BYTES - emitted
+                            seg = chunk[pos:seg_end]
+                            if len(seg) > room:
+                                seg = seg[:room]
+                                capped = True
+                            out.write(seg)
+                            emitted += len(seg)
+                            if capped:
+                                done = True
+                                break
+                        if nl != -1:
+                            lineno += 1
+                            if lineno >= last:
+                                done = True
+                                break
+                        pos = seg_end
+                if capped or b > last:
+                    out.write(f"[hookbrake: --lines output capped at {_ARTIFACT_LINES_MAX} lines / "
+                              f"{_ARTIFACT_LINES_MAX_BYTES} bytes; narrow the range or use --full]\n".encode())
+                out.flush()
+                return 0
+            if size <= _ARTIFACT_SMALL_FILE:
+                _copy(0, size)
+            else:
+                _copy(0, _ARTIFACT_PREVIEW_BYTES)
+                out.write(f"\n[hookbrake: {size - 2 * _ARTIFACT_PREVIEW_BYTES} bytes omitted; "
+                          f"rerun with --full or --lines A:B]\n".encode())
+                _copy(size - _ARTIFACT_PREVIEW_BYTES, _ARTIFACT_PREVIEW_BYTES)
+            out.flush()
+            return 0
+        except BrokenPipeError:
+            # consumer closed the pipe early (| head, | grep -m1): quiet exit, no message.
+            # Detach stdout so the interpreter's shutdown flush cannot raise again.
+            try:
+                devnull = os.open(os.devnull, os.O_WRONLY)
+                os.dup2(devnull, sys.stdout.fileno())
+                os.close(devnull)
+            except OSError:
+                pass
+            return 0
+    except OSError:
+        # read/lseek/pread errors after a successful open (EIO, races): fail closed, same
+        # generic message; never an oracle, never a traceback.
+        return _deny()
+    finally:
+        os.close(fd)
 
 
 def _handle_redact(args: argparse.Namespace) -> int:
@@ -392,6 +543,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_compact.add_argument("--save-artifacts", action="store_true")
     p_compact.add_argument("--json", action="store_true")
 
+    p_art = sub.add_parser("artifact", help="Print a saved raw-log artifact by its recovery id (bounded by default; no paths shown).")
+    p_art.add_argument("id", help="The 12 lowercase hex characters from a 'recover:' marker.")
+    p_art.add_argument("--full", action="store_true", help="Print the whole artifact byte-exactly.")
+    p_art.add_argument("--lines", metavar="A:B", default=None, help="Print only lines A through B (1-based, inclusive).")
+
     p_redact = sub.add_parser("redact", help="Scan and scrub secrets from a log file or stdin.")
     p_redact.add_argument("target", help="File path or '-' for stdin.")
     p_redact.add_argument("--json", action="store_true")
@@ -434,6 +590,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "audit": _handle_audit,
         "compact": _handle_compact,
         "redact": _handle_redact,
+        "artifact": _handle_artifact,
         "install": _handle_install,
         "stats": _handle_stats,
         "wrap": _handle_wrap,
@@ -442,7 +599,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     }
     try:
         return handlers[args.command](args)
-    except (FileNotFoundError, ValueError, OSError) as exc:
+    except (FileNotFoundError, ValueError) as exc:
         sys.stderr.write(f"Error: {exc}\n")
         return 1
 

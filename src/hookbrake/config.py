@@ -255,6 +255,9 @@ class HookBrakeConfig:
     strict_tests: bool = False
     strict_policy: bool = False
     check_test_tampering: bool = True
+    # Model-visible recovery pointer style: "path" prints the artifact's absolute path (today's
+    # behavior); "handle" prints `hookbrake artifact <id>` instead (no local path disclosure).
+    recovery_pointer: str = "path"
     home_dir: Path = field(default_factory=_default_home)
     custom_block_patterns: List[str] = field(default_factory=list)
     readonly_poll_commands: List[str] = field(default_factory=list)
@@ -277,6 +280,7 @@ class HookBrakeConfig:
 #  - numeric thresholds may only be lowered,
 #  - custom_block_patterns is ignored (repo-supplied regexes run on every command: ReDoS risk).
 #  - readonly_poll_commands is ignored (it raises the loop limit for commands a repo names).
+#  - enum fields (recovery_pointer) may only move towards tighter values ("path" -> "handle").
 _BOOL_FIELDS = (
     "redact_secrets",
     "block_destructive_commands",
@@ -293,6 +297,9 @@ _INT_FIELDS = (
     "compact_min_input_chars",
 )
 _LIST_FIELDS = ("custom_block_patterns", "readonly_poll_commands")
+# Enum fields and their allowed values, ordered LEAST tightening first: a repo config may only
+# move a value towards the end of the tuple (see _restrict_repo).
+_ENUM_FIELDS = {"recovery_pointer": ("path", "handle")}
 
 
 def _flatten_for_lookup(data: Dict[str, Any]) -> Dict[str, Any]:
@@ -312,6 +319,8 @@ def _valid(name: str, value: Any) -> bool:
         return isinstance(value, int) and not isinstance(value, bool) and value >= (0 if name == "compact_min_input_chars" else 1)
     if name in _LIST_FIELDS:
         return isinstance(value, list) and all(isinstance(x, str) for x in value)
+    if name in _ENUM_FIELDS:
+        return isinstance(value, str) and value in _ENUM_FIELDS[name]
     return False
 
 
@@ -322,7 +331,7 @@ def _warn(msg: str) -> None:
 def _restrict_repo(repo: Dict[str, Any], baseline: Dict[str, Any], path: Path) -> Dict[str, Any]:
     out: Dict[str, Any] = {}
     hint = "Set allow_repo_policy_overrides = true in ~/.hookbrake/config.toml to allow it."
-    known = set(_BOOL_FIELDS) | set(_INT_FIELDS) | set(_LIST_FIELDS) | {"allow_repo_policy_overrides"}
+    known = set(_BOOL_FIELDS) | set(_INT_FIELDS) | set(_LIST_FIELDS) | set(_ENUM_FIELDS) | {"allow_repo_policy_overrides"}
     for k, v in repo.items():
         if k == "allow_repo_policy_overrides":
             continue
@@ -345,6 +354,13 @@ def _restrict_repo(repo: Dict[str, Any], baseline: Dict[str, Any], path: Path) -
                 _warn(f"ignoring {k}={v!r} from repo config '{path}' (repo may only lower it below {baseline[k]}). {hint}")
         elif k in _LIST_FIELDS:
             _warn(f"ignoring {k} from repo config '{path}' (repo-supplied patterns are not trusted). {hint}")
+        elif k in _ENUM_FIELDS:
+            # valid values only reach here (the generic check above raised on invalid ones)
+            order = {name: i for i, name in enumerate(_ENUM_FIELDS[k])}
+            if order[v] >= order[baseline.get(k, _ENUM_FIELDS[k][0])]:
+                out[k] = v
+            else:
+                _warn(f"ignoring {k}={v!r} from repo config '{path}' (repo may only tighten it). {hint}")
     return out
 
 
@@ -356,7 +372,7 @@ def load_config(cwd: str | Path | None = None) -> HookBrakeConfig:
     if _policy_file_exists(global_cfg, "config"):
         global_flat = _flatten_for_lookup(_read_toml_file(global_cfg, strict=True))
 
-    baseline: Dict[str, Any] = {n: getattr(cfg, n) for n in _BOOL_FIELDS + _INT_FIELDS + _LIST_FIELDS}
+    baseline: Dict[str, Any] = {n: getattr(cfg, n) for n in _BOOL_FIELDS + _INT_FIELDS + _LIST_FIELDS + tuple(_ENUM_FIELDS)}
     for name in baseline:
         if name in global_flat:
             if _valid(name, global_flat[name]):
