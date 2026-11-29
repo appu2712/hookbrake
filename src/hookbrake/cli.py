@@ -229,7 +229,7 @@ def _handle_compact(args: argparse.Namespace) -> int:
     if artifacts is not None and cfg.redact_secrets:
         # Never persist raw secrets to the shared artifacts dir.
         raw = redact_secrets(raw).text
-    res = compact_output(raw, threshold_chars=args.threshold, artifacts_dir=artifacts)
+    res = compact_output(raw, threshold_chars=args.threshold if args.threshold is not None else cfg.compact_threshold_chars, artifacts_dir=artifacts)
     if args.json:
         out = {
             "was_compacted": res.was_compacted,
@@ -361,7 +361,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_compact = sub.add_parser("compact", help="Compact a noisy test log or diff file.")
     p_compact.add_argument("target", help="File path or '-' for stdin.")
-    p_compact.add_argument("--threshold", type=int, default=4000)
+    p_compact.add_argument("--threshold", type=int, default=None, help="Compaction character threshold (default: compact_threshold_chars from config).")
     p_compact.add_argument("--save-artifacts", action="store_true")
     p_compact.add_argument("--json", action="store_true")
 
