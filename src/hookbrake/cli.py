@@ -196,6 +196,11 @@ def _handle_audit(args: argparse.Namespace) -> int:
     print(f"  Oversized outputs:      {report.oversized_outputs}")
     print(f"  Compaction savings:     {report.compacted_chars_saved:,} chars (~{report.estimated_tokens_saved:,} tokens)")
     print(f"  Secrets exposed:        {report.secrets_exposed}")
+    if report.unreadable_usage_turns:
+        print(
+            f"  Turns with unreadable cache token counts: {report.unreadable_usage_turns} "
+            "(cache-drop check skipped for these turns and for the turn after an unreadable cache-read count)"
+        )
     if report.secret_types:
         print(f"    Breakdown:            {dict(report.secret_types)}")
     by_kind = {k: [x for x in report.stalled_loops if x.kind == k] for k in ("confirmed_failure", "unknown_result", "successful_repeat")}
