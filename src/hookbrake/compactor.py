@@ -776,6 +776,51 @@ def _raw_log_hint(path: Path) -> str:
     return f"[hookbrake: some failures are not shown here. {how}. {tail}]"
 
 
+def _write_artifact(text: str, artifacts_dir: Path) -> Optional[Path]:
+    """
+    Save already-redacted text under artifacts_dir as <sha256 prefix>.log, mode 0600, and return its path, or None when
+    it cannot be saved safely (the caller then advertises no file). Never raises for filesystem problems.
+
+    The file is written to a fresh temporary name (O_EXCL, never follows a link) and renamed over the final name, so
+    a link or stale file planted at the final name is replaced, never written through, chmodded or trusted. A
+    directory that is itself a symbolic link is refused. The content is always written, not reused by name, so a
+    partial file from an earlier crash is never advertised.
+    """
+    tmp = None
+    try:
+        if artifacts_dir.is_symlink():
+            return None
+        existed = artifacts_dir.exists()
+        artifacts_dir.mkdir(parents=True, exist_ok=True)
+        if os.name == "posix" and not existed:  # never chmod a pre-existing dir
+            try:
+                os.chmod(artifacts_dir, 0o700)
+            except OSError:
+                pass
+        name = hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()[:12] + ".log"
+        path = artifacts_dir / name
+        data = text.encode("utf-8", errors="replace")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+        tmp = artifacts_dir / (".tmp-" + os.urandom(6).hex())
+        fd = os.open(str(tmp), flags, 0o600)
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(data)
+        except BaseException:
+            raise
+        os.replace(str(tmp), str(path))
+        tmp = None
+        return path
+    except OSError:
+        return None
+    finally:
+        if tmp is not None:
+            try:
+                os.unlink(str(tmp))
+            except OSError:
+                pass
+
+
 def compact_output(
     text: str,
     threshold_chars: int = 4000,
@@ -857,36 +902,17 @@ def compact_output(
             strategy="passthrough",
         )
 
-    artifact_path: Optional[Path] = None
-    if artifacts_dir is not None:
-        _existed = artifacts_dir.exists()
-        artifacts_dir.mkdir(parents=True, exist_ok=True)
-        try:
-            if os.name == "posix" and not _existed:  # never chmod a pre-existing dir
-                os.chmod(artifacts_dir, 0o700)
-        except OSError:
-            pass
-        digest = hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()[:12]
-        artifact_path = artifacts_dir / f"{digest}.log"
-        if artifact_path.exists():
-            try:
-                if os.name == "posix":
-                    os.chmod(artifact_path, 0o600)  # tighten files written by older versions
-            except OSError:
-                pass
-        else:
-            artifact_path.write_text(text, encoding="utf-8", errors="replace")
-            try:
-                if os.name == "posix":
-                    os.chmod(artifact_path, 0o600)
-            except OSError:
-                pass
+    artifact_path: Optional[Path] = (
+        _write_artifact(text, artifacts_dir) if artifacts_dir is not None else None
+    )
 
     def _footer(final_len: int) -> str:
         pct = round((1.0 - (final_len / orig_len)) * 100.0, 1)
         ptr = f"\n[hookbrake: compacted {orig_len:,} -> {final_len:,} chars (-{pct}%)"
         if artifact_path is not None:
             ptr += f" | raw log: {artifact_path}"
+        elif artifacts_dir is not None:
+            ptr += " | full output could not be saved"
         ptr += "]"
         if artifact_path is not None and _OMITTED_FAILURES_NOTE.search(candidate):
             ptr += "\n" + _raw_log_hint(artifact_path)
