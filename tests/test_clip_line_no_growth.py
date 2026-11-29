@@ -119,3 +119,30 @@ def test_compact_output_with_would_grow_line(tmp_path: Path):
     assert "x" * 410 in r.text
     assert r.artifact_path is not None
     assert Path(r.artifact_path).read_text() == text
+
+# unittest discovery collects only TestCase classes; expose the module-level
+# pytest-style functions above to `python -m unittest discover` via the
+# load_tests protocol so CI (unittest) and local pytest run the same tests.
+def load_tests(loader, tests, pattern):
+    import tempfile
+    import unittest as _ut
+
+    suite = _ut.TestSuite()
+    for _name, _fn in sorted(globals().items()):
+        if not (_name.startswith("test_") and callable(_fn)):
+            continue
+
+        def _make(f, name):
+            def _run():
+                if "tmp_path" in f.__code__.co_varnames[: f.__code__.co_argcount]:
+                    from pathlib import Path
+                    with tempfile.TemporaryDirectory() as _td:
+                        f(Path(_td))
+                else:
+                    f()
+            _run.__name__ = name
+            _run.__qualname__ = name
+            return _run
+
+        suite.addTest(_ut.FunctionTestCase(_make(_fn, _name)))
+    return suite
