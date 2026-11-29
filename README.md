@@ -20,17 +20,6 @@ Autonomous coding agents (**Claude Code**, **OpenAI Codex CLI**, **Gemini CLI**,
 
 **HookBrake** offers a retroactive audit of past sessions (`hookbrake audit`) and real-time hook interception (`hookbrake hook`) in one pure-stdlib Python CLI with no external dependencies. Speed is measured by the benchmark script below and varies by machine.
 
-## Status and evidence
-
-What is established and what is not, as of this branch:
-
-* **Retry control, secret redaction and the command firewall** are covered by unit tests and small offline fixtures. Under the default setting, retry control blocks a 3rd identical call when the 2 earlier runs failed or had an unknown result and the working tree did not change. None of this is measured on real agent sessions.
-* **Output compaction is a bounded heuristic.** It cuts tool-output characters a lot on synthetic and one real-project log. It does not keep every line. See Limits.
-* **No benefit to agent outcomes or total tokens is demonstrated.** In paired and repeated Codex CLI runs on small tasks (details and every failed or invalid run in [docs/real-task-demo.md](docs/real-task-demo.md)), the wrapped arm used more CLI-reported tokens than plain in all three first pairs, and in the later repeated bug-fix arms no wrapped arm beat the plain median. The latest arm on the build in this branch fixed the task in 0 of 3 launched runs, with environment and time-cap deviations. Sample sizes are far too small to rank the arms. Do not read the character reductions below as session savings.
-
----
-
----
 
 ## Quickstart
 
@@ -209,6 +198,22 @@ A synthetic pytest log (148 passed, 2 failed; 8,023 chars) was shortened to **1,
 * **Secret Redactor**: In the project's own test cases it caught **19/19** listed secret formats (AWS AKIA/ASIA/Secret, OpenAI, Anthropic, GitHub PAT, Slack webhook, SendGrid, npm, Docker PAT, Vercel, Supabase, Google OAuth, Stripe webhook, HuggingFace, JWT, DB URL passwords with `@`, Basic/Bearer auth) with **0/5** false positives on the sample prose and identifiers. Unlisted or unprefixed secret formats are not detected.
 * **Firewall**: In the project's own test cases it blocked **8/8** bypass attempts (`bash -c "rm -rf /"`, PowerShell `Remove-Item`, flag-after-branch force-push, `+main`, `python -c open('.env')`, `<.env`, Windows backslash exfil) while allowing **4/4** safe commands (e.g. `--force-with-lease`, `feature/main-fix`, `.env.example`). These are example cases, not a guarantee against all bypasses.
 * **SQLite Concurrency**: **500/500** barrier-synchronized calls across 10 parallel threads recorded with **0** lock errors.
+
+## Status, evidence and methodology
+
+What is established and what is not, as of this branch:
+
+* **Retry control, secret redaction and the command firewall** are covered by unit tests and small offline fixtures. Under the default setting, retry control blocks a 3rd identical call when the 2 earlier runs failed or had an unknown result and the working tree did not change. None of this is measured on real agent sessions.
+* **Output compaction is a bounded heuristic.** It cuts tool-output characters a lot on synthetic and one real-project log. It does not keep every line. See Limits.
+* **No benefit to agent outcomes or total tokens is demonstrated.** In paired and repeated Codex CLI runs on small tasks (details and every failed or invalid run in [docs/real-task-demo.md](docs/real-task-demo.md)), the wrapped arm used more CLI-reported tokens than plain in all three first pairs, and in the later repeated bug-fix arms no wrapped arm beat the plain median. The latest arm on the build in this branch fixed the task in 0 of 3 launched runs, with environment and time-cap deviations. Sample sizes are far too small to rank the arms. Do not read the character reductions above as session savings.
+
+
+### Methodology
+
+* Synthetic benchmark logs were recorded by the author (Python 3.14.7, Windows) and re-run on Linux with Python 3.10.12 with the same compaction ratios and 19/19, 0/5, 8/8, 4/4 and 500/500 results, but different latencies.
+* The python-attrs run pins the project at commit af29c2a and counts tokens with tiktoken `o200k_base`; retention is checked by exact line match against the raw log, and the full raw log is saved on disk. Both environments (3 failures; all pass) are documented in [docs/real-task-demo.md](docs/real-task-demo.md).
+* The web fact-check pair used fresh Temporary chats on the ChatGPT free tier on 2026-11-29, one pair, fact extraction only.
+* The paired-pilot negative control is the reference for agent-level outcomes: character reductions above are log-size results, not session-token savings.
 
 ## Limits
 
