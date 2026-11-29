@@ -198,8 +198,8 @@ def _handle_audit(args: argparse.Namespace) -> int:
     print(f"  Secrets exposed:        {report.secrets_exposed}")
     if report.unreadable_usage_turns:
         print(
-            f"  Turns with unreadable cache token counts: {report.unreadable_usage_turns} "
-            "(cache-drop check skipped for these turns and for the turn after an unreadable cache-read count)"
+            f"  Turns with missing or unreadable cache token counts: {report.unreadable_usage_turns} "
+            "(cache-drop check not evaluated for these turns, and for the turn after one whose cache-read count is missing or unreadable)"
         )
     if report.secret_types:
         print(f"    Breakdown:            {dict(report.secret_types)}")
