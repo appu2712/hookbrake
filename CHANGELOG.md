@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- Redaction of known provider tokens next to an underscore. Seventeen provider patterns (Anthropic, OpenAI, GitHub, AWS access key, PyPI, Stripe, Slack, SendGrid, Google API key and OAuth, npm, Docker, Vercel, Supabase, Hugging Face, Replicate, JWT) required a word boundary, which does not exist next to `_`, so a token in `tests/test_<token>.py` or `a_<token>_b` was printed. They now require only that the neighbour is not a letter or digit. Known limits: this covers only these known token shapes, not secret detection in general. A token glued to a letter or digit is still not matched. A pattern whose body allows `_` or `-` still pulls a glued suffix into the redaction. For `npm_`, `vcp_` and `sbp_` directly after an underscore, a token needs a digit in its first 20 characters, so most snake_case names are not redacted; as a result about 3% of random synthetic tokens of those three types with no digit there are still printed (synthetic rate, not a measured real-world rate). The `hf_` and `r8_` two-digit check looks ahead at most 64 characters on each side, so an `hf_` token whose first digit comes after 64 non-digit characters is not redacted. One local synthetic measurement, not a hardware-independent guarantee: repeated `hf_` over 150,000 characters took about 0.3 s on the test machine.
+
 ## 0.3.1 - 2026-11-29
 
 ### Changed
