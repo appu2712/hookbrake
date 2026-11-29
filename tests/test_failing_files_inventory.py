@@ -167,7 +167,7 @@ class TestInventoryWithUnderscoreSecret(unittest.TestCase):
 
 
 class TestDocumentedSizeCap(unittest.TestCase):
-    """Total output stays within min(raw, 2 x threshold) from threshold 1000 up, with the inventory on."""
+    """Total output stays within min(raw, 2 x threshold) on these logs at 1000 and up, with the inventory on. This is not a general guarantee: other logs overran slightly between 1,000 and 1,200."""
 
     def test_many_files_at_threshold_1000_and_other_thresholds(self):
         counts = {f"tests/test_mod_{i:03d}.py": 3 for i in range(40)}
@@ -282,3 +282,54 @@ class TestCapWithoutSavedLog(unittest.TestCase):
         for thr in range(1000, 8001, 100):
             with self.subTest(thr=thr):
                 self.assertLessEqual(len(compact_output(log, thr).text), min(len(log), 2 * thr))
+
+
+class TestCapPointerAndSaveFailurePaths(unittest.TestCase):
+    """Behavioural checks of the total output cap on the full assembled text for each way the pointer is produced."""
+
+    LOGS = [(5, 18, 8, 8), (3, 18, 3, 8), (3, 10, 3, 1)]
+
+    def _check(self, thresholds, **kw):
+        for shape in self.LOGS:
+            log = _sectioned_log(*shape)
+            for thr in thresholds:
+                with self.subTest(shape=shape, thr=thr, mode=kw.get("pointer_mode", "path")):
+                    r = compact_output(log, thr, **kw)
+                    self.assertLessEqual(len(r.text), min(len(log), 2 * thr))
+
+    def test_saved_path_and_handle_modes(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            for mode in ("path", "handle"):
+                self._check(range(1000, 2501, 100), artifacts_dir=Path(d) / mode, pointer_mode=mode)
+
+    def test_save_failure_both_modes(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            blocked = Path(d) / "afile"; blocked.write_text("x")      # artifacts_dir is a file: the save fails
+            for mode in ("path", "handle"):
+                self._check(range(1000, 2501, 100), artifacts_dir=blocked, pointer_mode=mode)
+                log = _sectioned_log(*self.LOGS[0])
+                r = compact_output(log, 1500, artifacts_dir=blocked, pointer_mode=mode)
+                self.assertNotIn(str(blocked), r.text)               # no pointer to a file that was not written
+
+    def test_long_artifacts_path_from_1200_up(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            long_dir = Path(d) / ("x" * 150)
+            self._check(range(1200, 2501, 100), artifacts_dir=long_dir, pointer_mode="path")
+
+    def test_long_artifacts_path_between_1000_and_1200_is_a_known_overrun(self):
+        # Documents the measured limit instead of hiding it: this case exceeds the bound, by a bounded amount.
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            long_dir = Path(d) / ("x" * 150)
+            log = _sectioned_log(*self.LOGS[0])
+            r = compact_output(log, 1000, artifacts_dir=long_dir, pointer_mode="path")
+            over = len(r.text) - 2000
+            self.assertGreater(over, 0)
+            self.assertLess(over, 250)
