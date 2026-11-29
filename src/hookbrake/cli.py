@@ -293,10 +293,37 @@ def _handle_mcp(args: argparse.Namespace) -> int:
     return serve()
 
 
+def _expand_cmd_file(path: str) -> List[str]:
+    """Build the argv for `wrap --cmd-file`: run the file's bytes as a `-c` string with
+    POSIX bash (the shell agent CLI tools use on Unix; Windows/PowerShell is out of scope
+    for this adapter). Uses the literal name "bash" (resolved via PATH at exec time) so
+    $0 and semantics match a direct `bash -c`; never `bash file` (which changes $0/stdin
+    semantics) and never a dash/sh fallback. The script text stays a single argv element,
+    so pipes/redirects/quotes/newlines reach the shell byte-identical. Raises
+    OSError/ValueError on unreadable input or a missing bash so the caller fails loudly."""
+    import shutil
+
+    p = Path(path)
+    data = p.read_bytes()
+    # Strict decode: the command handed in must be valid UTF-8 text. Surrogateescape would
+    # smuggle raw bytes into argv, which downstream JSON/hashing layers cannot encode and
+    # which no model-generated shell command legitimately contains; fail loudly instead.
+    script = data.decode("utf-8", errors="strict")
+    if not shutil.which("bash"):
+        raise ValueError("bash not found on PATH; --cmd-file requires POSIX bash (no sh fallback)")
+    return ["bash", "-c", script]
+
+
 def _handle_wrap(args: argparse.Namespace) -> int:
-    cmd = list(args.cmd or [])
-    if cmd and cmd[0] == "--":
-        cmd = cmd[1:]
+    if getattr(args, "cmd_file", None):
+        trailing = [c for c in (args.cmd or []) if c != "--"]
+        if trailing:
+            raise ValueError("wrap: --cmd-file cannot be combined with a trailing command")
+        cmd = _expand_cmd_file(args.cmd_file)
+    else:
+        cmd = list(args.cmd or [])
+        if cmd and cmd[0] == "--":
+            cmd = cmd[1:]
     return run_wrapped_command(
         cmd=cmd,
         session_id=args.session or _default_wrap_session(),
@@ -389,6 +416,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_wrap.add_argument("--threshold", type=int, default=None, help="Compaction character threshold override.")
     p_wrap.add_argument("--no-compact", action="store_true", help="Disable output compaction.")
     p_wrap.add_argument("--no-redact", action="store_true", help="Disable secret redaction.")
+    p_wrap.add_argument("--cmd-file", default=None, help="Read the exact command bytes from this file and run them as a shell -c string (for agent-CLI hook handoff; mutually exclusive with a trailing command).")
     p_wrap.add_argument("cmd", nargs=argparse.REMAINDER, help="Command to execute (use '--' before command flags).")
 
     return parser
@@ -414,7 +442,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     }
     try:
         return handlers[args.command](args)
-    except (FileNotFoundError, ValueError) as exc:
+    except (FileNotFoundError, ValueError, OSError) as exc:
         sys.stderr.write(f"Error: {exc}\n")
         return 1
 
