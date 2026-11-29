@@ -10,7 +10,7 @@ from typing import List, Tuple
 _SECRET_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
     ("PEM_PRIVATE_KEY", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:[\s\S]*?)-----END [A-Z0-9 ]*PRIVATE KEY-----")),
     ("ANTHROPIC_KEY", re.compile(r"\bsk-ant-(?:api\d+-)?[A-Za-z0-9_-]{20,}\b")),
-    ("OPENAI_KEY", re.compile(r"\bsk-(?:(?:proj|svcacct|admin)-[A-Za-z0-9_-]{16,}|(?=(?:.*\d){2,})[A-Za-z0-9]{20,})\b")),
+    ("OPENAI_KEY", re.compile(r"\bsk-(?:(?:proj|svcacct|admin)-[A-Za-z0-9_-]{16,}|[A-Za-z0-9]{20,})\b")),
     ("GITHUB_PAT", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b")),
     ("AWS_ACCESS_KEY", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
     ("AWS_SECRET_KEY", re.compile(r"(?i)((?:AWS_SECRET_ACCESS_KEY|aws_secret_access_key)\s*[=:]\s*[\"']?)([A-Za-z0-9/+=]{40})([\"']?)")),
@@ -29,9 +29,55 @@ _SECRET_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
     ("REPLICATE_TOKEN", re.compile(r"\br8_(?=(?:[^-\s]*\d){2,})[A-Za-z0-9]{20,}\b")),
     ("JWT_TOKEN", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}\b")),
     ("DB_URL_PASSWORD", re.compile(r"((?:postgres|postgresql|mysql|mongodb\+srv|mongodb|redis|amqp)://[^:\s/@]*:)(?!<REDACTED:)(.+)(?=@[A-Za-z0-9._-]+)")),
+    # scheme://user:password@host in any URL scheme (git remotes, clone logs, curl -v, JSON logs with "\/" escapes). The
+    # scheme is case-insensitive. The password may contain "@" (the last "@" before a host starts the host) but no space,
+    # quote, slash or backslash. A host is a name, IPv4 or a bracketed IPv6 address. Token-only userinfo ("https://TOKEN@host")
+    # and "user@host" are NOT matched: they cannot be told apart from an ordinary user name.
+    ("URL_CREDENTIALS", re.compile(r"(?i)((?<![a-z0-9+.-])[a-z][a-z0-9+.-]{1,15}:(?:\\?/){2}[^:\s/\\@\"'<>]+:)(?!<REDACTED:)([^\s/\\\"?#]+)(?=@(?:[A-Za-z0-9._-]|\[[0-9A-Fa-f:.]+\]))")),
     ("BASIC_AUTH", re.compile(r"(?i)(Authorization\s*:\s*Basic\s+)([A-Za-z0-9+/=]{12,})")),
-    ("BEARER_TOKEN", re.compile(r"(?i)(Bearer\s+)((?=.*[\d._-])[A-Za-z0-9._-]{14,})\b")),
+    ("BEARER_TOKEN", re.compile(r"(?i)(Bearer\s+)([A-Za-z0-9._-]{14,})\b")),
 ]
+
+
+_ASSIGNMENT_KEYWORD = re.compile(r"(?i)PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY")
+
+
+_KEYWORD_AT = re.compile(r"(?i)(?=(?:PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY))")
+_START = re.compile(r"(?i)\b(?=[A-Z0-9_.-]*\Z)")  # a word boundary, then name characters up to the end
+
+
+def _sub_assignment(pattern: "re.Pattern[str]", repl, text: str) -> str:
+    """pattern.sub for the GENERIC_ASSIGNMENT patterns that does not try every word boundary.
+
+    Every one of those patterns is: a word boundary, up to 40 name characters, a keyword, then a suffix that does not
+    depend on where the match started. So for each keyword position the only start worth trying is the first word
+    boundary inside the run of name characters that ends at the keyword (at most 40 back, and not before the previous
+    replacement), and one pattern.match from there decides it. Keywords are visited left to right and the search
+    resumes after each replacement, as sub does. Only the 40 characters before a keyword are looked at.
+    Checked against pattern.sub in tests/test_redactor_assignment_equivalence.py."""
+    out: List[str] = []
+    last = 0
+    start = _START.search
+    for km in _KEYWORD_AT.finditer(text):
+        k = km.start()
+        if k < last:
+            continue
+        # leftmost word boundary within 40 characters before the keyword (not before the previous replacement) such
+        # that everything from it through the keyword's first character is a name character
+        sm = start(text, max(last, k - 40), k + 1)
+        if not sm:
+            continue
+        j = sm.start()
+        m = pattern.match(text, j)
+        if not m:
+            continue
+        out.append(text[last:m.start()])
+        out.append(repl(m))
+        last = m.end()
+    if not out:
+        return text
+    out.append(text[last:])
+    return "".join(out)
 
 
 @dataclass
@@ -42,15 +88,10 @@ class RedactionResult:
 
 
 # Generic NAME=value secrets. Off by default because ordinary configuration text can match; enabled by strict_policy.
-_BENIGN_NAME_SUFFIX = re.compile(r"(?i)(?:COUNT|LIMIT|LENGTH|SIZE|TTL|FILE|PATH|DIR|NAME|PREFIX|SUFFIX|LABEL|REF)[A-Z0-9_.-]{0,8}\s*[=:]\s*[\"']?$")
+_BENIGN_NAME_SUFFIX = re.compile(r"(?i)(?:COUNT|LIMIT|LENGTH|SIZE|TTL|FILE|PATH|DIR|NAME|PREFIX|SUFFIX|LABEL|REF)[A-Z0-9_.-]{0,8}\\?[\"']?\s*[=:]\s*\\?[\"']?$")
 _GENERIC_SECRET_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
-    (
-        "GENERIC_ASSIGNMENT",
-        re.compile(
-            r"(?i)(\b[A-Z0-9_.-]{0,40}(?:PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY)(?:[_.-][A-Z0-9_.-]{0,39})?\s*[=:]\s*[\"']?)"
-            r"(?!<REDACTED:|\$|\{\{|<|your[_-]|xxx|changeme|example|placeholder)([A-Za-z0-9/+_.~=-]{8,})([\"']?)"
-        ),
-    ),
+    # Order matters: the quoted-value patterns run before the unquoted one so a quoted value is redacted whole. The unquoted
+    # pattern stops at the first character outside its charset and would leave the rest of a quoted value behind.
     (
         "PASSWORD_FLAG",
         re.compile(
@@ -64,15 +105,46 @@ _GENERIC_SECRET_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
     (
         "GENERIC_ASSIGNMENT",
         re.compile(
-            r"(?i)(\b[A-Z0-9_.-]{0,40}(?:PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY)(?:[_.-][A-Z0-9_.-]{0,39})?\s*[=:]\s*\")"
-            r"(?!<REDACTED:|\$|\{\{|<|your[_-]|xxx|changeme|example|placeholder)([^\"\n]{8,200})(\")"
+            r"(?i)(\b[A-Z0-9_.-]{0,40}(?:PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY)(?:[_.-][A-Z0-9_.-]{0,39})?[\"']?\s*[=:]\s*\")"
+            r"(?!<REDACTED:|\$|\{\{|<|your[_-]|xxx|changeme|example|placeholder)((?:[^\"\\]|\\.){8,20000})(\")"
         ),
     ),
     (
         "GENERIC_ASSIGNMENT",
         re.compile(
-            r"(?i)(\b[A-Z0-9_.-]{0,40}(?:PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY)(?:[_.-][A-Z0-9_.-]{0,39})?\s*[=:]\s*')"
-            r"(?!<REDACTED:|\$|\{\{|<|your[_-]|xxx|changeme|example|placeholder)([^'\n]{8,200})(')"
+            r"(?i)(\b[A-Z0-9_.-]{0,40}(?:PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY)(?:[_.-][A-Z0-9_.-]{0,39})?[\"']?\s*[=:]\s*')"
+            r"(?!<REDACTED:|\$|\{\{|<|your[_-]|xxx|changeme|example|placeholder)((?:[^'\\]|\\.){8,20000})(')"
+        ),
+    ),
+    # JSON inside a JSON string (one level of escaping): {\"password\": \"value\"}. Deeper nesting is not covered.
+    (
+        "GENERIC_ASSIGNMENT",
+        re.compile(
+            r"(?i)(\b[A-Z0-9_.-]{0,40}(?:PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY)(?:[_.-][A-Z0-9_.-]{0,39})?\\\"\s*[=:]\s*\\\")"
+            r"(?!<REDACTED:|\$|\{\{|<|your[_-]|xxx|changeme|example|placeholder)((?:[^\\]|\\\\\\\"|\\\\(?!\\\")|\\(?![\\\"])){8,20000}?)(\\\")"
+        ),
+    ),
+    # Fail closed: a quoted value with no closing quote within 20,000 characters is redacted to the end of the output
+    # instead of leaving a marker followed by the rest of the secret.
+    (
+        "GENERIC_ASSIGNMENT",
+        re.compile(
+            r"(?i)(\b[A-Z0-9_.-]{0,40}(?:PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY)(?:[_.-][A-Z0-9_.-]{0,39})?[\"']?\s*[=:]\s*\")"
+            r"(?!<REDACTED:|\$|\{\{|<|your[_-]|xxx|changeme|example|placeholder)(?!(?:[^\"\\]|\\.){0,20000}\")([\s\S]{8,})\Z"
+        ),
+    ),
+    (
+        "GENERIC_ASSIGNMENT",
+        re.compile(
+            r"(?i)(\b[A-Z0-9_.-]{0,40}(?:PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY)(?:[_.-][A-Z0-9_.-]{0,39})?[\"']?\s*[=:]\s*')"
+            r"(?!<REDACTED:|\$|\{\{|<|your[_-]|xxx|changeme|example|placeholder)(?!(?:[^'\\]|\\.){0,20000}')([\s\S]{8,})\Z"
+        ),
+    ),
+    (
+        "GENERIC_ASSIGNMENT",
+        re.compile(
+            r"(?i)(\b[A-Z0-9_.-]{0,40}(?:PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY)(?:[_.-][A-Z0-9_.-]{0,39})?[\"']?\s*[=:]\s*[\"']?)"
+            r"(?!<REDACTED:|\$|\{\{|<|your[_-]|xxx|changeme|example|placeholder)([A-Za-z0-9/+_.~=-]{8,}[^\s\"',;}\])]*)([\"']?)"
         ),
     ),
     (
@@ -114,6 +186,156 @@ _GENERIC_SECRET_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
 ]
 
 
+def _openai_legacy_needs_digits(match: "re.Match[str]", state: dict) -> bool:
+    """The legacy `sk-` + 20 or more letters/digits form (no proj/svcacct/admin part) is only treated as a key when
+    two digits follow `sk-` on the same line. That is what the pattern did before this check moved out of the regex
+    (`(?=(?:.*\\d){2,})`, which rescanned the rest of the line for every candidate: quadratic on long lines). Same
+    result, computed once per line. Returns True when the match should be redacted."""
+    text = match.string
+    start = match.start() + 3
+    if start > state.get("end", -1) or state.get("text") is not text or start < state.get("from", 0):
+        line_end = text.find("\n", start)
+        if line_end < 0:
+            line_end = len(text)
+        seen = 0
+        pos = -1
+        i = line_end - 1
+        while i >= start and seen < 2:
+            if text[i].isdecimal():
+                seen += 1
+                pos = i
+            i -= 1
+        # pos is the index of the second-to-last digit when seen == 2 (digits at or after pos number at least 2)
+        state.update(text=text, end=line_end, last2=pos if seen == 2 else -1, **{"from": start})
+    last2 = state["last2"]
+    return last2 >= start
+
+
+
+def _bearer_needs_marker_char(match: "re.Match[str]", state: dict) -> bool:
+    """A bearer value is only treated as a token when a digit, '.', '_' or '-' appears at or after its start on the
+    same line. The pattern used to check this with `(?=.*[\\d._-])`, which rescanned the rest of the line for every
+    candidate (quadratic on long lines). Same result, computed once per line. Returns True when the match is redacted."""
+    text = match.string
+    start = match.start(2)
+    if state.get("text") is not text or not (state.get("ls", 1) <= start <= state.get("le", 0)):
+        ls = text.rfind("\n", 0, start) + 1
+        le = text.find("\n", start)
+        if le < 0:
+            le = len(text)
+        last = -1
+        i = le - 1
+        while i >= ls:
+            c = text[i]
+            if c.isdecimal() or c in "._-":
+                last = i
+                break
+            i -= 1
+        state.update(text=text, ls=ls, le=le, last=last)
+    return state["last"] >= start
+
+
+_DB_URL_PREFIX = re.compile(r"(?:postgres|postgresql|mysql|mongodb\+srv|mongodb|redis|amqp)://[^:\s/@]*:(?!<REDACTED:)")
+_HOST_CHAR = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")
+
+
+def _last_host_at(text: str, start: int, state: dict) -> int:
+    """Index of the last "@" on the line of `start` that is followed by a host character, or -1. The DB URL pattern's
+    greedy `(.+)(?=@host)` found it by scanning to the end of the line and backtracking for every candidate (quadratic on
+    a long line with many candidates and no "@"). Computed once per line here."""
+    if state.get("text") is not text or not (state.get("ls", 1) <= start <= state.get("le", 0)):
+        ls = text.rfind("\n", 0, start) + 1
+        le = text.find("\n", start)
+        if le < 0:
+            le = len(text)
+        found = -1
+        i = text.rfind("@", ls, le)
+        while i >= 0:
+            if i + 1 < le and text[i + 1] in _HOST_CHAR:
+                found = i
+                break
+            i = text.rfind("@", ls, i)
+        state.update(text=text, ls=ls, le=le, at=found)
+    return state["at"]
+
+
+def _sub_dburl(pattern: "re.Pattern[str]", replacer, text: str, state: dict) -> str:
+    """pattern.sub for the DB URL pattern, with the same matches. A candidate without a following "@host" on its line
+    is skipped by searching again from the next position (as the old regex did), not consumed."""
+    out: List[str] = []
+    last = 0
+    pos = 0
+    while True:
+        m = _DB_URL_PREFIX.search(text, pos)
+        if m is None:
+            break
+        start2 = m.end()
+        at = _last_host_at(text, start2, state)
+        # `.+` needs at least one character before the "@"
+        if at < start2 + 1:
+            pos = m.start() + 1
+            continue
+        full = pattern.match(text, m.start())
+        if full is None:  # not expected; fall back to the old behaviour for this candidate
+            pos = m.start() + 1
+            continue
+        out.append(text[last : m.start()])
+        out.append(replacer(full))
+        last = pos = full.end()
+    out.append(text[last:])
+    return "".join(out)
+
+
+_PEM_BEGIN = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
+_PEM_END = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY-----")
+
+
+def _sub_pem(pattern: "re.Pattern[str]", replacer, text: str) -> str:
+    """pattern.sub for the PEM pattern, with the same matches. The old pattern scanned to the end of the text for every
+    BEGIN marker that had no END marker after it (quadratic on many BEGIN markers). If no END marker follows a BEGIN
+    marker, none follows any later BEGIN marker either (a later BEGIN ends after this one), so the scan stops. An
+    unterminated key is still not redacted, as before."""
+    out: List[str] = []
+    last = 0
+    pos = 0
+    while True:
+        m = _PEM_BEGIN.search(text, pos)
+        if m is None:
+            break
+        if _PEM_END.search(text, m.end()) is None:
+            break
+        full = pattern.match(text, m.start())
+        if full is None:  # not expected; keep the old behaviour for this candidate
+            pos = m.start() + 1
+            continue
+        out.append(text[last : m.start()])
+        out.append(replacer(full))
+        last = pos = full.end()
+    out.append(text[last:])
+    return "".join(out)
+
+
+def _sub_bearer(pattern: "re.Pattern[str]", replacer, text: str, state: dict) -> str:
+    """pattern.sub for the bearer pattern, where a candidate that fails the marker-character check is skipped by
+    searching again from the next position (as the old lookahead did), not consumed: its `\\s+` can run across a line
+    break, so a later `Bearer` inside the skipped text must still be found."""
+    out: List[str] = []
+    last = 0
+    pos = 0
+    while True:
+        m = pattern.search(text, pos)
+        if m is None:
+            break
+        if not _bearer_needs_marker_char(m, state):
+            pos = m.start() + 1
+            continue
+        out.append(text[last : m.start()])
+        out.append(replacer(m))
+        last = pos = m.end()
+    out.append(text[last:])
+    return "".join(out)
+
+
 def redact_secrets(text: str, strict: bool = False) -> RedactionResult:
     """Scrub recognized provider secrets, tokens, and private keys before LLM ingestion."""
     if not text:
@@ -124,13 +346,25 @@ def redact_secrets(text: str, strict: bool = False) -> RedactionResult:
     found_types: List[str] = []
 
     patterns = _SECRET_PATTERNS + (_GENERIC_SECRET_PATTERNS if strict else [])
+    # The assignment patterns scan up to 40 name characters from every word boundary, which costs about 14 s per MB
+    # of keyword-free text. Every one of them needs a secret-like word, so skip them when the text has none.
+    has_keyword = bool(_ASSIGNMENT_KEYWORD.search(text))
+    openai_state: dict = {}
+    bearer_state: dict = {}
+    dburl_state: dict = {}
     for label, pattern in patterns:
+        if label == "GENERIC_ASSIGNMENT" and not has_keyword:
+            continue
         def _replacer(match: re.Match[str], kind: str = label) -> str:
             nonlocal total
             # Avoid false-matching English snake_case identifiers on Bearer unless mixed with digits/JWTs/dots
             if kind == "BEARER_TOKEN" and match.lastindex and match.lastindex >= 2:
                 tok = match.group(2)
                 if not any(ch.isdigit() for ch in tok) and "." not in tok:
+                    return match.group(0)
+
+            if kind == "OPENAI_KEY" and not match.group(0).startswith(("sk-proj-", "sk-svcacct-", "sk-admin-")):
+                if not _openai_legacy_needs_digits(match, openai_state):
                     return match.group(0)
 
             if kind == "GENERIC_ASSIGNMENT" and _BENIGN_NAME_SUFFIX.search(match.group(1)):
@@ -147,6 +381,15 @@ def redact_secrets(text: str, strict: bool = False) -> RedactionResult:
             digest = hashlib.sha256(secret.encode("utf-8")).hexdigest()[:6]
             return f"{prefix}<REDACTED:{kind}:{digest}>{suffix}"
 
-        redacted = pattern.sub(_replacer, redacted)
+        if label == "GENERIC_ASSIGNMENT":
+            redacted = _sub_assignment(pattern, _replacer, redacted)
+        elif label == "BEARER_TOKEN":
+            redacted = _sub_bearer(pattern, _replacer, redacted, bearer_state)
+        elif label == "PEM_PRIVATE_KEY":
+            redacted = _sub_pem(pattern, _replacer, redacted)
+        elif label == "DB_URL_PASSWORD":
+            redacted = _sub_dburl(pattern, _replacer, redacted, dburl_state)
+        else:
+            redacted = pattern.sub(_replacer, redacted)
 
     return RedactionResult(text=redacted, count=total, types_found=found_types)

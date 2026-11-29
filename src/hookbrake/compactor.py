@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shlex
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional, Set, Tuple
@@ -51,6 +52,7 @@ _FAILURE_MARKER = re.compile(
 # Cheap substring prefilter: every _FAILURE_MARKER alternative contains one of these (case-insensitively), or starts with "at ".
 _FAILURE_KEYS = ("fail", "error", "fatal", "panic", "exception", "segmentation", "err!", "abort", "killed", "denied",
                  "refused", "time", "exit", "undefined", "cannot", "not found", "assert", "traceback", "\u00d7", "-->")
+_WEAK_MARKER = re.compile(r"\bno such file\b|\bunauthori[sz]ed\b|\bforbidden\b|\bconnection reset\b|\bcertificate problem\b|\bquota exceeded\b|\bunhandled\b|\boomkilled\b|\bout of memory\b", re.IGNORECASE)
 _WARNING_KEYS = ("warn", "deprecat", "err", "not ok", "skipped")
 
 
@@ -59,6 +61,10 @@ def _line_is_failure(ln: str) -> bool:
     if not (any(k in low for k in _FAILURE_KEYS) or low.lstrip().startswith("at ")):
         return False
     return bool(_FAILURE_MARKER.search(ln)) and not _ZERO_ERRORS.search(ln)
+
+
+def _line_is_weak(ln: str) -> bool:
+    return bool(_WEAK_MARKER.search(ln)) and not _ZERO_ERRORS.search(ln)
 
 
 def _line_is_warning(ln: str) -> bool:
@@ -202,6 +208,10 @@ def _clip_line(line: str) -> str:
     """
     Bound a single line. A long line keeps its first 60 chars plus short windows around up to 3 failure markers
     (first, middle, last), with a count of what was clipped. With no marker it keeps the start.
+
+    Never grows the line: when the clipped form with its notes would be at least as long as the line itself
+    (lines just over the trigger, whose two notes cost more than the windows save), the line is returned
+    unchanged instead.
     """
     if len(line) <= _MAX_LINE:
         return line
@@ -214,8 +224,9 @@ def _clip_line(line: str) -> str:
     if not pos:
         # No marker anywhere: keep the start, the middle and the end, since nothing says where the cause is.
         mid = len(line) // 2
-        return (line[:160] + f" ... [hookbrake clipped {mid - 40 - 160:,} chars] ... " + line[mid - 40:mid + 40]
-                + f" ... [hookbrake clipped {len(line) - 120 - (mid + 40):,} chars] ... " + line[-120:])
+        clipped = (line[:160] + f" ... [hookbrake clipped {mid - 40 - 160:,} chars] ... " + line[mid - 40:mid + 40]
+                   + f" ... [hookbrake clipped {len(line) - 120 - (mid + 40):,} chars] ... " + line[-120:])
+        return clipped if len(clipped) < len(line) else line
     picks = sorted({pos[0], pos[len(pos) // 2], pos[-1]})
     wins = [(0, 60)]
     for p0 in picks:
@@ -236,7 +247,343 @@ def _clip_line(line: str) -> str:
         prev = hi
     if prev < len(line):
         out += f" ... [hookbrake clipped {len(line) - prev:,} chars of this line]"
+    return out if len(out) < len(line) else line
+
+
+_PYTEST_SECTION_HEADER = re.compile(r"^_+ (.+?) _+$")
+_PYTEST_BLOCK_START = re.compile(r"^=+ (?:FAILURES|ERRORS) =+$")
+_PYTEST_BLOCK_END = re.compile(r"^=+ short test summary info =+$")
+_PYTEST_FINAL_LINE = re.compile(r"^=+ .* in [\d.]+s.*=+$")
+_PYTEST_E_LINE = re.compile(r"^E\s{2,}\S")
+
+
+def _failure_signature(e_line: str) -> str:
+    """
+    Identity of a first error line: the full line after the "E" prefix and its padding, compared byte for byte
+    (only leading and trailing whitespace is stripped). Nothing inside the message is normalised: numbers, quoted
+    values, paths, addresses and inner whitespace all count. Computed on the full line, before display clipping.
+    The cost is more groups when a message embeds a varying id, path or address.
+    """
+    return e_line.strip()[1:].strip() if e_line.strip().startswith("E") else e_line.strip()
+
+
+def _display_line(e_line: str, sig: str) -> str:
+    """Display form of a group's line: clipped at 150 chars with the full length and a short stable id of the full identity."""
+    s = e_line.strip()
+    if len(s) <= 150:
+        return s
+    import hashlib
+    h = hashlib.sha1(sig.encode("utf-8", "replace")).hexdigest()[:6]
+    return f"{s[:150]} ... [line clipped for display, {len(s)} chars, id {h}]"
+
+
+def _failure_groups(lines: List[str]) -> List[Tuple[int, str, str, str]]:
+    """
+    Group pytest-style failure sections ("____ test_name ____" followed by E lines) by the first error line of each.
+    Returns (count, first_example_name, last_example_name, representative_E_line), largest group first. Empty when the
+    output has no such sections, so other formats are unchanged.
+    """
+    groups: dict = {}
+    order: List[str] = []
+    name = None
+    seen_e = False
+    in_block = False
+    nested = 0
+    last = max((i for i, x in enumerate(lines) if x.strip()), default=-1)
+    # Tests that run pytest themselves print whole nested reports inside captured output, so only the last
+    # "short test summary info" line (or a final summary as the very last line) closes the outer block.
+    last_short = max((i for i, x in enumerate(lines) if _PYTEST_BLOCK_END.match(x)), default=-1)
+    for idx, ln in enumerate(lines):
+        if in_block and idx == last and _PYTEST_FINAL_LINE.match(ln):
+            break
+        if _PYTEST_BLOCK_START.match(ln):
+            if in_block:
+                nested += 1  # a test printed a whole pytest report: ignore it up to its own summary
+            in_block, name = True, None
+            continue
+        if in_block and idx == last_short:
+            in_block, name = False, None
+            continue
+        if in_block and nested and _PYTEST_BLOCK_END.match(ln):
+            nested -= 1
+            continue
+        if not in_block or nested:
+            continue
+        m = _PYTEST_SECTION_HEADER.match(ln)
+        if m:
+            name, seen_e = m.group(1), False
+            continue
+        if name is not None and not seen_e and _PYTEST_E_LINE.match(ln):
+            seen_e = True
+            sig = _failure_signature(ln)
+            g = groups.get(sig)
+            if g is None:
+                groups[sig] = g = [0, name, name, _display_line(ln, sig)]
+                order.append(sig)
+            g[0] += 1
+            g[2] = name
+    out = [(g[0], g[1], g[2], g[3]) for g in (groups[k] for k in order)]
+    out.sort(key=lambda x: -x[0])
     return out
+
+
+def _cap_middle(txt: str, cap: int) -> str:
+    """Keep a digest near cap chars. The part before the first E line (the section header, the ">" line and the whole
+    statement it starts) is never cut, because that is where a multi-line expected value lives. Only the E block is cut,
+    from the middle, so its first and last lines stay. The cut says how many lines went."""
+    if len(txt) <= cap:
+        return txt
+    ls = txt.split("\n")
+    first_e = next((i for i, ln in enumerate(ls) if ln.startswith("E ") or ln == "E"), len(ls))
+    pre, body = ls[:first_e], ls[first_e:]
+    budget = max(cap - sum(len(x) + 1 for x in pre), 400) - 90
+    if sum(len(x) + 1 for x in body) <= budget + 90:
+        return txt
+    head_b, tail_b = int(budget * 0.5), budget - int(budget * 0.5)
+    h, t, used = 0, len(body), 0
+    while h < t and used + len(body[h]) + 1 <= head_b:
+        used += len(body[h]) + 1
+        h += 1
+    used = 0
+    while t > h and used + len(body[t - 1]) + 1 <= tail_b:
+        used += len(body[t - 1]) + 1
+        t -= 1
+    cut = f"... [hookbrake: {t - h} lines cut from the middle of this failure's E block; the rest is in the raw log] ..."
+    return "\n".join(pre + body[:h] + [cut] + body[t:])
+
+
+_DIGEST_MAX_SECTIONS = 8
+_FULL_KEEP_MAX_SECTIONS = 3  # candidate value, chosen from pilot logs, not validated
+_DIGEST_SECTION_CHARS = 1200
+_DIGEST_TOTAL_CHARS = 20000
+_DIGEST_STATEMENT_LINES = 40
+_DIGEST_E_HEAD = 15
+_DIGEST_E_TAIL = 25
+_DIGEST_INNER_E = 15
+_PYTEST_SOURCE_MARK = re.compile(r"^>\s")
+_PYTEST_LOCATION = re.compile(r"^\S+:\d+: \w+")
+
+
+def _pytest_outer_sections(lines: List[str]):
+    """
+    Locate the outer FAILURES/ERRORS block of a pytest log: returns (block_start, block_end, [(header_index, end_index)])
+    or None. Whole pytest reports printed by a test inside its captured output are part of the enclosing section.
+    """
+    last_short = max((i for i, x in enumerate(lines) if _PYTEST_BLOCK_END.match(x)), default=-1)
+    last = max((i for i, x in enumerate(lines) if x.strip()), default=-1)
+    start = None
+    nested = 0
+    heads: List[int] = []
+    end = None
+    for idx, ln in enumerate(lines):
+        if start is not None and (idx == last_short or (idx == last and _PYTEST_FINAL_LINE.match(ln))):
+            end = idx
+            break
+        if _PYTEST_BLOCK_START.match(ln):
+            if start is None:
+                start = idx
+            else:
+                nested += 1
+            continue
+        if start is None:
+            continue
+        if nested and _PYTEST_BLOCK_END.match(ln):
+            nested -= 1
+            continue
+        if not nested and _PYTEST_SECTION_HEADER.match(ln):
+            heads.append(idx)
+    if start is None or not heads:
+        return None
+    if end is None:
+        end = len(lines)
+    return start, end, [(h, heads[k + 1] if k + 1 < len(heads) else end) for k, h in enumerate(heads)]
+
+
+def _digest_section(body: List[str]) -> List[str]:
+    """
+    Keep what identifies a failure: each failing source line (marked ">") with the whole statement it starts, so a
+    multi-line expected value or call is not cut, every E line (up to a cap), and the location line. Other lines (source
+    context before the marker, captured output, nested reports) are dropped and counted.
+    """
+    keep: set = set()
+    n = len(body)
+    inner: set = set()  # lines of whole pytest reports printed by a test inside its captured output
+    depth = 0
+    for i, ln in enumerate(body):
+        if _PYTEST_BLOCK_START.match(ln):
+            depth += 1
+        if depth:
+            inner.add(i)
+        if depth and _PYTEST_BLOCK_END.match(ln):
+            depth -= 1
+    e_idx = [i for i, ln in enumerate(body) if i not in inner and (_PYTEST_E_LINE.match(ln) or ln.rstrip() == "E")]
+    e_keep = set(e_idx[:_DIGEST_E_HEAD]) | set(e_idx[-_DIGEST_E_TAIL:])
+    e_taken = len(e_keep)
+    # A test that runs pytest itself prints a whole report in its captured output. Its failing ">" line and E lines are
+    # the actual result the outer assertion compared against, so keep them too (first and last _DIGEST_INNER_E of them).
+    inner_e = [i for i in sorted(inner) if _PYTEST_E_LINE.match(body[i]) or body[i].rstrip() == "E"]
+    inner_keep = set(inner_e[:_DIGEST_INNER_E]) | set(inner_e[-_DIGEST_INNER_E:])
+    inner_keep |= {i for i in inner if _PYTEST_SOURCE_MARK.match(body[i])}
+    for i, ln in enumerate(body):
+        if i in inner:
+            if i in inner_keep:
+                keep.add(i)
+            continue
+        if _PYTEST_SOURCE_MARK.match(ln):
+            keep.add(i)
+            depth = sum(ln.count(c) for c in "([{") - sum(ln.count(c) for c in ")]}")
+            j = i + 1
+            while depth > 0 and j < n and j - i <= _DIGEST_STATEMENT_LINES:
+                keep.add(j)
+                depth += sum(body[j].count(c) for c in "([{") - sum(body[j].count(c) for c in ")]}")
+                j += 1
+        elif i in e_keep:
+            keep.add(i)
+        elif _PYTEST_LOCATION.match(ln):
+            keep.add(i)
+    out: List[str] = []
+    prev = -1
+    for i in sorted(keep):
+        if i > prev + 1:
+            out.append(f"... [hookbrake omitted {i - prev - 1} lines of source context or captured output] ...")
+        out.append(_clip_line(body[i]))
+        prev = i
+    if prev < n - 1:
+        out.append(f"... [hookbrake omitted {n - 1 - prev} lines of source context or captured output] ...")
+    return out
+
+
+def _pytest_failure_digest(text: str, budget: int = _DIGEST_TOTAL_CHARS) -> Optional[str]:
+    """
+    For a pytest log with a few failing tests (at most _DIGEST_MAX_SECTIONS), keep each failure's identifying lines in
+    full (see _digest_section) instead of trimming line by line to the global budget. The result may be larger than
+    the threshold: up to _DIGEST_SECTION_CHARS per failure and _DIGEST_TOTAL_CHARS overall. Returns None (use the
+    normal trim) when the log has no such sections, more failures than the cap, or the digest would not be smaller.
+    """
+    lines = text.splitlines()
+    loc = _pytest_outer_sections(lines)
+    if loc is None:
+        return None
+    start, end, secs = loc
+    if len(secs) > _DIGEST_MAX_SECTIONS or start > 60 or len(lines) - end > 60:
+        return None
+    head = [_clip_line(ln) for ln in lines[:start + 1]]
+    tail = [_clip_line(ln) for ln in lines[end:]]
+    if len(secs) <= _FULL_KEEP_MAX_SECTIONS and all(
+        sum(1 for ln in lines[h:e] if _PYTEST_E_LINE.match(ln)) <= _DIGEST_E_HEAD + _DIGEST_E_TAIL for h, e in secs
+    ):
+        # With one to three failures, keep each failing section whole (lines clipped at the usual length) when all of
+        # them fit the budget. A cut-off line inside the one failure that is left is the line an agent is most likely to
+        # fetch back from the raw log, and that costs another turn. Sections whose E block is longer than the digest keeps
+        # (head plus tail) still go through the digest, so that cap is unchanged.
+        whole = "\n".join(head + [_clip_line(ln) for h, e in secs for ln in lines[h:e]] + tail)
+        if len(whole) <= len(text) and len(whole) <= budget:
+            return whole
+    fixed = sum(len(x) + 1 for x in head + tail)
+    cap = max(400, (budget - fixed) // max(1, len(secs)))
+    out = list(head)
+    for h, e in secs:
+        sect = [lines[h]] + _digest_section(lines[h + 1:e])
+        out.append(_cap_middle("\n".join(sect), cap))
+    out.extend(tail)
+    res = "\n".join(out)
+    return res if len(res) < len(text) and len(res) <= budget else None
+
+
+_REP_MAX = 4
+_REP_SECTION_CHARS = 1200
+_REP_TOTAL_CHARS = 10000
+
+
+def _representative_digests(text: str, budget: int = _REP_TOTAL_CHARS) -> Optional[str]:
+    """
+    For a pytest log with more failures than the digest cap: the full identifying detail (see _digest_section) of the
+    failures with the rarest symptom, appended after the budgeted body. A failure is keyed by its exact first E line
+    AND its whole E block, so two tests with the same first E line but different E blocks both stay candidates (round 1
+    one per first E line, then differing E blocks, then differing failing statements). At most _REP_MAX. The whole block (head line, labels, details,
+    omitted-failure line) is at most `budget` chars: failures are dropped from the end of the pick order until it fits,
+    and None is returned when not even the first one fits (a block would have no room). The block ends with a line
+    that says how many failures got no detail and names some of them.
+    """
+    lines = text.splitlines()
+    loc = _pytest_outer_sections(lines)
+    if loc is None:
+        return None
+    start, end, secs = loc
+    groups: dict = {}
+    order: List[tuple] = []
+    for h, e in secs:
+        sig = None
+        eblock = []
+        stmt = ""
+        for ln in lines[h + 1:e]:
+            if not stmt and ln.startswith(">"):
+                stmt = ln.strip()
+            if _PYTEST_E_LINE.match(ln):
+                if sig is None:
+                    sig = _failure_signature(ln)
+                eblock.append(ln)
+        key = (sig if sig is not None else "\0" + str(h), hashlib.sha1("\n".join(eblock).encode("utf-8", "replace")).hexdigest()[:10],
+               hashlib.sha1(stmt.encode("utf-8", "replace")).hexdigest()[:10])
+        if key not in groups:
+            groups[key] = [0, h, e]
+            order.append(key)
+        groups[key][0] += 1
+    # Round 1: one failure per distinct exact first E line (rarest first). Round 2: failures that share a first E line
+    # with an earlier pick but whose whole E block differs (rarest first). The E block is compared exactly, nothing is
+    # normalised, so values that differ per test (paths, numbers) make blocks differ and only cost more candidates.
+    by_first: dict = {}
+    by_block: dict = {}
+    for k in order:
+        by_first.setdefault(k[0], []).append(k)
+        by_block.setdefault(k[:2], []).append(k)
+    cnt = lambda k: groups[k][0]
+    # Round 1: one per distinct first E line, rarest line first. Round 2: one per distinct whole E block not yet picked.
+    # Round 3: one per distinct failing statement (same E block, different ">" line). Within a round: rarest first, then
+    # log order. Ties keep log order. All picks are cut from the END of this order until the block fits.
+    r1 = sorted((min(ks, key=lambda k: (cnt(k), order.index(k))) for ks in by_first.values()),
+                key=lambda k: (sum(cnt(x) for x in by_first[k[0]]), order.index(k)))
+    r2 = sorted((min(ks, key=lambda k: (cnt(k), order.index(k))) for ks in by_block.values() if not any(x in r1 for x in ks)),
+                key=lambda k: (sum(cnt(x) for x in by_block[k[:2]]), order.index(k)))
+    r3 = sorted((k for k in order if k not in r1 and k not in r2), key=lambda k: (cnt(k), order.index(k)))
+    picks = (r1 + r2 + r3)[:_REP_MAX]
+
+    def name_of(h: int) -> str:
+        return lines[h].strip("_ ").strip()[:60]
+
+    def build(sel: List[tuple]) -> Optional[str]:
+        sel = sorted(sel, key=lambda k: groups[k][1])
+        shown_heads = {groups[k][1] for k in sel}
+        head = (f"... [hookbrake: full detail of {len(sel)} of {len(secs)} failures, rarest symptom first picked, "
+                f"one per distinct first error line first, then different error blocks; not all failures are shown] ...")
+        fixed = len(head) + sum(len(f"[{groups[k][0]}x with this error block; first one shown]") + 2 for k in sel) + 200
+        cap = (budget - fixed) // len(sel)
+        if cap < 300:
+            return None
+        blocks = []
+        for k in sel:
+            cnt, h, e = groups[k]
+            sect = [lines[h]] + _digest_section(lines[h + 1:e])
+            blocks.append(f"[{cnt}x with this error block; first one shown]\n" + _cap_middle("\n".join(sect), cap))
+        res = "\n".join([head] + blocks)
+        left = [name_of(h) for h, _ in secs if h not in shown_heads]
+        if left:
+            tailln = f"... [hookbrake: no detail shown for {len(left)} failures; they are in the list above and the raw log"
+            names = ""
+            for i, nm in enumerate(left[:6]):
+                if len(res) + len(tailln) + len(names) + len(nm) + 40 > budget:
+                    break
+                names += (", " if names else ": ") + nm
+            if names and len(left) > 6:
+                names += f" and {len(left) - 6} more"
+            res = res + "\n" + tailln + names + "] ..."
+        return res if len(res) <= budget else None
+
+    for k in range(len(picks), 0, -1):
+        out = build(picks[:k])
+        if out is not None:
+            return out
+    return None
 
 
 def _failure_list_trim(lines: List[str], clipped: List[str], fail_idx: List[int], budget: int) -> Optional[str]:
@@ -251,6 +598,30 @@ def _failure_list_trim(lines: List[str], clipped: List[str], fail_idx: List[int]
     tail = [k for k in range(max(3, n - 8), n)]
     fixed = set(head) | set(tail)
     used = sum(len(clipped[i]) + 1 for i in fixed) + 2 * 46 + 90
+    # Group failures by first error line: one line per distinct first error line, with how many tests share it. Not a root cause. This keeps the meaning
+    # of the failures when the ids alone would use the whole budget. At most 45% of the budget goes to it.
+    group_lines: List[str] = []
+    groups = _failure_groups(lines)
+    if len(groups) >= 1:
+        gbudget = int((budget - used) * 0.45)
+        gused = 0
+        listed_groups = 0
+        for count, first, last, eline in groups:
+            ex = first[:48] if first == last else f"{first[:48]}, ... {last[:48]}"
+            txt = f"[{count}x] {eline}  (e.g. {ex})"
+            if gused + len(txt) + 1 > gbudget:
+                break
+            group_lines.append(txt)
+            gused += len(txt) + 1
+            listed_groups += 1
+        if group_lines:
+            covered = sum(g[0] for g in groups[:listed_groups])
+            total = sum(g[0] for g in groups)
+            head_note = (f"... [hookbrake: failures grouped by first error line (exact full line after the E prefix, nothing normalised; the line shown is from the first test of each group): {listed_groups} of "
+                         f"{len(groups)} distinct first error lines shown, covering {covered} of {total} failure sections] ...")
+            group_lines.insert(0, head_note)
+            gused += len(head_note) + 1
+            used += gused
     seen = set()
     cand: List[int] = []
     for i in fail_idx:
@@ -262,7 +633,8 @@ def _failure_list_trim(lines: List[str], clipped: List[str], fail_idx: List[int]
         seen.add(txt)
         cand.append(i)
     ids = [i for i in cand if _FAILURE_ID_LINE.match(lines[i])]
-    others = [i for i in cand if i not in set(ids)]
+    id_set = set(ids)
+    others = [i for i in cand if i not in id_set]
 
     def _alt(seq: List[int]) -> List[int]:
         res: List[int] = []
@@ -297,6 +669,7 @@ def _failure_list_trim(lines: List[str], clipped: List[str], fail_idx: List[int]
     out.append(f"... [hookbrake: {len(fail_idx)} lines that look like failures; listing {shown}"
                f"{'' if listed_all else ', the rest are only in the raw log'}"
                f"{'; test ids shortened' if short else ''}] ...")
+    out.extend(group_lines)
     out.extend(_text(i, short) for i in keep)
     out.append("... [hookbrake: last lines] ...")
     out.extend(clipped[i] for i in tail)
@@ -318,6 +691,8 @@ def _failure_preserving_trim(text: str, budget_chars: int) -> str:
     fail_idx = [i for i, ln in enumerate(lines) if _line_is_failure(ln)]
     fail_set = set(fail_idx)
     warn_idx = [i for i, ln in enumerate(lines) if i not in fail_set and _line_is_warning(ln)]
+    warn_set = set(warn_idx)
+    weak_idx = [i for i, ln in enumerate(lines) if i not in fail_set and i not in warn_set and _line_is_weak(ln)]
 
     selected: Set[int] = set()
     used = 0
@@ -363,6 +738,9 @@ def _failure_preserving_trim(text: str, budget_chars: int) -> str:
                 _take(k)
     for i in _alternate(warn_idx):
         _take(i)
+    # Weaker phrases (no such file, unauthorized, ...) come last so they can never push out a failure or a warning.
+    for i in _alternate(weak_idx):
+        _take(i)
     for i in range(n - 1, -1, -1):
         if i in selected:
             continue
@@ -388,14 +766,82 @@ def _failure_preserving_trim(text: str, budget_chars: int) -> str:
     return "\n".join(out)
 
 
+_OMITTED_FAILURES_NOTE = re.compile(r"\[hookbrake: [^\]]*the rest are (?:only )?in the raw log")
+
+
+def _raw_log_hint(path: Path) -> str:
+    """One-line note on how to find failure lines left out of the compacted text. The path is quoted for the shell."""
+    tail = ("The E lines are not tied to test ids there: to see one failure, rerun that test or open the "
+            "FAILURES section of the file. The size limit is the compact_threshold_chars setting.")
+    if os.name == "posix":
+        how = (f"to list the FAILED, ERROR and E lines: grep -E '^(FAILED|ERROR|E  )' {shlex.quote(str(path))} "
+               "(matching lines only, no surrounding context)")
+    else:
+        how = f"the full log is at {path} (search it for lines starting with FAILED, ERROR or E)"
+    return f"[hookbrake: some failures are not shown here. {how}. {tail}]"
+
+
+def _write_artifact(text: str, artifacts_dir: Path) -> Optional[Path]:
+    """
+    Save already-redacted text under artifacts_dir as <sha256 prefix>.log, mode 0600, and return its path, or None when
+    it cannot be saved safely (the caller then advertises no file). Never raises for filesystem problems.
+
+    The file is written to a fresh temporary name (O_EXCL, never follows a link) and renamed over the final name, so
+    a link or stale file planted at the final name is replaced, never written through, chmodded or trusted. A
+    directory that is itself a symbolic link is refused. The content is always written, not reused by name, so a
+    partial file from an earlier crash is never advertised.
+    """
+    tmp = None
+    try:
+        if artifacts_dir.is_symlink():
+            return None
+        existed = artifacts_dir.exists()
+        artifacts_dir.mkdir(parents=True, exist_ok=True)
+        if os.name == "posix" and not existed:  # never chmod a pre-existing dir
+            try:
+                os.chmod(artifacts_dir, 0o700)
+            except OSError:
+                pass
+        name = hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()[:12] + ".log"
+        path = artifacts_dir / name
+        data = text.encode("utf-8", errors="replace")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+        tmp = artifacts_dir / (".tmp-" + os.urandom(6).hex())
+        fd = os.open(str(tmp), flags, 0o600)
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(data)
+        except BaseException:
+            raise
+        os.replace(str(tmp), str(path))
+        tmp = None
+        return path
+    except OSError:
+        return None
+    finally:
+        if tmp is not None:
+            try:
+                os.unlink(str(tmp))
+            except OSError:
+                pass
+
+
 def compact_output(
     text: str,
     threshold_chars: int = 4000,
     artifacts_dir: Optional[Path] = None,
+    min_input_chars: int = 0,
 ) -> CompactionResult:
     """
     Compact oversized tool outputs while preserving failures and saving the full raw log
     to artifacts_dir when provided.
+
+    Size contract: threshold_chars is the target for the compacted body (the kept lines, failure ids and grouped error
+    lines). The footer (pointer line with the raw log path) and, when failures were left out, one hint line are added
+    after the body: about 100 characters plus the path for the footer and about 450 plus the path for the hint. The
+    "compacted A -> B chars" figure in the footer is the length of the whole output. A very small threshold is raised to
+    a floor of 200 characters for the body. Exception for pytest logs with failure sections: the TOTAL output (body, failure detail, footer and hint) is at most min(raw size, 2 x threshold_chars). Up to 8 failures are kept as a digest (each failing statement whole, head and tail of its E lines, at most 1,200 chars each); with more failures, up to 4 representative digests (one per distinct first E line, rarest first, then failures whose E block differs) fill what is left of that bound after the budgeted body, and a line names the failures with no detail. If not even one fits, no detail block is added. The bound does not hold for very small thresholds: the body has a 200-char floor and the footer plus hint are about 600 chars plus the path twice, so with 2 x threshold below roughly 1,200 the output is that floor plus footer and hint (observed 1,136 chars at thresholds 50 to 500, no detail block). Verified for thresholds from 1,000 up. The footer length counts the whole output. If the whole output would not be shorter than the input, the input is
+    returned unchanged.
     """
     orig_len = len(text)
     if not text:
@@ -409,7 +855,9 @@ def compact_output(
         candidate = lock_collapsed
         strategy = "lockfile_diff"
 
-    if orig_len <= threshold_chars and lock_collapsed is None:
+    # min_input_chars: outputs this small pass through unchanged, because a compaction that saves little can cost an
+    # extra agent turn to fetch back what it cut. The config option compact_min_input_chars sets it; its default is 0 (off), and the library default here is also 0.
+    if orig_len <= max(threshold_chars, min_input_chars) and lock_collapsed is None:
         return CompactionResult(
             text=text,
             was_compacted=False,
@@ -429,8 +877,26 @@ def compact_output(
         strategy = "log_dedup" if strategy == "none" else f"{strategy}+log_dedup"
 
     if len(candidate) > threshold_chars:
-        candidate = _failure_preserving_trim(candidate, threshold_chars)
-        strategy = "head_tail" if strategy == "none" else f"{strategy}+head_tail"
+        # Total-output bound: body + detail + footer + hint <= min(raw size, 2 x threshold). Estimate the footer and hint
+        # at their largest (the artifact path length is known before the file is written).
+        _fake = (artifacts_dir / ("0" * 12 + ".log")) if artifacts_dir is not None else None
+        _overhead = len(f"\n[hookbrake: compacted {orig_len:,} -> {orig_len:,} chars (-100.0%)"
+                        + (f" | raw log: {_fake}" if _fake is not None else "") + "]")
+        if _fake is not None:
+            _overhead += 1 + len(_raw_log_hint(_fake))
+        _total_budget = 2 * threshold_chars - _overhead
+        digest = _pytest_failure_digest(candidate, _total_budget)
+        if digest is not None:
+            candidate = digest if len(digest) <= len(candidate) else candidate
+            strategy = "pytest_digest" if strategy == "none" else f"{strategy}+pytest_digest"
+        else:
+            candidate_full = candidate
+            candidate = _failure_preserving_trim(candidate, threshold_chars)
+            reps = _representative_digests(candidate_full, _total_budget - len(candidate) - 1)
+            strategy = "head_tail" if strategy == "none" else f"{strategy}+head_tail"
+            if reps:
+                candidate = candidate + "\n" + reps
+                strategy += "+failure_detail"
 
     if len(candidate) >= orig_len:
         return CompactionResult(
@@ -441,38 +907,47 @@ def compact_output(
             strategy="passthrough",
         )
 
-    artifact_path: Optional[Path] = None
-    if artifacts_dir is not None:
-        _existed = artifacts_dir.exists()
-        artifacts_dir.mkdir(parents=True, exist_ok=True)
-        try:
-            if os.name == "posix" and not _existed:  # never chmod a pre-existing dir
-                os.chmod(artifacts_dir, 0o700)
-        except OSError:
-            pass
-        digest = hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()[:12]
-        artifact_path = artifacts_dir / f"{digest}.log"
-        if artifact_path.exists():
-            try:
-                if os.name == "posix":
-                    os.chmod(artifact_path, 0o600)  # tighten files written by older versions
-            except OSError:
-                pass
-        else:
-            artifact_path.write_text(text, encoding="utf-8", errors="replace")
-            try:
-                if os.name == "posix":
-                    os.chmod(artifact_path, 0o600)
-            except OSError:
-                pass
+    artifact_path: Optional[Path] = (
+        _write_artifact(text, artifacts_dir) if artifacts_dir is not None else None
+    )
 
-    pct = round((1.0 - (len(candidate) / orig_len)) * 100.0, 1)
-    pointer = f"\n[hookbrake: compacted {orig_len:,} -> {len(candidate):,} chars (-{pct}%)"
-    if artifact_path is not None:
-        pointer += f" | raw log: {artifact_path}"
-    pointer += "]"
+    def _footer(final_len: int) -> str:
+        pct = round((1.0 - (final_len / orig_len)) * 100.0, 1)
+        ptr = f"\n[hookbrake: compacted {orig_len:,} -> {final_len:,} chars (-{pct}%)"
+        if artifact_path is not None:
+            ptr += f" | raw log: {artifact_path}"
+        elif artifacts_dir is not None:
+            ptr += " | full output could not be saved"
+        ptr += "]"
+        if artifact_path is not None and _OMITTED_FAILURES_NOTE.search(candidate):
+            ptr += "\n" + _raw_log_hint(artifact_path)
+        return ptr
 
+    # The reported length is the length of the whole output (body plus footer and hint). The footer contains that
+    # number, so settle it in a few passes (it only changes when a digit count changes).
+    final_len = len(candidate)
+    for _ in range(10):
+        pointer = _footer(final_len)
+        new_len = len(candidate) + len(pointer)
+        if new_len == final_len:
+            break
+        final_len = new_len
+    else:
+        # No fixed point (oscillating digit count): search nearby values for a self-consistent one.
+        for cand_len in range(final_len - 12, final_len + 13):
+            if len(candidate) + len(_footer(cand_len)) == cand_len:
+                final_len = cand_len
+                break
+    pointer = _footer(final_len)
     final_text = f"{candidate}{pointer}"
+    if len(final_text) >= orig_len:
+        return CompactionResult(
+            text=text,
+            was_compacted=False,
+            original_chars=orig_len,
+            final_chars=orig_len,
+            strategy="passthrough",
+        )
     return CompactionResult(
         text=final_text,
         was_compacted=True,

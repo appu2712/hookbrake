@@ -1,0 +1,149 @@
+import os
+import stat
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from hookbrake.config import HookBrakeConfig
+from hookbrake.wrapper import run_wrapped_command
+
+
+class TestWrapExitCodes(unittest.TestCase):
+    def _run(self, cmd):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = HookBrakeConfig(home_dir=Path(tmp) / "hb")
+            with mock.patch.object(sys, "stderr"), mock.patch.object(sys, "stdout"):
+                return run_wrapped_command(cmd, cwd=tmp, config=cfg)
+
+    def test_missing_command_is_127(self):
+        self.assertIn(self._run(["hookbrake-no-such-command-xyz"]), (126, 127))  # 126 only if a PATH entry is not searchable
+
+    @unittest.skipIf(os.name == "nt", "posix modes")
+    def test_not_executable_is_126_without_traceback(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "tool.sh")
+            with open(path, "w") as fh:
+                fh.write("#!/bin/sh\nexit 0\n")
+            os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
+            self.assertEqual(self._run([path]), 126)
+
+    @unittest.skipIf(os.name == "nt", "posix signals")
+    def test_signal_exit_is_128_plus_signal(self):
+        self.assertEqual(self._run([sys.executable, "-c", "import os,signal; os.kill(os.getpid(), signal.SIGTERM)"]), 143)
+
+
+@unittest.skipIf(os.name == "nt", "posix modes")
+class TestWrapLaunchClassification(unittest.TestCase):
+    def _go(self, cmd, cwd, path=None):
+        err = __import__("io").StringIO()
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = HookBrakeConfig(home_dir=Path(tmp) / "hb")
+            old = os.environ.get("PATH")
+            if path is not None:
+                os.environ["PATH"] = path
+            try:
+                with mock.patch.object(sys, "stderr", err), mock.patch.object(sys, "stdout"):
+                    rc = run_wrapped_command(cmd, cwd=cwd, config=cfg)
+            finally:
+                if old is not None:
+                    os.environ["PATH"] = old
+        return rc, err.getvalue()
+
+    def test_relative_path_resolves_against_child_cwd(self):
+        with tempfile.TemporaryDirectory() as w:
+            os.makedirs(os.path.join(w, "sub"))
+            p = os.path.join(w, "sub", "tool.sh")
+            with open(p, "w") as fh:
+                fh.write("#!/bin/sh\n")
+            os.chmod(p, 0o600)
+            rc, msg = self._go(["./sub/tool.sh"], w)
+            self.assertEqual(rc, 126)
+            self.assertNotIn("not found", msg)
+
+    def test_bare_name_nonexecutable_in_path_is_126(self):
+        with tempfile.TemporaryDirectory() as w:
+            d = os.path.join(w, "pd")
+            os.makedirs(d)
+            q = os.path.join(d, "mycmd2")
+            open(q, "w").close()
+            os.chmod(q, 0o644)
+            rc, msg = self._go(["mycmd2"], w, path=d + ":/usr/bin:/bin")
+            self.assertEqual(rc, 126)
+            self.assertNotIn("not found", msg)
+
+    def test_unsearchable_path_dir_never_claims_not_found(self):
+        if os.geteuid() == 0:
+            self.skipTest("root ignores modes")
+        with tempfile.TemporaryDirectory() as w:
+            d = os.path.join(w, "pd")
+            os.makedirs(d)
+            q = os.path.join(d, "mycmd")
+            open(q, "w").write("#!/bin/sh\n")
+            os.chmod(q, 0o755)
+            os.chmod(d, 0o600)
+            try:
+                rc, msg = self._go(["mycmd"], w, path=d + ":/usr/bin:/bin")
+                rc2, msg2 = self._go(["no-such-cmd-xyz"], w, path=d + ":/usr/bin:/bin")
+            finally:
+                os.chmod(d, 0o755)
+            self.assertEqual((rc, rc2), (126, 126))
+            self.assertIn("not accessible", msg)
+            self.assertNotIn("Command not found", msg2)
+
+    def test_missing_cwd_and_missing_interpreter_are_described(self):
+        with tempfile.TemporaryDirectory() as w:
+            rc, msg = self._go(["echo", "x"], os.path.join(w, "nope"))
+            self.assertEqual(rc, 126)
+            self.assertIn("working directory", msg)
+            p = os.path.join(w, "bad.sh")
+            with open(p, "w") as fh:
+                fh.write("#!/nonexistent/interp\n")
+            os.chmod(p, 0o755)
+            rc, msg = self._go([p], w)
+            self.assertEqual(rc, 127)
+            self.assertIn("interpreter", msg)
+
+
+@unittest.skipIf(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0), "needs posix modes and a non-root user")
+class TestUnsearchableCwdFailsClosed(unittest.TestCase):
+    def _locked(self, w):
+        locked = os.path.join(w, "locked")
+        os.makedirs(locked)
+        os.chmod(locked, 0)
+        return locked
+
+    def test_wrap_in_unsearchable_cwd_does_not_run_and_says_why(self):
+        with tempfile.TemporaryDirectory() as w:
+            locked = self._locked(w)
+            err = __import__("io").StringIO()
+            try:
+                with mock.patch.dict(os.environ, {"HOOKBRAKE_HOME": os.path.join(w, "hb")}), mock.patch.object(sys, "stderr", err), mock.patch.object(sys, "stdout"):
+                    rc = run_wrapped_command(["ls"], cwd=locked)
+            finally:
+                os.chmod(locked, 0o755)
+            self.assertEqual(rc, 126)
+            self.assertIn("config-error", err.getvalue())
+
+    def test_hook_denies_every_command_when_repo_policy_cannot_be_checked(self):
+        import json
+        import subprocess
+        import hookbrake
+        src = str(Path(hookbrake.__file__).resolve().parent.parent)
+        with tempfile.TemporaryDirectory() as w:
+            locked = self._locked(w)
+            try:
+                for command in ("rm -rf /", "echo hello"):
+                    payload = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command}, "cwd": locked, "session_id": "s1"})
+                    env = dict(os.environ, HOME=w, PYTHONPATH=src, HOOKBRAKE_HOME=os.path.join(w, "hb"))
+                    proc = subprocess.run([sys.executable, "-m", "hookbrake.cli", "hook", "--harness", "claude"], input=payload, capture_output=True, text=True, env=env)
+                    self.assertEqual(proc.returncode, 2, (command, proc.stdout, proc.stderr))
+                    self.assertIn("config-error", proc.stderr)
+            finally:
+                os.chmod(locked, 0o755)
+
+    def test_missing_repo_config_is_normal(self):
+        from hookbrake.config import load_config
+        with tempfile.TemporaryDirectory() as w:
+            load_config(w)

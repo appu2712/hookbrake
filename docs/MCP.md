@@ -5,6 +5,8 @@
 - `hookbrake_check_command`: would HookBrake's firewall block this shell command, and why.
 - `hookbrake_redact_text`: scrub recognised secrets from text.
 
+**The MCP server does not compact output and does not block retry loops.** Output compaction and the identical-retry block run through `hookbrake wrap` (the path exercised in the pilot runs) or a hook adapter, where the host tool's hook interface allows replacing tool output (not confirmed in live sessions), so an agent with only this server attached gets neither. Use `wrap` when measuring token use.
+
 **This is not enforcement.** The model chooses whether to call a tool, and an MCP server cannot see or stop other tools' calls. Keep using `hookbrake install` (hooks) or `hookbrake wrap` for enforcement.
 
 Protocol: serves MCP revision 2026-07-28 (per-request `_meta`, `server/discover`) and the 2025-11-25 `initialize` handshake. Not implemented: resources, prompts, subscriptions, pagination, authorization. Inputs are capped at 200,000 characters and one message per line at 2,000,000 bytes. Nothing from a request is logged.

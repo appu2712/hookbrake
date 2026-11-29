@@ -34,7 +34,7 @@ class TestAuditInstallerAndCLI(unittest.TestCase):
                     "type": "user",
                     "message": {
                         "role": "user",
-                        "content": [{"type": "tool_result", "content": big_out}],
+                        "content": [{"type": "tool_result", "content": big_out, "is_error": True}],
                     },
                 },
                 {
@@ -91,14 +91,14 @@ class TestAuditInstallerAndCLI(unittest.TestCase):
             res = install_hooks(claude=True, home_override=home)
             self.assertEqual(res["claude"], "installed")
 
-            # Malformed hookbrake.toml must warn and fall back cleanly instead of crashing
+            # A malformed hookbrake.toml must fail closed with a clear ConfigError, not crash and not be skipped
             bad_toml = Path(tmp) / "hookbrake.toml"
             bad_toml.write_text("broken = [\n", encoding="utf-8")
-            from hookbrake.config import load_config
-            with redirect_stderr(io.StringIO()) as err:
-                cfg = load_config(tmp)
-            self.assertEqual(cfg.compact_threshold_chars, 4000)
-            self.assertIn("Warning: ignoring malformed config", err.getvalue())
+            from hookbrake.config import ConfigError, load_config
+            # A repo policy that cannot be parsed is not guessed at: ConfigError (hooks deny, wrap refuses).
+            with self.assertRaises(ConfigError) as ctx:
+                load_config(tmp)
+            self.assertIn("repo config", str(ctx.exception))
 
     def test_audit_codex_rollout_json_string_arguments(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -229,12 +229,22 @@ class TestAuditInstallerAndCLI(unittest.TestCase):
                 self.assertEqual(fw_code, 2)
                 self.assertIn("destructive-rm", err_fw.getvalue())
 
-                # 2. Loop breaker trips on 3rd identical wrapped execution
+                # 2. Loop breaker trips on 3rd identical wrapped FAILING execution (verified successes get a higher limit,
+                # see test_outcome_retry)
+                # Run from a self-contained temp project so the result does not depend on where the suite is checked out.
                 codes = []
-                for _ in range(3):
-                    with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-                        codes.append(main(["wrap", "--session", "wloop", "--", sys.executable, "-c", "print('hi')"]))
-                self.assertEqual(codes, [0, 0, 2])
+                work = Path(tmp) / "work"
+                work.mkdir()
+                (work / "a.txt").write_text("x\n")
+                old_cwd = os.getcwd()
+                os.chdir(work)
+                try:
+                    for _ in range(3):
+                        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                            codes.append(main(["wrap", "--session", "wloop", "--", sys.executable, "-c", "import sys; sys.exit(1)"]))
+                finally:
+                    os.chdir(old_cwd)
+                self.assertEqual(codes, [1, 1, 2])
 
 
 if __name__ == "__main__":

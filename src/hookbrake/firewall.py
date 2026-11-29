@@ -19,6 +19,302 @@ _READ_TOOLS = {"read", "read_file", "view_file"}
 _PATH_END = r"""(?=$|[\s"'`;|&)>])"""
 _SENSITIVE_TARGET = rf"(?:(?<!process)(?<!import\.meta)\.env(?:\.(?!example{_PATH_END}|sample{_PATH_END}|template{_PATH_END})[A-Za-z0-9_.-]+)?{_PATH_END}|\.ssh[\\/]id_(?:rsa|ed25519|ecdsa){_PATH_END}|\.aws[\\/]credentials{_PATH_END}|\.pypirc{_PATH_END}|\.netrc{_PATH_END}|\.npmrc{_PATH_END}|\.kube[\\/]config{_PATH_END})"
 
+
+# --- Linear-time implementations of two rules whose single-regex form is quadratic on long lines ---
+# Each class exposes .search(cmd) like a compiled pattern. Results match the original regexes
+# (kept in tests/legacy_patterns.py and compared by tests/test_linear_rules_equivalence.py).
+_PS_TRIGGER = re.compile(r"\b(?:Remove-Item|rm|ri|del)\b", re.IGNORECASE)
+_PS_FLAG = re.compile(r"-(?:Recurse|Force)\b", re.IGNORECASE)
+_PS_TARGET = re.compile(r"[A-Za-z]:\\|~|\$HOME|\$env:USERPROFILE|\*", re.IGNORECASE)
+
+
+class _LinearPowerShellRm:
+    """Original: TRIGGER [^\\n]* (FLAG [^\\n]* TARGET | TARGET [^\\n]* FLAG). Per line, only the first trigger
+    matters, and the line tail must hold both a flag and a target (flag and target cannot overlap)."""
+
+    def search(self, cmd: str):
+        for line in cmd.split("\n"):
+            m = _PS_TRIGGER.search(line)
+            if m is None:
+                continue
+            if _PS_FLAG.search(line, m.end()) and _PS_TARGET.search(line, m.end()):
+                return True
+        return None
+
+
+_SR_VERB = r"(?:cat|head|tail|less|more|sed|awk|grep|rg|type|Get-Content|gc|base64|xxd|od|strings)"
+_SR_TRIGGER = re.compile(rf"\b{_SR_VERB}\b", re.IGNORECASE)
+_SR_REDIRECT = re.compile(rf"<\s*{_SENSITIVE_TARGET}", re.IGNORECASE)
+_SR_TARGET = re.compile(_SENSITIVE_TARGET, re.IGNORECASE)
+_SR_SEP = re.compile(r"[\s\"'/\\]")
+
+
+class _LinearSecretRead:
+    """Original: (VERB [^\\n]* '<' \\s* | '<' \\s* | VERB [^\\n]* SEP) TARGET. The first branch is covered by the
+    second. For the third, per line only the first verb matters; a target must start after the verb, preceded by a
+    separator character that sits on the same line (or is the line's newline)."""
+
+    def search(self, cmd: str):
+        if _SR_REDIRECT.search(cmd):
+            return True
+        if _SR_TRIGGER.search(cmd) is None:
+            return None
+        starts = []
+        pos = 0
+        while True:
+            t = _SR_TARGET.search(cmd, pos)
+            if t is None:
+                break
+            starts.append(t.start())
+            pos = t.start() + 1
+        if not starts:
+            return None
+        import bisect
+        offset = 0
+        for line in cmd.split("\n"):
+            line_end = offset + len(line)
+            m = _SR_TRIGGER.search(cmd, offset, line_end)
+            if m is not None:
+                i = bisect.bisect_right(starts, m.end())
+                while i < len(starts) and starts[i] <= line_end + 1:
+                    if _SR_SEP.match(cmd, starts[i] - 1):
+                        return True
+                    i += 1
+            offset = line_end + 1
+        return None
+
+
+
+_EX_TRIGGER = re.compile(r"\b(?:scp|rsync|curl|wget|nc)\b", re.IGNORECASE)
+_EX_AFTER = re.compile(r"\||curl|wget|nc\b|scp\b|rsync\b|python", re.IGNORECASE)
+
+
+def _target_spans(cmd: str):
+    """Start and end of every sensitive-target match, including overlapping ones, in one forward pass."""
+    spans = []
+    pos = 0
+    while True:
+        t = _SR_TARGET.search(cmd, pos)
+        if t is None:
+            return spans
+        spans.append((t.start(), t.end()))
+        pos = t.start() + 1
+
+
+class _LinearSecretExfil:
+    """Original: TARGET [^\\n]* AFTER | TRIGGER [^\\n]* TARGET. Per line: the earliest-ending target must be followed
+    by an AFTER word, or the first trigger must be followed by a target start (all on the same line)."""
+
+    def search(self, cmd: str):
+        spans = _target_spans(cmd)
+        if not spans:
+            return None
+        import bisect
+        starts = [sp[0] for sp in spans]
+        offset = 0
+        for line in cmd.split("\n"):
+            line_end = offset + len(line)
+            in_line = [sp for sp in spans if offset <= sp[0] < line_end] if len(spans) < 64 else None
+            if in_line is None:
+                i = bisect.bisect_left(starts, offset)
+                j = bisect.bisect_left(starts, line_end)
+                in_line = spans[i:j]
+            if in_line:
+                min_end = min(sp[1] for sp in in_line)
+                if min_end <= line_end and _EX_AFTER.search(cmd, min_end, line_end):
+                    return True
+                m = _EX_TRIGGER.search(cmd, offset, line_end)
+                if m is not None and any(sp[0] >= m.end() for sp in in_line):
+                    return True
+            offset = line_end + 1
+        return None
+
+
+
+_INTERP_TRIGGER = re.compile(r"\b(?:python\d*|node|ruby|perl|php)\b", re.IGNORECASE)
+_INTERP_FLAG = re.compile(r"(?:-c|-e)\b", re.IGNORECASE)
+
+
+class _LinearInlineInterpreter:
+    """Original: INTERP [^\\n]* FLAG [^\\n]* TARGET. The flag has a fixed length, so the first flag after the first
+    interpreter word on a line ends earliest; any target starting after it on the same line completes the match."""
+
+    def search(self, cmd: str):
+        if _INTERP_TRIGGER.search(cmd) is None:
+            return None
+        spans = _target_spans(cmd)
+        if not spans:
+            return None
+        import bisect
+        starts = [sp[0] for sp in spans]
+        offset = 0
+        for line in cmd.split("\n"):
+            line_end = offset + len(line)
+            m = _INTERP_TRIGGER.search(cmd, offset, line_end)
+            if m is not None:
+                f = _INTERP_FLAG.search(cmd, m.end(), line_end)
+                if f is not None:
+                    i = bisect.bisect_left(starts, f.end())
+                    if i < len(starts) and starts[i] < line_end:
+                        return True
+            offset = line_end + 1
+        return None
+
+
+_NET_TRIGGER = re.compile(r"\b(?:curl|wget)\b", re.IGNORECASE)
+_NET_D = re.compile(r"-d", re.IGNORECASE)
+_NET_F = re.compile(r"-F", re.IGNORECASE)
+_NET_DATA = re.compile(r"--data", re.IGNORECASE)
+
+
+class _LinearNetworkUpload:
+    """Original: (curl|wget) [^\\n]* UPLOAD_FLAG [^\\n]* TARGET, with UPLOAD_FLAG one of -d\\s*@, -F\\s*[^=]+=@,
+    --data[^\\s]*\\s+@. Per line: first trigger; every flag start after it is resolved to its single end position with
+    precomputed indexes (no rescanning); a target must start at or after that end with no newline in between."""
+
+    def search(self, cmd: str):
+        if _NET_TRIGGER.search(cmd) is None or "@" not in cmd:
+            return None
+        spans = _target_spans(cmd)
+        if not spans:
+            return None
+        import bisect
+        starts = [sp[0] for sp in spans]
+        ws_runs = [(m.start(), m.end()) for m in re.finditer(r"\s+", cmd)]
+        ws_starts = [r[0] for r in ws_runs]
+        nonspace_after_cache = {}
+
+        def skip_ws(i):
+            k = bisect.bisect_right(ws_starts, i) - 1
+            if k >= 0 and ws_runs[k][0] <= i < ws_runs[k][1]:
+                return ws_runs[k][1]
+            return i
+
+        def next_ws(i):
+            k = bisect.bisect_left(ws_starts, i)
+            if k < len(ws_starts) and ws_runs[k][0] <= i:
+                return i
+            k2 = bisect.bisect_right(ws_starts, i) - 1
+            if k2 >= 0 and ws_runs[k2][0] <= i < ws_runs[k2][1]:
+                return i
+            return ws_starts[k] if k < len(ws_starts) else len(cmd)
+
+        eq_pos = [i for i, ch in enumerate(cmd) if ch == "="]
+
+        def flag_ends(line_start, line_end, after):
+            for m in _NET_D.finditer(cmd, after, line_end):
+                j = skip_ws(m.end())
+                if j < len(cmd) and cmd[j] == "@":
+                    yield j + 1
+            for m in _NET_F.finditer(cmd, after, line_end):
+                e = m.end()
+                k = bisect.bisect_left(eq_pos, e)
+                if k < len(eq_pos) and eq_pos[k] > e and eq_pos[k] + 1 < len(cmd) and cmd[eq_pos[k] + 1] == "@":
+                    yield eq_pos[k] + 2
+            for m in _NET_DATA.finditer(cmd, after, line_end):
+                j = next_ws(m.end())
+                if j < len(cmd) and ws_runs:
+                    j2 = skip_ws(j)
+                    if j2 > j and j2 < len(cmd) and cmd[j2] == "@":
+                        yield j2 + 1
+
+        offset = 0
+        for line in cmd.split("\n"):
+            line_end = offset + len(line)
+            m = _NET_TRIGGER.search(cmd, offset, line_end)
+            if m is not None:
+                for end in flag_ends(offset, line_end, m.end()):
+                    nl = cmd.find("\n", end)
+                    limit = len(cmd) if nl < 0 else nl
+                    i = bisect.bisect_left(starts, end)
+                    if i < len(starts) and starts[i] <= limit:
+                        return True
+            offset = line_end + 1
+        return None
+
+
+
+class _LinearChain:
+    """Original shape: TRIGGER [^\\n]* REST. A trigger that contains whitespace may span lines, so the wildcard
+    runs from the line where the trigger ENDS. All trigger ends and REST starts are found once each; REST may
+    start at the newline that closes the line."""
+
+    def __init__(self, trigger: str, rest: str, flags: int = re.IGNORECASE):
+        self.trigger = re.compile(trigger, flags)
+        self.rest = re.compile(rest, flags)
+
+    @staticmethod
+    def _scan(rx, cmd):
+        out = []
+        pos = 0
+        while True:
+            m = rx.search(cmd, pos)
+            if m is None:
+                return out
+            out.append((m.start(), m.end()))
+            pos = m.start() + 1
+
+    def search(self, cmd: str):
+        trig = self._scan(self.trigger, cmd)
+        if not trig:
+            return None
+        import bisect
+        starts = [sp[0] for sp in self._scan(self.rest, cmd)]
+        if not starts:
+            return None
+        newlines = [i for i, ch in enumerate(cmd) if ch == "\n"]
+        for _, end in trig:
+            k = bisect.bisect_left(newlines, end)
+            line_end = newlines[k] if k < len(newlines) else len(cmd)
+            i = bisect.bisect_left(starts, end)
+            if i < len(starts) and starts[i] <= line_end:
+                return True
+        return None
+
+
+_PIPE_TRIGGER = re.compile(r"\b(?:curl|wget|iwr|irm)\b", re.IGNORECASE)
+_PIPE_SHELL = re.compile(r"\|\s*(?:sh|bash|zsh|pwsh|powershell|python\d?)\b", re.IGNORECASE)
+
+
+class _LinearPipeToShell:
+    """Original: (curl|wget|iwr|irm) [^\\n|]* '|' \\s* SHELL. The wildcard cannot cross a pipe or newline, so each
+    trigger is tied to the first pipe after it; later triggers before that pipe share it."""
+
+    def search(self, cmd: str):
+        pos = 0
+        while True:
+            t = _PIPE_TRIGGER.search(cmd, pos)
+            if t is None:
+                return None
+            j = t.end()
+            while j < len(cmd) and cmd[j] not in "|\n":
+                j += 1
+            if j >= len(cmd):
+                return None
+            if cmd[j] == "|" and _PIPE_SHELL.match(cmd, j):
+                return True
+            pos = j + 1
+
+
+class _LinearCloudDestroy:
+    def __init__(self):
+        self.chains = [
+            _LinearChain(r"\baws\s+s3\s+rm\b", r"--recursive"),
+            _LinearChain(r"\baws\s+s3\s+rb\b", r"--force"),
+            _LinearChain(r"\baws\s+s3\s+rm\b", r"\s-r\b"),
+            _LinearChain(r"\bgcloud\s+\S+\s+\S*\s*delete\b", r"--quiet"),
+        ]
+        self.plain = re.compile(r"\bgsutil\s+(?:-m\s+)?rm\s+-r|\baz\s+group\s+delete\b", re.IGNORECASE)
+
+    def search(self, cmd: str):
+        if self.plain.search(cmd):
+            return True
+        for c in self.chains:
+            if c.search(cmd):
+                return True
+        return None
+
+
 _CATASTROPHIC_SHELL_RULES: List[Tuple[str, re.Pattern[str], str]] = [
     (
         "recursive-permission-wipe",
@@ -43,10 +339,7 @@ _CATASTROPHIC_SHELL_RULES: List[Tuple[str, re.Pattern[str], str]] = [
     ),
     (
         "destructive-powershell-rm",
-        re.compile(
-            r"\b(?:Remove-Item|rm|ri|del)\b[^\n]*(?:-(?:Recurse|Force)\b[^\n]*(?:[A-Za-z]:\\|~|\$HOME|\$env:USERPROFILE|\*)|(?:[A-Za-z]:\\|~|\$HOME|\$env:USERPROFILE|\*)[^\n]*-(?:Recurse|Force)\b)",
-            re.IGNORECASE,
-        ),
+        _LinearPowerShellRm(),
         "Recursive force-delete via PowerShell Remove-Item on drive/home/wildcard path.",
     ),
     (
@@ -56,7 +349,7 @@ _CATASTROPHIC_SHELL_RULES: List[Tuple[str, re.Pattern[str], str]] = [
     ),
     (
         "pipe-to-shell",
-        re.compile(r"\b(?:curl|wget|iwr|irm)\b[^\n|]*\|\s*(?:sh|bash|zsh|pwsh|powershell|python\d?)\b", re.IGNORECASE),
+        _LinearPipeToShell(),
         "Unverified remote payload piped directly into shell/interpreter.",
     ),
     (
@@ -69,10 +362,7 @@ _CATASTROPHIC_SHELL_RULES: List[Tuple[str, re.Pattern[str], str]] = [
 _EXFIL_SHELL_RULES: List[Tuple[str, re.Pattern[str], str]] = [
     (
         "secret-file-shell-read",
-        re.compile(
-            rf"(?:\b(?:cat|head|tail|less|more|sed|awk|grep|rg|type|Get-Content|gc|base64|xxd|od|strings)\b[^\n]*<\s*|<\s*|\b(?:cat|head|tail|less|more|sed|awk|grep|rg|type|Get-Content|gc|base64|xxd|od|strings)\b[^\n]*[\s\"'/\\]){_SENSITIVE_TARGET}",
-            re.IGNORECASE,
-        ),
+        _LinearSecretRead(),
         "Direct shell read/encoding of sensitive credential file (.env, SSH private key, AWS/PyPI/npm/netrc credentials, kube config).",
     ),
     (
@@ -82,24 +372,17 @@ _EXFIL_SHELL_RULES: List[Tuple[str, re.Pattern[str], str]] = [
     ),
     (
         "inline-interpreter-secret-read",
-        re.compile(
-            rf"\b(?:python\d*|node|ruby|perl|php)\b[^\n]*(?:-c|-e)\b[^\n]*{_SENSITIVE_TARGET}",
-            re.IGNORECASE,
-        ),
+        _LinearInlineInterpreter(),
         "Inline interpreter snippet accessing sensitive credential file.",
     ),
     (
         "secret-file-exfil",
-        re.compile(
-            rf"{_SENSITIVE_TARGET}[^\n]*(?:\||curl|wget|nc\b|scp\b|rsync\b|python)"
-            rf"|\b(?:scp|rsync|curl|wget|nc)\b[^\n]*{_SENSITIVE_TARGET}",
-            re.IGNORECASE,
-        ),
+        _LinearSecretExfil(),
         "Potential credential file exfiltration via network or script pipeline.",
     ),
     (
         "network-credential-upload",
-        re.compile(rf"\b(?:curl|wget)\b[^\n]*(?:-d\s*@|-F\s*[^=]+=@|--data[^\s]*\s+@)[^\n]*{_SENSITIVE_TARGET}", re.IGNORECASE),
+        _LinearNetworkUpload(),
         "Attempted HTTP upload of sensitive credential file.",
     ),
 ]
@@ -164,6 +447,22 @@ _GIT_RECORD_PATTERN = re.compile(_GIT_PREFIX + r"(?:commit|tag)\b")
 MAX_CHECKED_COMMAND_CHARS = 5000
 
 _NODE_MODULES_NPMRC = re.compile(r"(?:[^\s;|&<>]*/)?node_modules/(?:(?!\.\.(?:/|\s|$))[^\s/;|&<>]+/)*\.npmrc(?![\w.-])")
+_NPMRC_TOKEN_SPLIT = re.compile(r"([\s;|&<>]+)")
+_NPMRC_MAX_TOKEN = 512
+
+
+def _exempt_node_modules_npmrc(cmd: str) -> str:
+    """Replace a package's own node_modules/**/.npmrc path with a placeholder, one token at a time. The pattern never
+    spans a whitespace or shell operator, so tokens are independent. A token longer than 512 characters is left
+    unchanged, so the exemption is not applied and the stricter reading stays in force (fail closed, linear time)."""
+    if ".npmrc" not in cmd or "node_modules/" not in cmd:
+        return cmd
+    parts = _NPMRC_TOKEN_SPLIT.split(cmd)
+    for i in range(0, len(parts), 2):
+        tok = parts[i]
+        if ".npmrc" in tok and "node_modules/" in tok and len(tok) <= _NPMRC_MAX_TOKEN:
+            parts[i] = _NODE_MODULES_NPMRC.sub("NODE_MODULES_PKG_NPMRC", tok)
+    return "".join(parts)
 _QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")
 
 
@@ -182,12 +481,12 @@ _STRICT_SHELL_RULES: List[Tuple[str, re.Pattern[str], str]] = [
         r"|restore\s+(?:(?!--staged\b|-S\b)-\S+\s+)*\.(?=$|[\s;|&)>`<])"
         r"|restore\s+(?:-\S+\s+)*(?:--worktree|-W)\s+(?:-\S+\s+)*\.(?=$|[\s;|&)>`<]))"), "Discards uncommitted work (strict policy)."),
     ("strict-infra-destroy", re.compile(r"\b(?:terraform|tofu)\s+destroy\b|\bkubectl\s+delete\s+(?:namespace|ns)\b|\bpulumi\s+destroy\b", re.IGNORECASE), "Infrastructure destroy command (strict policy)."),
-    ("strict-cloud-destroy", re.compile(r"\baws\s+s3\s+rm\b[^\n]*--recursive|\baws\s+s3\s+rb\b[^\n]*--force|\baws\s+s3\s+rm\b[^\n]*\s-r\b|\bgsutil\s+(?:-m\s+)?rm\s+-r|\bgcloud\s+\S+\s+\S*\s*delete\b[^\n]*--quiet|\baz\s+group\s+delete\b", re.IGNORECASE), "Bulk cloud deletion command (strict policy)."),
+    ("strict-cloud-destroy", _LinearCloudDestroy(), "Bulk cloud deletion command (strict policy)."),
     ("strict-docker-prune", re.compile(r"\bdocker\s+(?:system|volume)\s+prune\b|\bdocker\s+(?:image|container|builder)\s+prune\b[^\n]*(?:-a\b|--all)", re.IGNORECASE), "Docker prune removes images, containers or volumes (strict policy)."),
     ("strict-sql-drop", re.compile(r"\bDROP\s+(?:DATABASE|SCHEMA|TABLE)\b", re.IGNORECASE), "SQL DROP statement (strict policy)."),
     ("strict-env-dump", re.compile(r"(?:^|[;&|(]\s*|\bsudo\s+|\bcommand\s+|\bexec\s+)(?:/(?:usr/)?(?:local/)?bin/)?(?:printenv|env|export\s+-p|declare\s+-[xp]|compgen\s+-e|set)\s*(?:$|[;&)>]|\|(?!\s*(?:grep|egrep|fgrep|rg)\s+(?:-[A-Za-uw-z]+\s+)*['\"]?\w))"), "Environment dump would print every variable (strict policy)."),
     ("strict-env-dump", re.compile(r"/proc/(?:self|\d+|thread-self)/environ\b"), "Reading the process environment would print every variable (strict policy)."),
-    ("strict-env-dump", re.compile(r"\b(?:python\d*|node|ruby|perl|php)\b[^\n]*?(?:os\.environ(?!\s*\[|\.get\b|\.setdefault\b)|process\.env(?!\.\w|\s*\[)|\bENV\.(?:to_h|to_a|each|inspect)|%ENV\b|\bgetenv\(\s*\))"), "Dumping the whole environment from a script (strict policy)."),
+    ("strict-env-dump", _LinearChain(r"\b(?:python\d*|node|ruby|perl|php)\b", r"(?:os\.environ(?!\s*\[|\.get\b|\.setdefault\b)|process\.env(?!\.\w|\s*\[)|\bENV\.(?:to_h|to_a|each|inspect)|%ENV\b|\bgetenv\(\s*\))", 0), "Dumping the whole environment from a script (strict policy)."),
 ]
 
 
@@ -196,7 +495,8 @@ def _normalize_shell_cmd(cmd: str) -> str:
 
 
 def _check_force_push_primary(cmd: str) -> bool:
-    if not re.search(r"\bgit\s+push\b", cmd):
+    # `git -C repo push ...` and `git -c k=v push ...` put options between git and push.
+    if not re.search(r"\bgit\b[^;&|\n]*?\bpush\b", cmd):
         return False
     # Check --force (not --force-with-lease) or -f or +main/+master refspec
     tokens = [t for t in re.split(r"[\s'\"`;|&()]+", cmd) if t]
@@ -209,7 +509,32 @@ def _check_force_push_primary(cmd: str) -> bool:
         re.fullmatch(r"(?:refs/heads/)?(?:main|master)", tok) or tok.endswith(":main") or tok.endswith(":master")
         for tok in tokens
     )
-    return has_plus_primary or (has_force_flag and targets_primary)
+    return has_plus_primary or (has_force_flag and targets_primary) or _deletes_primary_branch(tokens)
+
+
+_PRIMARY_REF = re.compile(r"(?:refs/heads/)?(?:main|master)")
+
+
+def _deletes_primary_branch(tokens: list) -> bool:
+    """`git push origin :main`, `git push origin :refs/heads/master`, `git push --delete origin main` and `-d`.
+
+    Only the main and master branches. Tags (`:refs/tags/main`), other branches and a remote that is itself called
+    main are not matched. Branch names are compared exactly, so `main-fix` and `feature/main` are allowed."""
+    try:
+        start = next(i for i, t in enumerate(tokens) if t == "push")
+    except StopIteration:
+        return False
+    args = tokens[start + 1:]
+    for tok in args:
+        if tok.startswith(":") and _PRIMARY_REF.fullmatch(tok[1:]):
+            return True
+    has_delete = any(
+        tok == "--delete" or (tok.startswith("-") and not tok.startswith("--") and "d" in tok[1:]) for tok in args
+    )
+    if has_delete:
+        positional = [t for t in args if not t.startswith("-")]
+        return any(_PRIMARY_REF.fullmatch(t) for t in positional[1:])
+    return False
 
 
 def _extract_target_path(tool_input: dict) -> str:
@@ -250,7 +575,7 @@ def check_pre_tool_firewall(event: HookEvent, config: HookBrakeConfig) -> Firewa
         raw_cmd = str(event.tool_input.get("command") or event.tool_input.get("CommandLine") or "")
         cmd = _normalize_shell_cmd(raw_cmd)
         # A package's own .npmrc under node_modules is not the user's credential file (a ".." segment keeps the check).
-        cmd = _NODE_MODULES_NPMRC.sub("NODE_MODULES_PKG_NPMRC", cmd)
+        cmd = _exempt_node_modules_npmrc(cmd)
         if len(cmd) > MAX_CHECKED_COMMAND_CHARS and (config.block_destructive_commands or config.block_exfiltration):
             return FirewallResult(
                 False,
@@ -267,7 +592,7 @@ def check_pre_tool_firewall(event: HookEvent, config: HookBrakeConfig) -> Firewa
                 return FirewallResult(
                     False,
                     "deny",
-                    "[hookbrake:force-push-primary] Force-push against primary branch (main/master).",
+                    "[hookbrake:force-push-primary] Force-push to, or deletion of, the primary branch (main/master).",
                     "force-push-primary",
                 )
         if config.strict_policy:

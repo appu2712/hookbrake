@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sqlite3
 import sys
 from pathlib import Path
 from typing import List, Optional
@@ -11,13 +12,13 @@ from typing import List, Optional
 from . import __version__
 from .adapters import format_hook_decision, parse_hook_event
 from .audit import audit_sessions
-from .circuit_breaker import check_loop_breaker
+from .circuit_breaker import _hash_args, check_loop_breaker
 from .compactor import compact_output
 from .config import ConfigError, HookBrakeConfig, load_config
 from .firewall import check_pre_tool_firewall
 from .installer import install_hooks
 from .redactor import redact_secrets
-from .state import StateStore
+from .state import StateStore, compute_git_state_hash
 from .wrapper import run_wrapped_command
 
 
@@ -105,6 +106,19 @@ def _handle_hook(args: argparse.Namespace) -> int:
 
     # post_tool phase: redact secrets, then compact oversized noise
     text = event.tool_output
+    if store is not None:
+        try:
+            # Post-run baseline: see StateStore.attach_post_result. Done even when the tool printed nothing.
+            store.attach_post_result(
+                session_id=event.session_id,
+                tool_name=event.tool_name,
+                output_hash=str(hash(text or "")),
+                is_error=event.is_error,
+                args_hash=_hash_args(event.tool_name, event.tool_input) if event.tool_input else None,
+                git_hash=compute_git_state_hash(event.cwd),
+            )
+        except Exception:
+            pass
     if not text:
         return 0
 
@@ -120,6 +134,7 @@ def _handle_hook(args: argparse.Namespace) -> int:
     comp = compact_output(
         text,
         threshold_chars=config.compact_threshold_chars,
+        min_input_chars=config.compact_min_input_chars,
         artifacts_dir=config.artifacts_dir,
     )
     if store is not None:
@@ -129,6 +144,7 @@ def _handle_hook(args: argparse.Namespace) -> int:
                 tool_name=event.tool_name,
                 output_hash=str(hash(text)),
                 is_error=event.is_error,
+                args_hash=_hash_args(event.tool_name, event.tool_input) if event.tool_input else None,
             )
         except Exception:
             pass
@@ -180,10 +196,22 @@ def _handle_audit(args: argparse.Namespace) -> int:
     print(f"  Oversized outputs:      {report.oversized_outputs}")
     print(f"  Compaction savings:     {report.compacted_chars_saved:,} chars (~{report.estimated_tokens_saved:,} tokens)")
     print(f"  Secrets exposed:        {report.secrets_exposed}")
+    if report.unreadable_usage_turns:
+        print(
+            f"  Turns with missing or unreadable cache token counts: {report.unreadable_usage_turns} "
+            "(cache-drop check not evaluated for these turns, and for the turn after one whose cache-read count is missing or unreadable)"
+        )
     if report.secret_types:
         print(f"    Breakdown:            {dict(report.secret_types)}")
-    print(f"  Stalled loops detected: {len(report.stalled_loops)}")
-    for item in report.stalled_loops[:5]:
+    by_kind = {k: [x for x in report.stalled_loops if x.kind == k] for k in ("confirmed_failure", "unknown_result", "successful_repeat")}
+    print(f"  Stalled loops detected: {len(by_kind['confirmed_failure'])}")
+    for item in by_kind["confirmed_failure"][:5]:
+        print(f"    - {item.tool_name} repeated {item.repeats}x in {Path(item.session_file).name} ({item.failed} failed, {item.unknown} result unknown)")
+    print(f"  Repeats with unknown result (not counted as stalled): {len(by_kind['unknown_result'])}")
+    for item in by_kind["unknown_result"][:5]:
+        print(f"    - {item.tool_name} repeated {item.repeats}x in {Path(item.session_file).name}")
+    print(f"  Long runs of identical successful calls: {len(by_kind['successful_repeat'])}")
+    for item in by_kind["successful_repeat"][:5]:
         print(f"    - {item.tool_name} repeated {item.repeats}x in {Path(item.session_file).name}")
     print(f"  Cache-break events:     {len(report.cache_breaks)}")
     for br in report.cache_breaks[:5]:
@@ -201,7 +229,7 @@ def _handle_compact(args: argparse.Namespace) -> int:
     if artifacts is not None and cfg.redact_secrets:
         # Never persist raw secrets to the shared artifacts dir.
         raw = redact_secrets(raw).text
-    res = compact_output(raw, threshold_chars=args.threshold, artifacts_dir=artifacts)
+    res = compact_output(raw, threshold_chars=args.threshold if args.threshold is not None else cfg.compact_threshold_chars, artifacts_dir=artifacts)
     if args.json:
         out = {
             "was_compacted": res.was_compacted,
@@ -291,7 +319,11 @@ def _handle_stats(args: argparse.Namespace) -> int:
             "firewall_blocks": 0,
         }
     else:
-        stats = StateStore(cfg.db_path).get_lifetime_stats()
+        try:
+            stats = StateStore(cfg.db_path).get_lifetime_stats()
+        except sqlite3.Error as exc:
+            sys.stderr.write(f"[hookbrake] Error: cannot read state store at '{cfg.db_path}': {exc}\n")
+            return 1
     if args.json:
         print(json.dumps(stats, indent=2))
         return 0
@@ -329,7 +361,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_compact = sub.add_parser("compact", help="Compact a noisy test log or diff file.")
     p_compact.add_argument("target", help="File path or '-' for stdin.")
-    p_compact.add_argument("--threshold", type=int, default=4000)
+    p_compact.add_argument("--threshold", type=int, default=None, help="Compaction character threshold (default: compact_threshold_chars from config).")
     p_compact.add_argument("--save-artifacts", action="store_true")
     p_compact.add_argument("--json", action="store_true")
 

@@ -10,9 +10,19 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 
+# `python -m ...` and `python -c ...` put the current directory first on the import path (as an empty entry), and a
+# hook runs in the project directory, so a project file such as json.py or tomli.py could be imported before any
+# policy is read. This launcher drops only the empty entries Python adds for the current directory, then imports
+# HookBrake. It does not touch explicit entries (PYTHONPATH, site-packages, user site, editable installs), so an
+# explicit PYTHONPATH that points at the project directory, or at '.', still lets that directory be imported. It
+# uses no quote characters so the command survives JSON and shell quoting, and no getcwd call, so a deleted
+# working directory does not matter.
+_LAUNCH_CODE = "import sys;sys.path[:]=[p for p in sys.path if p];from hookbrake.cli import main;sys.exit(main())"
+
+
 def _hook_command(harness: str) -> str:
     exe = sys.executable or "python"
-    return f'"{exe}" -m hookbrake.cli hook --harness {harness}'
+    return f'"{exe}" -c "{_LAUNCH_CODE}" hook --harness {harness}'
 
 
 def _is_hookbrake_command(command: object) -> bool:
@@ -29,6 +39,8 @@ def _is_hookbrake_command(command: object) -> bool:
         return False
     tokens = [t.strip('"\'') for t in tokens]
     if len(tokens) >= 4 and tokens[1] == "-m" and tokens[2] in ("hookbrake", "hookbrake.cli") and tokens[3] == "hook":
+        return True
+    if len(tokens) >= 4 and tokens[1] == "-c" and "from hookbrake.cli import main" in tokens[2] and tokens[3] == "hook":
         return True
     if len(tokens) >= 2:
         base = re.split(r"[\\/]", tokens[0])[-1].lower()
@@ -62,7 +74,11 @@ def _read_json(path: Path) -> Dict[str, Any]:
     raw_bytes = path.read_bytes()
     if not raw_bytes.strip():
         return {}
-    raw = raw_bytes.decode("utf-8-sig", errors="replace").strip()
+    try:
+        raw = raw_bytes.decode("utf-8-sig").strip()
+    except UnicodeDecodeError as exc:
+        # Rewriting would turn the bad bytes into U+FFFD and change the user's settings.
+        raise ValueError(f"'{path}' is not valid UTF-8 ({exc.reason} at byte {exc.start}). File not changed; fix it first.") from exc
     if not raw:
         return {}
     try:
@@ -75,6 +91,14 @@ def _read_json(path: Path) -> Dict[str, Any]:
     if not isinstance(parsed, dict):
         raise ValueError(f"Expected JSON object in '{path}', got {type(parsed).__name__}.")
     return parsed
+
+
+def _hooks_object(data: Dict[str, Any], path: Path) -> Dict[str, Any]:
+    """Return data["hooks"], creating it when absent; a value that is not an object is an error, not a crash."""
+    hooks = data.setdefault("hooks", {})
+    if not isinstance(hooks, dict):
+        raise ValueError(f"Expected 'hooks' in '{path}' to be a JSON object, got {type(hooks).__name__}. File not changed; fix it first.")
+    return hooks
 
 
 def _write_json(path: Path, data: Dict[str, Any]) -> None:
@@ -95,13 +119,13 @@ def _upsert_claude_or_gemini(
 ) -> str:
     _backup_file(settings_path)
     data = _read_json(settings_path)
-    hooks = data.setdefault("hooks", {})
+    hooks = _hooks_object(data, settings_path)
     cmd = _hook_command(harness)
 
     for ev in event_names:
         entries = hooks.get(ev, [])
         if not isinstance(entries, list):
-            entries = []
+            raise ValueError(f"Expected hooks.{ev} in '%s' to be a JSON list, got {type(entries).__name__}. File not changed; fix it first." % settings_path)
         cleaned = []
         for entry in entries:
             inner = entry.get("hooks", []) if isinstance(entry, dict) else []
@@ -141,13 +165,13 @@ def _upsert_cursor(hooks_path: Path, uninstall: bool = False) -> str:
     data = _read_json(hooks_path)
     if "version" not in data:
         data["version"] = 1
-    hooks = data.setdefault("hooks", {})
+    hooks = _hooks_object(data, hooks_path)
     cmd = _hook_command("cursor")
 
     for ev in ("beforeShellExecution", "afterShellExecution", "beforeMCPExecution", "afterMCPExecution"):
         entries = hooks.get(ev, [])
         if not isinstance(entries, list):
-            entries = []
+            raise ValueError(f"Expected hooks.{ev} in '%s' to be a JSON list, got {type(entries).__name__}. File not changed; fix it first." % hooks_path)
         cleaned = [e for e in entries if not (isinstance(e, dict) and _is_hookbrake_command(e.get("command", "")))]
         if not uninstall:
             cleaned.append({"command": cmd})
