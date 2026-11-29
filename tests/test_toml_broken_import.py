@@ -1,3 +1,4 @@
+import os
 import subprocess
 import sys
 import tempfile
@@ -17,7 +18,10 @@ class TestBrokenTomliFailsClosed(unittest.TestCase):
             (repo / "hookbrake.toml").write_text("max_identical_retries = 2\n")
             code = "import sys;from hookbrake.cli import main;sys.exit(main(['hook','--harness','claude']))"
             payload = '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo x"},"cwd":"%s","session_id":"s"}' % repo
-            env = {"PYTHONPATH": SRC + ":" + str(shim), "HOME": w, "PATH": "/usr/bin:/bin"}
+            env = dict(os.environ)  # keep the parent PATH: a stripped POSIX PATH breaks Python startup on Windows
+            env["PYTHONPATH"] = SRC + os.pathsep + str(shim)
+            env["HOME"] = w
+            env["USERPROFILE"] = w  # Windows Path.home() ignores HOME
             p = subprocess.run([sys.executable, "-c", code], input=payload, capture_output=True, text=True, env=env, timeout=60)
             self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
             self.assertIn("config-error", p.stdout + p.stderr)
