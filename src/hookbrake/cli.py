@@ -229,8 +229,8 @@ def _handle_compact(args: argparse.Namespace) -> int:
     raw = _read_text_input(args.target)
     cfg = load_config()
     artifacts = cfg.artifacts_dir if args.save_artifacts else None
-    if artifacts is not None and cfg.redact_secrets:
-        # Never persist raw secrets to the shared artifacts dir.
+    if cfg.redact_secrets:
+        # Redact before compacting: the printed text, the --json text and any saved artifact never carry raw secrets.
         raw = redact_secrets(raw, strict=cfg.strict_policy).text
     res = compact_output(raw, threshold_chars=args.threshold if args.threshold is not None else cfg.compact_threshold_chars, artifacts_dir=artifacts, pointer_mode=cfg.recovery_pointer)
     if args.json:
