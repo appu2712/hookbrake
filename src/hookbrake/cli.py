@@ -231,7 +231,7 @@ def _handle_compact(args: argparse.Namespace) -> int:
     artifacts = cfg.artifacts_dir if args.save_artifacts else None
     if artifacts is not None and cfg.redact_secrets:
         # Never persist raw secrets to the shared artifacts dir.
-        raw = redact_secrets(raw).text
+        raw = redact_secrets(raw, strict=cfg.strict_policy).text
     res = compact_output(raw, threshold_chars=args.threshold if args.threshold is not None else cfg.compact_threshold_chars, artifacts_dir=artifacts, pointer_mode=cfg.recovery_pointer)
     if args.json:
         out = {
@@ -399,7 +399,8 @@ def _handle_artifact(args: argparse.Namespace) -> int:
 
 def _handle_redact(args: argparse.Namespace) -> int:
     raw = _read_text_input(args.target)
-    res = redact_secrets(raw)
+    cfg = load_config()
+    res = redact_secrets(raw, strict=args.strict or cfg.strict_policy)
     if args.json:
         print(json.dumps({"count": res.count, "types_found": res.types_found, "text": res.text}, indent=2))
         return 0
@@ -559,6 +560,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_redact = sub.add_parser("redact", help="Scan and scrub secrets from a log file or stdin.")
     p_redact.add_argument("target", help="File path or '-' for stdin.")
     p_redact.add_argument("--json", action="store_true")
+    p_redact.add_argument("--strict", action="store_true",
+                          help="Also redact generic NAME=value secrets (same as strict_policy = true).")
 
     p_inst = sub.add_parser("install", help="Install HookBrake hooks into Claude Code, Gemini CLI, or Cursor.")
     p_inst.add_argument("--claude", action="store_true")
