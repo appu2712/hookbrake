@@ -587,7 +587,48 @@ def _representative_digests(text: str, budget: int = _REP_TOTAL_CHARS) -> Option
     return None
 
 
-def _failure_list_trim(lines: List[str], clipped: List[str], fail_idx: List[int], budget: int) -> Optional[str]:
+_FAILED_PATH_LINE = re.compile(r"^\s*(?:FAILED|ERROR)\s+((?:<REDACTED:[^>\s]*>|[^\s:<])+?\.[A-Za-z0-9]+)(?:::|\s|$)")
+
+
+def _failing_files(lines: List[str], max_files: int = 8, max_chars: int = 600) -> Optional[str]:
+    """
+    Bounded inventory of which files the FAILED/ERROR lines name, with a count of lines per file, largest first.
+    Counts distinct FAILED/ERROR test ids (the same id with or without a " - reason" counts once). Only pytest-style
+    "FAILED path::test" lines are read; other formats (jest "FAIL path", pytest -v "path::t FAILED", paths with
+    spaces, Windows paths) give no block rather than a wrong one. A long path is shown by its tail. At most max_files files and
+    max_chars characters are listed; the rest are counted, not named. None when no such lines name a file.
+    """
+    counts: dict = {}
+    seen = set()
+    for ln in lines:
+        m = _FAILED_PATH_LINE.match(ln)
+        if not m:
+            continue
+        key = ln.strip().split(" - ", 1)[0]  # same test id with or without a reason counts once
+        if key in seen:
+            continue
+        seen.add(key)
+        counts[m.group(1)] = counts.get(m.group(1), 0) + 1
+    if len(counts) < 2:
+        return None  # one file adds nothing the FAILED lines and the summary do not already say
+    ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    total = sum(counts.values())
+    shown: List[str] = []
+    used = 0
+    for path, c in ranked[:max_files]:
+        item = f"{path if len(path) <= 80 else '...' + path[-77:]} {c}x"
+        if used + len(item) + 2 > max_chars:
+            break
+        shown.append(item)
+        used += len(item) + 2
+    hidden = len(ranked) - len(shown)
+    tail = f"; {hidden} more file(s) not named" if hidden else ""
+    return (f"... [hookbrake: failing files, from pytest-style FAILED/ERROR lines ({total} distinct lines in {len(ranked)} file(s)): "
+            + ", ".join(shown) + tail + "] ...")
+
+
+def _failure_list_trim(lines: List[str], clipped: List[str], fail_idx: List[int], budget: int,
+                       inventory: bool = True) -> Optional[str]:
     """
     Used when the per-failure context view cannot show every failure. Lists failure lines back to back, in log order,
     with no gap marker between them (about 55 chars per failure instead of about 100), after the first 3 and before the
@@ -601,6 +642,7 @@ def _failure_list_trim(lines: List[str], clipped: List[str], fail_idx: List[int]
     used = sum(len(clipped[i]) + 1 for i in fixed) + 2 * 46 + 90
     # Group failures by first error line: one line per distinct first error line, with how many tests share it. Not a root cause. This keeps the meaning
     # of the failures when the ids alone would use the whole budget. At most 45% of the budget goes to it.
+    files_line = _failing_files(lines) if inventory else None
     group_lines: List[str] = []
     groups = _failure_groups(lines)
     if len(groups) >= 1:
@@ -618,7 +660,7 @@ def _failure_list_trim(lines: List[str], clipped: List[str], fail_idx: List[int]
         if group_lines:
             covered = sum(g[0] for g in groups[:listed_groups])
             total = sum(g[0] for g in groups)
-            head_note = (f"... [hookbrake: failures grouped by first error line (exact full line after the E prefix, nothing normalised; the line shown is from the first test of each group): {listed_groups} of "
+            head_note = (f"... [hookbrake: failures grouped by first error line (E line text, padding stripped, otherwise exact; shown line is from the group's first test): {listed_groups} of "
                          f"{len(groups)} distinct first error lines shown, covering {covered} of {total} failure sections] ...")
             group_lines.insert(0, head_note)
             gused += len(head_note) + 1
@@ -654,22 +696,33 @@ def _failure_list_trim(lines: List[str], clipped: List[str], fail_idx: List[int]
         return t[:160]
 
     # Identifier lines come first. If they do not all fit in full, shorten them to the bare test id.
-    full = sum(len(_text(i, False)) + 1 for i in ids)
-    short = full > budget - used
-    keep: List[int] = []
-    for i in _alt(ids) + _alt(others):
-        c = len(_text(i, short)) + 1
-        if used + c > budget:
-            continue
-        used += c
-        keep.append(i)
-    keep.sort()
+    # The failing-files inventory is only worth its space when some ids end up unlisted, so try without it first.
+    def _select(used0: int):
+        full = sum(len(_text(i, False)) + 1 for i in ids)
+        short_ = full > budget - used0
+        keep_: List[int] = []
+        u = used0
+        for i in _alt(ids) + _alt(others):
+            c = len(_text(i, short_)) + 1
+            if u + c > budget:
+                continue
+            u += c
+            keep_.append(i)
+        keep_.sort()
+        return short_, keep_
+
+    short, keep = _select(used)
+    # The inventory is charged to the output bound, not to the id/group budget: it must not push out ids or groups.
+    if not (files_line and sum(1 for k in keep if k in id_set) < len(ids)):
+        files_line = None
     listed_all = len(keep) == len(cand)
     shown = len(keep) + sum(1 for i in fail_idx if i in fixed)
     out = [clipped[i] for i in head]
     out.append(f"... [hookbrake: {len(fail_idx)} lines that look like failures; listing {shown}"
                f"{'' if listed_all else ', the rest are only in the raw log'}"
                f"{'; test ids shortened' if short else ''}] ...")
+    if files_line:
+        out.append(files_line)
     out.extend(group_lines)
     out.extend(_text(i, short) for i in keep)
     out.append("... [hookbrake: last lines] ...")
@@ -677,7 +730,7 @@ def _failure_list_trim(lines: List[str], clipped: List[str], fail_idx: List[int]
     return "\n".join(out)
 
 
-def _failure_preserving_trim(text: str, budget_chars: int) -> str:
+def _failure_preserving_trim(text: str, budget_chars: int, inventory: bool = True) -> str:
     """
     Trim oversized text to about budget_chars. Order of priority: the last 8 and first 3 lines (final summary, command),
     one identifying line for every failure marker, then context around failures (alternating from both ends), warnings,
@@ -749,7 +802,7 @@ def _failure_preserving_trim(text: str, budget_chars: int) -> str:
             break
 
     if fail_idx and shown_failures < len(fail_idx):
-        compact = _failure_list_trim(lines, clipped, fail_idx, budget)
+        compact = _failure_list_trim(lines, clipped, fail_idx, budget, inventory)
         if compact is not None:
             return compact
 
@@ -895,6 +948,28 @@ def compact_output(
     pointer_mode: str = "path",
 ) -> CompactionResult:
     """
+    Compact oversized tool outputs (see _compact_output_impl for the size contract).
+
+    The failing-file inventory is extra to the id and group budget. If the fully assembled output (body, failure
+    detail, footer and hint) would exceed the documented total cap, min(raw size, 2 x threshold), the whole
+    compaction is redone without the inventory, so the result is then exactly what it was without that feature.
+    """
+    res = _compact_output_impl(text, threshold_chars, artifacts_dir, min_input_chars, pointer_mode, True)
+    if (res.was_compacted and len(res.text) > min(res.original_chars, 2 * threshold_chars)
+            and "failing files, from pytest-style" in res.text):
+        res = _compact_output_impl(text, threshold_chars, artifacts_dir, min_input_chars, pointer_mode, False)
+    return res
+
+
+def _compact_output_impl(
+    text: str,
+    threshold_chars: int,
+    artifacts_dir: Optional[Path],
+    min_input_chars: int,
+    pointer_mode: str,
+    _inventory: bool,
+) -> CompactionResult:
+    """
     Compact oversized tool outputs while preserving failures and saving the full raw log
     to artifacts_dir when provided.
 
@@ -956,7 +1031,7 @@ def compact_output(
             strategy = "pytest_digest" if strategy == "none" else f"{strategy}+pytest_digest"
         else:
             candidate_full = candidate
-            candidate = _failure_preserving_trim(candidate, threshold_chars)
+            candidate = _failure_preserving_trim(candidate_full, threshold_chars, inventory=_inventory)
             reps = _representative_digests(candidate_full, _total_budget - len(candidate) - 1)
             strategy = "head_tail" if strategy == "none" else f"{strategy}+head_tail"
             if reps:
@@ -984,6 +1059,8 @@ def compact_output(
         elif artifacts_dir is not None:
             ptr += " | full output could not be saved"
         ptr += "]"
+        if artifact_path is None and _OMITTED_FAILURES_NOTE.search(candidate):
+            ptr += "\n[hookbrake: no raw log saved; failures not shown cannot be recovered here, rerun to see them]"
         if artifact_path is not None and _OMITTED_FAILURES_NOTE.search(candidate):
             ptr += "\n" + (_raw_log_hint(artifact_path) if pointer_mode == "path"
                           else _raw_log_hint_handle(artifact_path.stem))

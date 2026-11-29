@@ -2,7 +2,7 @@
 platform linux -- Python 3.10.12, pytest-7.2.2, pluggy-1.7.0 -- /venv/bin/python
 cachedir: .pytest_cache
 ... [hookbrake: 202 lines that look like failures; listing 37, the rest are only in the raw log; test ids shortened] ...
-... [hookbrake: failures grouped by first error line (exact full line after the E prefix, nothing normalised; the line shown is from the first test of each group): 16 of 40 distinct first error lines shown, covering 16 of 40 failure sections] ...
+... [hookbrake: failures grouped by first error line (E line text, padding stripped, otherwise exact; shown line is from the group's first test): 16 of 40 distinct first error lines shown, covering 16 of 40 failure sections] ...
 [1x] E       AssertionError: mismatch in case 0: got 0  (e.g. test_check_00)
 [1x] E       AssertionError: mismatch in case 1: got 2  (e.g. test_check_01)
 [1x] E       AssertionError: mismatch in case 2: got 4  (e.g. test_check_02)
@@ -19,7 +19,6 @@ cachedir: .pytest_cache
 [1x] E       AssertionError: mismatch in case 13: got 26  (e.g. test_check_13)
 [1x] E       AssertionError: mismatch in case 14: got 28  (e.g. test_check_14)
 [1x] E       AssertionError: mismatch in case 15: got 30  (e.g. test_check_15)
-E       assert 78 == ((39 * 2) + 1)
 FAILED tests/test_many_fail.py::test_check_00
 FAILED tests/test_many_fail.py::test_check_01
 FAILED tests/test_many_fail.py::test_check_02
@@ -34,6 +33,7 @@ FAILED tests/test_many_fail.py::test_check_10
 FAILED tests/test_many_fail.py::test_check_11
 FAILED tests/test_many_fail.py::test_check_12
 FAILED tests/test_many_fail.py::test_check_13
+FAILED tests/test_many_fail.py::test_check_14
 FAILED tests/test_many_fail.py::test_check_19
 FAILED tests/test_many_fail.py::test_check_20
 FAILED tests/test_many_fail.py::test_check_21
@@ -87,5 +87,5 @@ E       AssertionError: mismatch in case 3: got 6
 E       assert 6 == ((3 * 2) + 1)
 tests/test_many_fail.py:16: AssertionError
 ... [hookbrake: no detail shown for 36 failures; they are in the list above and the raw log: test_check_04, test_check_05, test_check_06, test_check_07, test_check_08, test_check_09 and 30 more] ...
-[hookbrake: compacted 20,074 -> 6,237 chars (-68.9%) | recover: hookbrake artifact 428edcf4d0ca]
+[hookbrake: compacted 20,074 -> 6,229 chars (-69.0%) | recover: hookbrake artifact 428edcf4d0ca]
 [hookbrake: some failures are not shown here. to list the FAILED, ERROR and E lines: hookbrake artifact 428edcf4d0ca --full | grep -E '^(FAILED|ERROR|E  )' (matching lines only, no surrounding context). The E lines are not tied to test ids there: to see one failure, rerun that test or open the FAILURES section of the artifact. The size limit is the compact_threshold_chars setting.]
