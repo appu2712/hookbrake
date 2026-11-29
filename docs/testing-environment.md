@@ -1,11 +1,14 @@
 # Test environment and reproducibility
 
 How HookBrake's results were produced, and how to reproduce them. Fields that
-are not knowable are marked **unknown** rather than invented.
+cannot be verified are omitted rather than invented.
 
 ## 1. Local test runs
 
-- OS: Linux, kernel 7.3.4, x86_64. CPU / RAM / disk: **unknown**.
+- OS: Linux, kernel 7.3.4, x86_64 (verified with `uname` on 2026-11-29).
+  CPU, RAM and disk figures are not reported: the local runs are functional
+  correctness tests (pass/fail, test counts), and hardware performance was not
+  benchmarked.
 - Python: 3.10.12
 - Packages present for testing: pytest 9.2.0 (full-suite runner only),
   tomli 2.5.0 (optional: enables full TOML parsing on Python 3.10; without it a
@@ -37,8 +40,31 @@ are not knowable are marked **unknown** rather than invented.
 ## 2. GitHub Actions CI (release gate)
 
 - Workflow: `.github/workflows/ci.yml`
-- Runners: GitHub-hosted `ubuntu-latest`, `windows-latest`, `macos-latest`.
-  Exact hardware is not guaranteed by the service: **unknown/variable**.
+- Runners: GitHub-hosted. Resolved images observed in the "Set up job"
+  logs of the PR CI runs (identical across both runs; per the job logs, not
+  independently re-checked):
+
+  | PR CI on head | Label | Observed image | Observed OS | Image version |
+  | --- | --- | --- | --- | --- |
+  | d5bce0874f642ff76e75fb20e57c089d0f33bfed | ubuntu-latest | ubuntu-26.04 | Ubuntu 26.04.1 LTS | 20261122.9.1 |
+  | d5bce0874f642ff76e75fb20e57c089d0f33bfed | windows-latest | windows-2025-vs2026 | Windows Server 2025 Datacenter 10.0.26100 | 20261123.321.1 |
+  | d5bce0874f642ff76e75fb20e57c089d0f33bfed | macos-latest | macos-26-arm64 | macOS 26.7.2 (arm64 per image name) | 20261123.0526.1 |
+  | dce037094a6325061f4ec47b68bf6f39af8ebf02 | (same three) | identical to above | identical to above | identical to above |
+
+  Runner version 2.338.2 in both runs. GitHub's published standard
+  specifications for these labels
+  (https://docs.github.com/en/actions/reference/runners/github-hosted-runners,
+  retrieved 2026-11-29) describe the label, not a per-run guarantee, and are
+  context only. `-latest` labels move over time; the rows above are the
+  historical record for these specific runs.
+
+  Observed job logs:
+  - https://github.com/appu2712/hookbrake/actions/runs/46256975706/job/141327681168 (ubuntu)
+  - https://github.com/appu2712/hookbrake/actions/runs/46256975706/job/141327681469 (windows)
+  - https://github.com/appu2712/hookbrake/actions/runs/46256975706/job/141327681465 (macos)
+  - https://github.com/appu2712/hookbrake/actions/runs/46259405872/job/141335382490 (ubuntu)
+  - https://github.com/appu2712/hookbrake/actions/runs/46259405872/job/141335383001 (windows)
+  - https://github.com/appu2712/hookbrake/actions/runs/46259405872/job/141335382613 (macos)
 - Matrix: 3 OS x Python 3.10, 3.11, 3.12, 3.13, 3.14 = 15 jobs
 - Commands per job: `pip install .`, then `python -m unittest discover -s tests -v`,
   then a CLI smoke check (`hookbrake --version`, `compact --help`, `audit --help`)
@@ -51,7 +77,9 @@ are not knowable are marked **unknown** rather than invented.
 ## 3. Browser comparison runs (ChatGPT web)
 
 - Environment: ChatGPT Free tier, signed-in account, Temporary chats (per the
-  tester's run notes). Browser/device hardware: **unknown**.
+  tester's run notes). Client device specifications were not recorded and are
+  not used for any claim: these runs measured answer correctness and turn
+  counts only, never timing or billed tokens.
 - Model: not selected by us; the UI does not name it. Results must not claim a
   specific model.
 - Token accounting is not visible in this environment, so runs there measure
