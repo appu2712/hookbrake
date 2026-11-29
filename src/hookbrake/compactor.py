@@ -1024,6 +1024,8 @@ def _compact_output_impl(
         if _fake is not None:
             _fake_hint = _raw_log_hint(_fake) if pointer_mode == "path" else _raw_log_hint_handle(_fake.stem)
             _overhead += 1 + len(_fake_hint)
+        else:
+            _overhead += 1 + len("[hookbrake: no raw log saved; failures not shown cannot be recovered here, rerun to see them]")
         _total_budget = 2 * threshold_chars - _overhead
         digest = _pytest_failure_digest(candidate, _total_budget)
         if digest is not None:

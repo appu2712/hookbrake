@@ -224,3 +224,61 @@ class TestDocumentedSizeCap(unittest.TestCase):
         r = compact_output(log, 1000)
         if "failing files" not in r.text:
             self.assertIn("distinct first error lines shown", r.text)
+
+
+_CAUSES8 = ["assert 422 == 200", "pydantic.errors.PydanticUserError: You must set the config attribute `from_attributes=True` to use from_orm",
+            "assert 422 == 400", "pydantic_core._pydantic_core.ValidationError: 1 validation error for UserCreate",
+            "assert 422 == 201", "KeyError: 'id'", "pydantic_core._pydantic_core.ValidationError: 5 validation errors for UserUpdate",
+            "TypeError: x"]
+
+
+def _sectioned_log(files, per, ncause, idlen, passing=600):
+    """Synthetic pytest log with FAILURES sections (E lines), a short test summary and a final line."""
+    ok = "\n".join(f"{'.' * 72} [{i * 100 // passing}%]" for i in range(passing // 6))
+    body, ids, k = [], [], 0
+    for f in range(files):
+        for j in range(per):
+            cls = f"Test{'Opt' * idlen}Class{f}"
+            nm = f"test_case_{j}_{'x' * idlen}[param_{k}]"
+            c = _CAUSES8[k % ncause]
+            body.append(f"_____ {cls}.{nm} _____\n    def t():\n>       assert r.status_code == 200\n{c}\n"
+                        f"E       assert 422 == 200\ntests/test_f{f}.py:{j}: AssertionError")
+            ids.append(f"FAILED tests/test_f{f}.py::{cls}::{nm} - {c}")
+            k += 1
+    return (ok + "\n=== FAILURES ===\n" + "\n".join(body) + "\n=== short test summary info ===\n"
+            + "\n".join(ids) + f"\n=== {k} failed, {passing} passed in 30s ===")
+
+
+class TestCapWithoutSavedLog(unittest.TestCase):
+    """The 'no raw log saved' note is part of the total output, so it must be counted in the 2 x threshold bound.
+    Before the fix these shapes overflowed at one or more thresholds."""
+
+    SHAPES = [(f, p, c, i) for f in (3, 5) for p in (10, 18) for c in (3, 8) for i in (1, 8)]
+
+    def test_cap_holds_without_artifacts_dir(self):
+        for shape in self.SHAPES:
+            log = _sectioned_log(*shape)
+            for thr in range(1000, 2501, 100):
+                with self.subTest(shape=shape, thr=thr):
+                    self.assertLessEqual(len(compact_output(log, thr).text), min(len(log), 2 * thr))
+
+    def test_cap_holds_with_artifacts_dir(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            for shape in self.SHAPES[::3]:
+                log = _sectioned_log(*shape)
+                for thr in range(1000, 2501, 300):
+                    with self.subTest(shape=shape, thr=thr):
+                        r = compact_output(log, thr, artifacts_dir=Path(d))
+                        self.assertLessEqual(len(r.text), min(len(log), 2 * thr))
+
+    def test_cap_holds_on_optional_real_log(self):
+        import os
+        path = os.environ.get("HOOKBRAKE_REAL_PYTEST_LOG")
+        if not path or not os.path.exists(path):
+            self.skipTest("optional: set HOOKBRAKE_REAL_PYTEST_LOG to a large pytest log with many failures")
+        log = open(path, errors="replace").read()
+        for thr in range(1000, 8001, 100):
+            with self.subTest(thr=thr):
+                self.assertLessEqual(len(compact_output(log, thr).text), min(len(log), 2 * thr))
