@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -17,7 +18,8 @@ class TestBrokenTomliFailsClosed(unittest.TestCase):
             repo = Path(w, "repo"); repo.mkdir()
             (repo / "hookbrake.toml").write_text("max_identical_retries = 2\n")
             code = "import sys;from hookbrake.cli import main;sys.exit(main(['hook','--harness','claude']))"
-            payload = '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo x"},"cwd":"%s","session_id":"s"}' % repo
+            # json.dumps, not % formatting: backslashes in a Windows path are invalid JSON escapes
+            payload = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "echo x"}, "cwd": str(repo), "session_id": "s"})
             env = dict(os.environ)  # keep the parent PATH: a stripped POSIX PATH breaks Python startup on Windows
             env["PYTHONPATH"] = SRC + os.pathsep + str(shim)
             env["HOME"] = w
