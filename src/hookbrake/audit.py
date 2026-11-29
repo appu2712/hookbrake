@@ -104,11 +104,20 @@ def _compute_prefix_diff(prev_text: str, curr_text: str, prev_turn: int, curr_tu
 
 
 def _usage_int(value: Any) -> Optional[int]:
-    """Token count from a log. Absent or null counts as 0; a malformed value is None (unknown)."""
+    """Token count from a log, or None when the log does not give a readable number.
+
+    An explicit 0 is 0. An absent, null, boolean, negative or non-numeric value is unknown: the logs do not
+    establish that an omitted count means zero, so it is never turned into one.
+    """
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)) and value < 0:
+        return None  # checked before int(), which would turn -0.5 into 0
     try:
-        return int(value or 0)
+        n = int(value)
     except (TypeError, ValueError, OverflowError):
         return None
+    return n if n >= 0 else None  # a negative token count is impossible, so it is unknown
 
 
 def _extract_claude_events(records: List[Dict[str, Any]], unreadable_usage: Optional[List[int]] = None) -> Tuple[List[Dict[str, Any]], List[Tuple[int, str, List[str]]]]:
