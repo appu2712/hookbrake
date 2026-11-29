@@ -114,7 +114,7 @@ Gemini CLI note: Google ended "Login with Google" for consumer Gemini CLI accoun
 * **Structured Output Compactor**:
   * Collapses lockfile hunks (`package-lock.json`, `poetry.lock`, `uv.lock`, `Cargo.lock`) inside `git diff` while leaving source code diffs untouched.
   * Strips verbose passing test dots/lines from `pytest`, `unittest`, `jest`, `cargo test`, and `go test` while preserving failing assertions and tracebacks.
-  * When output is compacted, saves the full text HookBrake received to `~/.hookbrake/artifacts/<sha>.log` and appends the exact path. That text is saved after secret redaction (on by default; with `--no-redact` or `redact_secrets = false` it is saved unredacted), so redacted secrets are not recoverable from it.
+  * When output is compacted, saves the full text HookBrake received to `~/.hookbrake/artifacts/<sha>.log` and appends the exact path. That text is saved after secret redaction (on by default; with `--no-redact` or `redact_secrets = false` it is saved unredacted), so redacted secrets are not recoverable from it. If the artifacts directory is itself a symbolic link, or cannot be written, nothing is saved: the output is still shown and the footer says the full output could not be saved. The saved file is the redacted, newline-normalized text, not the original bytes.
 
 ---
 
