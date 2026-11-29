@@ -362,7 +362,15 @@ def load_config(cwd: str | Path | None = None) -> HookBrakeConfig:
             if _valid(name, global_flat[name]):
                 baseline[name] = global_flat[name]
             else:
-                _warn(f"ignoring invalid value for {name} in '{global_cfg}': {global_flat[name]!r}")
+                raise ConfigError(
+                    f"invalid value for {name} in config '{global_cfg}': {global_flat[name]!r}. "
+                    "Fix it; HookBrake will not guess the intended policy."
+                )
+    if "allow_repo_policy_overrides" in global_flat and not isinstance(global_flat["allow_repo_policy_overrides"], bool):
+        raise ConfigError(
+            f"invalid value for allow_repo_policy_overrides in config '{global_cfg}': "
+            f"{global_flat['allow_repo_policy_overrides']!r}. Fix it; HookBrake will not guess the intended policy."
+        )
 
     search_dir = Path(cwd) if cwd else Path.cwd()
     local_cfg = search_dir / "hookbrake.toml"
