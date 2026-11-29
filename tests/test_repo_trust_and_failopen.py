@@ -84,13 +84,12 @@ class TestRepoCannotWeakenGlobalPolicy(unittest.TestCase):
             self.assertEqual(cfg.custom_block_patterns, ["x"])
             self.assertEqual(cfg.max_identical_retries, 9)
 
-    def test_invalid_types_ignored_not_applied(self):
-        with tempfile.TemporaryDirectory() as h, tempfile.TemporaryDirectory() as r:
-            cfg, err = _cfg(Path(h) / "hb", r, global_toml='strict_tests = "false"\nredact_secrets = 0\nmax_identical_retries = -1\n')
-            self.assertIs(cfg.strict_tests, False)  # default, string not applied as truthy
-            self.assertIs(cfg.redact_secrets, True)
-            self.assertEqual(cfg.max_identical_retries, 3)
-            self.assertIn("invalid value", err)
+    def test_invalid_global_types_raise_instead_of_falling_back(self):
+        from hookbrake.config import ConfigError
+        for body in ('strict_tests = "false"\n', "redact_secrets = 0\n", "max_identical_retries = -1\n"):
+            with self.subTest(body=body), tempfile.TemporaryDirectory() as h, tempfile.TemporaryDirectory() as r:
+                with self.assertRaises(ConfigError):
+                    _cfg(Path(h) / "hb", r, global_toml=body)
 
 
 class TestGlobalConfigNeverSilentlyDropped(unittest.TestCase):
