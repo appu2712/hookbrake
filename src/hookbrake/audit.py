@@ -48,6 +48,7 @@ class AuditReport:
     secret_types: Dict[str, int] = field(default_factory=dict)
     stalled_loops: List[LoopFinding] = field(default_factory=list)
     cache_breaks: List[CacheBreakFinding] = field(default_factory=list)
+    unreadable_usage_turns: int = 0
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -102,11 +103,19 @@ def _compute_prefix_diff(prev_text: str, curr_text: str, prev_turn: int, curr_tu
     return filtered
 
 
-def _extract_claude_events(records: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], List[Tuple[int, str, List[str]]]]:
+def _usage_int(value: Any) -> Optional[int]:
+    """Token count from a log. Absent or null counts as 0; a malformed value is None (unknown)."""
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _extract_claude_events(records: List[Dict[str, Any]], unreadable_usage: Optional[List[int]] = None) -> Tuple[List[Dict[str, Any]], List[Tuple[int, str, List[str]]]]:
     """Extract normalized tool interactions and prompt prefixes/cache telemetry from Claude JSONL."""
     calls: List[Dict[str, Any]] = []
     cache_breaks: List[Tuple[int, str, List[str]]] = []
-    prev_cache_read = 0
+    prev_cache_read: Optional[int] = 0
     prev_prefix_text: Optional[str] = None
     turn_idx = 0
 
@@ -126,10 +135,21 @@ def _extract_claude_events(records: List[Dict[str, Any]]) -> Tuple[List[Dict[str
         usage = msg.get("usage")
         if isinstance(usage, dict):
             turn_idx += 1
-            c_read = int(usage.get("cache_read_input_tokens") or 0)
-            c_create = int(usage.get("cache_creation_input_tokens") or 0)
+            c_read = _usage_int(usage.get("cache_read_input_tokens"))
+            c_create = _usage_int(usage.get("cache_creation_input_tokens"))
+            counts_known = c_read is not None and c_create is not None
+            if not counts_known and unreadable_usage is not None:
+                unreadable_usage.append(turn_idx)
             prefix_changed = prev_prefix_text is not None and curr_prefix_text is not None and prev_prefix_text != curr_prefix_text
-            if (prev_cache_read > 2000 and c_read < (prev_cache_read * 0.25) and c_create > 1000) or prefix_changed:
+            # A malformed count is unknown, not zero: skip the token-drop inference for it and for the next turn.
+            drop = (
+                counts_known
+                and prev_cache_read is not None
+                and prev_cache_read > 2000
+                and c_read < (prev_cache_read * 0.25)  # type: ignore[operator]
+                and c_create > 1000  # type: ignore[operator]
+            )
+            if drop or prefix_changed:
                 diff_lines: List[str] = []
                 if prefix_changed and prev_prefix_text is not None and curr_prefix_text is not None:
                     diff_lines = _compute_prefix_diff(prev_prefix_text, curr_prefix_text, turn_idx - 1, turn_idx)
@@ -312,7 +332,9 @@ def _audit_single_file(path: Path, agent_hint: str, config: HookBrakeConfig, rep
     if agent_hint == "codex" or "payload" in sample or sample.get("type") in ("session_meta", "response_item"):
         events, breaks = _extract_codex_events(records)
     else:
-        events, breaks = _extract_claude_events(records)
+        unreadable: List[int] = []
+        events, breaks = _extract_claude_events(records, unreadable)
+        report.unreadable_usage_turns += len(unreadable)
         if not events and not breaks:
             events, breaks = _extract_codex_events(records)
 
