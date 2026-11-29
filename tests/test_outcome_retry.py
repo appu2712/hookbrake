@@ -112,11 +112,15 @@ class OutcomeSemantics(unittest.TestCase):
     def test_old_database_without_outcome_column_migrates(self):
         import sqlite3
         p = Path(self._tmp.name) / "old.db"
-        with sqlite3.connect(p) as c:
-            c.execute("CREATE TABLE tool_calls (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, ts REAL NOT NULL, "
-                      "tool_name TEXT NOT NULL, args_hash TEXT NOT NULL, git_hash TEXT NOT NULL, output_hash TEXT NOT NULL DEFAULT '', "
-                      "is_error INTEGER NOT NULL DEFAULT 0, target_key TEXT NOT NULL DEFAULT '')")
-            c.execute("INSERT INTO tool_calls (session_id, ts, tool_name, args_hash, git_hash) VALUES ('o', 1, 'Bash', 'h', 'g')")
+        conn = sqlite3.connect(p)  # closed explicitly: Windows locks the file while it is open
+        try:
+            conn.execute("CREATE TABLE tool_calls (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, ts REAL NOT NULL, "
+                         "tool_name TEXT NOT NULL, args_hash TEXT NOT NULL, git_hash TEXT NOT NULL, output_hash TEXT NOT NULL DEFAULT '', "
+                         "is_error INTEGER NOT NULL DEFAULT 0, target_key TEXT NOT NULL DEFAULT '')")
+            conn.execute("INSERT INTO tool_calls (session_id, ts, tool_name, args_hash, git_hash) VALUES ('o', 1, 'Bash', 'h', 'g')")
+            conn.commit()
+        finally:
+            conn.close()
         store = StateStore(p)
         self.assertEqual(store.recent_calls("o")[0].outcome, "unknown")
 

@@ -110,13 +110,13 @@ class TestRawLogHint(unittest.TestCase):
         self.assertIn("some failures are not shown", r.text)
         self.assertIn("compact_threshold_chars", r.text)
         self.assertIn(str(r.artifact_path), r.text)
-        self.assertIn("matching lines only", r.text)
         self.assertIn("not tied to test ids", r.text)
         self.assertIn("rerun that test", r.text)
 
     @unittest.skipUnless(os.name == "posix", "grep hint is POSIX only")
     def test_posix_command_runs_and_lists_the_omitted_ids(self):
         r = self._run(300)
+        self.assertIn("matching lines only", r.text)
         cmd = f"grep -E '^(FAILED|ERROR|E  )' {shlex.quote(str(r.artifact_path))}"
         self.assertIn(cmd, r.text)
         out = subprocess.run(cmd, shell=True, capture_output=True, text=True).stdout

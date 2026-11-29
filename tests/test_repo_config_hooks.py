@@ -14,7 +14,7 @@ def hook(event, cwd, home, command, session="s1", exit_code=None):
          "cwd": cwd, "session_id": session}
     if event == "PostToolUse":
         d["tool_response"] = {"stdout": "", "stderr": "boom", "exit_code": exit_code or 0}
-    env = dict(os.environ, HOME=home, PYTHONPATH=SRC)
+    env = dict(os.environ, HOME=home, USERPROFILE=home, PYTHONPATH=SRC)
     env.pop("HOOKBRAKE_HOME", None)
     p = subprocess.run([sys.executable, "-m", "hookbrake.cli", "hook", "--harness", "claude"],
                        input=json.dumps(d), capture_output=True, text=True, env=env, timeout=60)
