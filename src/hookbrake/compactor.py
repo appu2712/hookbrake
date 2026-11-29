@@ -208,6 +208,10 @@ def _clip_line(line: str) -> str:
     """
     Bound a single line. A long line keeps its first 60 chars plus short windows around up to 3 failure markers
     (first, middle, last), with a count of what was clipped. With no marker it keeps the start.
+
+    Never grows the line: when the clipped form with its notes would be at least as long as the line itself
+    (lines just over the trigger, whose two notes cost more than the windows save), the line is returned
+    unchanged instead.
     """
     if len(line) <= _MAX_LINE:
         return line
@@ -220,8 +224,9 @@ def _clip_line(line: str) -> str:
     if not pos:
         # No marker anywhere: keep the start, the middle and the end, since nothing says where the cause is.
         mid = len(line) // 2
-        return (line[:160] + f" ... [hookbrake clipped {mid - 40 - 160:,} chars] ... " + line[mid - 40:mid + 40]
-                + f" ... [hookbrake clipped {len(line) - 120 - (mid + 40):,} chars] ... " + line[-120:])
+        clipped = (line[:160] + f" ... [hookbrake clipped {mid - 40 - 160:,} chars] ... " + line[mid - 40:mid + 40]
+                   + f" ... [hookbrake clipped {len(line) - 120 - (mid + 40):,} chars] ... " + line[-120:])
+        return clipped if len(clipped) < len(line) else line
     picks = sorted({pos[0], pos[len(pos) // 2], pos[-1]})
     wins = [(0, 60)]
     for p0 in picks:
@@ -242,7 +247,7 @@ def _clip_line(line: str) -> str:
         prev = hi
     if prev < len(line):
         out += f" ... [hookbrake clipped {len(line) - prev:,} chars of this line]"
-    return out
+    return out if len(out) < len(line) else line
 
 
 _PYTEST_SECTION_HEADER = re.compile(r"^_+ (.+?) _+$")
