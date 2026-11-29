@@ -12,21 +12,24 @@ are not knowable are marked **unknown** rather than invented.
   basic built-in fallback is used and the full-parser tests skip; the package
   itself has no required dependencies). Offline token counting used
   tiktoken 0.14.0 (not a test dependency).
-- Test runner A (CI-equivalent): `PYTHONPATH=src python3 -m unittest discover -s tests`
-  - 475 tests. Skip count varies by platform, Python version, privilege and
-    optional packages: tests gated on POSIX or on a non-root user skip on
-    Windows or when run as root, and the full-TOML tests skip when no full
-    parser is installed (local Linux non-root run with tomli: 0 skips; per-job
-    skip counts are in each CI job's log).
+- Test runner A (CI runner): `PYTHONPATH=src python3 -m unittest discover -s tests`
+  - 497 tests (on main after the `load_tests` change; the v0.3.1 tag predates it
+    and discovers 475 there - the 22 module-level tests run only under pytest on
+    that tag; this is a coverage addition, not a retroactive change to what
+    v0.3.1's CI covered). The 22 plain module-level functions (13 in
+    tests/test_audit_outcomes.py, 9 in tests/test_clip_line_no_growth.py) are
+    exposed to unittest through each module's `load_tests` hook, so unittest
+    and pytest collect the same 497 tests and the 15-job CI matrix covers all
+    of them.
+  - Skip count varies by platform, Python version, privilege and optional
+    packages: tests gated on POSIX or on a non-root user skip on Windows or
+    when run as root, and the full-TOML tests skip when no full parser is
+    installed (local Linux non-root run with tomli: 0 skips; per-job skip
+    counts are in each CI job's log).
 - Test runner B (full suite): `PYTHONPATH=src python3 -m pytest`
-  - 497 tests collected, all passing, plus 4,604 subtests
-  - Verified reason the counts differ: 22 tests are plain module-level functions
-    (13 in tests/test_audit_outcomes.py, 9 in tests/test_clip_line_no_growth.py).
-    unittest discovery collects only unittest.TestCase classes; pytest also
-    collects module-level functions. No unittest-only tests exist.
-  - **CI coverage gap:** CI runs only runner A, so these 22 module-level tests
-    currently run locally, not in the 15-job CI matrix. The 15-job matrix covers
-    the 475 unittest-collected tests.
+  - The same 497 tests, all passing, plus 4,604 subtests (loop-based
+    parametrized/property checks inside tests; a failing subtest fails its
+    parent test).
 - Test vs subtest: a **test** is one collected test function or method. A
   **subtest** is one independently asserted iteration inside a test (loop-based
   parametrized/property checks); a failing subtest fails its parent test.
@@ -65,7 +68,8 @@ are not knowable are marked **unknown** rather than invented.
 
 ## 4. Reproduction
 
-1. `git checkout v0.3.1` (or the relevant tagged release)
+1. `git checkout main` for the current suite, or a tagged release such as
+   `git checkout v0.3.1` (counts there differ - see the note in section 1)
 2. `python -m pip install .` (Python 3.10-3.14; no required dependencies)
 3. CI-equivalent: `PYTHONPATH=src python3 -m unittest discover -s tests`
 4. Full suite: `python -m pip install pytest` (and `tomli` on Python 3.10 for
