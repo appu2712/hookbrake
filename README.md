@@ -113,6 +113,7 @@ Gemini CLI note: Google ended "Login with Google" for consumer Gemini CLI accoun
 hookbrake audit [path] [--agent all|claude|codex|gemini] [--json]
 hookbrake wrap -- <command> [args...]   # Guard any CLI/agent command without native hooks
 hookbrake compact <file|-> [--threshold 4000] [--save-artifacts] [--json]
+hookbrake artifact <id> [--full] [--lines A:B]   # Read a saved raw log by its recovery id
 hookbrake redact <file|-> [--json]
 hookbrake install [--claude] [--gemini] [--cursor] [--uninstall]
 hookbrake doctor                        # read-only setup report
@@ -129,6 +130,16 @@ hookbrake wrap -- pytest -q
 
 HookBrake applies the firewall and git-aware loop breaker to the command line it is given before running it (not to what the wrapped program does internally), scrubs leaked secrets from stdout/stderr, and compacts passing noise while preserving failure tracebacks and saving the raw log to `~/.hookbrake/artifacts/`.
 
+`hookbrake wrap --cmd-file <file>` reads the command from a file instead of argv (the handoff path for agent CLI hooks). The file is trusted input: its contents run with `bash -c` exactly like the positional command, with no sandboxing; an unreadable file fails with `Error: wrap: cannot read --cmd-file` (exit 1, no traceback), and a non-UTF-8 file fails with the decode error.
+
+### Reading saved raw logs (`hookbrake artifact`)
+
+Compaction markers include a pointer to the saved raw log. With the default `recovery_pointer = "path"` that pointer is the log's absolute path; set `recovery_pointer = "handle"` in `~/.hookbrake/config.toml` to print `recover: hookbrake artifact <id>` instead, so model-bound text carries no local usernames, directory layout or mount points. A project `hookbrake.toml` may only tighten this (`path` to `handle`), never loosen it - the same rule as the other settings.
+
+`hookbrake artifact <id>` reads a saved log by its id (the 12 hex characters from the marker), resolved only inside the current `HOOKBRAKE_HOME`. Output is bounded by default: logs over 4,000 bytes print the first and last 2,000 bytes with an omitted-bytes notice; `--full` streams the whole log byte-exact; `--lines A:B` prints a line range, capped at 400 lines / 20,000 bytes.
+
+Saved logs are mode 0600 (owner-only); with `redact_secrets` on (the default) they are stored after redaction, so redacted values are never recoverable. If a different file already exists at the computed id, or the filesystem does not support hard links, the marker says "full output could not be saved" and no artifact is written. Handle mode reduces what lands in model-bound text; it is not an access-control boundary - anyone with your local shell access can already read the artifacts directory.
+
 ## Configuration (`hookbrake.toml`)
 
 Optional overrides in project root (`hookbrake.toml`) or `~/.hookbrake/config.toml`:
@@ -139,6 +150,7 @@ max_unchanged_rereads = 3
 max_ping_pong_cycles = 4
 compact_threshold_chars = 4000
 compact_min_input_chars = 0   # opt-in: outputs up to this many characters pass through unchanged (0 = off)
+recovery_pointer = "path"     # or "handle": markers print 'recover: hookbrake artifact <id>' instead of the log path
 redact_secrets = true
 block_destructive_commands = true
 block_exfiltration = true
