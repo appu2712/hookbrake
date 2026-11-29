@@ -65,7 +65,7 @@ class TestAuditUnknownIsNotZero(unittest.TestCase):
         self.assertEqual(report.unreadable_usage_turns, 0)
 
     def test_break_after_unreadable_turn_is_found_once_counts_are_known_again(self):
-        report = self._audit([{"cache_read_input_tokens": [1]}, {"cache_read_input_tokens": 10000},
+        report = self._audit([{"cache_read_input_tokens": [1]}, {"cache_read_input_tokens": 10000, "cache_creation_input_tokens": 0},
                               {"cache_read_input_tokens": 100, "cache_creation_input_tokens": 5000}])
         self.assertEqual(len(report.cache_breaks), 1)
         self.assertEqual(report.unreadable_usage_turns, 1)
@@ -106,7 +106,7 @@ class TestAuditUnknownIsNotZero(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             logs = Path(d) / "logs"
             logs.mkdir()
-            (logs / "s.jsonl").write_text(_turn_log([{"cache_read_input_tokens": 50000},
+            (logs / "s.jsonl").write_text(_turn_log([{"cache_read_input_tokens": 50000, "cache_creation_input_tokens": 0},
                                                       {"cache_read_input_tokens": "abc"}]))
             env = {"HOME": d, "USERPROFILE": d, "HOOKBRAKE_HOME": str(Path(d) / ".hb")}
             for argv in (["audit", str(logs)], ["audit", str(logs), "--json"]):
@@ -118,13 +118,74 @@ class TestAuditUnknownIsNotZero(unittest.TestCase):
                     self.assertEqual(json.loads(out.getvalue())["unreadable_usage_turns"], 1)
                 else:
                     text = out.getvalue()
-                    self.assertIn("Turns with unreadable cache token counts: 1", text)
-                    self.assertIn("and for the turn after an unreadable cache-read count", text)
+                    self.assertIn("Turns with missing or unreadable cache token counts: 1", text)
+                    self.assertIn("and for the turn after one whose cache-read count is missing or unreadable", text)
             clean = io.StringIO()
-            (logs / "s.jsonl").write_text(_turn_log([{"cache_read_input_tokens": 5}]))
+            (logs / "s.jsonl").write_text(_turn_log([{"cache_read_input_tokens": 5, "cache_creation_input_tokens": 0}]))
             with patch.dict(os.environ, env), contextlib.redirect_stdout(clean):
                 main(["audit", str(logs)])
             self.assertNotIn("unreadable", clean.getvalue())
+
+
+    def test_absent_or_null_read_count_is_unknown_not_zero(self):
+        full = {"cache_read_input_tokens": 50000, "cache_creation_input_tokens": 0}
+        for second in ({"cache_creation_input_tokens": 5000},
+                       {"cache_read_input_tokens": None, "cache_creation_input_tokens": 5000},
+                       {"cache_read_input_tokens": True, "cache_creation_input_tokens": 5000}):
+            with self.subTest(second=second):
+                report = self._audit([full, second])
+                self.assertEqual(report.cache_breaks, [])
+                self.assertEqual(report.unreadable_usage_turns, 1)
+
+    def test_absent_create_count_is_unknown_and_next_turn_still_compares(self):
+        report = self._audit([{"cache_read_input_tokens": 50000},
+                              {"cache_read_input_tokens": 60, "cache_creation_input_tokens": 5000}])
+        self.assertEqual(report.unreadable_usage_turns, 1)
+        self.assertEqual(len(report.cache_breaks), 1)
+
+    def test_explicit_zero_counts_are_observed_zeros(self):
+        report = self._audit([{"cache_read_input_tokens": 50000, "cache_creation_input_tokens": 0},
+                              {"cache_read_input_tokens": 0, "cache_creation_input_tokens": 5000}])
+        self.assertEqual(len(report.cache_breaks), 1)
+        self.assertEqual(report.unreadable_usage_turns, 0)
+
+    def test_turns_without_any_cache_fields_are_counted_and_make_no_finding(self):
+        # Documents the cost of not assuming omitted means zero: logs with no cache fields are all counted.
+        report = self._audit([{"input_tokens": 3}, {"input_tokens": 4}])
+        self.assertEqual(report.cache_breaks, [])
+        self.assertEqual(report.unreadable_usage_turns, 2)
+
+
+    def test_negative_counts_are_unknown_not_a_false_finding(self):
+        full = {"cache_read_input_tokens": 50000, "cache_creation_input_tokens": 0}
+        for second in ({"cache_read_input_tokens": -5, "cache_creation_input_tokens": 5000},
+                       {"cache_read_input_tokens": -1.5, "cache_creation_input_tokens": 5000},
+                       {"cache_read_input_tokens": -0.5, "cache_creation_input_tokens": 5000},
+                       {"cache_read_input_tokens": -0.9, "cache_creation_input_tokens": 5000},
+                       {"cache_read_input_tokens": "-0.5", "cache_creation_input_tokens": 5000},
+                       {"cache_read_input_tokens": 100, "cache_creation_input_tokens": -0.5},
+                       {"cache_read_input_tokens": 100, "cache_creation_input_tokens": -5000}):
+            with self.subTest(second=second):
+                report = self._audit([full, second])
+                self.assertEqual(report.cache_breaks, [])
+                self.assertEqual(report.unreadable_usage_turns, 1)
+
+    def test_negative_read_skips_successor_and_zero_stays_valid(self):
+        report = self._audit([{"cache_read_input_tokens": 50000, "cache_creation_input_tokens": 0},
+                              {"cache_read_input_tokens": -3, "cache_creation_input_tokens": 0},
+                              {"cache_read_input_tokens": 60, "cache_creation_input_tokens": 5000}])
+        self.assertEqual(report.cache_breaks, [])
+        self.assertEqual(report.unreadable_usage_turns, 1)
+        control = self._audit([{"cache_read_input_tokens": 50000, "cache_creation_input_tokens": 0},
+                               {"cache_read_input_tokens": 0, "cache_creation_input_tokens": 5000}])
+        self.assertEqual(len(control.cache_breaks), 1)
+        self.assertEqual(control.unreadable_usage_turns, 0)
+        for zero in (0, 0.0, -0.0):
+            with self.subTest(zero=zero):
+                again = self._audit([{"cache_read_input_tokens": 50000, "cache_creation_input_tokens": 0},
+                                     {"cache_read_input_tokens": zero, "cache_creation_input_tokens": 5000}])
+                self.assertEqual(len(again.cache_breaks), 1)
+                self.assertEqual(again.unreadable_usage_turns, 0)
 
 
 if __name__ == "__main__":
