@@ -1,10 +1,10 @@
 """Saved-output files: planted links, stale files and unwritable storage (POSIX, non-root). Synthetic data only."""
-import hashlib, os, random, stat, sys
+import hashlib, os, random, stat, sys, tempfile, unittest
 from pathlib import Path
-import pytest
 from hookbrake.compactor import compact_output
 
-pytestmark = pytest.mark.skipif(os.name != "posix" or (hasattr(os, "geteuid") and os.geteuid() == 0), reason="needs POSIX non-root")
+_POSIX_NON_ROOT = os.name == "posix" and not (hasattr(os, "geteuid") and os.geteuid() == 0)
+
 
 def _dense():
     r = random.Random(5); w = "alpha beta gamma delta omega sigma kappa theta zeta iota lambda rho tau phi chi psi".split()
@@ -21,53 +21,71 @@ def _run(kind, d):
 
 KINDS = ["compact"]
 
-@pytest.mark.parametrize("kind", KINDS)
-def test_planted_symlink_to_existing_file_is_not_followed(tmp_path, kind):
-    text = DENSE if kind == "window" else LOG
-    d = tmp_path / "a"; d.mkdir(); victim = tmp_path / "victim.txt"; victim.write_text("VICTIM"); os.chmod(victim, 0o644)
-    os.symlink(victim, d / _name(text))
-    out, full = _run(kind, d)
-    assert victim.read_text() == "VICTIM" and stat.S_IMODE(os.stat(victim).st_mode) == 0o644
-    f = d / _name(text)
-    assert not f.is_symlink() and f.read_text() == full and stat.S_IMODE(os.stat(f).st_mode) == 0o600
 
-@pytest.mark.parametrize("kind", KINDS)
-def test_dangling_symlink_creates_nothing_outside(tmp_path, kind):
-    text = DENSE if kind == "window" else LOG
-    d = tmp_path / "a"; d.mkdir(); target = tmp_path / "new_target.txt"
-    os.symlink(target, d / _name(text)); _run(kind, d)
-    assert not target.exists()
+@unittest.skipUnless(_POSIX_NON_ROOT, "needs POSIX non-root")
+class ArtifactSafety(unittest.TestCase):
+    def test_planted_symlink_to_existing_file_is_not_followed(self):
+        for kind in KINDS:
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as td:
+                tmp_path = Path(td)
+                text = DENSE if kind == "window" else LOG
+                d = tmp_path / "a"; d.mkdir(); victim = tmp_path / "victim.txt"; victim.write_text("VICTIM"); os.chmod(victim, 0o644)
+                os.symlink(victim, d / _name(text))
+                out, full = _run(kind, d)
+                self.assertEqual(victim.read_text(), "VICTIM"); self.assertEqual(stat.S_IMODE(os.stat(victim).st_mode), 0o644)
+                f = d / _name(text)
+                self.assertFalse(f.is_symlink()); self.assertEqual(f.read_text(), full); self.assertEqual(stat.S_IMODE(os.stat(f).st_mode), 0o600)
 
-@pytest.mark.parametrize("kind", KINDS)
-def test_stale_same_name_file_is_replaced(tmp_path, kind):
-    text = DENSE if kind == "window" else LOG
-    d = tmp_path / "a"; d.mkdir(); (d / _name(text)).write_text("OLD PARTIAL")
-    out, full = _run(kind, d)
-    assert (d / _name(text)).read_text() == full
+    def test_dangling_symlink_creates_nothing_outside(self):
+        for kind in KINDS:
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as td:
+                tmp_path = Path(td)
+                text = DENSE if kind == "window" else LOG
+                d = tmp_path / "a"; d.mkdir(); target = tmp_path / "new_target.txt"
+                os.symlink(target, d / _name(text)); _run(kind, d)
+                self.assertFalse(target.exists())
 
-@pytest.mark.parametrize("kind", KINDS)
-def test_unwritable_dir_does_not_raise_and_advertises_no_file(tmp_path, kind):
-    d = tmp_path / "ro"; d.mkdir(); os.chmod(d, 0o500)
-    try:
-        out, full = _run(kind, d)
-    finally:
-        os.chmod(d, 0o700)
-    assert not any(p for p in d.iterdir())
-    if kind == "window":
-        assert out is None  # caller falls back to ordinary compaction
-    else:
-        assert "raw log:" not in out and "sed -n" not in out and "could not be saved" in out
+    def test_stale_same_name_file_is_replaced(self):
+        for kind in KINDS:
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as td:
+                tmp_path = Path(td)
+                text = DENSE if kind == "window" else LOG
+                d = tmp_path / "a"; d.mkdir(); (d / _name(text)).write_text("OLD PARTIAL")
+                out, full = _run(kind, d)
+                self.assertEqual((d / _name(text)).read_text(), full)
 
-@pytest.mark.parametrize("kind", KINDS)
-def test_artifacts_path_is_a_file(tmp_path, kind):
-    d = tmp_path / "f"; d.write_text("x")
-    out, full = _run(kind, d)
-    assert out is None or ("raw log:" not in out and "sed -n" not in out)
+    def test_unwritable_dir_does_not_raise_and_advertises_no_file(self):
+        for kind in KINDS:
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as td:
+                tmp_path = Path(td)
+                d = tmp_path / "ro"; d.mkdir(); os.chmod(d, 0o500)
+                try:
+                    out, full = _run(kind, d)
+                finally:
+                    os.chmod(d, 0o700)
+                self.assertFalse(any(p for p in d.iterdir()))
+                if kind == "window":
+                    self.assertIsNone(out)  # caller falls back to ordinary compaction
+                else:
+                    self.assertNotIn("raw log:", out); self.assertNotIn("sed -n", out); self.assertIn("could not be saved", out)
 
-@pytest.mark.parametrize("kind", KINDS)
-def test_artifacts_dir_symlink_is_refused(tmp_path, kind):
-    real = tmp_path / "real"; real.mkdir(); d = tmp_path / "link"; os.symlink(real, d)
-    out, full = _run(kind, d)
-    assert list(real.iterdir()) == []
-    assert out is None or ("raw log:" not in out and "sed -n" not in out)
+    def test_artifacts_path_is_a_file(self):
+        for kind in KINDS:
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as td:
+                tmp_path = Path(td)
+                d = tmp_path / "f"; d.write_text("x")
+                out, full = _run(kind, d)
+                self.assertTrue(out is None or ("raw log:" not in out and "sed -n" not in out))
 
+    def test_artifacts_dir_symlink_is_refused(self):
+        for kind in KINDS:
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as td:
+                tmp_path = Path(td)
+                real = tmp_path / "real"; real.mkdir(); d = tmp_path / "link"; os.symlink(real, d)
+                out, full = _run(kind, d)
+                self.assertEqual(list(real.iterdir()), [])
+                self.assertTrue(out is None or ("raw log:" not in out and "sed -n" not in out))
+
+
+if __name__ == "__main__":
+    unittest.main()

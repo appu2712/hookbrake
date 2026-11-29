@@ -9,8 +9,8 @@ git clone https://github.com/python-attrs/attrs && cd attrs
 git checkout af29c2a
 python3 -m venv /tmp/venv && . /tmp/venv/bin/activate
 pip install -e . pytest hypothesis tiktoken
-# the loop breaker below needs this branch; PyPI 0.3.0 does not have it
-pip install "git+https://github.com/appu2712/hookbrake@review/outcome-aware-retry"
+# the loop breaker below ships in 0.3.1 and later
+pip install "hookbrake>=0.3.1"
 
 # raw output
 python -m pytest -v -p no:cacheprovider tests > /tmp/raw.txt 2>&1
