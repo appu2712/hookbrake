@@ -121,6 +121,8 @@ def _looks_like_code_value(match: "re.Match[str]") -> bool:
     if not parsed:
         return False
     head, tail = parsed.group(1), parsed.group(2)
+    if "." in head and head.split(".", 1)[0] in _CODE_ROOTS:
+        return True  # `self.password_helper.verify_and_update(` : the call may close on a later line
     if tail:
         pos = match.end(2)  # the capture stopped at a closer, comma or whitespace; the balancing closer can sit just past it
         while not _balanced_brackets(tail):
@@ -129,9 +131,72 @@ def _looks_like_code_value(match: "re.Match[str]") -> bool:
             tail += match.string[pos]
             pos += 1
         return True
-    return "." in head and head.split(".", 1)[0] in _CODE_ROOTS
+    return False
 
-_BENIGN_NAME_SUFFIX = re.compile(r"(?i)(?:COUNT|LIMIT|LENGTH|SIZE|TTL|FILE|PATH|DIR|NAME|PREFIX|SUFFIX|LABEL|REF)[A-Z0-9_.-]{0,8}\\?[\"']?\s*[=:]\s*\\?[\"']?$")
+# More shapes of code that merely names a secret variable (each one fails toward redaction when in doubt):
+#   * the value is the variable's own name and is followed by , ) } or ] (`{"password": password}`), or an upper-case constant `X_Y = "X_Y"`. A bare `PASSWORD=password` is still redacted.
+#   * an annotation whose type name ends in Type or Protocol: `secret: SecretType`, `password_helper: PasswordHelperProtocol`.
+#   * the separator is on the line after the name (`... token.\n    :attribute`), which is prose.
+#   * the name sits inside a string literal that ends right at the separator, so the quote the pattern took for the opening quote of a value is really
+#     the closing quote of that literal: `key_prefix: str = "fastapi_users_token:",`. Without this the quoted-value patterns redact up to the next quote,
+#     which can be many lines of code.
+_IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+_TYPE_NAME = re.compile(r"[A-Z][A-Za-z]*(?:Type|Protocol)\Z")
+_NAME_BEFORE_SEP = re.compile(r"([A-Za-z0-9_.-]+)[\"']?\s*[=:]\s*\\?[\"']?\Z")
+
+
+def _open_string_delimiter(line_prefix: str):
+    """Quote character of the single-line string literal still open at the end of line_prefix, else None. Triple quotes and comments give None (unknown: keep redacting)."""
+    state = None
+    i = 0
+    while i < len(line_prefix):
+        ch = line_prefix[i]
+        if state is None:
+            if line_prefix.startswith(('"""', "\'\'\'"), i):
+                return None
+            if ch == "#":
+                return None
+            if ch in "\"'":
+                state = ch
+        elif ch == "\\":
+            i += 1
+        elif ch == state:
+            state = None
+        i += 1
+    return state
+
+
+def _is_code_context(match: "re.Match[str]") -> bool:
+    prefix, value = match.group(1), match.group(2)
+    if prefix[-1:] in ("\"", "'") and prefix[-2:-1] != "\\":
+        body = prefix[:-1]
+        if not re.search(r"[\"']\s*[=:]\s*\Z", body):  # no closing quote between the name and the separator
+            text = match.string
+            line_start = max(text.rfind("\n", 0, match.start()) + 1, match.start() - 240)
+            # Bounded look-back (a very long line cannot make this quadratic); a line that long and cut mid-string reads as unknown.
+            if line_start > 0 and text[line_start - 1] != "\n" and match.start() - line_start >= 240:
+                pass
+            elif _open_string_delimiter(text[line_start:match.start()]) == prefix[-1]:
+                return True
+    if re.search(r"\n\s*[=:]\s*\\?[\"']?\Z", prefix):
+        return True  # the name ended a previous line (`... token.`) and the separator is on the next one: prose, not an assignment
+    nm = _NAME_BEFORE_SEP.search(prefix)
+    if nm is not None:
+        name = nm.group(1).split(".")[-1].strip("-")
+        if _IDENT.match(value) and name and value.lower() == name.lower() and "." in nm.group(1) and nm.group(1).split(".", 1)[0] in _CODE_ROOTS:
+            return True  # `self.password_helper = password_helper`
+        if _IDENT.match(value) and name and value.lower() == name.lower():
+            quoted = prefix[-1:] in ("\"", "'")
+            if quoted and value.isupper() and "_" in value:
+                return True  # X = "X" message-code constants
+            if not quoted and match.string[match.end(2):match.end(2) + 1] in (",", ")", "}", "]"):
+                return True  # `{"password": password}`, `f(password=password)`; `PASSWORD=password` on its own line stays redacted
+        if prefix.rstrip().endswith(":") and _TYPE_NAME.match(value):
+            return True
+    return False
+
+
+_BENIGN_NAME_SUFFIX = re.compile(r"(?i)(?:COUNT|LIMIT|LENGTH|SIZE|TTL|FILE|PATH|DIR|NAME|PREFIX|SUFFIX|LABEL|REF|SECONDS|AUDIENCE)[A-Z0-9_.-]{0,8}\\?[\"']?\s*[=:]\s*\\?[\"']?$")
 _GENERIC_SECRET_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
     # Order matters: the quoted-value patterns run before the unquoted one so a quoted value is redacted whole. The unquoted
     # pattern stops at the first character outside its charset and would leave the rest of a quoted value behind.
@@ -412,7 +477,7 @@ def redact_secrets(text: str, strict: bool = False) -> RedactionResult:
 
             if kind == "GENERIC_ASSIGNMENT" and _BENIGN_NAME_SUFFIX.search(match.group(1)):
                 return match.group(0)  # settings such as TOKEN_COUNT=..., API_KEY_FILE=/path are not secrets
-            if kind == "GENERIC_ASSIGNMENT" and match.lastindex and match.lastindex >= 2 and _looks_like_code_value(match):
+            if kind == "GENERIC_ASSIGNMENT" and match.lastindex and match.lastindex >= 2 and (_looks_like_code_value(match) or _is_code_context(match)):
                 return match.group(0)  # code that names a secret variable, not a secret value
             total += 1
             if kind not in found_types:

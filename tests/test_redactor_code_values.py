@@ -12,6 +12,20 @@ KEEP = [
     '_PLAIN_TOKEN = re.compile(r"^[\\w./:@^~,=+-]+$")',
     "key = derive_key(key)", "password = cls.default_password", "secret = vault.get_secret", "token = os.environ",
     "password = longword(x)", "password = longword[x]",
+    # value is the variable's own name, followed by , ) } or ]
+    '"access_token": access_token,', '"refresh_token": refresh_token,', 'updated = await self._update(user, {"password": password})', "f(password=password)",
+    'RESET_PASSWORD_BAD_TOKEN = "RESET_PASSWORD_BAD_TOKEN"',
+    # annotations naming a type that ends in Type or Protocol
+    "reset_password_token_secret: SecretType", "password_helper: PasswordHelperProtocol",
+    # call on a code root that closes on a later line
+    "verified, updated_password_hash = self.password_helper.verify_and_update(\n    password,\n)",
+    # benign suffixes
+    ":attribute reset_password_token_lifetime_seconds: Lifetime of reset password token.", 'RESET_PASSWORD_TOKEN_AUDIENCE = "fastapi-users:reset"',
+    # name at the end of one line, separator at the start of the next: prose, not an assignment
+    "    :attribute a_token_secret: Secret to encode token.\n    :attribute reset_password_token_audience: JWT audience.\n",
+    "self.password_helper = password_helper  # pragma: no cover", "RESET_PASSWORD_RESPONSES: OpenAPIResponseType = {",
+    # a name inside a string literal that ends at the separator must not open a quoted value that swallows the following lines
+    '        key_prefix: str = "fastapi_users_token:",\n    ):\n        user_id = await self.redis.get(f"{self.key_prefix}{token}")\n',
 ]
 
 # Secret-shaped values stay redacted.
@@ -27,6 +41,13 @@ REDACT = [
     "password = abcDef123", "password = camelCase2Day", "password = oauth2_scheme.tokenUrl",
     # diceware-style hyphenated lists
     "password = correct-horse-battery-staple",
+    # own-name rule is narrow: no trailing closer, or a quoted lowercase word, stays redacted
+    "PASSWORD=password", "password: password", 'password = "password"', "password = password123456",
+    # a real quoted secret is redacted wherever it sits on a line, also after an unrelated string
+    '{"password": "hunter2hunter2"}', '{"api_key":"abcdefgh12345678"}', "msg = \"it's\"; token = 'abcdefgh12345'", 'x = "a"; password = "hunter2hunter2"',
+    'key_prefix = "fastapi_users_token:", password = "hunter2hunter2"', 'api_key: "abcdefgh12345678"',
+    # only Type and Protocol suffixes are exempt as annotation names
+    "password: CorrectHorse", "password: SecretStr", "password: CorrectHorseType1",
 ]
 
 class T(unittest.TestCase):
@@ -39,6 +60,10 @@ class T(unittest.TestCase):
             r = redact_secrets(l, strict=True)
             self.assertGreater(r.count, 0, l)
             self.assertIn("<REDACTED:", r.text, l)
+
+    def test_swallow_does_not_hide_following_lines(self):
+        src = '    key_prefix: str = "fastapi_users_token:",\n    ):\n        a = 1\n        b = f"{x}"\n'
+        self.assertEqual(redact_secrets(src, strict=True).text, src)
 
     def test_multiline_call_closer_stays_redacted(self):
         src = "password = longword(\n    x)"
