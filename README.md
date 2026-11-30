@@ -151,6 +151,8 @@ max_ping_pong_cycles = 4
 compact_threshold_chars = 4000
 compact_min_input_chars = 0   # opt-in: outputs up to this many characters pass through unchanged (0 = off)
 recovery_pointer = "path"     # or "handle": markers print 'recover: hookbrake artifact <id>' instead of the log path
+index_outline = "off"         # opt-in: "on" answers a Read of a large Python file with an outline, see docs/read-outline.md
+index_min_lines = 400         # files shorter than this are never outlined
 redact_secrets = true
 block_destructive_commands = true
 block_exfiltration = true

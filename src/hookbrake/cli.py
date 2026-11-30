@@ -19,6 +19,7 @@ from .circuit_breaker import _hash_args, check_loop_breaker
 from .compactor import compact_output
 from .config import ConfigError, HookBrakeConfig, load_config
 from .firewall import check_pre_tool_firewall
+from .index import grep_hint, try_outline
 from .installer import install_hooks
 from .redactor import redact_secrets
 from .state import StateStore, compute_git_state_hash
@@ -100,8 +101,10 @@ def _handle_hook(args: argparse.Namespace) -> int:
                 sys.stderr.write(loop.reason + "\n")
             return code
 
-        if fw.action == "warn":
-            code, out = format_hook_decision(event, "allow", warning=fw.reason)
+        hint = grep_hint(event, config, store) if config.index_outline == "on" else ""
+        if fw.action == "warn" or hint:
+            note = "\n".join(p for p in (fw.reason if fw.action == "warn" else "", hint) if p)
+            code, out = format_hook_decision(event, "allow", warning=note)
             if out:
                 print(out)
             return code
@@ -133,6 +136,14 @@ def _handle_hook(args: argparse.Namespace) -> int:
         secrets_count = red.count
         if secrets_count > 0:
             secret_warning = f"[hookbrake] Redacted {secrets_count} secret(s) ({', '.join(red.types_found)}) before model ingestion."
+
+    if config.index_outline == "on":
+        outlined = try_outline(event, config, store)
+        if outlined is not None:
+            code, out = format_hook_decision(event, "allow", modified_output=outlined.replacement, warning=secret_warning)
+            if out:
+                print(out)
+            return code
 
     comp = compact_output(
         text,

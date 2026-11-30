@@ -258,6 +258,10 @@ class HookBrakeConfig:
     # Model-visible recovery pointer style: "path" prints the artifact's absolute path (today's
     # behavior); "handle" prints `hookbrake artifact <id>` instead (no local path disclosure).
     recovery_pointer: str = "path"
+    # Read outlines (opt-in): "on" answers a Read of a large Python file with an outline and saves the full text as an
+    # artifact. "off" (default) leaves every Read untouched. A repo config may only keep it "off".
+    index_outline: str = "off"
+    index_min_lines: int = 400  # files with fewer lines are never outlined
     home_dir: Path = field(default_factory=_default_home)
     custom_block_patterns: List[str] = field(default_factory=list)
     readonly_poll_commands: List[str] = field(default_factory=list)
@@ -295,11 +299,12 @@ _INT_FIELDS = (
     "max_ping_pong_cycles",
     "compact_threshold_chars",
     "compact_min_input_chars",
+    "index_min_lines",
 )
 _LIST_FIELDS = ("custom_block_patterns", "readonly_poll_commands")
 # Enum fields and their allowed values, ordered LEAST tightening first: a repo config may only
 # move a value towards the end of the tuple (see _restrict_repo).
-_ENUM_FIELDS = {"recovery_pointer": ("path", "handle")}
+_ENUM_FIELDS = {"recovery_pointer": ("path", "handle"), "index_outline": ("on", "off")}
 
 
 def _flatten_for_lookup(data: Dict[str, Any]) -> Dict[str, Any]:
