@@ -437,6 +437,17 @@ class StateStore:
 
         self._run_with_retry(_op)
 
+    def count_metric(self, session_id: str, event_type: str, reason: str) -> int:
+        def _op() -> int:
+            with self._connect() as conn:
+                row = conn.execute(
+                    "SELECT COUNT(*) FROM metrics WHERE session_id = ? AND event_type = ? AND reason = ?",
+                    (session_id, event_type, reason),
+                ).fetchone()
+            return int(row[0])
+
+        return self._run_with_retry(_op)
+
     def get_lifetime_stats(self) -> Dict[str, int]:
         def _op() -> Dict[str, int]:
             with self._connect() as conn:
