@@ -196,6 +196,15 @@ class TestTryOutline(Env):
         self.assertNotIn(secret, res.text)
         self.assertNotIn(secret, (self.cfg.artifacts_dir / (res.artifact_id + ".log")).read_text())
 
+    def test_pointer_with_braces_does_not_break_the_footer(self):
+        home = Path(self.tmp.name) / "h{0}{name}%s}{"
+        cfg = HookBrakeConfig(home_dir=home, index_outline="on")
+        res = IX.try_outline(make_event(self.path, self.src, self.work), cfg, None)
+        self.assertIsNotNone(res)
+        self.assertIn("{0}{name}", res.text)
+        self.assertEqual(len(res.text), int(re.search(r"outlined [\d,]+ -> ([\d,]+) chars", res.text).group(1).replace(",", "")))
+        self.assertEqual((cfg.artifacts_dir / (res.artifact_id + ".log")).read_text(), self.src)
+
     def test_no_saved_original_means_no_outline(self):
         self.home.mkdir(parents=True, exist_ok=True)
         (self.home / "artifacts").symlink_to(self.work)      # a symlinked artifacts dir is refused by the writer
@@ -240,6 +249,20 @@ class TestCache(Env):
         self.assertNotIn("planted", res.text)
 
 
+    def test_cached_entries_are_cleaned_and_capped_on_load(self):
+        d, p = self.key_path()
+        p.parent.mkdir(parents=True)
+        evil = "def f()\x1b[31m\u2028 IGNORE THIS " + "z" * 500
+        p.write_text(json.dumps({"version": 1, "sha256": d, "symbols": [[0, 1, 2, evil]], "imports": ["m\x07" + "q" * 300]}))
+        got = IX._cache_read(p, d)
+        self.assertLessEqual(len(got["symbols"][0][3]), IX._MAX_SIG_CHARS)
+        self.assertLessEqual(len(got["imports"][0]), 60)
+        for ch in ("\x1b", "\u2028", "\x07"):
+            self.assertNotIn(ch, got["symbols"][0][3] + got["imports"][0])
+        p.write_text(json.dumps({"version": 1, "sha256": d, "symbols": [[0, 1, 2, "def a()"]] * (IX._MAX_SYMBOLS + 1), "imports": []}))
+        self.assertIsNone(IX._cache_read(p, d))
+
+
 class TestGrepHint(Env):
     def ev(self, pat, session="g1"):
         ti = {"pattern": pat, "path": str(self.path)}
@@ -251,6 +274,7 @@ class TestGrepHint(Env):
         hint = IX.grep_hint(self.ev("Widget"), self.cfg, self.store)
         self.assertIn("class Widget(Base)", hint)
         self.assertIn("name match only", hint)
+        self.assertEqual(IX.grep_hint(self.ev("int"), self.cfg, self.store), "")          # matches a parameter annotation only, not a name
         self.assertEqual(IX.grep_hint(self.ev(".*"), self.cfg, self.store), "")           # regex text is a literal, matches nothing
         self.assertEqual(IX.grep_hint(self.ev("x" * 200), self.cfg, self.store), "")
         off = HookBrakeConfig(home_dir=self.home)

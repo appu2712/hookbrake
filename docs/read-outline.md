@@ -16,7 +16,7 @@ L20-31   def __init__(self, path: str) -> None
 
 - The full text the Read returned (after secret redaction) is saved as an artifact with the same writer, pointer styles (`recovery_pointer` path or handle) and retrieval (`hookbrake artifact <id> [--full | --lines A:B]`) as compacted logs. If it cannot be saved, no outline is produced.
 - Ranged reads are never outlined. A second whole-file read of the same content in the same session is never outlined: it means the body is wanted.
-- Repeated searches (`Grep`) of one eligible file add a hint, after the second search: symbols whose names contain the pattern as a literal substring, with line ranges. It is added context only and never blocks a call.
+- Repeated searches (`Grep`) of one eligible file add a hint, after the second search: symbols whose names (not parameters or annotations) contain the pattern as a literal substring, with line ranges. It is added context only and never blocks a call.
 
 ## What it does not do
 - It does not shrink test or log output (the compactor does that), model output, or the system prompt.
@@ -29,7 +29,7 @@ L20-31   def __init__(self, path: str) -> None
 - Files whose path looks like credentials or key material (for example `.env*`, `*.pem`, `id_rsa*`, `credentials*`, `secrets*`, anything under `.ssh` or `.aws`, names containing `token`) are never outlined or cached.
 - Parsing uses `ast.parse` only; the code is not imported or run. Files over 2 MB, with NUL bytes, not valid UTF-8, with a syntax error or with more than 300 symbols pass through unchanged.
 - The outline is built from the file on disk and used only if it equals what the Read returned (line-number prefixes ignored); otherwise the original output passes through.
-- The cache (`<home>/index/`, keyed by the sha256 of the file bytes and an index version) is owner-only, never follows links, and every entry is validated on read. A bad or poisoned entry is ignored and rebuilt. Delete the directory at any time.
+- The cache (`<home>/index/`, keyed by the sha256 of the file bytes and an index version) is owner-only, never follows links, and every entry is validated on read. A bad or poisoned entry is ignored and rebuilt. Delete the directory at any time. The cache holds signature text on disk exactly as parsed, before redaction; only redacted text is ever shown to the model or saved as an artifact. Entries are cleaned and length-capped again when loaded.
 
 ## Harness support
 - Claude Code: hooks may replace a tool's output with `updatedToolOutput`. The Claude hooks documentation says to return a changed copy of `tool_response` with its shape kept (if the shape is broken, Claude gets the original output). HookBrake therefore replaces only `file.content` inside a copy of the Read `tool_response`. The exact `Read` `tool_response` shape was not available in the documentation pages checked, so this is tested against fixtures of the assumed shape only. Until it is confirmed in a live Claude Code session, treat replacement for Read as unverified; an unrecognised shape passes through unchanged.

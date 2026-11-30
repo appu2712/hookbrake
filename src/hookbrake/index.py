@@ -152,9 +152,11 @@ def _cache_read(path: Path, digest: str) -> Optional[Dict[str, Any]]:
     s, im = data.get("symbols"), data.get("imports")
     if not (isinstance(s, list) and isinstance(im, list)):
         return None
-    try:
-        syms = [(int(d), int(a), int(b), str(g)) for d, a, b, g in s]
-        imps = [str(x) for x in im]
+    if len(s) > _MAX_SYMBOLS or len(im) > _MAX_IMPORTS:
+        return None
+    try:  # the stored digest is not authenticated: apply the same limits and cleaning as a fresh build
+        syms = [(max(0, min(int(d), 1)), int(a), int(b), _clean(str(g))) for d, a, b, g in s]
+        imps = [_clean(str(x), 60) for x in im]
     except (TypeError, ValueError):
         return None
     return {"symbols": syms, "imports": imps}
@@ -325,12 +327,13 @@ def _try_outline(event: HookEvent, config: HookBrakeConfig, store: Any) -> Optio
     if art is None:
         return None  # recoverability is the rule: no saved original, no outline
     saved_len = len(shown_red)
-    foot = (f"\n[hookbrake: outlined {saved_len:,} -> {{n}} chars | {_pointer_display(art, config.recovery_pointer)} | "
-            "to read lines use the Read tool with offset and limit, or the pointer above for the full text]")
-    final = text + foot.format(n="0")
-    final = text + foot.format(n=f"{len(final):,}")
-    for _ in range(5):  # settle the digit count in the footer
-        nxt = text + foot.format(n=f"{len(final):,}")
+    def footer(n: str) -> str:  # plain concatenation: the pointer may contain braces or other format characters
+        return (f"\n[hookbrake: outlined {saved_len:,} -> " + n + " chars | " + _pointer_display(art, config.recovery_pointer) +
+                " | to read lines use the Read tool with offset and limit, or the pointer above for the full text]")
+
+    final = text + footer("0")
+    for _ in range(6):  # settle the digit count in the footer
+        nxt = text + footer(f"{len(final):,}")
         if nxt == final:
             break
         final = nxt
@@ -342,6 +345,14 @@ def _try_outline(event: HookEvent, config: HookBrakeConfig, store: Any) -> Optio
         except Exception:
             pass
     return OutlineResult(text=final, replacement=rebuild(final), chars_saved=saved_len - len(final), artifact_id=art.stem)
+
+
+_NAME = re.compile(r"^(?:async def|def|class) ([A-Za-z_][A-Za-z_0-9]*)")
+
+
+def _symbol_name(signature: str) -> str:
+    m = _NAME.match(signature)
+    return m.group(1) if m else ""
 
 
 def grep_hint(event: HookEvent, config: HookBrakeConfig, store: Any) -> str:
@@ -370,7 +381,7 @@ def grep_hint(event: HookEvent, config: HookBrakeConfig, store: Any) -> str:
         if not syms:
             return ""
         needle = pat.lower()
-        hits = [s for s in syms if needle in s[3].lower()][:8]
+        hits = [s for s in syms if needle in _symbol_name(s[3]).lower()][:8]
         if not hits:
             return ""
         lines = [f"L{a}-{b} {sig}" for _d, a, b, sig in hits]
