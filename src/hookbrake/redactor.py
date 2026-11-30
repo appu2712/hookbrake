@@ -88,6 +88,49 @@ class RedactionResult:
 
 
 # Generic NAME=value secrets. Off by default because ordinary configuration text can match; enabled by strict_policy.
+# Source code that merely mentions a secret-named variable: `password: Optional[str]`, `token = os.environ["X"]`, `key = settings.api_key`,
+# `h = self.password_helper.hash(password)`. The value must be an identifier path (letters and underscores only, no digits) and one of:
+#   1. a call or subscript: every paren and bracket it opens must balance. The assignment capture stops at `,`, `)`, `]` or whitespace,
+#      so the closer can sit just past the match (`Optional[str` + `]`); look ahead in the source, up to 200 characters on the same
+#      line, for the balance. A trailing opener that never closes, such as `swordfish(`, stays redacted.
+#   2. a dotted attribute path rooted at a known code object, e.g. `settings.api_key` or `os.environ`. Bare dotted passphrases such as
+#      `correct.horse.battery` and hostnames such as `mail.example.com` stay redacted.
+# Residual false positives kept on purpose: bare PascalCase names (`SecretStr`), identifiers containing digits
+# (`oauth2_scheme.tokenUrl`), calls whose closer sits past the look-ahead or on the next line, and any value whose bracket characters
+# inside string literals unbalance the count; every one of these fails toward redaction, not disclosure.
+_SEG = r"(?:[a-z_]+|_*[A-Z]?[a-z]{2,}(?:[A-Z][a-z]{2,})*_*)"      # snake_case word, or a word / PascalCase / camelCase name whose every hump has 2+ lowercase letters
+_CODE_VALUE = re.compile(rf"({_SEG}(?:\.{_SEG})*)((?:[\[(].*)?)$", re.S)
+_CODE_ROOTS = frozenset({"self", "cls", "os", "settings", "config", "cfg", "env", "args", "kwargs", "request", "secrets", "getpass", "vault"})
+
+
+def _balanced_brackets(text: str) -> bool:
+    depth = {"(": 0, "[": 0}
+    closer = {")": "(", "]": "["}
+    for ch in text:
+        if ch in depth:
+            depth[ch] += 1
+        elif ch in closer:
+            depth[closer[ch]] -= 1
+            if depth[closer[ch]] < 0:
+                return False
+    return not depth["("] and not depth["["]
+
+
+def _looks_like_code_value(match: "re.Match[str]") -> bool:
+    parsed = _CODE_VALUE.match(match.group(2))
+    if not parsed:
+        return False
+    head, tail = parsed.group(1), parsed.group(2)
+    if tail:
+        pos = match.end(2)  # the capture stopped at a closer, comma or whitespace; the balancing closer can sit just past it
+        while not _balanced_brackets(tail):
+            if pos >= len(match.string) or match.string[pos] in "\r\n" or pos - match.end(2) >= 200:
+                return False
+            tail += match.string[pos]
+            pos += 1
+        return True
+    return "." in head and head.split(".", 1)[0] in _CODE_ROOTS
+
 _BENIGN_NAME_SUFFIX = re.compile(r"(?i)(?:COUNT|LIMIT|LENGTH|SIZE|TTL|FILE|PATH|DIR|NAME|PREFIX|SUFFIX|LABEL|REF)[A-Z0-9_.-]{0,8}\\?[\"']?\s*[=:]\s*\\?[\"']?$")
 _GENERIC_SECRET_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
     # Order matters: the quoted-value patterns run before the unquoted one so a quoted value is redacted whole. The unquoted
@@ -369,6 +412,8 @@ def redact_secrets(text: str, strict: bool = False) -> RedactionResult:
 
             if kind == "GENERIC_ASSIGNMENT" and _BENIGN_NAME_SUFFIX.search(match.group(1)):
                 return match.group(0)  # settings such as TOKEN_COUNT=..., API_KEY_FILE=/path are not secrets
+            if kind == "GENERIC_ASSIGNMENT" and match.lastindex and match.lastindex >= 2 and _looks_like_code_value(match):
+                return match.group(0)  # code that names a secret variable, not a secret value
             total += 1
             if kind not in found_types:
                 found_types.append(kind)
