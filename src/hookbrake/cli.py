@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from . import __version__
-from .adapters import format_hook_decision, parse_hook_event
+from .adapters import HarnessType, format_hook_decision, parse_hook_event
 from .audit import audit_sessions
 from .circuit_breaker import _hash_args, check_loop_breaker
 from .compactor import compact_output
@@ -22,6 +22,7 @@ from .firewall import check_pre_tool_firewall
 from .installer import install_hooks
 from .redactor import redact_secrets
 from .state import StateStore, compute_git_state_hash
+from .autowrap import rewrite_run_command
 from .wrapper import run_wrapped_command
 
 
@@ -91,7 +92,9 @@ def _handle_hook(args: argparse.Namespace) -> int:
                 sys.stderr.write(fw.reason + "\n")
             return code
 
-        loop = check_loop_breaker(event, store, config) if store is not None else fw
+        # Antigravity: the rewritten command runs `hookbrake wrap`, which does its own loop check with the result of the real run;
+        # checking here too would count every call twice and Antigravity's PostToolUse carries no output to attach.
+        loop = fw if (store is None or event.harness == HarnessType.ANTIGRAVITY) else check_loop_breaker(event, store, config)
         if not loop.allowed:
             code, out = format_hook_decision(event, "deny", reason=loop.reason)
             if out:
@@ -100,11 +103,29 @@ def _handle_hook(args: argparse.Namespace) -> int:
                 sys.stderr.write(loop.reason + "\n")
             return code
 
+        if event.harness == HarnessType.ANTIGRAVITY:
+            rewritten = None
+            if event.tool_name.strip().lower() == "run_command":
+                rewritten = rewrite_run_command(
+                    event.tool_input,
+                    session_id="agy-" + event.session_id,
+                    cmds_dir=config.artifacts_dir.parent / "cmds",
+                )
+            warn = fw.reason if fw.action == "warn" else ""
+            code, out = format_hook_decision(event, "allow", warning=warn, rewritten_args=rewritten)
+            if out:
+                print(out)
+            return code
+
         if fw.action == "warn":
             code, out = format_hook_decision(event, "allow", warning=fw.reason)
             if out:
                 print(out)
             return code
+        return 0
+
+    if event.harness == HarnessType.ANTIGRAVITY:
+        print("{}")  # PostToolUse cannot change the result; the contract is an empty JSON object
         return 0
 
     # post_tool phase: redact secrets, then compact oversized noise
@@ -411,12 +432,13 @@ def _handle_redact(args: argparse.Namespace) -> int:
 
 
 def _handle_install(args: argparse.Namespace) -> int:
-    if not (args.claude or args.gemini or args.cursor):
+    if not (args.claude or args.gemini or args.cursor or args.antigravity):
         args.claude = True
     res = install_hooks(
         claude=args.claude,
         gemini=args.gemini,
         cursor=args.cursor,
+        antigravity=args.antigravity,
         uninstall=args.uninstall,
     )
     if args.json:
@@ -445,7 +467,7 @@ def _handle_mcp(args: argparse.Namespace) -> int:
     return serve()
 
 
-def _expand_cmd_file(path: str) -> List[str]:
+def _expand_cmd_file(path: str, windows: Optional[bool] = None) -> List[str]:
     """Build the argv for `wrap --cmd-file`: run the file's bytes as a `-c` string with
     POSIX bash (the shell agent CLI tools use on Unix; Windows/PowerShell is out of scope
     for this adapter). Uses the literal name "bash" (resolved via PATH at exec time) so
@@ -464,6 +486,11 @@ def _expand_cmd_file(path: str) -> List[str]:
     # smuggle raw bytes into argv, which downstream JSON/hashing layers cannot encode and
     # which no model-generated shell command legitimately contains; fail loudly instead.
     script = data.decode("utf-8", errors="strict")
+    if (os.name == "nt") if windows is None else windows:
+        ps = shutil.which("powershell") or shutil.which("pwsh")
+        if not ps:
+            raise ValueError("powershell not found on PATH; --cmd-file on Windows requires PowerShell")
+        return [ps, "-NoProfile", "-NonInteractive", "-Command", script]
     if not shutil.which("bash"):
         raise ValueError("bash not found on PATH; --cmd-file requires POSIX bash (no sh fallback)")
     return ["bash", "-c", script]
@@ -538,7 +565,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command")
 
     p_hook = sub.add_parser("hook", help="Process PreToolUse / PostToolUse JSON hook event from stdin.")
-    p_hook.add_argument("--harness", default="auto", choices=["auto", "claude", "gemini", "cursor", "generic"])
+    p_hook.add_argument("--harness", default="auto", choices=["auto", "claude", "gemini", "cursor", "antigravity", "generic"])
     p_hook.add_argument("--strict-tests", action="store_true", help="Hard-block suspected test-skip/assertion tampering.")
 
     p_audit = sub.add_parser("audit", help="Scan historical Claude/Codex/Gemini JSONL logs for waste, loops, secrets, and cache breaks.")
@@ -567,6 +594,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_inst.add_argument("--claude", action="store_true")
     p_inst.add_argument("--gemini", action="store_true")
     p_inst.add_argument("--cursor", action="store_true")
+    p_inst.add_argument("--antigravity", action="store_true", help="Install the Antigravity CLI hook in this project (.agents/hooks.json).")
     p_inst.add_argument("--uninstall", action="store_true")
     p_inst.add_argument("--json", action="store_true")
 
