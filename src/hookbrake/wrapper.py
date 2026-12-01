@@ -11,10 +11,11 @@ from typing import List, Optional
 from .adapters import HarnessType, HookEvent
 from .circuit_breaker import check_loop_breaker
 from .state import compute_git_state_hash
-from .compactor import compact_output
+from .compactor import _pointer_display, compact_output
 from .config import ConfigError, HookBrakeConfig, load_config
 from .firewall import check_pre_tool_firewall
 from .redactor import redact_secrets
+from . import rerun_delta
 from .state import StateStore
 
 
@@ -151,6 +152,7 @@ def run_wrapped_command(
                 f"[hookbrake] Redacted {secrets_count} secret(s) ({', '.join(red.types_found)}) from wrapped output.\n"
             )
 
+    redact_input = combined
     chars_saved = 0
     strategy = "passthrough"
     if compact and combined:
@@ -164,6 +166,23 @@ def run_wrapped_command(
         combined = comp.text
         chars_saved = comp.chars_saved
         strategy = comp.strategy
+        # Rerun delta (wrapper only): compare per-test failure signatures with the previous run
+        # of this same command; failure details are only collapsed when they are identical.
+        state_dir = cfg.db_path.parent / "rerun"
+        cur_sigs = rerun_delta.failure_signatures(redact_input) if proc.returncode != 0 else None
+        prev_sigs = rerun_delta.load_previous(state_dir, session_id, resolved_cwd, cmd_str)
+        if cur_sigs and prev_sigs and comp.was_compacted and comp.artifact_path is not None:
+            delta = rerun_delta.describe(prev_sigs, cur_sigs)
+            if delta is None:
+                pointer = "[hookbrake: " + _pointer_display(comp.artifact_path, cfg.recovery_pointer) + "]"
+                new_text = rerun_delta.same_failures_note(cur_sigs, pointer)
+                chars_saved += max(0, len(combined) - len(new_text))
+                combined = new_text
+                strategy = strategy + "+rerun-same"
+            else:
+                combined = delta + "\n" + combined
+                strategy = strategy + "+rerun-delta"
+        rerun_delta.save_current(state_dir, session_id, resolved_cwd, cmd_str, cur_sigs)
 
     store.attach_post_result(
         session_id=session_id,
