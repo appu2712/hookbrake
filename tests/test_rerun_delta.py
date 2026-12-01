@@ -8,8 +8,8 @@ from hookbrake import wrapper
 
 NOISE = "\n".join(f"tests/test_x.py::test_{i} PASSED" for i in range(400))
 
-def pytest_out(fails):
-    body = NOISE + "\n=== short test summary info ===\n" + "\n".join(f"FAILED {i} - {m}" for i, m in fails) + f"\n=== {len(fails)} failed ===\n"
+def pytest_out(fails, passed=398):
+    body = NOISE + "\n=== short test summary info ===\n" + "\n".join(f"FAILED {i} - {m}" for i, m in fails) + f"\n=== {len(fails)} failed, {passed} passed in 1.23s ===\n"
     return body
 
 class Sigs(unittest.TestCase):
@@ -17,7 +17,7 @@ class Sigs(unittest.TestCase):
         self.assertIsNone(rerun_delta.failure_signatures("hello"))
     def test_parse(self):
         s = rerun_delta.failure_signatures(pytest_out([("a.py::t1", "boom"), ("a.py::t2", "")]))
-        self.assertEqual(set(s), {"a.py::t1", "a.py::t2"})
+        self.assertEqual(set(s) - {rerun_delta._COUNTS_KEY}, {"a.py::t1", "a.py::t2"})
     def test_describe(self):
         a = {"x": "1", "y": "2"}
         self.assertIsNone(rerun_delta.describe(a, dict(a)))
@@ -27,7 +27,7 @@ class Sigs(unittest.TestCase):
 
 class WrapRerun(unittest.TestCase):
     def run_wrap(self, d, outfile, capsys_buf):
-        script = f"cat {outfile}; exit 1"
+        script = f"cat {outfile}; grep -q 'short test summary' {outfile} && exit 1; exit 0"
         import io, contextlib
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
@@ -60,6 +60,54 @@ class WrapRerun(unittest.TestCase):
         f.write_text(pytest_out([("a.py::t1", "different")]))
         fourth = self.run_wrap(self.d, f, None)
         self.assertIn("changed message 1: a.py::t1", fourth)
+
+
+    def test_param_ids_with_spaces(self):
+        s = rerun_delta.failure_signatures(pytest_out([("a.py::t[a b - c]", "m")]))
+        self.assertIn("a.py::t[a b", [k for k in s if k != rerun_delta._COUNTS_KEY][0])
+
+    def test_error_lines(self):
+        t = NOISE + "\n=== short test summary info ===\nERROR a.py::t1 - boom\n=== 1 error in 0.1s ===\n"
+        s = rerun_delta.failure_signatures(t)
+        self.assertIn("a.py::t1", s)
+
+    def test_counts_change_is_not_same(self):
+        a = rerun_delta.failure_signatures(pytest_out([("a::t", "m")], passed=398))
+        b = rerun_delta.failure_signatures(pytest_out([("a::t", "m")], passed=100))
+        self.assertIn("counts differ", rerun_delta.describe(a, b))
+        self.assertIsNone(rerun_delta.describe(a, dict(a)))
+
+    def test_reset_after_pass(self):
+        f = self.d / "o.txt"
+        f.write_text(pytest_out([("a.py::t1", "boom")]))
+        self.run_wrap(self.d, f, None)
+        f.write_text("all good\n")
+        wrapper_out = self.run_wrap_code(self.d, f, 0)
+        f.write_text(pytest_out([("a.py::t1", "boom")]))
+        again = self.run_wrap(self.d, f, None)
+        self.assertNotIn("Same", again)
+
+    def run_wrap_code(self, d, outfile, code):
+        import io, contextlib
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            wrapper.run_wrapped_command(["bash", "-c", f"cat {outfile}; grep -q 'short test summary' {outfile} && exit 1; exit 0"], session_id="s", cwd=str(d), config=self.cfg)
+        return buf.getvalue()
+
+    def test_session_and_cwd_isolation(self):
+        f = self.d / "o.txt"
+        f.write_text(pytest_out([("a.py::t1", "boom")]))
+        self.run_wrap(self.d, f, None)
+        import io, contextlib
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            wrapper.run_wrapped_command(["bash", "-c", f"cat {f}; grep -q 'short test summary' {f} && exit 1; exit 0"], session_id="other", cwd=str(self.d), config=self.cfg)
+        self.assertNotIn("Same", buf.getvalue())
+        sub = self.d / "sub"; sub.mkdir()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            wrapper.run_wrapped_command(["bash", "-c", f"cat {f}; grep -q 'short test summary' {f} && exit 1; exit 0"], session_id="s", cwd=str(sub), config=self.cfg)
+        self.assertNotIn("Same", buf.getvalue())
 
 if __name__ == "__main__":
     unittest.main()
