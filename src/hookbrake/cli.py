@@ -15,6 +15,7 @@ from typing import List, Optional
 from . import __version__
 from .adapters import HarnessType, format_hook_decision, parse_hook_event
 from .audit import audit_sessions
+from .ceiling import CeilingReport, analyze_transcript
 from .circuit_breaker import _hash_args, check_loop_breaker
 from .compactor import compact_output
 from .config import ConfigError, HookBrakeConfig, load_config
@@ -244,6 +245,60 @@ def _handle_audit(args: argparse.Namespace) -> int:
             print(f"        {dline}")
     print()
     return 0
+
+
+def _print_ceiling(report: CeilingReport) -> None:
+    print(f"\n=== HookBrake Compression Ceiling: {Path(report.path).name} ===")
+    print(f"  Format:                {report.source_format}")
+    print(f"  Model calls:           {report.calls}")
+    if report.calls_with_partial_usage:
+        print(f"  Calls with missing usage fields: {report.calls_with_partial_usage} (their missing counts are excluded, so totals undercount)")
+    print(f"  Uncached input:        {report.uncached_input_tokens:,} tokens")
+    print(f"  Cache read:            {report.cache_read_tokens:,} tokens")
+    print(f"  Output:                {report.output_tokens:,} tokens" + (f" (+ {report.thinking_tokens:,} thinking)" if report.thinking_tokens else ""))
+    print(f"  Total:                 {report.total_tokens:,} tokens")
+    print(f"  Tool outputs:          {report.tool_outputs} outputs, {report.tool_output_chars:,} chars (~{report.tool_output_chars // 4:,} tokens, est at 4 chars/token)")
+    print(f"  Oversized (>=4k chars): {report.oversized_outputs}")
+    if report.first_call_input_tokens is not None and report.fixed_block_reread_est:
+        share = f" (~{100.0 * report.fixed_block_reread_est / report.cache_read_tokens:.0f}% of cache reads)" if report.cache_read_tokens else ""
+        print(f"  Fixed per-call block:  {report.first_call_input_tokens:,} tokens, re-read {report.calls - 1}x = ~{report.fixed_block_reread_est:,} cache tokens{share}")
+    if report.tools_advertised is not None:
+        used = ", ".join(f"{name} {n}x" for name, n in sorted(report.tools_used.items(), key=lambda kv: -kv[1])) or "none"
+        print(f"  Tools advertised/used: {report.tools_advertised} / {len(report.tools_used)} ({used})")
+    if report.spike_calls:
+        print(f"  Large uncached spikes: calls {', '.join(str(c) for c in report.spike_calls)} (~{report.spike_excess_token_est:,} excess tokens, est; new-content bursts or cache re-bills)")
+    print(f"  Zero ceiling (delete ALL tool output): ~{report.zero_ceiling_token_est:,} tokens ({report.zero_ceiling_pct}%) - theoretical max, would break the task")
+    print(f"  Measured ceiling (HookBrake compactor replayed): ~{report.measured_ceiling_token_est:,} tokens ({report.measured_ceiling_pct}%)")
+    print("  Dominant costs, largest first:")
+    for label in report.dominant_costs:
+        print(f"    - {label}")
+    print(f"  Verdict: {report.verdict}")
+    print()
+
+
+def _handle_ceiling(args: argparse.Namespace) -> int:
+    target = Path(args.path)
+    if not target.exists():
+        sys.stderr.write(f"Error: Path not found: '{args.path}'\n")
+        return 1
+    files = sorted(target.rglob("*.jsonl")) if target.is_dir() else [target]
+    if not files:
+        sys.stderr.write(f"Error: No .jsonl transcripts found under '{args.path}'\n")
+        return 1
+    reports: List[CeilingReport] = []
+    rc = 0
+    for f in files:
+        try:
+            reports.append(analyze_transcript(f))
+        except ValueError as exc:
+            sys.stderr.write(f"Skipping {f}: {exc}\n")
+            rc = 1
+    if args.json:
+        print(json.dumps([r.to_dict() for r in reports], indent=2))
+        return rc
+    for r in reports:
+        _print_ceiling(r)
+    return rc
 
 
 def _handle_compact(args: argparse.Namespace) -> int:
@@ -573,6 +628,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_audit.add_argument("--agent", default="all", choices=["all", "claude", "codex", "gemini"])
     p_audit.add_argument("--json", action="store_true")
 
+    p_ceiling = sub.add_parser("ceiling", help="Replay an Antigravity/Claude session transcript and compute the maximum savings output compression could have achieved.")
+    p_ceiling.add_argument("path", help="Transcript .jsonl file or a directory of them.")
+    p_ceiling.add_argument("--json", action="store_true")
+
     p_compact = sub.add_parser("compact", help="Compact a noisy test log or diff file.")
     p_compact.add_argument("target", help="File path or '-' for stdin.")
     p_compact.add_argument("--threshold", type=int, default=None, help="Compaction character threshold (default: compact_threshold_chars from config).")
@@ -627,6 +686,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     handlers = {
         "hook": _handle_hook,
         "audit": _handle_audit,
+        "ceiling": _handle_ceiling,
         "compact": _handle_compact,
         "redact": _handle_redact,
         "artifact": _handle_artifact,
