@@ -141,6 +141,7 @@ def _handle_hook(args: argparse.Namespace) -> int:
                 is_error=event.is_error,
                 args_hash=_hash_args(event.tool_name, event.tool_input) if event.tool_input else None,
                 git_hash=compute_git_state_hash(event.cwd),
+                output_chars=len(text or ""),
             )
         except Exception:
             pass
@@ -170,6 +171,7 @@ def _handle_hook(args: argparse.Namespace) -> int:
                 output_hash=str(hash(text)),
                 is_error=event.is_error,
                 args_hash=_hash_args(event.tool_name, event.tool_input) if event.tool_input else None,
+                output_chars=len(text),
             )
         except Exception:
             pass
@@ -586,6 +588,8 @@ def _handle_stats(args: argparse.Namespace) -> int:
             "secrets_redacted": 0,
             "loops_blocked": 0,
             "firewall_blocks": 0,
+            "loop_avoided_output_chars_est": 0,
+            "loop_avoided_output_tokens_est": 0,
         }
     else:
         try:
@@ -599,6 +603,14 @@ def _handle_stats(args: argparse.Namespace) -> int:
     print("\n=== HookBrake Lifetime Telemetry ===")
     for k, v in stats.items():
         print(f"  {k:<25}: {v:,}")
+    print()
+    print("  Notes:")
+    print("  - estimated_tokens_saved is an UPPER BOUND from compaction: it counts the full raw output,")
+    print("    but agent hosts truncate large outputs themselves, so the true saving is smaller.")
+    print("    A defensible per-workload ceiling comes from `hookbrake ceiling` on a real transcript.")
+    print("  - loop_avoided_output_*_est assumes each blocked repeat would have produced a same-sized")
+    print("    output as the last recorded one (first read only; it also would have been re-read from")
+    print("    cache on later calls, so the real session saving is larger). 0 means size unknown.")
     print()
     return 0
 

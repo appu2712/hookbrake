@@ -325,6 +325,7 @@ def check_loop_breaker(event: HookEvent, store: StateStore, config: HookBrakeCon
         store.record_metric(
             session_id=event.session_id,
             event_type="loop_blocked",
+            chars_saved=store.last_output_chars(event.session_id, target_key),
             reason=decision.loop_type,
         )
     return decision

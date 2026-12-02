@@ -111,6 +111,7 @@ Gemini CLI note: Google ended "Login with Google" for consumer Gemini CLI accoun
 
 ```bash
 hookbrake audit [path] [--agent all|claude|codex|gemini] [--json]
+hookbrake ceiling <transcript.jsonl>   # Replay a session log: the most output compression could have saved there
 hookbrake wrap -- <command> [args...]   # Guard any CLI/agent command without native hooks
 hookbrake compact <file|-> [--threshold 4000] [--save-artifacts] [--json]
 hookbrake artifact <id> [--full] [--lines A:B]   # Read a saved raw log by its recovery id
@@ -218,6 +219,7 @@ What is established and what is not, as of this branch:
 * **Retry control, secret redaction and the command firewall** are covered by unit tests and small offline fixtures. Under the default setting, retry control blocks a 3rd identical call when the 2 earlier runs failed or had an unknown result and the working tree did not change. None of this is measured on real agent sessions.
 * **Output compaction is a bounded heuristic.** It cuts tool-output characters a lot on synthetic and one real-project log. It does not keep every line. See Limits.
 * **No benefit to agent outcomes or total tokens is demonstrated.** In paired and repeated Codex CLI runs on small tasks (details and every failed or invalid run in [docs/real-task-demo.md](docs/real-task-demo.md)), the wrapped arm used more CLI-reported tokens than plain in all three first pairs, and in the later repeated bug-fix arms no wrapped arm beat the plain median. The latest arm on the build in this branch fixed the task in 0 of 3 launched runs, with environment and time-cap deviations. Sample sizes are far too small to rank the arms. Do not read the character reductions above as session savings.
+* **A real agent session's tokens are mostly not tool output.** Each model call re-reads the whole conversation so far, and agent hosts truncate large tool outputs themselves, so output compaction alone can only move a small share of a session's tokens. Before claiming or testing session savings on a given workload, run `hookbrake ceiling` on a real session transcript: it replays the log, shows where the tokens actually went (fixed prompt and tool schemas, history re-reads, tool outputs, model replies), and computes the most output compression could have saved there, weighted by re-reads across later calls. `hookbrake stats` labels its compaction counter as an upper bound for the same reason, and separately reports an estimate of what blocked retry loops avoided.
 
 
 ### Methodology
