@@ -14,6 +14,7 @@ class HarnessType(str, Enum):
     GEMINI = "gemini"
     CURSOR = "cursor"
     ANTIGRAVITY = "antigravity"
+    CODEX = "codex"
     GENERIC = "generic"
 
 
@@ -163,6 +164,21 @@ def format_hook_decision(
     Returns (process_exit_code, stdout_payload).
     """
     if event.phase == "pre_tool":
+        if event.harness == HarnessType.CODEX:
+            # Codex PreToolUse: exit 0 with hookSpecificOutput. A rewrite needs permissionDecision "allow" plus updatedInput.
+            out: Dict[str, Any] = {"hookEventName": "PreToolUse"}
+            if decision == "deny":
+                out["permissionDecision"] = "deny"
+                out["permissionDecisionReason"] = reason
+            else:
+                if rewritten_args:
+                    out["permissionDecision"] = "allow"
+                    out["updatedInput"] = rewritten_args
+                if warning:
+                    out["additionalContext"] = warning
+                if len(out) == 1:
+                    return 0, ""
+            return 0, json.dumps({"hookSpecificOutput": out})
         if event.harness == HarnessType.ANTIGRAVITY:
             # Antigravity reads a JSON decision from stdout; a deny is a hard block, an allow defers to the user's own rules.
             if decision == "deny":
@@ -207,6 +223,8 @@ def format_hook_decision(
         return 0, ""
 
     # post_tool phase
+    if event.harness == HarnessType.CODEX:
+        return 0, ""  # Codex PostToolUse cannot replace a result; HookBrake installs no PostToolUse hook for it
     if event.harness == HarnessType.ANTIGRAVITY:
         return 0, "{}"  # Antigravity PostToolUse cannot change the tool result; its contract is an empty JSON object
     payload: Dict[str, Any] = {}

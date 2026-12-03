@@ -95,7 +95,7 @@ def _handle_hook(args: argparse.Namespace) -> int:
 
         # Antigravity: the rewritten command runs `hookbrake wrap`, which does its own loop check with the result of the real run;
         # checking here too would count every call twice and Antigravity's PostToolUse carries no output to attach.
-        loop = fw if (store is None or event.harness == HarnessType.ANTIGRAVITY) else check_loop_breaker(event, store, config)
+        loop = fw if (store is None or event.harness in (HarnessType.ANTIGRAVITY, HarnessType.CODEX)) else check_loop_breaker(event, store, config)
         if not loop.allowed:
             code, out = format_hook_decision(event, "deny", reason=loop.reason)
             if out:
@@ -118,6 +118,22 @@ def _handle_hook(args: argparse.Namespace) -> int:
                 print(out)
             return code
 
+        if event.harness == HarnessType.CODEX:
+            rewritten = None
+            if event.tool_name.strip().lower() == "bash" and isinstance(event.tool_input.get("command"), str):
+                new = rewrite_run_command(
+                    {"CommandLine": event.tool_input["command"]},
+                    session_id="codex-" + event.session_id,
+                    cmds_dir=config.artifacts_dir.parent / "cmds",
+                )
+                if new:
+                    rewritten = {**event.tool_input, "command": new["CommandLine"]}
+            warn = fw.reason if fw.action == "warn" else ""
+            code, out = format_hook_decision(event, "allow", warning=warn, rewritten_args=rewritten)
+            if out:
+                print(out)
+            return code
+
         if fw.action == "warn":
             code, out = format_hook_decision(event, "allow", warning=fw.reason)
             if out:
@@ -125,6 +141,8 @@ def _handle_hook(args: argparse.Namespace) -> int:
             return code
         return 0
 
+    if event.harness == HarnessType.CODEX:
+        return 0
     if event.harness == HarnessType.ANTIGRAVITY:
         print("{}")  # PostToolUse cannot change the result; the contract is an empty JSON object
         return 0
@@ -489,13 +507,14 @@ def _handle_redact(args: argparse.Namespace) -> int:
 
 
 def _handle_install(args: argparse.Namespace) -> int:
-    if not (args.claude or args.gemini or args.cursor or args.antigravity):
+    if not (args.claude or args.gemini or args.cursor or args.antigravity or args.codex):
         args.claude = True
     res = install_hooks(
         claude=args.claude,
         gemini=args.gemini,
         cursor=args.cursor,
         antigravity=args.antigravity,
+        codex=args.codex,
         uninstall=args.uninstall,
     )
     if args.json:
@@ -632,7 +651,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command")
 
     p_hook = sub.add_parser("hook", help="Process PreToolUse / PostToolUse JSON hook event from stdin.")
-    p_hook.add_argument("--harness", default="auto", choices=["auto", "claude", "gemini", "cursor", "antigravity", "generic"])
+    p_hook.add_argument("--harness", default="auto", choices=["auto", "claude", "gemini", "cursor", "antigravity", "codex", "generic"])
     p_hook.add_argument("--strict-tests", action="store_true", help="Hard-block suspected test-skip/assertion tampering.")
 
     p_audit = sub.add_parser("audit", help="Scan historical Claude/Codex/Gemini JSONL logs for waste, loops, secrets, and cache breaks.")
@@ -666,6 +685,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_inst.add_argument("--gemini", action="store_true")
     p_inst.add_argument("--cursor", action="store_true")
     p_inst.add_argument("--antigravity", action="store_true", help="Install the Antigravity CLI hook in this project (.agents/hooks.json).")
+    p_inst.add_argument("--codex", action="store_true", help="Install the Codex CLI hook in this project (.codex/hooks.json).")
     p_inst.add_argument("--uninstall", action="store_true")
     p_inst.add_argument("--json", action="store_true")
 

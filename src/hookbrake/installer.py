@@ -215,6 +215,31 @@ def _upsert_antigravity(hooks_path: Path, uninstall: bool = False) -> str:
     return "installed"
 
 
+def _upsert_codex(hooks_path: Path, uninstall: bool = False) -> str:
+    """Codex CLI loads <project>/.codex/hooks.json (trusted projects only). Only HookBrake's own Bash entry is touched."""
+    _backup_file(hooks_path)
+    data = _read_json(hooks_path)
+    hooks = _hooks_object(data, hooks_path)
+    entries = hooks.get("PreToolUse", [])
+    if not isinstance(entries, list):
+        raise ValueError(f"Expected hooks.PreToolUse in '{hooks_path}' to be a JSON list. File not changed; fix it first.")
+
+    def _ours(e: object) -> bool:
+        return isinstance(e, dict) and any(
+            isinstance(h, dict) and _is_hookbrake_command(h.get("command", "")) for h in (e.get("hooks") or [])
+        )
+
+    cleaned = [e for e in entries if not _ours(e)]
+    if not uninstall:
+        cleaned.append({"matcher": "Bash", "hooks": [{"type": "command", "command": _hook_command("codex"), "timeout": 30}]})
+    if cleaned:
+        hooks["PreToolUse"] = cleaned
+    elif "PreToolUse" in hooks:
+        del hooks["PreToolUse"]
+    _write_json(hooks_path, data)
+    return "uninstalled" if uninstall else "installed"
+
+
 def install_hooks(
     claude: bool = False,
     gemini: bool = False,
@@ -222,6 +247,7 @@ def install_hooks(
     uninstall: bool = False,
     home_override: Path | None = None,
     antigravity: bool = False,
+    codex: bool = False,
     project_dir: Path | None = None,
 ) -> Dict[str, str]:
     """Install or remove HookBrake hooks across selected coding-agent harnesses."""
@@ -251,4 +277,7 @@ def install_hooks(
         results["antigravity"] = _upsert_antigravity(base / ".agents" / "hooks.json", uninstall=uninstall)
         if project_dir is None and base != Path.cwd():
             results["antigravity"] += f" (workspace root {base}, not the current directory)"
+    if codex:
+        base = project_dir or _workspace_root(Path.cwd())
+        results["codex"] = _upsert_codex(base / ".codex" / "hooks.json", uninstall=uninstall)
     return results
