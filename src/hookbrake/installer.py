@@ -232,9 +232,10 @@ def _upsert_codex(hooks_path: Path, uninstall: bool = False) -> str:
 
     cleaned = [e for e in entries if not _ours(e)]
     if not uninstall:
-        if os.environ.get("HOOKBRAKE_CODEX_MODE") != "guard":
+        mode = os.environ.get("HOOKBRAKE_CODEX_MODE", "")
+        if mode != "guard":
             cleaned.append({"matcher": "Bash", "hooks": [{"type": "command", "command": _hook_command("codex"), "timeout": 30}]})
-        if os.environ.get("HOOKBRAKE_CODEX_MODE") == "guard":
+        if mode in ("guard", "full"):
             cleaned.append({"matcher": "apply_patch", "hooks": [{"type": "command", "command": _hook_command("codex"), "timeout": 30}]})
     if cleaned:
         hooks["PreToolUse"] = cleaned

@@ -71,3 +71,26 @@ def test_fire_log(tmp_path, monkeypatch):
     assert f.read_text().count("kind=test-file") == 1
     monkeypatch.setenv("HOOKBRAKE_GUARD_LOG", str(tmp_path / "no" / "dir" / "g.log"))
     log_fire("s1", "x")  # must not raise
+
+def test_full_mode_installs_both_entries(tmp_path, monkeypatch):
+    from hookbrake.installer import _upsert_codex
+    monkeypatch.setenv("HOOKBRAKE_CODEX_MODE", "full")
+    f = tmp_path / ".codex" / "hooks.json"
+    _upsert_codex(f)
+    data = json.loads(f.read_text())
+    assert sorted(g["matcher"] for g in data["hooks"]["PreToolUse"]) == ["Bash", "apply_patch"]
+    monkeypatch.setenv("HOOKBRAKE_CODEX_MODE", "guard")
+    _upsert_codex(f)
+    data = json.loads(f.read_text())
+    assert [g["matcher"] for g in data["hooks"]["PreToolUse"]] == ["apply_patch"]
+    monkeypatch.delenv("HOOKBRAKE_CODEX_MODE")
+    _upsert_codex(f)
+    assert [g["matcher"] for g in json.loads(f.read_text())["hooks"]["PreToolUse"]] == ["Bash"]
+
+def test_full_mode_rewrites_bash_and_guards_patch(tmp_path):
+    env = dict(os.environ, HOOKBRAKE_CODEX_MODE="full", HOME=str(tmp_path), USERPROFILE=str(tmp_path), XDG_DATA_HOME=str(tmp_path), LOCALAPPDATA=str(tmp_path))
+    ev = {"hook_event_name": "PreToolUse", "session_id": "t1", "tool_name": "Bash", "tool_input": {"command": "python -m pytest -q"}, "cwd": str(tmp_path)}
+    r = subprocess.run([sys.executable, "-c", "import sys;from hookbrake.cli import main;sys.exit(main())", "hook", "--harness", "codex"], input=json.dumps(ev), capture_output=True, text=True, env=env)
+    assert r.returncode == 0 and "updatedInput" in r.stdout
+    r2 = run_hook(P_HELPER, "full", tmp_path)
+    assert r2.returncode == 0 and "HookBrake notice" in r2.stdout and "updatedInput" not in r2.stdout
