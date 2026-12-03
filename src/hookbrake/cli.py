@@ -120,6 +120,26 @@ def _handle_hook(args: argparse.Namespace) -> int:
 
         if event.harness == HarnessType.CODEX:
             rewritten = None
+            if event.tool_name.strip().lower() == "apply_patch":
+                # Non-blocking notice when a patch edits a test helper. Never denies, never rewrites, never fails the call.
+                note = ""
+                try:
+                    from .editguard import edit_guard_notice
+                    note = edit_guard_notice(event.tool_input.get("command"), config.artifacts_dir.parent / "guard", event.session_id)
+                except Exception:
+                    note = ""
+                if note:
+                    try:
+                        from .editguard import log_fire
+                        log_fire(event.session_id, note)
+                    except Exception:
+                        pass
+                    code, out = format_hook_decision(event, "allow", warning=note)
+                    if out:
+                        print(out)
+                return 0
+            if os.environ.get("HOOKBRAKE_CODEX_MODE") == "guard":
+                return 0
             if event.tool_name.strip().lower() == "bash" and isinstance(event.tool_input.get("command"), str):
                 new = rewrite_run_command(
                     {"CommandLine": event.tool_input["command"]},

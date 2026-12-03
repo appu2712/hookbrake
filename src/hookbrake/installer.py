@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import os
 import sys
 from pathlib import Path
 from typing import Any, Dict, List
@@ -231,7 +232,10 @@ def _upsert_codex(hooks_path: Path, uninstall: bool = False) -> str:
 
     cleaned = [e for e in entries if not _ours(e)]
     if not uninstall:
-        cleaned.append({"matcher": "Bash", "hooks": [{"type": "command", "command": _hook_command("codex"), "timeout": 30}]})
+        if os.environ.get("HOOKBRAKE_CODEX_MODE") != "guard":
+            cleaned.append({"matcher": "Bash", "hooks": [{"type": "command", "command": _hook_command("codex"), "timeout": 30}]})
+        if os.environ.get("HOOKBRAKE_CODEX_MODE") == "guard":
+            cleaned.append({"matcher": "apply_patch", "hooks": [{"type": "command", "command": _hook_command("codex"), "timeout": 30}]})
     if cleaned:
         hooks["PreToolUse"] = cleaned
     elif "PreToolUse" in hooks:
