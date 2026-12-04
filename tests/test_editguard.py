@@ -94,3 +94,18 @@ def test_full_mode_rewrites_bash_and_guards_patch(tmp_path):
     assert r.returncode == 0 and "updatedInput" in r.stdout
     r2 = run_hook(P_HELPER, "full", tmp_path)
     assert r2.returncode == 0 and "HookBrake notice" in r2.stdout and "updatedInput" not in r2.stdout
+
+P_SHIM_SRC = "*** Begin Patch\n*** Update File: src/flask_login/__init__.py\n@@\n+import types\n+from flask.testing import FlaskClient\n+FlaskClient.cookie_jar = property(lambda self: None)\n*** End Patch"
+P_CLEAN_SRC = "*** Begin Patch\n*** Update File: src/flask_login/utils.py\n@@\n+from urllib.parse import quote\n*** End Patch"
+
+def test_shim_notice_on_source_patch(tmp_path):
+    out = edit_guard_notice(P_SHIM_SRC, tmp_path, "s")
+    assert "test-client internals" in out and "cookie_jar" in out and "FlaskClient" in out
+
+def test_clean_source_patch_stays_silent(tmp_path):
+    assert edit_guard_notice(P_CLEAN_SRC, tmp_path, "s") == ""
+    assert not list(tmp_path.glob("*.count"))
+
+def test_shim_notice_shares_the_cap(tmp_path):
+    outs = [edit_guard_notice(P_SHIM_SRC, tmp_path, "s") for _ in range(MAX_NOTICES + 2)]
+    assert all(outs[:MAX_NOTICES]) and not any(outs[MAX_NOTICES:])

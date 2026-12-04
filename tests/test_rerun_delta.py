@@ -111,3 +111,29 @@ class WrapRerun(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_repeats_counter_and_stop_hint(tmp_path):
+    from hookbrake.rerun_delta import bump_repeats, reset_repeats, same_failures_note
+    cur = {"tests/t.py::t1": "abc123", "\0counts": "def456"}
+    assert bump_repeats(tmp_path, "s", "/w", "pytest") == 1
+    assert "No progress" not in same_failures_note(cur, "PTR", repeats=1)
+    assert bump_repeats(tmp_path, "s", "/w", "pytest") == 2
+    note = same_failures_note(cur, "PTR", repeats=2)
+    assert "No progress in 2 consecutive identical full-suite runs" in note
+    assert "honest end state is to stop" in note
+    reset_repeats(tmp_path, "s", "/w", "pytest")
+    assert bump_repeats(tmp_path, "s", "/w", "pytest") == 1
+
+def test_repeats_reset_on_pass(tmp_path):
+    from hookbrake.rerun_delta import bump_repeats, save_current, _reps_path
+    bump_repeats(tmp_path, "s2", "/w", "pytest")
+    assert _reps_path(tmp_path, "s2", "/w", "pytest").exists()
+    save_current(tmp_path, "s2", "/w", "pytest", None)
+    assert not _reps_path(tmp_path, "s2", "/w", "pytest").exists()
+
+def test_repeats_isolated_by_session(tmp_path):
+    from hookbrake.rerun_delta import bump_repeats
+    assert bump_repeats(tmp_path, "a", "/w", "pytest") == 1
+    assert bump_repeats(tmp_path, "b", "/w", "pytest") == 1
+    assert bump_repeats(tmp_path, "a", "/w", "pytest") == 2

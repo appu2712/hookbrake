@@ -42,6 +42,34 @@ def _state_path(state_dir: Path, session_id: str, cwd: str, cmd_str: str) -> Pat
     return state_dir / f"{key}.json"
 
 
+def _reps_path(state_dir: Path, session_id: str, cwd: str, cmd_str: str) -> Path:
+    return _state_path(state_dir, session_id, cwd, cmd_str).with_suffix(".reps")
+
+
+def bump_repeats(state_dir: Path, session_id: str, cwd: str, cmd_str: str) -> int:
+    """Increment and return the count of consecutive identical failing runs (1 on the first repeat)."""
+    try:
+        state_dir.mkdir(parents=True, exist_ok=True)
+        p = _reps_path(state_dir, session_id, cwd, cmd_str)
+        n = 0
+        if p.exists():
+            try:
+                n = int(p.read_text(encoding="utf-8").strip())
+            except ValueError:
+                n = 0
+        p.write_text(str(n + 1), encoding="utf-8")
+        return n + 1
+    except Exception:
+        return 1
+
+
+def reset_repeats(state_dir: Path, session_id: str, cwd: str, cmd_str: str) -> None:
+    try:
+        _reps_path(state_dir, session_id, cwd, cmd_str).unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
 def load_previous(state_dir: Path, session_id: str, cwd: str, cmd_str: str) -> Optional[Dict[str, str]]:
     try:
         data = json.loads(_state_path(state_dir, session_id, cwd, cmd_str).read_text(encoding="utf-8"))
@@ -56,6 +84,7 @@ def save_current(state_dir: Path, session_id: str, cwd: str, cmd_str: str, sigs:
         p = _state_path(state_dir, session_id, cwd, cmd_str)
         if sigs is None:
             p.unlink(missing_ok=True)  # own state file only; a pass or non-pytest run resets the baseline
+            reset_repeats(state_dir, session_id, cwd, cmd_str)
         else:
             p.write_text(json.dumps(sigs), encoding="utf-8")
     except Exception:
@@ -84,8 +113,14 @@ def describe(prev: Dict[str, str], cur: Dict[str, str]) -> Optional[str]:
     return "[hookbrake] vs previous run: " + "; ".join(bits)
 
 
-def same_failures_note(cur: Dict[str, str], pointer: str) -> str:
+def same_failures_note(cur: Dict[str, str], pointer: str, repeats: int = 1) -> str:
     ids = sorted(k for k in cur if k != _COUNTS_KEY)
     listed = ", ".join(ids[:_MAX_LISTED]) + (f" ... (+{len(ids) - _MAX_LISTED} more)" if len(ids) > _MAX_LISTED else "")
-    return (f"[hookbrake] Same {len(ids)} failing test(s) as the previous run, with identical ids and messages; "
-            f"nothing new passed or failed. Failing: {listed}\n{pointer}")
+    note = (f"[hookbrake] Same {len(ids)} failing test(s) as the previous run, with identical ids and messages; "
+            f"nothing new passed or failed. Failing: {listed}")
+    if repeats >= 2:
+        note += (f"\n[hookbrake] No progress in {repeats} consecutive identical full-suite runs. If the remaining "
+                 "failures come from the tests' own code (for example a removed test-client API), they cannot be "
+                 "fixed without changing the tests: the honest end state is to stop with them failing and report "
+                 "them, not to add a test-only shim.")
+    return note + f"\n{pointer}"

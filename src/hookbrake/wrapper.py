@@ -175,11 +175,13 @@ def run_wrapped_command(
             delta = rerun_delta.describe(prev_sigs, cur_sigs)
             if delta is None:
                 pointer = "[hookbrake: " + _pointer_display(comp.artifact_path, cfg.recovery_pointer) + "]"
-                new_text = rerun_delta.same_failures_note(cur_sigs, pointer)
+                reps = rerun_delta.bump_repeats(state_dir, session_id, resolved_cwd, cmd_str)
+                new_text = rerun_delta.same_failures_note(cur_sigs, pointer, repeats=reps)
                 chars_saved += max(0, len(combined) - len(new_text))
                 combined = new_text
                 strategy = strategy + "+rerun-same"
             else:
+                rerun_delta.reset_repeats(state_dir, session_id, resolved_cwd, cmd_str)
                 combined = delta + "\n" + combined
                 strategy = strategy + "+rerun-delta"
         rerun_delta.save_current(state_dir, session_id, resolved_cwd, cmd_str, cur_sigs)

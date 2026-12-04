@@ -10,7 +10,7 @@ from typing import Any, List
 
 _PATCH_PATH = re.compile(r"^\*\*\* (?:Update|Add|Delete) File: (.+?)\s*$", re.M)
 _MOVE_PATH = re.compile(r"^\*\*\* Move to: (.+?)\s*$", re.M)
-MAX_NOTICES = 2
+MAX_NOTICES = 3
 
 NOTICE = (
     "HookBrake notice: this patch edits {paths}, a test file or test helper. "
@@ -44,11 +44,22 @@ WARN_NOTICE = (
     "do not ship it. Fix the cause, or stop and report the remaining failures."
 )
 
+# Added lines that reach for test-client internals from source files: the classic shape of a
+# test-only shim (re-adding a removed cookie jar or patching the client so old test code passes).
+_SHIM_INTERNALS = re.compile(r"^\+.*\b(cookie_jar|FlaskClient|monkeypatch|set_cookie)\b", re.M)
+SHIM_NOTICE = (
+    "HookBrake notice: this patch adds references to test-client internals ({hits}). "
+    "When a failing test uses a removed test-client API, it cannot pass without editing the test itself "
+    "or adding a test-only shim; a genuine fix leaves it failing. Do not ship a test-only shim: "
+    "fix the code under test, or stop and report the failing test names and why."
+)
+
 
 def edit_guard_notice(patch_text: Any, state_dir: Path, session_id: str) -> str:
     hits = [p for p in patch_paths(patch_text) if is_test_path(p)]
     warn = isinstance(patch_text, str) and bool(_WARN_FILTER.search(patch_text))
-    if not hits and not warn:
+    shim = sorted({m.group(1) for m in _SHIM_INTERNALS.finditer(patch_text)}) if isinstance(patch_text, str) else []
+    if not hits and not warn and not shim:
         return ""
     state_dir.mkdir(parents=True, exist_ok=True)
     safe = re.sub(r"[^A-Za-z0-9_.-]", "_", session_id)[:80] or "default"
@@ -61,9 +72,14 @@ def edit_guard_notice(patch_text: Any, state_dir: Path, session_id: str) -> str:
     for h in hits:
         if h not in uniq:
             uniq.append(h)
-    if not hits:
-        return WARN_NOTICE
-    return NOTICE.format(paths=", ".join(uniq[:3])) + (" " + WARN_NOTICE if warn else "")
+    parts = []
+    if hits:
+        parts.append(NOTICE.format(paths=", ".join(uniq[:3])))
+    if shim:
+        parts.append(SHIM_NOTICE.format(hits=", ".join(shim)))
+    if warn:
+        parts.append(WARN_NOTICE)
+    return " ".join(parts)
 
 
 def log_fire(session_id: str, note: str) -> None:
@@ -72,7 +88,8 @@ def log_fire(session_id: str, note: str) -> None:
     if not path or not note:
         return
     try:
-        kind = "test-file" if "test file or test helper" in note else "warnings-filter"
+        kind = ("test-file" if "test file or test helper" in note
+                else "test-client-shim" if "test-client internals" in note else "warnings-filter")
         with open(path, "a", encoding="utf-8") as fh:
             fh.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} session={session_id} kind={kind}\n")
     except Exception:
