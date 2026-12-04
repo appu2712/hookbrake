@@ -25,6 +25,20 @@ from .state import StateStore, compute_git_state_hash
 from .wrapper import run_wrapped_command
 
 
+def harden_stdio() -> None:
+    """Never let an unencodable character crash output (Windows consoles default to cp1252).
+
+    Keeps the stream's own encoding, so text that encodes is unchanged; anything that does
+    not encode becomes '?' instead of raising and losing the wrapped command's output and exit code."""
+    for stream in (sys.stdout, sys.stderr):
+        reconf = getattr(stream, "reconfigure", None)
+        if reconf is not None:
+            try:
+                reconf(errors="replace")
+            except (ValueError, OSError):
+                pass
+
+
 def _read_stdin_safe() -> str:
     """Read stdin safely even when binary bytes arrive under strict UTF-8 encoding."""
     buf = getattr(sys.stdin, "buffer", None)
@@ -460,6 +474,9 @@ def _expand_cmd_file(path: str) -> List[str]:
     # smuggle raw bytes into argv, which downstream JSON/hashing layers cannot encode and
     # which no model-generated shell command legitimately contains; fail loudly instead.
     script = data.decode("utf-8", errors="strict")
+    # PowerShell 5.1 writes a UTF-8 BOM with `-Encoding utf8`; bash would read it as part of the first word.
+    if script.startswith("\ufeff"):
+        script = script[1:]
     if not shutil.which("bash"):
         raise ValueError("bash not found on PATH; --cmd-file requires POSIX bash (no sh fallback)")
     return ["bash", "-c", script]
@@ -579,6 +596,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    harden_stdio()
     parser = build_parser()
     args = parser.parse_args(argv)
     if not args.command:

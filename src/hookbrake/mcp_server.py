@@ -226,4 +226,7 @@ def serve(stdin: IO[str] = None, stdout: IO[str] = None) -> int:
 
 
 def main() -> int:
+    from .cli import harden_stdio
+
+    harden_stdio()
     return serve()
