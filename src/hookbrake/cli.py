@@ -17,7 +17,7 @@ from .adapters import HarnessType, format_hook_decision, parse_hook_event
 from .audit import audit_sessions
 from .ceiling import CeilingReport, analyze_transcript
 from .circuit_breaker import _hash_args, check_loop_breaker
-from .compactor import compact_output
+from .compactor import compact_output, CompactionResult, command_compaction_class, digestable_log
 from .config import ConfigError, HookBrakeConfig, load_config
 from .firewall import check_pre_tool_firewall
 from .installer import install_hooks
@@ -25,6 +25,33 @@ from .redactor import redact_secrets
 from .state import StateStore, compute_git_state_hash
 from .autowrap import rewrite_run_command
 from .wrapper import run_wrapped_command
+
+def _tool_input_command(tool_input):
+    """Best-effort shell command string from a tool call's input (Bash/shell tools)."""
+    if not isinstance(tool_input, dict):
+        return None
+    v = tool_input.get("command")
+    if v is None:
+        v = tool_input.get("cmd")
+    if isinstance(v, list):
+        return " ".join(str(x) for x in v)
+    return v if isinstance(v, str) else None
+
+
+
+
+def harden_stdio() -> None:
+    """Never let an unencodable character crash output (Windows consoles default to cp1252).
+
+    Keeps the stream's own encoding, so text that encodes is unchanged; anything that does
+    not encode becomes '?' instead of raising and losing the wrapped command's output and exit code."""
+    for stream in (sys.stdout, sys.stderr):
+        reconf = getattr(stream, "reconfigure", None)
+        if reconf is not None:
+            try:
+                reconf(errors="replace")
+            except (ValueError, OSError):
+                pass
 
 
 def _read_stdin_safe() -> str:
@@ -195,12 +222,22 @@ def _handle_hook(args: argparse.Namespace) -> int:
         if secrets_count > 0:
             secret_warning = f"[hookbrake] Redacted {secrets_count} secret(s) ({', '.join(red.types_found)}) before model ingestion."
 
-    comp = compact_output(
-        text,
-        threshold_chars=config.compact_threshold_chars,
-        min_input_chars=config.compact_min_input_chars,
-        artifacts_dir=config.artifacts_dir,
-    )
+    _cmd = _tool_input_command(event.tool_input)
+    _cls = command_compaction_class(_cmd) if (config.command_aware_compaction and _cmd) else "v1"
+    if _cls == "never" and len(text) <= config.command_aware_hard_cap_chars and not digestable_log(text):
+        comp = CompactionResult(text=text, was_compacted=False, original_chars=len(text), final_chars=len(text), strategy="passthrough")
+    else:
+        comp = compact_output(
+            text,
+            threshold_chars=config.compact_threshold_chars,
+            min_input_chars=config.compact_min_input_chars,
+            artifacts_dir=config.artifacts_dir,
+        )
+        if _cls == "unknown" and not digestable_log(text) and (
+            comp.original_chars <= 2 * config.compact_threshold_chars
+            or comp.final_chars > int(0.6 * comp.original_chars)
+        ):
+            comp = CompactionResult(text=text, was_compacted=False, original_chars=len(text), final_chars=len(text), strategy="passthrough")
     if store is not None:
         try:
             store.attach_post_result(
@@ -582,6 +619,9 @@ def _expand_cmd_file(path: str, windows: Optional[bool] = None) -> List[str]:
     # smuggle raw bytes into argv, which downstream JSON/hashing layers cannot encode and
     # which no model-generated shell command legitimately contains; fail loudly instead.
     script = data.decode("utf-8", errors="strict")
+    # PowerShell 5.1 writes a UTF-8 BOM with `-Encoding utf8`; bash would read it as part of the first word.
+    if script.startswith("\ufeff"):
+        script = script[1:]
     if (os.name == "nt") if windows is None else windows:
         ps = shutil.which("powershell") or shutil.which("pwsh")
         if not ps:
@@ -607,6 +647,14 @@ def _handle_wrap(args: argparse.Namespace) -> int:
         cmd = list(args.cmd or [])
         if cmd and cmd[0] == "--":
             cmd = cmd[1:]
+    _cmdlog = os.environ.get("HOOKBRAKE_CMD_LOG")
+    if _cmdlog:  # test-only: record the exact command text the agent asked to run (for call-by-call analysis)
+        try:
+            import json as _json, time as _time
+            with open(_cmdlog, "a", encoding="utf-8") as _fh:
+                _fh.write(_json.dumps({"t": _time.strftime("%Y-%m-%dT%H:%M:%S"), "cmd": cmd[-1] if cmd else ""}) + "\n")
+        except Exception:
+            pass
     return run_wrapped_command(
         cmd=cmd,
         session_id=args.session or _default_wrap_session(),
@@ -729,6 +777,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    harden_stdio()
     parser = build_parser()
     args = parser.parse_args(argv)
     if not args.command:

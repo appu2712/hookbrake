@@ -94,11 +94,18 @@ class TestPassthroughBoundary(unittest.TestCase):
     """Passthrough iff output chars <= max(threshold, floor). Pins the exact edge."""
 
     def test_default_threshold_edge_through_wrap(self):
+        # v2 command-aware policy: for an unknown command, plain noise just over the
+        # threshold now passes through (compaction only pays decisively: >2x threshold
+        # and >=40% smaller). The original threshold edge still holds for
+        # test-runner-shaped content, which always compacts.
         with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as work:
             p = _wrap(home, work, _exact_chars_code(4_000))
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertNotIn("hookbrake: compacted", p.stdout)
             p = _wrap(home, work, _exact_chars_code(4_001))
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertNotIn("hookbrake: compacted", p.stdout)
+            p = _wrap(home, work, _exact_chars_code(4_001) + "; print('=== 1 passed ===')")
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertIn("hookbrake: compacted", p.stdout)
 

@@ -11,7 +11,10 @@ from typing import List, Optional
 from .adapters import HarnessType, HookEvent
 from .circuit_breaker import check_loop_breaker
 from .state import compute_git_state_hash
-from .compactor import _pointer_display, compact_output
+import re as _re
+from .compactor import CompactionResult, _pointer_display, compact_output, command_compaction_class, digestable_log
+
+_TESTLOG_RX = _re.compile(r"test session starts|\d+ (passed|failed)|ERROR collecting|=+ (FAILURES|ERRORS) =+|short test summary|Traceback \(most recent")
 from .config import ConfigError, HookBrakeConfig, load_config
 from .firewall import check_pre_tool_firewall
 from .redactor import redact_secrets
@@ -155,6 +158,26 @@ def run_wrapped_command(
     redact_input = combined
     chars_saved = 0
     strategy = "passthrough"
+    # Test variant (env HOOKBRAKE_SOURCE_PASSTHROUGH=1): output that is not a test log (source reads, rg, listings, git output)
+    # and is at most 30,000 chars passes through uncut, because a cut source read makes the agent read the same file again.
+    # Test logs and anything larger are compacted as before.
+    if compact and combined and os.environ.get("HOOKBRAKE_SOURCE_PASSTHROUGH") == "1" and len(combined) <= 30000 and not _TESTLOG_RX.search(combined):
+        compact = False
+    # v2 command-aware compaction (default on): file-read/review commands pass byte-identical
+    # (eliding them forces re-reads; measured LV2 ratio 1.181). Content that is a test log still
+    # compacts under any command (e.g. `cat run.log`). Unknown commands compact only when it pays.
+    v2_unknown = False
+    # Rerun delta (wrapper only): compare per-test failure signatures with the previous run
+    # of this same command; failure details are only collapsed when they are identical.
+    state_dir = cfg.db_path.parent / "rerun"
+    cur_sigs = rerun_delta.failure_signatures(redact_input) if proc.returncode != 0 else None
+    prev_sigs = rerun_delta.load_previous(state_dir, session_id, resolved_cwd, cmd_str)
+    if compact and combined and cfg.command_aware_compaction:
+        v2_class = command_compaction_class(cmd_str)
+        if v2_class == "never" and len(combined) <= cfg.command_aware_hard_cap_chars and not digestable_log(combined):
+            compact = False
+        elif v2_class == "unknown" and not digestable_log(combined):
+            v2_unknown = True
     if compact and combined:
         comp = compact_output(
             combined,
@@ -163,14 +186,11 @@ def run_wrapped_command(
             artifacts_dir=cfg.artifacts_dir,
             pointer_mode=cfg.recovery_pointer,
         )
+        if v2_unknown and (comp.original_chars <= 2 * cfg.compact_threshold_chars or comp.final_chars > int(0.6 * comp.original_chars)):
+            comp = CompactionResult(text=combined, was_compacted=False, original_chars=len(combined), final_chars=len(combined), strategy="passthrough")
         combined = comp.text
         chars_saved = comp.chars_saved
         strategy = comp.strategy
-        # Rerun delta (wrapper only): compare per-test failure signatures with the previous run
-        # of this same command; failure details are only collapsed when they are identical.
-        state_dir = cfg.db_path.parent / "rerun"
-        cur_sigs = rerun_delta.failure_signatures(redact_input) if proc.returncode != 0 else None
-        prev_sigs = rerun_delta.load_previous(state_dir, session_id, resolved_cwd, cmd_str)
         if cur_sigs and prev_sigs and comp.was_compacted and comp.artifact_path is not None:
             delta = rerun_delta.describe(prev_sigs, cur_sigs)
             if delta is None:
@@ -184,6 +204,9 @@ def run_wrapped_command(
                 rerun_delta.reset_repeats(state_dir, session_id, resolved_cwd, cmd_str)
                 combined = delta + "\n" + combined
                 strategy = strategy + "+rerun-delta"
+    # Rerun-delta state tracks every run of this command, compacted or not: a passing
+    # run must reset the previous-failure baseline even when v2 passed it through whole.
+    if state_dir is not None:
         rerun_delta.save_current(state_dir, session_id, resolved_cwd, cmd_str, cur_sigs)
 
     store.attach_post_result(

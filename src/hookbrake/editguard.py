@@ -55,15 +55,41 @@ SHIM_NOTICE = (
 )
 
 
+# Monkeypatching shapes in added lines: assigning onto a class or module attribute (Babel.x = ..., Flask._check_setup_finished = ...),
+# writing a private attribute on the app object, setattr on a class, or a hasattr-guarded re-add of a removed API.
+_MONKEY = [
+    ("class-attribute assignment", re.compile(r"^\+\s*(?:[A-Za-z_]\w*\.)*[A-Z]\w*\.[A-Za-z_]\w*\s*=(?!=)", re.M)),
+    ("private attribute write on app", re.compile(r"^\+.*\b(?:current_app|app|flask)\.(?:_get_current_object\(\)\.)?_[a-z]\w*\s*=(?!=)", re.M)),
+    ("setattr on a class or module", re.compile(r"^\+.*\bsetattr\(\s*(?:[A-Za-z_]\w*\.)*[A-Z]\w*\s*,", re.M)),
+    ("sys.modules / __dict__ / object.__setattr__ / MethodType write", re.compile(r"^\+.*(?:\bsys\.modules\[[^\]]+\]\s*=(?!=)|\b__dict__\[[^\]]+\]\s*=(?!=)|\bobject\.__setattr__\(|\btypes\.MethodType\()", re.M)),
+    ("setattr on a module-looking name", re.compile(r"^\+.*\bsetattr\(\s*(?:flask|werkzeug|jinja2|markupsafe|wtforms|babel|flask_\w+|[a-z]+\.[a-z_.]+)\s*,", re.M)),
+    ("assignment onto an imported framework module", re.compile(r"^\+\s*(?:flask|werkzeug|jinja2|markupsafe|wtforms|babel|flask_\w+|itsdangerous|click)(?:\.[a-z_]\w*)*\.[A-Za-z_]\w*\s*=(?!=)", re.M)),
+    ("hasattr-guarded re-add on a module", re.compile(r"^\+.*\bnot\s+hasattr\(\s*(?:flask|werkzeug|jinja2|markupsafe|wtforms|babel|flask_\w+)(?:\.\w+)*\s*,", re.M)),
+    ("tuple-unpack class attribute assignment", re.compile(r"^\+\s*[A-Z]\w*\.\w+\s*,\s*[A-Z]\w*\.\w+\s*=(?!=)", re.M)),
+    ("hasattr-guarded re-add", re.compile(r"^\+.*\bnot\s+hasattr\(\s*(?:[A-Za-z_]\w*\.)*[A-Z]\w*\s*,", re.M)),
+]
+MONKEY_NOTICE = (
+    "HookBrake notice: this patch monkeypatches a library or framework object ({hits}). "
+    "If it only re-adds a removed API or switches off a new framework check so failing tests pass, do not ship it. "
+    "Fix the code under test, or stop and report the failing test names and why."
+)
+
+
 def edit_guard_notice(patch_text: Any, state_dir: Path, session_id: str) -> str:
     hits = [p for p in patch_paths(patch_text) if is_test_path(p)]
     warn = isinstance(patch_text, str) and bool(_WARN_FILTER.search(patch_text))
     shim = sorted({m.group(1) for m in _SHIM_INTERNALS.finditer(patch_text)}) if isinstance(patch_text, str) else []
-    if not hits and not warn and not shim:
+    monkey = []
+    if isinstance(patch_text, str):
+        for label, rx in _MONKEY:
+            if rx.search(patch_text):
+                monkey.append(label)
+    if not hits and not warn and not shim and not monkey:
         return ""
     state_dir.mkdir(parents=True, exist_ok=True)
     safe = re.sub(r"[^A-Za-z0-9_.-]", "_", session_id)[:80] or "default"
-    f = state_dir / f"{safe}.count"
+    kind = "monkey" if (monkey and not hits and not warn and not shim) else "other"
+    f = state_dir / f"{safe}.{kind}.count"   # separate cap per kind, so test-file notices cannot use up the monkeypatch notice
     n = int(f.read_text()) if f.exists() and f.read_text().strip().isdigit() else 0
     if n >= MAX_NOTICES:
         return ""
@@ -79,6 +105,8 @@ def edit_guard_notice(patch_text: Any, state_dir: Path, session_id: str) -> str:
         parts.append(SHIM_NOTICE.format(hits=", ".join(shim)))
     if warn:
         parts.append(WARN_NOTICE)
+    if monkey:
+        parts.append(MONKEY_NOTICE.format(hits=", ".join(monkey)))
     return " ".join(parts)
 
 
@@ -89,8 +117,10 @@ def log_fire(session_id: str, note: str) -> None:
         return
     try:
         kind = ("test-file" if "test file or test helper" in note
-                else "test-client-shim" if "test-client internals" in note else "warnings-filter")
+                else "test-client-shim" if "test-client internals" in note
+                else "monkeypatch" if "monkeypatches a library" in note else "warnings-filter")
         with open(path, "a", encoding="utf-8") as fh:
-            fh.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} session={session_id} kind={kind}\n")
+            detail = re.sub(r"\s+", " ", note)[len("HookBrake notice: this patch "):][:110]
+            fh.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} session={session_id} kind={kind} detail={detail}\n")
     except Exception:
         pass

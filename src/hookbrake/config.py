@@ -248,7 +248,9 @@ class HookBrakeConfig:
     max_unchanged_rereads: int = 3
     max_ping_pong_cycles: int = 4
     compact_threshold_chars: int = 4000
-    compact_min_input_chars: int = 0  # 0 = off. Outputs up to this many chars pass through unchanged.
+    compact_min_input_chars: int = 0
+    command_aware_compaction: bool = True  # v2: never elide file-read/review output; compact bulk/test output only.
+    command_aware_hard_cap_chars: int = 50000  # even "never"-class output is head+tail capped above this size.  # 0 = off. Outputs up to this many chars pass through unchanged.
     redact_secrets: bool = True
     block_destructive_commands: bool = True
     block_exfiltration: bool = True
@@ -288,6 +290,7 @@ _BOOL_FIELDS = (
     "strict_tests",
     "strict_policy",
     "check_test_tampering",
+    "command_aware_compaction",
 )
 _INT_FIELDS = (
     "max_identical_retries",
@@ -295,6 +298,7 @@ _INT_FIELDS = (
     "max_ping_pong_cycles",
     "compact_threshold_chars",
     "compact_min_input_chars",
+    "command_aware_hard_cap_chars",
 )
 _LIST_FIELDS = ("custom_block_patterns", "readonly_poll_commands")
 # Enum fields and their allowed values, ordered LEAST tightening first: a repo config may only

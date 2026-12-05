@@ -1101,3 +1101,66 @@ def _compact_output_impl(
         strategy=strategy,
         artifact_path=artifact_path,
     )
+
+
+# Output signatures: content that is safe to digest regardless of the command that
+# produced it (e.g. `cat run.log`). Test-runner output and compiler/build diagnostics.
+_TESTLOG_RX = re.compile(r"test session starts|\d+ (passed|failed)|ERROR collecting|=+ (FAILURES|ERRORS) =+|short test summary|Traceback \(most recent")
+_BUILDLOG_RX = re.compile(r"^\S+:\d+:\d+: (fatal error|error|warning):", re.M)
+
+
+def digestable_log(text: str) -> bool:
+    """True when output content is test-runner or build diagnostics, safe to compact
+    even when the producing command is a plain file read (cat build.log)."""
+    return bool(_TESTLOG_RX.search(text) or _BUILDLOG_RX.search(text))
+
+
+# --- Command-aware compaction (v2) -------------------------------------------------
+# Measured basis (LV1/LV2 rollouts, 2026-12-05): command-agnostic elision cut middles from
+# full source-file reads the agent needed complete; it re-read the ranges (sed -n), adding
+# +2.5 calls/round on Flask-WTF (ratio 1.181, a significant loss). Test-runner digests were
+# the real win (Flask-Login 0.880). So: compact bulk/test output, never elide content the
+# agent edits or reviews.
+_READ_CMD_RE = re.compile(
+    r"^\s*(cat|bat|head|tail|less|more|sed\s+-[a-zA-Z]*n\b|sed\s+--quiet\b|awk\b|perl\s+-[a-zA-Z]*n)"
+)
+_SEARCH_CONTENT_RE = re.compile(r"^\s*(rg|grep|egrep|fgrep|ag|ack)\b")
+_GIT_REVIEW_RE = re.compile(r"^\s*git\s+(diff|show|blame|log)\b")
+_BULK_RE = re.compile(
+    r"(^|[\s/\\])(python[\d.]*\s+-m\s+)(pytest|py\.test|pip|build|unittest|coverage)\b"
+    r"|(^|[\s/\\])(pytest|py\.test|tox|nosetests|coverage)\b"
+    r"|(^|[\s/\\])(pip|pip3|pipx|uv)\s+(install|download|wheel)\b"
+    r"|(^|[\s/\\])(npm|pnpm|yarn|bun|node)\s+(install|test|ci|run\s+test|build|run\s+build)\b"
+    r"|(^|[\s/\\])(cargo|go)\s+(test|build|vet)\b"
+    r"|(^|[\s/\\])(make|ninja|gradle|gradlew|mvn|mvnw|cmake)\b"
+)
+_SEG_SPLIT_RE = re.compile(r"&&|\|\||;|\n|(?<!-)\|")
+_SHELL_C_RE = re.compile(r"^\s*(?:bash|sh|zsh|dash|ksh|pwsh|powershell(?:\.exe)?|cmd(?:\.exe)?)\s+(?:-c|/c)\s+", re.I)
+
+
+def command_compaction_class(cmd: str) -> str:
+    """Classify a shell command for command-aware compaction.
+
+    "never": output is content the agent edits or reviews in full (file reads, content
+    searches, git diff/show/blame/log). Eliding it forces re-reads; pass byte-identical
+    (up to the hard cap handled by callers). "bulk": test-runner/installer/build output,
+    safe for the failure-preserving digest. "unknown": anything else.
+    """
+    # Unwrap `bash -c <script>` (how wrap --cmd-file and most agent shell tools arrive):
+    # classify the script, not the interpreter prefix.
+    cmd = _SHELL_C_RE.sub("", cmd, count=1)
+    segs = [t for t in _SEG_SPLIT_RE.split(cmd) if t.strip()]
+    if not segs:
+        return "unknown"
+    for seg in segs:
+        if _GIT_REVIEW_RE.match(seg):
+            return "never"
+        if _READ_CMD_RE.match(seg):
+            return "never"
+        if _SEARCH_CONTENT_RE.match(seg):
+            # Content search or file listing: both are lookup results the agent navigates by.
+            return "never"
+    for seg in segs:
+        if _BULK_RE.search(seg):
+            return "bulk"
+    return "unknown"
