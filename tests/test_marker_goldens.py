@@ -98,7 +98,7 @@ class TestCompactionGoldens(unittest.TestCase):
     def test_manyfail_default_golden_pins_hint_branch(self):
         r = self._check("manyfail")
         # the omitted-failures hint (path-mode _raw_log_hint) must fire and follow the marker
-        self.assertIn("the rest are only in the raw log", r.text)
+        self.assertIn("all 40 failed ids listed below", r.text)
         self.assertIn("some failures are not shown here", r.text)
         marker_end = r.text.index("]\n") if "]\n" in r.text else len(r.text)
         self.assertLess(r.text.index("| raw log: "), r.text.index("some failures are not shown here"))
@@ -134,7 +134,7 @@ class TestHandleModeGoldens(unittest.TestCase):
 
     def test_manyfail_handle_golden_pins_hint_branch(self):
         r = self._check("manyfail")
-        self.assertIn("the rest are only in the raw log", r.text)
+        self.assertIn("all 40 failed ids listed below", r.text)
         self.assertIn("some failures are not shown here", r.text)
         # handle-mode hint pipes the artifact subcommand into grep, no local path
         self.assertIn("hookbrake artifact " + r.artifact_path.stem + " --full | grep", r.text)

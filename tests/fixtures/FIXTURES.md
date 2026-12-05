@@ -60,3 +60,6 @@ run with the project's test venv: `python -m pytest tests/test_many_fail.py
 Purpose: exercises the omitted-failures branch ("... the rest are only in the
 raw log" + the "some failures are not shown here" hint) that the other
 fixtures do not reach. Regenerate with the same generator and command.
+
+## v3b re-pin (manyfail goldens)
+golden_compact_manyfail_pathmode.txt and golden_compact_manyfail_handlemode.txt were regenerated from the v3b code on purpose: v3b inlines the complete failed-test id list with a captured-content note and a shorter raw-log hint (the older note "no detail shown for N failures" is gone). All other goldens are unchanged and still byte-identical to the base code.

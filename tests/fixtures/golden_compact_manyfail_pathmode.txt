@@ -86,6 +86,47 @@ ________________________________ test_check_03 _________________________________
 E       AssertionError: mismatch in case 3: got 6
 E       assert 6 == ((3 * 2) + 1)
 tests/test_many_fail.py:16: AssertionError
-... [hookbrake: no detail shown for 36 failures; they are in the list above and the raw log: test_check_04, test_check_05, test_check_06, test_check_07, test_check_08, test_check_09 and 30 more] ...
-[hookbrake: compacted 20,074 -> 6,308 chars (-68.6%) | raw log: {ARTDIR}/428edcf4d0ca.log]
-[hookbrake: some failures are not shown here. to list the FAILED, ERROR and E lines: grep -E '^(FAILED|ERROR|E  )' {ARTDIR}/428edcf4d0ca.log (matching lines only, no surrounding context). The E lines are not tied to test ids there: to see one failure, rerun that test or open the FAILURES section of the file. The size limit is the compact_threshold_chars setting.]
+... [hookbrake: full detail for 4 of 40 failures; all 40 failed ids listed below; shown blocks need no lookup] ...
+... [hookbrake: all 40 failed/errored tests, one per line; raw log only for source context] ...
+FAILED tests/test_many_fail.py::test_check_00
+FAILED tests/test_many_fail.py::test_check_01
+FAILED tests/test_many_fail.py::test_check_02
+FAILED tests/test_many_fail.py::test_check_03
+FAILED tests/test_many_fail.py::test_check_04
+FAILED tests/test_many_fail.py::test_check_05
+FAILED tests/test_many_fail.py::test_check_06
+FAILED tests/test_many_fail.py::test_check_07
+FAILED tests/test_many_fail.py::test_check_08
+FAILED tests/test_many_fail.py::test_check_09
+FAILED tests/test_many_fail.py::test_check_10
+FAILED tests/test_many_fail.py::test_check_11
+FAILED tests/test_many_fail.py::test_check_12
+FAILED tests/test_many_fail.py::test_check_13
+FAILED tests/test_many_fail.py::test_check_14
+FAILED tests/test_many_fail.py::test_check_15
+FAILED tests/test_many_fail.py::test_check_16
+FAILED tests/test_many_fail.py::test_check_17
+FAILED tests/test_many_fail.py::test_check_18
+FAILED tests/test_many_fail.py::test_check_19
+FAILED tests/test_many_fail.py::test_check_20
+FAILED tests/test_many_fail.py::test_check_21
+FAILED tests/test_many_fail.py::test_check_22
+FAILED tests/test_many_fail.py::test_check_23
+FAILED tests/test_many_fail.py::test_check_24
+FAILED tests/test_many_fail.py::test_check_25
+FAILED tests/test_many_fail.py::test_check_26
+FAILED tests/test_many_fail.py::test_check_27
+FAILED tests/test_many_fail.py::test_check_28
+FAILED tests/test_many_fail.py::test_check_29
+FAILED tests/test_many_fail.py::test_check_30
+FAILED tests/test_many_fail.py::test_check_31
+FAILED tests/test_many_fail.py::test_check_32
+FAILED tests/test_many_fail.py::test_check_33
+FAILED tests/test_many_fail.py::test_check_34
+FAILED tests/test_many_fail.py::test_check_35
+FAILED tests/test_many_fail.py::test_check_36
+FAILED tests/test_many_fail.py::test_check_37
+FAILED tests/test_many_fail.py::test_check_38
+FAILED tests/test_many_fail.py::test_check_39
+[hookbrake: compacted 20,074 -> 8,146 chars (-59.4%) | raw log: {ARTDIR}/428edcf4d0ca.log]
+[hookbrake: some failures are not shown here. to list the FAILED, ERROR and E lines: grep -E '^(FAILED|ERROR|E  )' {ARTDIR}/428edcf4d0ca.log (matching lines only, no surrounding context). Check the failures shown above first: this log is only needed for failures not shown or for source context. The size limit is the compact_threshold_chars setting.]

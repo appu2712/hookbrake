@@ -1001,6 +1001,12 @@ def _compact_output_impl(
     "compacted A -> B chars" figure in the footer is the length of the whole output. A very small threshold is raised to
     a floor of 200 characters for the body. Exception for pytest logs with failure sections: the TOTAL output (body, failure detail, footer and hint) is at most min(raw size, 2 x threshold_chars). Up to 8 failures are kept as a digest (each failing statement whole, head and tail of its E lines, at most 1,200 chars each); with more failures, up to 4 representative digests (one per distinct first E line, rarest first, then failures whose E block differs) fill what is left of that bound after the budgeted body, and a line names the failures with no detail. If not even one fits, no detail block is added. The bound does not hold for very small thresholds: the body has a 200-char floor and the footer plus hint are about 600 chars plus the path twice, so with 2 x threshold below roughly 1,200 the output is that floor plus footer and hint (observed 1,136 chars at thresholds 50 to 500, no detail block). Verified for thresholds from 1,200 up (artifacts path up to about 200 characters, both pointer modes, on four test logs). Between 1,000 and 1,200 it can be exceeded: observed overruns were up to about 150 characters with a long artifacts path in path mode, about 22 with a short path and 3 in handle mode. The footer length counts the whole output. If the whole output would not be shorter than the input, the input is
     returned unchanged.
+
+    v3b amendment: for pytest logs with failure sections, the COMPLETE list of failed/errored test ids is always
+    inlined after the representative digests ("all N failed/errored tests, one per line") and is NOT counted against
+    the 2 x threshold bound above (see _strip_id_block). Reason: an id line costs tens of characters, while the
+    archive lookup it prevents costs a whole extra agent turn (about 35-38k cached tokens measured on a 10-pair
+    Typer batch). The raw-log hint now says to check the shown failures first.
     """
     orig_len = len(text)
     if not text:

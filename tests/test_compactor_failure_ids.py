@@ -112,8 +112,8 @@ class TestRawLogHint(unittest.TestCase):
         self.assertIn("some failures are not shown", r.text)
         self.assertIn("compact_threshold_chars", r.text)
         self.assertIn(str(r.artifact_path), r.text)
-        self.assertIn("already shown above", r.text)
-        self.assertIn("only needed for source context", r.text)
+        self.assertIn("Check the failures shown above first", r.text)
+        self.assertIn("source context", r.text)
 
     @unittest.skipUnless(os.name == "posix", "grep hint is POSIX only")
     def test_posix_command_runs_and_lists_the_omitted_ids(self):
@@ -576,10 +576,10 @@ class TestActualOutputOfNestedPytestRun(unittest.TestCase):
                 missing_first = [n for n in range(nf) if f"E         actual-{n}-0" not in lines]
                 if missing_last or missing_first:
                     # Whatever is not shown must be declared: a middle-cut notice, or the no-detail line with its count.
-                    declared = "cut from the middle" in r.text or re.search(r"no detail shown for \d+ failures", r.text)
+                    declared = "cut from the middle" in r.text or re.search(r"full detail for \d+ of \d+ failures", r.text)
                     self.assertTrue(declared)
-                m = re.search(r"no detail shown for (\d+) failures", r.text)
+                m = re.search(r"full detail for (\d+) of (\d+) failures", r.text)
                 if m:
-                    self.assertLessEqual(len(missing_last), int(m.group(1)))
+                    self.assertLessEqual(len(missing_last), int(m.group(2)) - int(m.group(1)))
                 else:
                     self.assertEqual(missing_last, [])
