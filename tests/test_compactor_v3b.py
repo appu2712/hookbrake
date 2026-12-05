@@ -20,8 +20,11 @@ class TestV3BCompleteIdList(unittest.TestCase):
         r = compact_output(_pytest_run(n), 4000)
         self.assertTrue(r.was_compacted)
         self.assertLess(r.final_chars, r.original_chars)
-        self.assertIn(f"all {n} failed/errored tests, one per line", r.text)
-        missing = [i for i in range(n) if f"tests/test_f.py::test_f{i}" not in r.text]
+        self.assertIn(f"all {n} failed/errored tests, grouped by file", r.text)
+        import re as _re
+        block = r.text[r.text.index("failed/errored tests, grouped by file"):]
+        names = set(_re.findall(r"test_f\d+", block))
+        missing = [i for i in range(n) if f"test_f{i}" not in names]
         self.assertEqual(missing, [])
 
     def test_note_says_ids_are_inline(self):
@@ -39,7 +42,33 @@ class TestV3BCompleteIdList(unittest.TestCase):
         text = "=== test session starts ===\n=== FAILURES ===\n" + fl + f"=== {n} failed in 9s ==="
         r = compact_output(text, 4000)
         self.assertTrue(r.was_compacted)
-        self.assertIn("one per line", r.text)
+        self.assertIn("grouped by file", r.text)
+
+
+class TestV3BLongIdList(unittest.TestCase):
+    def test_long_list_counts_big_files_and_names_small_ones(self):
+        long = "x" * 60
+        big = "".join(f"___ test_big_{long}_{i} ___\n>       assert 1 == 0\nE       assert 1 == 0\n\ntests/test_big.py:{i}: AssertionError\n" for i in range(200))
+        odd = "___ test_odd_one ___\n>       assert 2 == 0\nE       assert 2 == 0\n\ntests/test_odd.py:1: AssertionError\n"
+        summ = "\n".join(f"FAILED tests/test_big.py::test_big_{long}_{i}" for i in range(200)) + "\nFAILED tests/test_odd.py::test_odd_one"
+        text = "=== test session starts ===\n=== FAILURES ===\n" + big + odd + "=== short test summary info ===\n" + summ + "\n=== 201 failed in 9s ==="
+        r = compact_output(text, 4000)
+        tail = r.text[r.text.index("grouped by file"):]
+        # one error line covers 200 of 201 failures: those are counted, the odd one out is named
+        self.assertIn("200 of them share the first error line", tail)
+        self.assertIn("tests/test_odd.py: test_odd_one", tail)
+        self.assertNotIn("test_big_", tail)
+
+    def test_no_dominant_error_counts_big_files_and_names_small_ones(self):
+        long = "x" * 60
+        big = "".join(f"___ test_big_{long}_{i} ___\n>       assert {i} == 0\nE       assert {i} == 0\n\ntests/test_big.py:{i}: AssertionError\n" for i in range(200))
+        odd = "___ test_odd_one ___\n>       assert 2 == 0\nE       assert 2 == 0\n\ntests/test_odd.py:1: AssertionError\n"
+        summ = "\n".join(f"FAILED tests/test_big.py::test_big_{long}_{i}" for i in range(200)) + "\nFAILED tests/test_odd.py::test_odd_one"
+        text = "=== test session starts ===\n=== FAILURES ===\n" + big + odd + "=== short test summary info ===\n" + summ + "\n=== 201 failed in 9s ==="
+        r = compact_output(text, 4000)
+        tail = r.text[r.text.index("grouped by file"):]
+        self.assertIn("tests/test_big.py: 200 failed", tail)
+        self.assertIn("tests/test_odd.py: test_odd_one", tail)
 
 
 if __name__ == "__main__":

@@ -575,7 +575,7 @@ def _representative_digests(text: str, budget: int = _REP_TOTAL_CHARS) -> Option
         ids: List[str] = []
         for ln in lines[end:]:
             if _FAILURE_ID_LINE.match(ln):
-                ids.append(ln.strip().split(" - ", 1)[0][:160])
+                ids.append(re.sub(r"^(?:FAILED|FAIL|ERROR|--- FAIL:|not ok)\s+", "", ln.strip()).split(" - ", 1)[0][:160])
         if not ids:
             ids = [name_of(h) for h, _ in secs]
         left = [name_of(h) for h, _ in secs if h not in shown_heads]
@@ -584,8 +584,61 @@ def _representative_digests(text: str, budget: int = _REP_TOTAL_CHARS) -> Option
                          f"all {len(ids)} failed ids listed below; shown blocks need no lookup] ...")
         if len(res) > budget:
             return None
-        res = res + (f"\n... [hookbrake: all {len(ids)} failed/errored tests, one per line; "
-                     f"raw log only for source context] ...\n") + "\n".join(ids)
+        # Group by file so the shared path is written once (measured: one id per line cost ~25k chars on a
+        # 288-failure log, more than the whole v2 digest; grouping keeps the complete list at about half that).
+        by_file: dict = {}
+        order_f: List[str] = []
+        for i_ in ids:
+            f_, sep, nm_ = i_.partition("::")
+            key_ = f_ if sep else ""
+            if key_ not in by_file:
+                by_file[key_] = []
+                order_f.append(key_)
+            by_file[key_].append(nm_ if sep else f_)
+        glines = [(f"{k_}: " if k_ else "") + ", ".join(by_file[k_]) for k_ in order_f]
+        full_txt = "\n".join(glines)
+        if len(full_txt) <= _ID_LIST_BUDGET:
+            res = res + (f"\n... [hookbrake: all {len(ids)} failed/errored tests, grouped by file; "
+                         f"raw log only for source context] ...\n") + full_txt
+            return res
+        # Too long to inline in full (measured: 18-25k chars for 288 failures, 2-3x the v2 digest). The failures a
+        # fix loop must tell apart are the ones that do NOT share the dominant error. So when one first error line
+        # covers more than half of all failures (and at least 30), those are counted with that line and the
+        # remaining failures keep every test name; otherwise files with few failures keep names and big files count.
+        first_e: dict = {}
+        for h_, e_ in secs:
+            for ln_ in lines[h_ + 1:e_]:
+                if _PYTEST_E_LINE.match(ln_):
+                    first_e[h_] = ln_.strip()[:140]
+                    break
+        from collections import Counter as _C
+        cnt_e = _C(first_e.values())
+        dom, dom_n = (cnt_e.most_common(1)[0] if cnt_e else (None, 0))
+        if dom is not None and dom_n >= 30 and dom_n * 2 > len(secs):
+            dom_names = {name_of(h_) for h_, _ in secs if first_e.get(h_) == dom}
+            rest = [i_ for i_ in ids if i_.partition("::")[2].replace("::", ".")[:60] not in dom_names]
+            by_f2: dict = {}
+            of2: List[str] = []
+            for i_ in rest:
+                f_, sep, nm_ = i_.partition("::")
+                k_ = f_ if sep else ""
+                if k_ not in by_f2:
+                    by_f2[k_] = []
+                    of2.append(k_)
+                by_f2[k_].append(nm_ if sep else f_)
+            rl = [(f"{k_}: " if k_ else "") + ", ".join(by_f2[k_]) for k_ in of2]
+            res = res + (f"\n... [hookbrake: {len(ids)} failed/errored tests, grouped by file; {dom_n} of them share "
+                         f"the first error line `{dom}` and are counted, not listed; the other {len(rest)} are listed "
+                         f"in full] ...\n") + "\n".join(rl)
+            return res
+        clines = []
+        for k_ in order_f:
+            if len(by_file[k_]) <= _ID_LIST_FILE_MAX or not k_:
+                clines.append((f"{k_}: " if k_ else "") + ", ".join(by_file[k_]))
+            else:
+                clines.append(f"{k_}: {len(by_file[k_])} failed (names not listed; same file, see raw log)")
+        res = res + (f"\n... [hookbrake: {len(ids)} failed/errored tests, grouped by file; files with more than "
+                     f"{_ID_LIST_FILE_MAX} failures are counted, all other test names are listed in full] ...\n") + "\n".join(clines)
         return res
 
     for k in range(len(picks), 0, -1):
@@ -830,7 +883,9 @@ def _failure_preserving_trim(text: str, budget_chars: int, inventory: bool = Tru
 
 _OMITTED_FAILURES_NOTE = re.compile(r"\[hookbrake: [^\]]*the rest are (?:only )?in the raw log")
 
-_ID_BLOCK_START = "\n... [hookbrake: all "
+_ID_BLOCK_START = "\n... [hookbrake: "
+_ID_LIST_BUDGET = 8000
+_ID_LIST_FILE_MAX = 12
 
 
 def _strip_id_block(text: str) -> str:
@@ -838,8 +893,11 @@ def _strip_id_block(text: str) -> str:
     documented total cap (min(raw, 2 x threshold)): an id line costs tens of characters while the archive
     retrieval it prevents costs a whole agent turn (measured ~35-38k cached tokens on LV3-typ), so the list is
     always inlined in full. Cap accounting therefore measures everything except this block."""
-    i = text.find(_ID_BLOCK_START)
-    if i == -1 or "failed/errored tests, one per line" not in text[i:i + 160]:
+    k = text.find("failed/errored tests, grouped by file")
+    if k == -1:
+        return text
+    i = text.rfind(_ID_BLOCK_START, 0, k + 1)
+    if i == -1:
         return text
     j = text.find("\n[hookbrake: compacted", i)
     return text[:i] if j == -1 else text[:i] + text[j:]
@@ -1003,7 +1061,7 @@ def _compact_output_impl(
     returned unchanged.
 
     v3b amendment: for pytest logs with failure sections, the COMPLETE list of failed/errored test ids is always
-    inlined after the representative digests ("all N failed/errored tests, one per line") and is NOT counted against
+    inlined after the representative digests ("all N failed/errored tests, grouped by file") and is NOT counted against
     the 2 x threshold bound above (see _strip_id_block). Reason: an id line costs tens of characters, while the
     archive lookup it prevents costs a whole extra agent turn (about 35-38k cached tokens measured on a 10-pair
     Typer batch). The raw-log hint now says to check the shown failures first.

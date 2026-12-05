@@ -472,7 +472,7 @@ class TestTotalBoundAndSelection(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             r = compact_output(self._log([a]), 4000, artifacts_dir=Path(d))
         self.assertRegex(r.text, r"full detail for \d+ of \d+ failures")
-        self.assertIn("test_expr", r.text.split("one per line")[1])
+        self.assertIn("test_expr", r.text.split("grouped by file")[1])
 
     def test_non_pytest_output_is_byte_identical_to_before_the_detail_work(self):
         raw = "\n".join(f"2026-01-01 INFO line {i} " + "x" * 40 for i in range(500))
