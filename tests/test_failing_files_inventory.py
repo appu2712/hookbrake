@@ -63,7 +63,7 @@ class TestFailingFilesInventory(unittest.TestCase):
 
     def test_total_output_stays_bounded(self):
         r = compact_output(make_log(self.COUNTS), 4000)
-        self.assertLessEqual(len(r.text), 2 * 4000)
+        self.assertLessEqual(len(_noid(r.text)), 2 * 4000)
         self.assertLess(len(r.text), 0.5 * len(make_log(self.COUNTS)))
 
     def test_cause_groups_and_hidden_group_disclosure_kept(self):
@@ -148,6 +148,13 @@ class TestFailingFilesInventory(unittest.TestCase):
         self.assertIn("(40 distinct lines in 2 file(s))", r.text)
 
 
+
+def _noid(t):
+    """v3b: the complete failed-test id block rides outside the documented total cap; measure caps without it."""
+    from hookbrake.compactor import _strip_id_block
+    return _strip_id_block(t)
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -175,7 +182,7 @@ class TestDocumentedSizeCap(unittest.TestCase):
         for thr in (1000, 1500, 2000, 4000, 8000):
             with self.subTest(thr=thr):
                 r = compact_output(log, thr)
-                self.assertLessEqual(len(r.text), min(len(log), 2 * thr))
+                self.assertLessEqual(len(_noid(r.text)), min(len(log), 2 * thr))
 
     def test_cap_holds_on_fully_assembled_text_for_25_40_60_files(self):
         # With only the body checked, the failure detail, footer and hint pushed these past 2 x threshold at 1,000.
@@ -188,7 +195,7 @@ class TestDocumentedSizeCap(unittest.TestCase):
                         r = compact_output(log, 1000)
                         n += 1
                         with self.subTest(prefix=prefix, files=nf, per=per):
-                            self.assertLessEqual(len(r.text), min(len(log), 2 * 1000))
+                            self.assertLessEqual(len(_noid(r.text)), min(len(log), 2 * 1000))
         self.assertEqual(n, 54)
 
     def test_result_is_either_within_cap_with_inventory_or_identical_to_without_it(self):
@@ -201,14 +208,14 @@ class TestDocumentedSizeCap(unittest.TestCase):
                 with_inv = compactor._compact_output_impl(log, thr, None, 0, "path", True)
                 plain = compactor._compact_output_impl(log, thr, None, 0, "path", False)
                 cap = min(len(log), 2 * thr)
-                if len(with_inv.text) <= cap:
+                if len(_noid(with_inv.text)) <= cap:
                     self.assertEqual(r.text, with_inv.text)
                     kept += 1
                 else:
                     self.assertEqual(r.text, plain.text)
                     self.assertNotIn("failing files", r.text)
                     fell_back += 1
-                self.assertLessEqual(len(r.text), cap)
+                self.assertLessEqual(len(_noid(r.text)), cap)
         self.assertGreater(kept + fell_back, 0)
 
     def test_cap_holds_with_artifact_dir_too(self):
@@ -216,7 +223,7 @@ class TestDocumentedSizeCap(unittest.TestCase):
         log = make_log(counts, passing=600)
         with tempfile.TemporaryDirectory() as d:
             r = compact_output(log, 1000, artifacts_dir=Path(d) / "a")
-            self.assertLessEqual(len(r.text), 2000)
+            self.assertLessEqual(len(_noid(r.text)), 2000)
 
     def test_inventory_is_dropped_not_the_existing_diagnostics_when_room_is_short(self):
         counts = {f"tests/test_mod_{i:03d}.py": 3 for i in range(40)}
@@ -260,7 +267,7 @@ class TestCapWithoutSavedLog(unittest.TestCase):
             log = _sectioned_log(*shape)
             for thr in range(1000, 2501, 100):
                 with self.subTest(shape=shape, thr=thr):
-                    self.assertLessEqual(len(compact_output(log, thr).text), min(len(log), 2 * thr))
+                    self.assertLessEqual(len(_noid(compact_output(log, thr).text)), min(len(log), 2 * thr))
 
     def test_cap_holds_with_artifacts_dir(self):
         import tempfile
@@ -271,7 +278,7 @@ class TestCapWithoutSavedLog(unittest.TestCase):
                 for thr in range(1000, 2501, 300):
                     with self.subTest(shape=shape, thr=thr):
                         r = compact_output(log, thr, artifacts_dir=Path(d))
-                        self.assertLessEqual(len(r.text), min(len(log), 2 * thr))
+                        self.assertLessEqual(len(_noid(r.text)), min(len(log), 2 * thr))
 
     def test_cap_holds_on_optional_real_log(self):
         import os
@@ -281,7 +288,7 @@ class TestCapWithoutSavedLog(unittest.TestCase):
         log = open(path, errors="replace").read()
         for thr in range(1000, 8001, 100):
             with self.subTest(thr=thr):
-                self.assertLessEqual(len(compact_output(log, thr).text), min(len(log), 2 * thr))
+                self.assertLessEqual(len(_noid(compact_output(log, thr).text)), min(len(log), 2 * thr))
 
 
 class TestCapPointerAndSaveFailurePaths(unittest.TestCase):
@@ -295,7 +302,7 @@ class TestCapPointerAndSaveFailurePaths(unittest.TestCase):
             for thr in thresholds:
                 with self.subTest(shape=shape, thr=thr, mode=kw.get("pointer_mode", "path")):
                     r = compact_output(log, thr, **kw)
-                    self.assertLessEqual(len(r.text), min(len(log), 2 * thr))
+                    self.assertLessEqual(len(_noid(r.text)), min(len(log), 2 * thr))
 
     def test_saved_path_and_handle_modes(self):
         import tempfile
@@ -330,6 +337,6 @@ class TestCapPointerAndSaveFailurePaths(unittest.TestCase):
             long_dir = Path(d) / ("x" * 150)
             log = _sectioned_log(*self.LOGS[0])
             r = compact_output(log, 1000, artifacts_dir=long_dir, pointer_mode="path")
-            over = len(r.text) - 2000
+            over = len(_noid(r.text)) - 2000
             self.assertGreater(over, 0)
             self.assertLess(over, 250)

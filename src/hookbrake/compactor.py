@@ -567,18 +567,26 @@ def _representative_digests(text: str, budget: int = _REP_TOTAL_CHARS) -> Option
             sect = [lines[h]] + _digest_section(lines[h + 1:e])
             blocks.append(f"[{cnt}x with this error block; first one shown]\n" + _cap_middle("\n".join(sect), cap))
         res = "\n".join([head] + blocks)
+        # v3b call-reduction: the digest must inline everything a fix loop needs, because every archive
+        # retrieval is an extra agent turn whose prefix re-billing dwarfs the compaction saving (measured on
+        # LV3-typ: 3-7 retrieval calls per run, ~35-38k cached tokens per turn). So the COMPLETE failed-test
+        # id list goes inline here, outside the representative budget: ids come from the short test summary
+        # when present (full path::id), else from the section header names.
+        ids: List[str] = []
+        for ln in lines[end:]:
+            if _FAILURE_ID_LINE.match(ln):
+                ids.append(ln.strip().split(" - ", 1)[0][:160])
+        if not ids:
+            ids = [name_of(h) for h, _ in secs]
         left = [name_of(h) for h, _ in secs if h not in shown_heads]
         if left:
-            tailln = f"... [hookbrake: no detail shown for {len(left)} failures; they are in the list above and the raw log"
-            names = ""
-            for i, nm in enumerate(left[:6]):
-                if len(res) + len(tailln) + len(names) + len(nm) + 40 > budget:
-                    break
-                names += (", " if names else ": ") + nm
-            if names and len(left) > 6:
-                names += f" and {len(left) - 6} more"
-            res = res + "\n" + tailln + names + "] ..."
-        return res if len(res) <= budget else None
+            res = res + (f"\n... [hookbrake: full detail for {len(sel)} of {len(secs)} failures; "
+                         f"all {len(ids)} failed ids listed below; shown blocks need no lookup] ...")
+        if len(res) > budget:
+            return None
+        res = res + (f"\n... [hookbrake: all {len(ids)} failed/errored tests, one per line; "
+                     f"raw log only for source context] ...\n") + "\n".join(ids)
+        return res
 
     for k in range(len(picks), 0, -1):
         out = build(picks[:k])
@@ -822,6 +830,20 @@ def _failure_preserving_trim(text: str, budget_chars: int, inventory: bool = Tru
 
 _OMITTED_FAILURES_NOTE = re.compile(r"\[hookbrake: [^\]]*the rest are (?:only )?in the raw log")
 
+_ID_BLOCK_START = "\n... [hookbrake: all "
+
+
+def _strip_id_block(text: str) -> str:
+    """Remove the v3b complete failed-test id block from an assembled output. The id block rides OUTSIDE the
+    documented total cap (min(raw, 2 x threshold)): an id line costs tens of characters while the archive
+    retrieval it prevents costs a whole agent turn (measured ~35-38k cached tokens on LV3-typ), so the list is
+    always inlined in full. Cap accounting therefore measures everything except this block."""
+    i = text.find(_ID_BLOCK_START)
+    if i == -1 or "failed/errored tests, one per line" not in text[i:i + 160]:
+        return text
+    j = text.find("\n[hookbrake: compacted", i)
+    return text[:i] if j == -1 else text[:i] + text[j:]
+
 
 def _pointer_display(artifact_path: Path, pointer_mode: str) -> str:
     """Model-visible recovery pointer (no leading separator). "path" prints the absolute path;
@@ -833,8 +855,8 @@ def _pointer_display(artifact_path: Path, pointer_mode: str) -> str:
 
 def _raw_log_hint_handle(artifact_id: str) -> str:
     """Handle-mode equivalent of _raw_log_hint: same guidance, no local path."""
-    tail = ("The E lines are not tied to test ids there: to see one failure, rerun that test or open the "
-            "FAILURES section of the artifact. The size limit is the compact_threshold_chars setting.")
+    tail = ("Check the failures shown above first: this log is only needed for failures not shown or for "
+            "source context. The size limit is the compact_threshold_chars setting.")
     how = ("to list the FAILED, ERROR and E lines: "
            f"hookbrake artifact {artifact_id} --full | grep -E '^(FAILED|ERROR|E  )' "
            "(matching lines only, no surrounding context)")
@@ -843,8 +865,8 @@ def _raw_log_hint_handle(artifact_id: str) -> str:
 
 def _raw_log_hint(path: Path) -> str:
     """One-line note on how to find failure lines left out of the compacted text. The path is quoted for the shell."""
-    tail = ("The E lines are not tied to test ids there: to see one failure, rerun that test or open the "
-            "FAILURES section of the file. The size limit is the compact_threshold_chars setting.")
+    tail = ("Check the failures shown above first: this log is only needed for failures not shown or for "
+            "source context. The size limit is the compact_threshold_chars setting.")
     if os.name == "posix":
         how = (f"to list the FAILED, ERROR and E lines: grep -E '^(FAILED|ERROR|E  )' {shlex.quote(str(path))} "
                "(matching lines only, no surrounding context)")
@@ -955,7 +977,7 @@ def compact_output(
     compaction is redone without the inventory, so the result is then exactly what it was without that feature.
     """
     res = _compact_output_impl(text, threshold_chars, artifacts_dir, min_input_chars, pointer_mode, True)
-    if (res.was_compacted and len(res.text) > min(res.original_chars, 2 * threshold_chars)
+    if (res.was_compacted and len(_strip_id_block(res.text)) > min(res.original_chars, 2 * threshold_chars)
             and "failing files, from pytest-style" in res.text):
         res = _compact_output_impl(text, threshold_chars, artifacts_dir, min_input_chars, pointer_mode, False)
     return res

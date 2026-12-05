@@ -179,9 +179,15 @@ def run_wrapped_command(
         elif v2_class == "unknown" and not digestable_log(combined):
             v2_unknown = True
     if compact and combined:
+        # v3 mask-at-birth: replayable bulk logs (test/build/install output) digest from a lower band
+        # (1,500 chars) whatever the command, because their content is reproducible and the digest keeps
+        # every failure id inline. File reads/searches/git output keep the full threshold.
+        eff_threshold = cfg.compact_threshold_chars
+        if 1500 <= len(combined) <= cfg.compact_threshold_chars and digestable_log(combined):
+            eff_threshold = 1500
         comp = compact_output(
             combined,
-            threshold_chars=cfg.compact_threshold_chars,
+            threshold_chars=eff_threshold,
             min_input_chars=cfg.compact_min_input_chars,
             artifacts_dir=cfg.artifacts_dir,
             pointer_mode=cfg.recovery_pointer,
@@ -208,6 +214,24 @@ def run_wrapped_command(
     # run must reset the previous-failure baseline even when v2 passed it through whole.
     if state_dir is not None:
         rerun_delta.save_current(state_dir, session_id, resolved_cwd, cmd_str, cur_sigs)
+    # v3b identical-retrieval nudge: a byte-identical read of an artifact log already returned its
+    # answer once; repeating it wastes a whole agent turn (~35k cached tokens measured on LV3-typ).
+    if state_dir is not None and ".hookbrake/artifacts/" in cmd_str and _re.match(
+            r"\s*(rg|grep|sed|cat|head|tail|awk|less|find|strings)\b", cmd_str):
+        seenp = state_dir / (session_id + ".retrieval-seen")
+        try:
+            seen = seenp.read_text().splitlines()
+        except OSError:
+            seen = []
+        if cmd_str in seen:
+            combined += ("\n[hookbrake: this exact retrieval already ran above and its output is in context; "
+                         "scroll up instead of re-running it]")
+        else:
+            try:
+                with seenp.open("a") as fh:
+                    fh.write(cmd_str + "\n")
+            except OSError:
+                pass
 
     store.attach_post_result(
         session_id=session_id,
