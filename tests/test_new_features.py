@@ -359,3 +359,36 @@ class McpCostTests(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LatencyTests(Base):
+    def test_logs_and_reports(self):
+        for i in range(3):
+            _run_hook(self.home, _pre(f"echo {i}", cwd=str(self.cwd)))
+        _run_hook(self.home, _post("echo 1", "ok", cwd=str(self.cwd)))
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"HOOKBRAKE_HOME": str(self.home)}), redirect_stdout(out):
+            self.assertEqual(cli.main(["latency", "--json"]), 0)
+        rep = json.loads(out.getvalue())
+        self.assertEqual(rep["pre_tool"]["calls"], 3)
+        self.assertEqual(rep["post_tool"]["calls"], 1)
+
+    def test_switch_off_writes_nothing(self):
+        _run_hook(self.home, _pre("echo 1", cwd=str(self.cwd)), {"HOOKBRAKE_DISABLE": "latency"})
+        self.assertFalse((self.home / "latency.log").exists())
+
+    def test_unwritable_log_does_not_break_hook(self):
+        with mock.patch("hookbrake.latency.record", side_effect=OSError("disk")):
+            code, out, err = _run_hook(self.home, _pre("echo 1", cwd=str(self.cwd)))
+        self.assertFalse(_is_denied(code, out, err))
+
+    def test_denied_call_still_logged_and_still_denied(self):
+        code, out, err = _run_hook(self.home, _pre("rm -rf /", cwd=str(self.cwd)))
+        self.assertTrue(_is_denied(code, out, err))
+        self.assertTrue((self.home / "latency.log").exists())
+
+    def test_empty_report(self):
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"HOOKBRAKE_HOME": str(self.home)}), redirect_stdout(out):
+            self.assertEqual(cli.main(["latency"]), 0)
+        self.assertIn("No hook calls", out.getvalue())

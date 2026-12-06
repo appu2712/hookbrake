@@ -16,7 +16,7 @@ from .circuit_breaker import _hash_args, check_loop_breaker
 from .compactor import compact_output
 from .caps import check_caps
 from .features import run_feature
-from .config import ConfigError, HookBrakeConfig, load_config
+from .config import ConfigError, HookBrakeConfig, _default_home, load_config
 from .firewall import check_pre_tool_firewall
 from .installer import install_hooks
 from .redactor import redact_secrets
@@ -41,12 +41,35 @@ def _read_text_input(target: str) -> str:
     return path.read_text(encoding="utf-8", errors="replace")
 
 
+_LAST_PHASE: dict = {}
+
+
 def _handle_hook(args: argparse.Namespace) -> int:
+    import time as _time
+
+    started = _time.perf_counter()
     raw = _read_stdin_safe()
+    _LAST_PHASE.clear()
+    try:
+        code = _handle_hook_inner(args, raw)
+        return code
+    finally:
+        try:
+            from .features import feature_disabled
+            from . import latency
+
+            if raw.strip() and not feature_disabled("latency"):
+                latency.record(_default_home(), _LAST_PHASE.get("phase", "unknown"), started)
+        except Exception:
+            pass
+
+
+def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
     if not raw.strip():
         return 0
     try:
         event = parse_hook_event(raw, harness_hint=args.harness)
+        _LAST_PHASE["phase"] = event.phase
     except Exception:
         # Never break the host harness on malformed stdin
         return 0
@@ -362,6 +385,23 @@ def _handle_doctor(args: argparse.Namespace) -> int:
     return 0
 
 
+def _handle_latency(args: argparse.Namespace) -> int:
+    from . import latency
+
+    rep = latency.summarize(_default_home())
+    if args.json:
+        print(json.dumps(rep, indent=2))
+        return 0
+    if not rep:
+        print("No hook calls logged yet.")
+        return 0
+    print("\n=== HookBrake hook latency (inside the process; excludes Python start-up and imports) ===")
+    for ph, r in sorted(rep.items()):
+        print(f"  {ph:<10} calls {r['calls']:>6}  p50 {r['p50_ms']:>7} ms  p95 {r['p95_ms']:>7} ms  max {r['max_ms']:>7} ms  total {r['total_ms']/1000:.1f} s")
+    print()
+    return 0
+
+
 def _handle_mcp_cost(args: argparse.Namespace) -> int:
     from .features import feature_disabled
     from . import mcpcost
@@ -451,6 +491,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_wrap.add_argument("--no-redact", action="store_true", help="Disable secret redaction.")
     p_wrap.add_argument("cmd", nargs=argparse.REMAINDER, help="Command to execute (use '--' before command flags).")
 
+    p_lat = sub.add_parser("latency", help="Summarise how long HookBrake hook calls took (p50/p95 per phase).")
+    p_lat.add_argument("--json", action="store_true")
+
     p_mc = sub.add_parser("mcp-cost", help="Estimate the token cost of MCP tool lists (name, description, schema) per server and tool.")
     p_mc.add_argument("--tools-json", action="append", help="Saved tools/list JSON ({'tools': [...]} or {server: ...}); '-' for stdin. Repeatable.")
     p_mc.add_argument("--config", default=None, help="MCP config file with mcpServers (default: ./.mcp.json if present).")
@@ -480,6 +523,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "mcp": _handle_mcp,
         "doctor": _handle_doctor,
         "mcp-cost": _handle_mcp_cost,
+        "latency": _handle_latency,
     }
     try:
         return handlers[args.command](args)
