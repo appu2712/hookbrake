@@ -26,6 +26,8 @@ from .state import StateStore, compute_git_state_hash
 from .autowrap import rewrite_run_command
 from .wrapper import run_wrapped_command
 
+_F2B_ENABLED = False  # v3c-nof2 ablation arm: F2b edit-guard off (PREDICTION-DEP7-ABLATION)
+
 def _tool_input_command(tool_input):
     """Best-effort shell command string from a tool call's input (Bash/shell tools)."""
     if not isinstance(tool_input, dict):
@@ -152,7 +154,7 @@ def _handle_hook(args: argparse.Namespace) -> int:
                 note = ""
                 try:
                     from .editguard import edit_guard_notice
-                    note = edit_guard_notice(event.tool_input.get("command"), config.artifacts_dir.parent / "guard", event.session_id)
+                    note = "" if not _F2B_ENABLED else edit_guard_notice(event.tool_input.get("command"), config.artifacts_dir.parent / "guard", event.session_id)
                 except Exception:
                     note = ""
                 if note:

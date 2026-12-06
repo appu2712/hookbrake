@@ -446,6 +446,7 @@ _GIT_RECORD_PATTERN = re.compile(_GIT_PREFIX + r"(?:commit|tag)\b")
 # 32,768 chars are checked normally; beyond that, deny with an explicit reason instead of silently skipping.
 # (v3c F2a: was 5,000 - real agent commands of 5.2-5.4k were force-retried by the blanket deny.)
 MAX_CHECKED_COMMAND_CHARS = 32768
+_F2A_ENABLED = False  # v3c-nof2 ablation arm: F2a off (PREDICTION-DEP7-ABLATION)
 
 _NODE_MODULES_NPMRC = re.compile(r"(?:[^\s;|&<>]*/)?node_modules/(?:(?!\.\.(?:/|\s|$))[^\s/;|&<>]+/)*\.npmrc(?![\w.-])")
 _NPMRC_TOKEN_SPLIT = re.compile(r"([\s;|&<>]+)")
@@ -577,7 +578,9 @@ def check_pre_tool_firewall(event: HookEvent, config: HookBrakeConfig) -> Firewa
         cmd = _normalize_shell_cmd(raw_cmd)
         # A package's own .npmrc under node_modules is not the user's credential file (a ".." segment keeps the check).
         cmd = _exempt_node_modules_npmrc(cmd)
-        if len(cmd) > MAX_CHECKED_COMMAND_CHARS and (config.block_destructive_commands or config.block_exfiltration):
+        if not _F2A_ENABLED:
+            pass  # v3c-nof2 ablation (PREDICTION-DEP7-ABLATION): F2a command-too-long block off
+        elif len(cmd) > MAX_CHECKED_COMMAND_CHARS and (config.block_destructive_commands or config.block_exfiltration):
             return FirewallResult(
                 False,
                 "deny",
