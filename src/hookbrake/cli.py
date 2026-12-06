@@ -14,6 +14,8 @@ from .adapters import format_hook_decision, parse_hook_event
 from .audit import audit_sessions
 from .circuit_breaker import _hash_args, check_loop_breaker
 from .compactor import compact_output
+from .caps import check_caps
+from .features import run_feature
 from .config import ConfigError, HookBrakeConfig, load_config
 from .firewall import check_pre_tool_firewall
 from .installer import install_hooks
@@ -88,6 +90,23 @@ def _handle_hook(args: argparse.Namespace) -> int:
                 sys.stderr.write(fw.reason + "\n")
             return code
 
+        cap = run_feature("caps", lambda: check_caps(event, store, config), None, store, event.session_id)
+        cap_warning = ""
+        if cap is not None and cap.deny:
+            if store is not None:
+                try:
+                    store.record_metric(event.session_id, "cap_blocked", reason=cap.reason)
+                except Exception:
+                    pass
+            code, out = format_hook_decision(event, "deny", reason=cap.reason)
+            if out:
+                print(out)
+            if code != 0 and cap.reason:
+                sys.stderr.write(cap.reason + "\n")
+            return code
+        if cap is not None and cap.warn:
+            cap_warning = cap.warn
+
         loop = check_loop_breaker(event, store, config) if store is not None else fw
         if not loop.allowed:
             code, out = format_hook_decision(event, "deny", reason=loop.reason)
@@ -97,8 +116,9 @@ def _handle_hook(args: argparse.Namespace) -> int:
                 sys.stderr.write(loop.reason + "\n")
             return code
 
-        if fw.action == "warn":
-            code, out = format_hook_decision(event, "allow", warning=fw.reason)
+        warning = "\n".join(p for p in (fw.reason if fw.action == "warn" else "", cap_warning) if p)
+        if warning:
+            code, out = format_hook_decision(event, "allow", warning=warning)
             if out:
                 print(out)
             return code
@@ -342,6 +362,46 @@ def _handle_doctor(args: argparse.Namespace) -> int:
     return 0
 
 
+def _handle_mcp_cost(args: argparse.Namespace) -> int:
+    from .features import feature_disabled
+    from . import mcpcost
+
+    if feature_disabled("mcp-cost"):
+        sys.stderr.write("mcp-cost is switched off (HOOKBRAKE_DISABLE).\n")
+        return 0
+    servers: dict = {}
+    notes: List[str] = []
+    for path in args.tools_json or []:
+        servers.update(mcpcost.load_tools_json(path))
+    cfg_path = args.config
+    if cfg_path is None and not args.tools_json and Path(".mcp.json").is_file():
+        cfg_path = ".mcp.json"
+    if cfg_path:
+        cfg = mcpcost.load_server_config(cfg_path)
+        if args.probe:
+            got, notes = mcpcost.probe_servers(cfg, timeout=args.timeout)
+            servers.update(got)
+        else:
+            notes.append(
+                f"{len(cfg)} server(s) in {cfg_path} found but not measured. --probe starts each stdio server "
+                "from that file to read its tool list (it runs the commands in the file); or pass --tools-json."
+            )
+    if not servers:
+        for n in notes:
+            sys.stderr.write(n + "\n")
+        sys.stderr.write("Nothing to measure. Give --tools-json FILE or --config FILE --probe.\n")
+        return 1
+    rep = mcpcost.measure_servers(servers)
+    rep["notes"] = notes
+    if args.json:
+        print(json.dumps(rep, indent=2))
+    else:
+        print(mcpcost.format_report(rep, top=args.top))
+        for n in notes:
+            print(f"  note: {n}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="hookbrake",
@@ -391,6 +451,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_wrap.add_argument("--no-redact", action="store_true", help="Disable secret redaction.")
     p_wrap.add_argument("cmd", nargs=argparse.REMAINDER, help="Command to execute (use '--' before command flags).")
 
+    p_mc = sub.add_parser("mcp-cost", help="Estimate the token cost of MCP tool lists (name, description, schema) per server and tool.")
+    p_mc.add_argument("--tools-json", action="append", help="Saved tools/list JSON ({'tools': [...]} or {server: ...}); '-' for stdin. Repeatable.")
+    p_mc.add_argument("--config", default=None, help="MCP config file with mcpServers (default: ./.mcp.json if present).")
+    p_mc.add_argument("--probe", action="store_true", help="Start each stdio server in --config and read its tool list (runs those commands).")
+    p_mc.add_argument("--timeout", type=float, default=15.0, help="Seconds to wait per server reply when probing.")
+    p_mc.add_argument("--top", type=int, default=5, help="Tools to list per server.")
+    p_mc.add_argument("--json", action="store_true")
+
     return parser
 
 
@@ -411,6 +479,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "wrap": _handle_wrap,
         "mcp": _handle_mcp,
         "doctor": _handle_doctor,
+        "mcp-cost": _handle_mcp_cost,
     }
     try:
         return handlers[args.command](args)

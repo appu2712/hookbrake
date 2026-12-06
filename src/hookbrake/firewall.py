@@ -10,6 +10,7 @@ from typing import List, Tuple
 
 from .adapters import HookEvent
 from .config import HookBrakeConfig
+from .features import feature_disabled
 from .redactor import redact_secrets
 
 _SHELL_TOOLS = {"bash", "run_command", "run_shell_command", "shell", "execute_command", "terminal"}
@@ -567,6 +568,21 @@ def _extract_old_and_new_text(tool_input: dict) -> Tuple[str, str]:
     return "\n".join(old_parts), "\n".join(new_parts)
 
 
+def _package_result(cmd: str, config: HookBrakeConfig):
+    """Optional package-existence check. Any internal error means 'no opinion' and the command goes on."""
+    try:
+        from .packagecheck import find_missing_packages, package_message
+
+        missing = find_missing_packages(cmd, config)
+        if not missing:
+            return None
+        block = bool(config.package_check_block)
+        return FirewallResult(not block, "deny" if block else "warn", package_message(missing), "package-not-found")
+    except Exception as exc:  # noqa: BLE001
+        sys.stderr.write(f"[hookbrake] feature 'package' skipped after an internal error ({exc.__class__.__name__}: {exc}).\n")
+        return None
+
+
 def check_pre_tool_firewall(event: HookEvent, config: HookBrakeConfig) -> FirewallResult:
     """Inspect a PreToolUse event against safety, exfiltration, and test-integrity rules."""
     tool = event.tool_name.strip().lower()
@@ -624,6 +640,11 @@ def check_pre_tool_firewall(event: HookEvent, config: HookBrakeConfig) -> Firewa
                     )
             except re.error as exc:
                 sys.stderr.write(f"[hookbrake] Warning: ignoring invalid custom regex '{raw_pat}': {exc}\n")
+
+        if config.package_check and not feature_disabled("package"):
+            pkg = _package_result(cmd, config)
+            if pkg is not None:
+                return pkg
 
     path = _extract_target_path(event.tool_input)
     if path:

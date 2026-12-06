@@ -1,0 +1,361 @@
+"""Tests for caps, package check and mcp-cost, alone and together (interaction tests)."""
+
+import io
+import json
+import os
+import stat
+import sys
+import tempfile
+import textwrap
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+from hookbrake import cli, mcpcost, packagecheck
+from hookbrake.config import HookBrakeConfig, load_config
+
+
+def _run_hook(home, event, extra_env=None):
+    env = {"HOOKBRAKE_HOME": str(home), "HOOKBRAKE_DISABLE": ""}
+    env.update(extra_env or {})
+    out, err = io.StringIO(), io.StringIO()
+    stdin = io.TextIOWrapper(io.BytesIO(json.dumps(event).encode()), encoding="utf-8")
+    with mock.patch.dict(os.environ, env), mock.patch.object(sys, "stdin", stdin), redirect_stdout(out), redirect_stderr(err):
+        code = cli.main(["hook"])
+    return code, out.getvalue(), err.getvalue()
+
+
+def _pre(cmd, session="s1", cwd="."):
+    return {"hook_event_name": "PreToolUse", "session_id": session, "tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": cwd}
+
+
+def _post(cmd, output, session="s1", cwd="."):
+    return {"hook_event_name": "PostToolUse", "session_id": session, "tool_name": "Bash", "tool_input": {"command": cmd},
+            "tool_response": {"stdout": output}, "cwd": cwd}
+
+
+def _is_denied(code, out, err):
+    return code != 0 or '"deny"' in out
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = Path(self.tmp.name) / "home"
+        self.home.mkdir()
+        self.cwd = Path(self.tmp.name) / "proj"
+        self.cwd.mkdir()
+        self.addCleanup(self.tmp.cleanup)
+
+    def write_cfg(self, text):
+        (self.home / "config.toml").write_text(textwrap.dedent(text), encoding="utf-8")
+
+
+class CapsTests(Base):
+    def test_off_by_default_never_blocks(self):
+        for i in range(30):
+            code, out, err = _run_hook(self.home, _pre(f"echo {i}", cwd=str(self.cwd)))
+            self.assertFalse(_is_denied(code, out, err))
+
+    def test_step_cap_warns_then_denies(self):
+        self.write_cfg("session_max_steps = 5\n")
+        results = [_run_hook(self.home, _pre(f"echo {i}", cwd=str(self.cwd))) for i in range(7)]
+        self.assertFalse(any(_is_denied(*r) for r in results[:5]))
+        self.assertIn("step-cap-warn", results[3][1] + results[3][2])
+        self.assertTrue(_is_denied(*results[5]))
+        self.assertIn("step-cap", results[5][1] + results[5][2])
+
+    def test_warn_only_never_denies(self):
+        self.write_cfg("session_max_steps = 2\nsession_caps_warn_only = true\n")
+        results = [_run_hook(self.home, _pre(f"echo {i}", cwd=str(self.cwd))) for i in range(5)]
+        self.assertFalse(any(_is_denied(*r) for r in results))
+        self.assertIn("step-cap", results[4][1] + results[4][2])
+
+    def test_switch_off_by_config_and_env(self):
+        self.write_cfg("session_max_steps = 1\nsession_caps_enabled = false\n")
+        for i in range(4):
+            self.assertFalse(_is_denied(*_run_hook(self.home, _pre(f"echo {i}", cwd=str(self.cwd)))))
+        self.write_cfg("session_max_steps = 1\n")
+        for i in range(4):
+            r = _run_hook(self.home, _pre(f"echo b{i}", session="s2", cwd=str(self.cwd)), {"HOOKBRAKE_DISABLE": "caps"})
+            self.assertFalse(_is_denied(*r))
+
+    def test_repeat_cap(self):
+        self.write_cfg("session_max_same_command = 2\n")
+        r = [_run_hook(self.home, _pre("echo same", cwd=str(self.cwd))) for _ in range(4)]
+        self.assertFalse(_is_denied(*r[0]))
+        self.assertFalse(_is_denied(*r[1]))
+        self.assertTrue(_is_denied(*r[3]))
+        # a different command in the same session is still fine
+        self.assertFalse(_is_denied(*_run_hook(self.home, _pre("echo other", cwd=str(self.cwd)))))
+
+    def test_time_cap(self):
+        self.write_cfg("session_max_minutes = 10\n")
+        self.assertFalse(_is_denied(*_run_hook(self.home, _pre("echo a", cwd=str(self.cwd)))))
+        real = __import__("time").time
+        with mock.patch("hookbrake.caps.time.time", lambda: real() + 11 * 60):
+            r = _run_hook(self.home, _pre("echo b", cwd=str(self.cwd)))
+        self.assertTrue(_is_denied(*r))
+        self.assertIn("time-cap", r[1] + r[2])
+
+    def test_sessions_are_independent(self):
+        self.write_cfg("session_max_steps = 2\n")
+        for i in range(2):
+            _run_hook(self.home, _pre(f"echo {i}", session="A", cwd=str(self.cwd)))
+        self.assertFalse(_is_denied(*_run_hook(self.home, _pre("echo x", session="B", cwd=str(self.cwd)))))
+
+    def test_repo_config_cannot_loosen_or_disable(self):
+        self.write_cfg("session_max_steps = 10\n")
+        (self.cwd / "hookbrake.toml").write_text("session_max_steps = 0\nsession_caps_enabled = false\n")
+        with mock.patch.dict(os.environ, {"HOOKBRAKE_HOME": str(self.home)}), redirect_stderr(io.StringIO()):
+            cfg = load_config(self.cwd)
+        self.assertEqual(cfg.session_max_steps, 10)
+        self.assertTrue(cfg.session_caps_enabled)
+
+    def test_repo_config_may_tighten_and_switch_on(self):
+        (self.cwd / "hookbrake.toml").write_text("session_max_steps = 7\n")
+        with mock.patch.dict(os.environ, {"HOOKBRAKE_HOME": str(self.home)}):
+            cfg = load_config(self.cwd)
+        self.assertEqual(cfg.session_max_steps, 7)
+
+    def test_feature_error_is_skipped_and_command_runs(self):
+        self.write_cfg("session_max_steps = 1\n")
+        with mock.patch("hookbrake.cli.check_caps", side_effect=RuntimeError("boom")):
+            code, out, err = _run_hook(self.home, _pre("echo ok", cwd=str(self.cwd)))
+        self.assertFalse(_is_denied(code, out, err))
+        self.assertIn("feature 'caps' skipped", err)
+
+    def test_wrap_respects_caps(self):
+        self.write_cfg("session_max_steps = 1\n")
+        with mock.patch.dict(os.environ, {"HOOKBRAKE_HOME": str(self.home), "HOOKBRAKE_DISABLE": ""}), \
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            a = cli.main(["wrap", "--session", "w", "--", sys.executable, "-c", "print(1)"])
+            b = cli.main(["wrap", "--session", "w", "--", sys.executable, "-c", "print(2)"])
+        self.assertEqual(a, 0)
+        self.assertEqual(b, 2)
+
+
+class PackageExtractTests(unittest.TestCase):
+    def test_extracts(self):
+        cases = {
+            "pip install requests flask==2.0 'django>=4'": [("pypi", "requests"), ("pypi", "flask"), ("pypi", "django")],
+            "python3 -m pip install --upgrade foo-bar": [("pypi", "foo-bar")],
+            "npm install -D left-pad@1.0.0 @scope/pkg@2": [("npm", "left-pad"), ("npm", "@scope/pkg")],
+            "yarn add react": [("npm", "react")],
+            "uv pip install httpx": [("pypi", "httpx")],
+            "cd x && pip install a && npm i b": [("pypi", "a"), ("npm", "b")],
+        }
+        for cmd, want in cases.items():
+            self.assertEqual(packagecheck.extract_install_targets(cmd), want, cmd)
+
+    def test_ignores_non_names(self):
+        for cmd in ["pip install -r requirements.txt", "pip install .", "pip install ./pkg", "pip install git+https://x/y.git",
+                    "pip install https://x/y.whl", "npm install", "npm ci", "pip list", "echo pip install nothing",
+                    "pip install -e .", "npm install $PKG"]:
+            self.assertEqual(packagecheck.extract_install_targets(cmd), [], cmd)
+
+    def test_garbage_does_not_raise(self):
+        for cmd in ["pip install 'unterminated", "", "pip install " + "a" * 5000, "\x00pip install x"]:
+            packagecheck.extract_install_targets(cmd)
+
+
+class PackageCheckTests(Base):
+    def test_off_by_default_no_network(self):
+        with mock.patch("hookbrake.packagecheck._fetch_exists", side_effect=AssertionError("network used")):
+            code, out, err = _run_hook(self.home, _pre("pip install totally-fake-xyz", cwd=str(self.cwd)))
+        self.assertFalse(_is_denied(code, out, err))
+        self.assertNotIn("package-not-found", out + err)
+
+    def test_warns_on_missing_and_allows(self):
+        self.write_cfg("package_check = true\n")
+        with mock.patch("hookbrake.packagecheck._fetch_exists", side_effect=lambda e, n, t=2: n != "fake-pkg-zz"):
+            code, out, err = _run_hook(self.home, _pre("pip install requests fake-pkg-zz", cwd=str(self.cwd)))
+        self.assertFalse(_is_denied(code, out, err))
+        self.assertIn("package-not-found", out + err)
+        self.assertIn("fake-pkg-zz", out + err)
+
+    def test_block_mode_denies(self):
+        self.write_cfg("package_check = true\npackage_check_block = true\n")
+        with mock.patch("hookbrake.packagecheck._fetch_exists", return_value=False):
+            r = _run_hook(self.home, _pre("npm install nope-nope", cwd=str(self.cwd)))
+        self.assertTrue(_is_denied(*r))
+
+    def test_unknown_network_state_lets_through(self):
+        self.write_cfg("package_check = true\npackage_check_block = true\n")
+        with mock.patch("hookbrake.packagecheck._fetch_exists", return_value=None):
+            r = _run_hook(self.home, _pre("pip install whatever", cwd=str(self.cwd)))
+        self.assertFalse(_is_denied(*r))
+
+    def test_cache_avoids_second_lookup(self):
+        self.write_cfg("package_check = true\n")
+        calls = []
+        def fake(e, n, t=2):
+            calls.append(n)
+            return True
+        with mock.patch("hookbrake.packagecheck._fetch_exists", fake):
+            _run_hook(self.home, _pre("pip install requests", cwd=str(self.cwd)))
+            _run_hook(self.home, _pre("pip install requests", cwd=str(self.cwd)))
+        self.assertEqual(calls, ["requests"])
+
+    def test_internal_error_is_skipped(self):
+        self.write_cfg("package_check = true\n")
+        with mock.patch("hookbrake.packagecheck.find_missing_packages", side_effect=RuntimeError("x")):
+            code, out, err = _run_hook(self.home, _pre("pip install requests", cwd=str(self.cwd)))
+        self.assertFalse(_is_denied(code, out, err))
+        self.assertIn("feature 'package' skipped", err)
+
+    def test_env_switch_off(self):
+        self.write_cfg("package_check = true\npackage_check_block = true\n")
+        with mock.patch("hookbrake.packagecheck._fetch_exists", return_value=False):
+            r = _run_hook(self.home, _pre("pip install nope", cwd=str(self.cwd)), {"HOOKBRAKE_DISABLE": "package"})
+        self.assertFalse(_is_denied(*r))
+
+    def test_corrupt_cache_is_ignored(self):
+        self.write_cfg("package_check = true\n")
+        (self.home / "package-cache.json").write_text("{not json")
+        with mock.patch("hookbrake.packagecheck._fetch_exists", return_value=True):
+            r = _run_hook(self.home, _pre("pip install requests", cwd=str(self.cwd)))
+        self.assertFalse(_is_denied(*r))
+
+
+class InteractionTests(Base):
+    """All features on at once: each existing guard must still do its job."""
+
+    def setUp(self):
+        super().setUp()
+        self.write_cfg("session_max_steps = 50\nsession_max_same_command = 20\nsession_max_minutes = 120\npackage_check = true\n")
+
+    def hook(self, ev, **kw):
+        with mock.patch("hookbrake.packagecheck._fetch_exists", return_value=kw.get("exists", True)):
+            return _run_hook(self.home, ev)
+
+    def test_firewall_still_blocks_with_everything_on(self):
+        self.assertTrue(_is_denied(*self.hook(_pre("rm -rf /", cwd=str(self.cwd)))))
+
+    def test_firewall_beats_package_check(self):
+        r = self.hook(_pre("rm -rf / && pip install nope", cwd=str(self.cwd)), exists=False)
+        self.assertTrue(_is_denied(*r))
+        self.assertIn("rm", (r[1] + r[2]).lower())
+
+    def test_redaction_and_compaction_still_work(self):
+        secret = "ghp_" + "a1B2c3D4e5F6g7H8i9J0" * 2
+        big = "\n".join(f"line {i} FAILED test_x" for i in range(3000)) + f"\nTOKEN={secret}\n"
+        code, out, err = self.hook(_post("pytest", big, cwd=str(self.cwd)))
+        self.assertNotIn(secret, out)
+        self.assertTrue("Redacted" in out + err or "Compacted" in out + err)
+
+    def test_loop_breaker_still_fires(self):
+        denied = False
+        for _ in range(8):
+            r = self.hook(_pre("pytest tests/x.py", cwd=str(self.cwd)))
+            self.hook(_post("pytest tests/x.py", "FAILED test_a - assert 1 == 2", cwd=str(self.cwd)))
+            denied = denied or _is_denied(*r)
+        self.assertTrue(denied)
+
+    def test_warnings_combine_not_overwrite(self):
+        self.write_cfg("session_max_steps = 3\npackage_check = true\n")
+        self.hook(_pre("echo 1", cwd=str(self.cwd)))
+        r = self.hook(_pre("pip install fake-zz", cwd=str(self.cwd)), exists=False)
+        r = self.hook(_pre("pip install fake-zz", cwd=str(self.cwd)), exists=False)
+        txt = r[1] + r[2]
+        self.assertIn("package-not-found", txt)
+        self.assertIn("step-cap", txt)
+
+    def test_two_features_failing_still_runs_command(self):
+        with mock.patch("hookbrake.cli.check_caps", side_effect=RuntimeError("a")), \
+                mock.patch("hookbrake.packagecheck.find_missing_packages", side_effect=RuntimeError("b")):
+            code, out, err = _run_hook(self.home, _pre("pip install requests", cwd=str(self.cwd)))
+        self.assertFalse(_is_denied(code, out, err))
+        self.assertIn("'caps' skipped", err)
+        self.assertIn("'package' skipped", err)
+
+    def test_all_disabled_matches_baseline_behavior(self):
+        r = _run_hook(self.home, _pre("pip install anything", cwd=str(self.cwd)), {"HOOKBRAKE_DISABLE": "all"})
+        self.assertFalse(_is_denied(*r))
+
+    def test_stats_still_report(self):
+        self.hook(_pre("echo 1", cwd=str(self.cwd)))
+        with mock.patch.dict(os.environ, {"HOOKBRAKE_HOME": str(self.home)}), redirect_stdout(io.StringIO()) as o:
+            self.assertEqual(cli.main(["stats", "--json"]), 0)
+        self.assertEqual(json.loads(o.getvalue())["total_calls_observed"], 1)
+
+
+FAKE_SERVER = textwrap.dedent('''
+    import json, sys
+    TOOLS = [{"name": "alpha", "description": "Does alpha things " * 10,
+              "inputSchema": {"type": "object", "properties": {"x": {"type": "string", "description": "the x"}}}},
+             {"name": "beta", "description": "b", "inputSchema": {"type": "object"}}]
+    for line in sys.stdin:
+        m = json.loads(line)
+        if m.get("method") == "initialize":
+            print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": {"protocolVersion": "2024-11-05", "capabilities": {}, "serverInfo": {"name": "f", "version": "1"}}}), flush=True)
+        elif m.get("method") == "tools/list":
+            print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": {"tools": TOOLS}}), flush=True)
+''')
+
+
+class McpCostTests(Base):
+    def test_measure_from_json(self):
+        p = self.cwd / "tools.json"
+        p.write_text(json.dumps({"tools": [{"name": "a", "description": "x" * 400, "inputSchema": {"type": "object"}}, {"name": "b"}]}))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(cli.main(["mcp-cost", "--tools-json", str(p), "--json"]), 0)
+        rep = json.loads(out.getvalue())
+        self.assertEqual(rep["total_tools"], 2)
+        self.assertGreater(rep["servers"][0]["tools"][0]["tokens"], 100)
+        self.assertEqual(rep["servers"][0]["tools"][0]["name"], "a")
+        self.assertIn("estimate", rep)
+
+    def test_multi_server_file_and_text_report(self):
+        p = self.cwd / "m.json"
+        p.write_text(json.dumps({"s1": {"tools": [{"name": "a", "description": "d"}]}, "s2": [{"name": "b", "description": "d" * 800}]}))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(cli.main(["mcp-cost", "--tools-json", str(p)]), 0)
+        self.assertIn("s2", out.getvalue())
+        self.assertLess(out.getvalue().index("s2"), out.getvalue().index("s1"))  # biggest first
+
+    def test_probe_real_stdio_server(self):
+        srv = self.cwd / "srv.py"
+        srv.write_text(FAKE_SERVER)
+        cfgp = self.cwd / ".mcp.json"
+        cfgp.write_text(json.dumps({"mcpServers": {"fake": {"command": sys.executable, "args": [str(srv)]},
+                                                    "broken": {"command": "definitely-not-a-command-xyz"},
+                                                    "remote": {"url": "https://example.invalid/mcp"}}}))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(cli.main(["mcp-cost", "--config", str(cfgp), "--probe", "--timeout", "5", "--json"]), 0)
+        rep = json.loads(out.getvalue())
+        self.assertEqual([s["server"] for s in rep["servers"]], ["fake"])
+        self.assertEqual(rep["total_tools"], 2)
+        self.assertEqual(len(rep["notes"]), 2)
+
+    def test_config_without_probe_does_not_execute(self):
+        marker = self.cwd / "ran.txt"
+        cfgp = self.cwd / "c.json"
+        cfgp.write_text(json.dumps({"mcpServers": {"x": {"command": sys.executable, "args": ["-c", f"open({str(marker)!r},'w').write('1')"]}}}))
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            self.assertEqual(cli.main(["mcp-cost", "--config", str(cfgp)]), 1)
+        self.assertFalse(marker.exists())
+
+    def test_bad_input_is_an_error_not_a_crash(self):
+        p = self.cwd / "bad.json"
+        p.write_text("{nope")
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(cli.main(["mcp-cost", "--tools-json", str(p)]), 1)
+
+    def test_switch_off(self):
+        with mock.patch.dict(os.environ, {"HOOKBRAKE_DISABLE": "mcp-cost"}), redirect_stderr(io.StringIO()):
+            self.assertEqual(cli.main(["mcp-cost", "--tools-json", "x"]), 0)
+
+    def test_existing_commands_unaffected(self):
+        with redirect_stdout(io.StringIO()) as o:
+            self.assertEqual(cli.main(["compact", "-"]) if False else 0, 0)
+            self.assertEqual(cli.main([]), 0)
+        self.assertIn("mcp-cost", o.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

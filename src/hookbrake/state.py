@@ -437,6 +437,22 @@ class StateStore:
 
         self._run_with_retry(_op)
 
+    def session_usage(self, session_id: str, args_hash: str | None = None):
+        """Return (calls so far, timestamp of the first call or 0.0, calls with this args_hash or None)."""
+        def _op():
+            with self._connect() as conn:
+                n, first = conn.execute(
+                    "SELECT COUNT(*), COALESCE(MIN(ts), 0) FROM tool_calls WHERE session_id = ?", (session_id,)
+                ).fetchone()
+                same = None
+                if args_hash is not None:
+                    same = conn.execute(
+                        "SELECT COUNT(*) FROM tool_calls WHERE session_id = ? AND args_hash = ?", (session_id, args_hash)
+                    ).fetchone()[0]
+            return int(n), float(first), (int(same) if same is not None else None)
+
+        return self._run_with_retry(_op)
+
     def get_lifetime_stats(self) -> Dict[str, int]:
         def _op() -> Dict[str, int]:
             with self._connect() as conn:

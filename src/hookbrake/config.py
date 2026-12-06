@@ -258,6 +258,15 @@ class HookBrakeConfig:
     home_dir: Path = field(default_factory=_default_home)
     custom_block_patterns: List[str] = field(default_factory=list)
     readonly_poll_commands: List[str] = field(default_factory=list)
+    # Session caps (0 = off). See caps.py.
+    session_caps_enabled: bool = True
+    session_caps_warn_only: bool = False
+    session_max_steps: int = 0
+    session_max_minutes: int = 0
+    session_max_same_command: int = 0
+    # Package-existence check for install commands (network lookup, off by default). See packagecheck.py.
+    package_check: bool = False
+    package_check_block: bool = False
 
     @property
     def db_path(self) -> Path:
@@ -284,6 +293,10 @@ _BOOL_FIELDS = (
     "strict_tests",
     "strict_policy",
     "check_test_tampering",
+    "session_caps_enabled",
+    "session_caps_warn_only",
+    "package_check",
+    "package_check_block",
 )
 _INT_FIELDS = (
     "max_identical_retries",
@@ -291,7 +304,11 @@ _INT_FIELDS = (
     "max_ping_pong_cycles",
     "compact_threshold_chars",
     "compact_min_input_chars",
+    "session_max_steps",
+    "session_max_minutes",
+    "session_max_same_command",
 )
+_ZERO_OK_INTS = ("compact_min_input_chars", "session_max_steps", "session_max_minutes", "session_max_same_command")
 _LIST_FIELDS = ("custom_block_patterns", "readonly_poll_commands")
 
 
@@ -309,7 +326,7 @@ def _valid(name: str, value: Any) -> bool:
     if name in _BOOL_FIELDS:
         return isinstance(value, bool)
     if name in _INT_FIELDS:
-        return isinstance(value, int) and not isinstance(value, bool) and value >= (0 if name == "compact_min_input_chars" else 1)
+        return isinstance(value, int) and not isinstance(value, bool) and value >= (0 if name in _ZERO_OK_INTS else 1)
     if name in _LIST_FIELDS:
         return isinstance(value, list) and all(isinstance(x, str) for x in value)
     return False
@@ -339,7 +356,12 @@ def _restrict_repo(repo: Dict[str, Any], baseline: Dict[str, Any], path: Path) -
             elif _valid(k, v):
                 pass  # baseline already False; repo False changes nothing
         elif k in _INT_FIELDS:
-            if _valid(k, v) and v <= baseline[k]:
+            if k.startswith("session_max_") and _valid(k, v) and v >= 1 and baseline[k] == 0:
+                # A repo file may switch a cap on from "off" (it only tightens); never off or higher.
+                out[k] = v
+            elif k.startswith("session_max_") and _valid(k, v) and (v == 0 or baseline[k] == 0):
+                _warn(f"ignoring {k}={v!r} from repo config '{path}'. {hint}")
+            elif _valid(k, v) and v <= baseline[k]:
                 out[k] = v
             elif _valid(k, v):
                 _warn(f"ignoring {k}={v!r} from repo config '{path}' (repo may only lower it below {baseline[k]}). {hint}")

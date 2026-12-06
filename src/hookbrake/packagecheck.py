@@ -1,0 +1,190 @@
+"""Package-existence check for install commands.
+
+AI agents sometimes install a package name they invented ("slopsquatting": an attacker registers
+the invented name). This reads `pip install`, `npm install` and similar commands, asks the public
+registry whether each name exists, and warns (or blocks, if configured) when one does not.
+
+Only a definite "not found" from the registry counts. Network trouble, odd syntax, URLs, paths and
+requirement files are all treated as "unknown" and let through. Results are cached on disk.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shlex
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+from .config import HookBrakeConfig
+
+POSITIVE_TTL = 7 * 24 * 3600
+NEGATIVE_TTL = 3600
+MAX_NAMES = 8
+TIMEOUT_S = 2.0
+
+_PIP_SUBS = {"install"}
+_NPM_SUBS = {"install", "i", "add"}
+_NAME_PY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+_NAME_NPM = re.compile(r"^(?:@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*$")
+_SEGMENT_SPLIT = re.compile(r"&&|\|\||;|\|")
+
+
+def _split_segments(cmd: str) -> List[str]:
+    return [s.strip() for s in _SEGMENT_SPLIT.split(cmd) if s.strip()]
+
+
+def extract_install_targets(cmd: str) -> List[Tuple[str, str]]:
+    """Return [(ecosystem, name)] for package names a command would install. Ecosystem is 'pypi' or 'npm'."""
+    found: List[Tuple[str, str]] = []
+    for seg in _split_segments(cmd):
+        try:
+            toks = shlex.split(seg, posix=True)
+        except ValueError:
+            continue
+        # drop leading env assignments and sudo
+        while toks and (re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", toks[0]) or toks[0] == "sudo"):
+            toks = toks[1:]
+        if not toks:
+            continue
+        eco, rest = _classify(toks)
+        if eco is None:
+            continue
+        skip_next = False
+        for t in rest:
+            if skip_next:
+                skip_next = False
+                continue
+            if t.startswith("-"):
+                if t in ("-r", "--requirement", "-e", "--editable", "-c", "--constraint", "-i", "--index-url", "--extra-index-url",
+                         "-f", "--find-links", "--target", "-t", "--prefix", "--registry", "-w", "--workspace"):
+                    skip_next = True
+                continue
+            name = _clean_name(eco, t)
+            if name:
+                found.append((eco, name))
+    seen, out = set(), []
+    for item in found:
+        if item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out[:MAX_NAMES]
+
+
+def _classify(toks: List[str]) -> Tuple[Optional[str], List[str]]:
+    base = Path(toks[0]).name.lower()
+    base = re.sub(r"\.exe$", "", base)
+    if re.fullmatch(r"pip[0-9.]*", base) and len(toks) > 1 and toks[1] in _PIP_SUBS:
+        return "pypi", toks[2:]
+    if re.fullmatch(r"python[0-9.]*", base) and toks[1:4] and toks[1] == "-m" and len(toks) > 3 and toks[2] == "pip" and toks[3] in _PIP_SUBS:
+        return "pypi", toks[4:]
+    if base == "uv" and len(toks) > 2 and toks[1] == "pip" and toks[2] in _PIP_SUBS:
+        return "pypi", toks[3:]
+    if base == "uv" and len(toks) > 2 and toks[1] == "add":
+        return "pypi", toks[2:]
+    if base == "pipx" and len(toks) > 2 and toks[1] == "install":
+        return "pypi", toks[2:]
+    if base in ("npm", "pnpm") and len(toks) > 2 and toks[1] in _NPM_SUBS:
+        return "npm", toks[2:]
+    if base == "yarn" and len(toks) > 2 and toks[1] == "add":
+        return "npm", toks[2:]
+    return None, []
+
+
+def _clean_name(eco: str, tok: str) -> Optional[str]:
+    if any(ch in tok for ch in ("$", "`", "*", "?", "(", ")", "{", "}", "=", "<", ">", "!")) and eco == "npm":
+        return None
+    if "://" in tok or tok.startswith((".", "/", "~")) or "\\" in tok or tok.startswith(("git+", "file:", "github:")):
+        return None
+    if eco == "pypi":
+        name = re.split(r"[\[<>=!~;@ ]", tok, maxsplit=1)[0]
+        return name if _NAME_PY.match(name) else None
+    # npm: strip a trailing @version, keep a leading scope @
+    if tok.startswith("@"):
+        scope, _, rest = tok.partition("/")
+        if not rest:
+            return None
+        name = scope + "/" + rest.split("@", 1)[0]
+    else:
+        name = tok.split("@", 1)[0]
+    return name if _NAME_NPM.match(name) else None
+
+
+def _fetch_exists(eco: str, name: str, timeout: float = TIMEOUT_S) -> Optional[bool]:
+    """True if the registry has the package, False on a definite 404, None when unknown."""
+    if eco == "pypi":
+        url = f"https://pypi.org/pypi/{urllib.parse.quote(name)}/json"
+    else:
+        url = f"https://registry.npmjs.org/{urllib.parse.quote(name, safe='@')}"
+    req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "hookbrake-package-check"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - fixed https registry hosts
+            return True if resp.status == 200 else None
+    except urllib.error.HTTPError as exc:
+        return False if exc.code == 404 else None
+    except Exception:
+        return None
+
+
+def _cache_path(config: HookBrakeConfig) -> Path:
+    return config.home_dir / "package-cache.json"
+
+
+def _load_cache(path: Path) -> Dict[str, List[float]]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_cache(path: Path, cache: Dict[str, List[float]]) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(cache), encoding="utf-8")
+        tmp.replace(path)
+    except Exception:
+        pass
+
+
+def find_missing_packages(cmd: str, config: HookBrakeConfig) -> List[Tuple[str, str]]:
+    targets = extract_install_targets(cmd)
+    if not targets:
+        return []
+    path = _cache_path(config)
+    cache = _load_cache(path)
+    now = time.time()
+    missing: List[Tuple[str, str]] = []
+    dirty = False
+    for eco, name in targets:
+        key = f"{eco}:{name.lower()}"
+        hit = cache.get(key)
+        if isinstance(hit, list) and len(hit) == 2:
+            exists, ts = bool(hit[0]), float(hit[1])
+            if now - ts < (POSITIVE_TTL if exists else NEGATIVE_TTL):
+                if not exists:
+                    missing.append((eco, name))
+                continue
+        res = _fetch_exists(eco, name)
+        if res is None:
+            continue
+        cache[key] = [1 if res else 0, now]
+        dirty = True
+        if not res:
+            missing.append((eco, name))
+    if dirty:
+        _save_cache(path, cache)
+    return missing
+
+
+def package_message(missing: List[Tuple[str, str]]) -> str:
+    names = ", ".join(f"{n} ({e})" for e, n in missing)
+    return (
+        f"[hookbrake:package-not-found] The registry has no package named: {names}. Models sometimes invent package names, "
+        "and an attacker can register an invented name. Check the spelling and the project's own docs before installing."
+    )

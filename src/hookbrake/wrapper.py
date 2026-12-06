@@ -119,6 +119,20 @@ def run_wrapped_command(
         sys.stderr.write(fw.reason + "\n")
         return 2
 
+    if fw.action == "warn" and fw.rule_id == "package-not-found":
+        sys.stderr.write(fw.reason + "\n")
+
+    from .caps import check_caps
+    from .features import run_feature
+
+    cap = run_feature("caps", lambda: check_caps(event, store, cfg), None, store, session_id)
+    if cap is not None and cap.deny:
+        store.record_metric(session_id, "cap_blocked", reason=cap.reason)
+        sys.stderr.write(cap.reason + "\n")
+        return 2
+    if cap is not None and cap.warn:
+        sys.stderr.write(cap.warn + "\n")
+
     loop = check_loop_breaker(event, store, cfg)
     if not loop.allowed:
         sys.stderr.write(loop.reason + "\n")
