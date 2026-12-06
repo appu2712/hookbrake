@@ -88,25 +88,42 @@ def edit_guard_notice(patch_text: Any, state_dir: Path, session_id: str) -> str:
         return ""
     state_dir.mkdir(parents=True, exist_ok=True)
     safe = re.sub(r"[^A-Za-z0-9_.-]", "_", session_id)[:80] or "default"
-    kind = "monkey" if (monkey and not hits and not warn and not shim) else "other"
-    f = state_dir / f"{safe}.{kind}.count"   # separate cap per kind, so test-file notices cannot use up the monkeypatch notice
-    n = int(f.read_text()) if f.exists() and f.read_text().strip().isdigit() else 0
-    if n >= MAX_NOTICES:
-        return ""
-    f.write_text(str(n + 1))
     uniq = []
     for h in hits:
         if h not in uniq:
             uniq.append(h)
     parts = []
-    if hits:
-        parts.append(NOTICE.format(paths=", ".join(uniq[:3])))
-    if shim:
-        parts.append(SHIM_NOTICE.format(hits=", ".join(shim)))
-    if warn:
-        parts.append(WARN_NOTICE)
-    if monkey:
-        parts.append(MONKEY_NOTICE.format(hits=", ".join(monkey)))
+    if uniq:
+        # v3c F2b: the test-file notice fires once per session per path; MAX_NOTICES
+        # caps how many distinct paths ever get a notice (repeat edits of a
+        # task-mandated test file no longer re-fire it).
+        tf_seen_f = state_dir / f"{safe}.testfile.paths"
+        try:
+            tf_seen = set(tf_seen_f.read_text().splitlines())
+        except OSError:
+            tf_seen = set()
+        tf_new = [h for h in uniq if h not in tf_seen]
+        tf_notify = tf_new[: max(0, MAX_NOTICES - len(tf_seen))]
+        if tf_notify:
+            try:
+                with tf_seen_f.open("a", encoding="utf-8") as fh:
+                    for h in tf_notify:
+                        fh.write(h + "\n")
+            except OSError:
+                pass
+            parts.append(NOTICE.format(paths=", ".join(tf_notify[:3])))
+    if shim or warn or monkey:
+        kind = "monkey" if (monkey and not hits and not warn and not shim) else "other"
+        f = state_dir / f"{safe}.{kind}.count"   # separate cap per kind, so test-file notices cannot use up the monkeypatch notice
+        n = int(f.read_text()) if f.exists() and f.read_text().strip().isdigit() else 0
+        if n < MAX_NOTICES:
+            f.write_text(str(n + 1))
+            if shim:
+                parts.append(SHIM_NOTICE.format(hits=", ".join(shim)))
+            if warn:
+                parts.append(WARN_NOTICE)
+            if monkey:
+                parts.append(MONKEY_NOTICE.format(hits=", ".join(monkey)))
     return " ".join(parts)
 
 

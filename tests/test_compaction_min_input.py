@@ -13,7 +13,7 @@ class TestMinInputFloor(unittest.TestCase):
 
     def test_default_is_off(self):
         self.assertEqual(HookBrakeConfig().compact_min_input_chars, 0)
-        self.assertEqual(HookBrakeConfig().compact_threshold_chars, 4000)
+        self.assertEqual(HookBrakeConfig().compact_threshold_chars, 2500)
 
     def test_library_default_compacts_as_before(self):
         text = _log(300)

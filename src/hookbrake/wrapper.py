@@ -76,6 +76,26 @@ def _launch_failure(name: str, cwd: str, exc: OSError) -> "tuple[int, str]":
     return 126, f"Error: Cannot run '{name}': {exc.strerror or exc.__class__.__name__}"
 
 
+
+# v3c F3 / v3d: redirect-aware birth digest. `cmd > /tmp/log 2>&1` leaves the tool result
+# nearly empty and the log is re-read later at full size; the wrap reads the redirected
+# file itself. v3d size scope: only large redirected logs get the digest marker; smaller
+# ones are inlined raw (small logs are cheap and their custom assertions make digests
+# too thin - the measured typ/lh harm class, PREDICTION-V3D).
+_REDIRECT_MAX_FILE_CHARS = 2_000_000
+_REDIRECT_DIGEST_MIN_CHARS = 50_000
+_REDIRECT_RX = _re.compile(r"(?:^|\s)(?:\d+>|&>|>)\s*(?:\"([^\"]+)\"|'([^']+)'|([^\s;|&<>]+))")
+
+
+def _redirect_target(cmd_str: str) -> Optional[str]:
+    """The file a command redirects output to (`>`, `2>`, `&>`; quoted or bare), else None."""
+    m = None
+    for m in _REDIRECT_RX.finditer(cmd_str or ""):
+        pass
+    if m is None:
+        return None
+    return next((g for g in m.groups() if g), None)
+
 def run_wrapped_command(
     cmd: List[str],
     session_id: str = "wrap",
@@ -154,6 +174,32 @@ def run_wrapped_command(
             sys.stderr.write(
                 f"[hookbrake] Redacted {secrets_count} secret(s) ({', '.join(red.types_found)}) from wrapped output.\n"
             )
+
+    if len(combined) < 1500:
+        _rt = _redirect_target(cmd_str)
+        if _rt:
+            _rp = _rt if os.path.isabs(_rt) else os.path.join(resolved_cwd, _rt)
+            try:
+                _rok = (os.path.isfile(_rp) and not os.path.islink(_rp)
+                        and os.path.getsize(_rp) <= _REDIRECT_MAX_FILE_CHARS)
+            except OSError:
+                _rok = False
+            if _rok:
+                with open(_rp, encoding="utf-8", errors="replace") as _fh:
+                    _rc = _fh.read()
+                if _rc:
+                    _how = "digesting" if len(_rc) > _REDIRECT_DIGEST_MIN_CHARS else "showing"
+                    _marker = (f"[hookbrake: output was redirected to {_rt} ({len(_rc):,} chars); "
+                               f"{_how} it here so it does not need to be re-read. The raw file stays on disk.]" + "\n")
+                    # Recorded v3c firings all had empty captured output (cmd > log 2>&1);
+                    # keep any real captured output ahead of the digest instead of dropping it.
+                    combined = (combined + "\n" + _marker + _rc) if combined else (_marker + _rc)
+                    if _how == "showing":
+                        compact = False
+                    if redact and cfg.redact_secrets:
+                        red = redact_secrets(combined, strict=cfg.strict_policy)
+                        combined = red.text
+                        secrets_count += red.count
 
     redact_input = combined
     chars_saved = 0

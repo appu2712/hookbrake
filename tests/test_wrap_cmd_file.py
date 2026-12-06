@@ -77,7 +77,14 @@ class TestWrapCmdFileEndToEnd(unittest.TestCase):
                  mock.patch("sys.stdout", buf), mock.patch("sys.stderr", err):
                 rc = main(["wrap", "--cmd-file", str(f)])
             self.assertEqual(rc, direct.returncode)
-            self.assertEqual(buf.getvalue(), direct.stdout.decode("utf-8", "replace"))
+            # v3c/v3d redirect-aware birth digest: the script's `> out.txt` redirect is
+            # shown inline (marker + raw file content) after the captured stdout, so the
+            # byte-identity with direct shell holds for the captured part plus the digest.
+            direct_out = direct.stdout.decode("utf-8", "replace")
+            got = buf.getvalue()
+            self.assertTrue(got.startswith(direct_out), got)
+            self.assertIn("output was redirected to out.txt (24 chars); showing it here", got)
+            self.assertTrue(got.endswith('a b "q" $NOT_SET | pipe\n'), got)
 
     def test_exit_code_propagates(self):
         with tempfile.TemporaryDirectory() as d:

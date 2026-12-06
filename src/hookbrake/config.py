@@ -247,7 +247,7 @@ class HookBrakeConfig:
     max_identical_retries: int = 3
     max_unchanged_rereads: int = 3
     max_ping_pong_cycles: int = 4
-    compact_threshold_chars: int = 4000
+    compact_threshold_chars: int = 2500
     compact_min_input_chars: int = 0
     command_aware_compaction: bool = True  # v2: never elide file-read/review output; compact bulk/test output only.
     command_aware_hard_cap_chars: int = 50000  # even "never"-class output is head+tail capped above this size.  # 0 = off. Outputs up to this many chars pass through unchanged.

@@ -68,7 +68,7 @@ class TestRepoCannotWeakenGlobalPolicy(unittest.TestCase):
             self.assertTrue(cfg.strict_tests)
             self.assertEqual(cfg.max_identical_retries, 2)
             self.assertEqual(cfg.max_unchanged_rereads, 3)
-            self.assertEqual(cfg.compact_threshold_chars, 4000)
+            self.assertEqual(cfg.compact_threshold_chars, 2500)
             self.assertEqual(cfg.custom_block_patterns, ["DROP TABLE"])
             self.assertIn("custom_block_patterns", err)
 

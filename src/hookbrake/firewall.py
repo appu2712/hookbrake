@@ -442,9 +442,10 @@ _GIT_VALUE_OPTS = r"(?:-[Cc]|--git-dir|--work-tree|--namespace|--exec-path|--sup
 _GIT_PREFIX = r"\bgit\s+(?:" + _GIT_VALUE_OPTS + r"\s+" + _GIT_ARG + r"\s+|(?!" + _GIT_VALUE_OPTS + r"\s)-\S*\s+)*"
 _GIT_RECORD_PATTERN = re.compile(_GIT_PREFIX + r"(?:commit|tag)\b")
 
-# Several rules scan to the end of the line, which is quadratic on long inputs. Instead of silently skipping
-# the checks on huge commands, deny them with an explicit reason.
-MAX_CHECKED_COMMAND_CHARS = 5000
+# The shell rules are bounded linear scans (see tests/test_linear_rules_equivalence.py), so commands up to
+# 32,768 chars are checked normally; beyond that, deny with an explicit reason instead of silently skipping.
+# (v3c F2a: was 5,000 - real agent commands of 5.2-5.4k were force-retried by the blanket deny.)
+MAX_CHECKED_COMMAND_CHARS = 32768
 
 _NODE_MODULES_NPMRC = re.compile(r"(?:[^\s;|&<>]*/)?node_modules/(?:(?!\.\.(?:/|\s|$))[^\s/;|&<>]+/)*\.npmrc(?![\w.-])")
 _NPMRC_TOKEN_SPLIT = re.compile(r"([\s;|&<>]+)")

@@ -356,7 +356,7 @@ def _cap_middle(txt: str, cap: int) -> str:
 _DIGEST_MAX_SECTIONS = 8
 _FULL_KEEP_MAX_SECTIONS = 3  # candidate value, chosen from pilot logs, not validated
 _DIGEST_SECTION_CHARS = 1200
-_DIGEST_TOTAL_CHARS = 20000
+_DIGEST_TOTAL_CHARS = 5000
 _DIGEST_STATEMENT_LINES = 40
 _DIGEST_E_HEAD = 15
 _DIGEST_E_TAIL = 25
@@ -493,7 +493,7 @@ def _pytest_failure_digest(text: str, budget: int = _DIGEST_TOTAL_CHARS) -> Opti
 
 _REP_MAX = 4
 _REP_SECTION_CHARS = 1200
-_REP_TOTAL_CHARS = 10000
+_REP_TOTAL_CHARS = 5000
 
 
 def _representative_digests(text: str, budget: int = _REP_TOTAL_CHARS) -> Optional[str]:

@@ -20,10 +20,20 @@ def test_silent_on_source_patch(tmp_path):
     assert not list(tmp_path.glob("*.count"))
 
 def test_notice_then_cap(tmp_path):
-    outs = [edit_guard_notice(P_HELPER, tmp_path, "s") for _ in range(MAX_NOTICES + 2)]
-    assert all(outs[:MAX_NOTICES]) and not any(outs[MAX_NOTICES:])
-    assert "test_client.py" in outs[0]
+    # v3c F2b: the same test path fires once per session, then stays silent.
+    first = edit_guard_notice(P_HELPER, tmp_path, "s")
+    assert first and "test_client.py" in first
+    assert edit_guard_notice(P_HELPER, tmp_path, "s") == ""
     assert edit_guard_notice(P_HELPER, tmp_path, "other")  # separate session counts separately
+
+
+def test_notice_cap_counts_distinct_paths(tmp_path):
+    # v3c F2b: MAX_NOTICES caps how many distinct test paths ever get a notice.
+    for i in range(MAX_NOTICES + 2):
+        out = edit_guard_notice(P_HELPER.replace("test_client.py", f"test_{i}.py"), tmp_path, "s")
+        assert bool(out) == (i < MAX_NOTICES)
+    # an already-notified path still stays silent
+    assert edit_guard_notice(P_HELPER.replace("test_client.py", "test_0.py"), tmp_path, "s") == ""
 
 def run_hook(patch, mode, tmp_path):
     env = dict(os.environ, HOOKBRAKE_CODEX_MODE=mode, HOME=str(tmp_path), USERPROFILE=str(tmp_path), XDG_DATA_HOME=str(tmp_path), XDG_STATE_HOME=str(tmp_path), LOCALAPPDATA=str(tmp_path))
