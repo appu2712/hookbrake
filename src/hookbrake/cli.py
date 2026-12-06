@@ -164,7 +164,10 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                 sys.stderr.write(loop.reason + "\n")
             return code
 
-        warning = "\n".join(p for p in (fw.reason if fw.action == "warn" else "", cap_warning) if p)
+        from .stylenote import style_note_for
+
+        style = run_feature("style", lambda: style_note_for(event, store, config), "", store, event.session_id)
+        warning = "\n".join(p for p in (fw.reason if fw.action == "warn" else "", cap_warning, style) if p)
         if warning:
             code, out = format_hook_decision(event, "allow", warning=warning)
             if out:

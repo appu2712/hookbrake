@@ -437,6 +437,15 @@ class StateStore:
 
         self._run_with_retry(_op)
 
+    def has_metric(self, session_id: str, event_type: str) -> bool:
+        def _op() -> bool:
+            with self._connect() as conn:
+                return conn.execute(
+                    "SELECT 1 FROM metrics WHERE session_id = ? AND event_type = ? LIMIT 1", (session_id, event_type)
+                ).fetchone() is not None
+
+        return self._run_with_retry(_op)
+
     def session_usage(self, session_id: str, args_hash: str | None = None):
         """Return (calls so far, timestamp of the first call or 0.0, calls with this args_hash or None)."""
         def _op():

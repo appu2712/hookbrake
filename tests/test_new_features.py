@@ -392,3 +392,45 @@ class LatencyTests(Base):
         with mock.patch.dict(os.environ, {"HOOKBRAKE_HOME": str(self.home)}), redirect_stdout(out):
             self.assertEqual(cli.main(["latency"]), 0)
         self.assertIn("No hook calls", out.getvalue())
+
+
+class StyleNoteTests(Base):
+    def test_off_by_default(self):
+        code, out, err = _run_hook(self.home, _pre("echo 1", cwd=str(self.cwd)))
+        self.assertNotIn("hookbrake:style", out + err)
+
+    def test_sent_once_per_session_on_claude(self):
+        self.write_cfg("concise_output_note = true\n")
+        a = _run_hook(self.home, _pre("echo 1", cwd=str(self.cwd)))
+        b = _run_hook(self.home, _pre("echo 2", cwd=str(self.cwd)))
+        c = _run_hook(self.home, _pre("echo 3", session="other", cwd=str(self.cwd)))
+        self.assertIn("hookbrake:style", a[1])
+        self.assertNotIn("hookbrake:style", b[1])
+        self.assertIn("hookbrake:style", c[1])
+        self.assertEqual(json.loads(a[1])["hookSpecificOutput"]["permissionDecision"], "allow")
+
+    def test_not_sent_on_other_harnesses(self):
+        self.write_cfg("concise_output_note = true\n")
+        ev = _pre("echo 1", cwd=str(self.cwd))
+        ev["hook_event_name"] = "BeforeTool"
+        code, out, err = _run_hook(self.home, ev)
+        self.assertNotIn("hookbrake:style", out + err)
+
+    def test_switch_off_env_and_error(self):
+        self.write_cfg("concise_output_note = true\n")
+        r = _run_hook(self.home, _pre("echo 1", cwd=str(self.cwd)), {"HOOKBRAKE_DISABLE": "style"})
+        self.assertNotIn("hookbrake:style", r[1])
+        with mock.patch("hookbrake.stylenote.style_note_for", side_effect=RuntimeError("x")):
+            code, out, err = _run_hook(self.home, _pre("echo 2", session="e", cwd=str(self.cwd)))
+        self.assertFalse(_is_denied(code, out, err))
+        self.assertIn("feature 'style' skipped", err)
+
+    def test_combines_with_other_warnings_and_never_unblocks(self):
+        self.write_cfg("concise_output_note = true\nsession_max_steps = 3\npackage_check = true\n")
+        with mock.patch("hookbrake.packagecheck._fetch_exists", return_value=False):
+            r = _run_hook(self.home, _pre("pip install fake-zz", cwd=str(self.cwd)))
+        self.assertIn("package-not-found", r[1])
+        self.assertIn("hookbrake:style", r[1])
+        d = _run_hook(self.home, _pre("rm -rf /", session="z", cwd=str(self.cwd)))
+        self.assertTrue(_is_denied(*d))
+        self.assertNotIn("hookbrake:style", d[1])

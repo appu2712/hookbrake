@@ -267,6 +267,8 @@ class HookBrakeConfig:
     # Package-existence check for install commands (network lookup, off by default). See packagecheck.py.
     package_check: bool = False
     package_check_block: bool = False
+    # Ask the model once per session to keep replies short. Off by default, unproven. See stylenote.py.
+    concise_output_note: bool = False
 
     @property
     def db_path(self) -> Path:
@@ -297,6 +299,7 @@ _BOOL_FIELDS = (
     "session_caps_warn_only",
     "package_check",
     "package_check_block",
+    "concise_output_note",
 )
 _INT_FIELDS = (
     "max_identical_retries",
