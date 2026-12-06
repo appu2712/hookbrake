@@ -193,6 +193,16 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
     if not text:
         return 0
 
+    def _scan_injection() -> str:
+        if not config.injection_scan:
+            return ""
+        from .injectscan import scan_text, warning_for
+
+        res = scan_text(event.tool_output)
+        return warning_for(res, "tool output") if res.flagged else ""
+
+    injection_warning = run_feature("injection", _scan_injection, "", store, event.session_id)
+
     secrets_count = 0
     secret_warning = ""
     if config.redact_secrets:
@@ -220,6 +230,12 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
         except Exception:
             pass
 
+    if injection_warning and not (secrets_count > 0 or comp.was_compacted):
+        code, out = format_hook_decision(event, "allow", warning=injection_warning)
+        if out:
+            print(out)
+        return code
+
     if secrets_count > 0 or comp.was_compacted:
         if store is not None:
             try:
@@ -239,7 +255,7 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                 f"[hookbrake] Compacted output {comp.original_chars:,} -> {comp.final_chars:,} chars "
                 f"({comp.strategy}). Raw log saved at {comp.artifact_path}"
             )
-        combined_note = "\n".join(p for p in (secret_warning, compact_note) if p)
+        combined_note = "\n".join(p for p in (secret_warning, compact_note, injection_warning) if p)
         code, out = format_hook_decision(event, "allow", modified_output=modified, warning=combined_note)
         if out:
             print(out)
@@ -413,6 +429,45 @@ def _handle_doctor(args: argparse.Namespace) -> int:
     return 0
 
 
+def _handle_mcp_vet(args: argparse.Namespace) -> int:
+    from .features import feature_disabled
+    from . import mcpcost
+    from .injectscan import scan_text
+
+    if feature_disabled("mcp-vet"):
+        sys.stderr.write("mcp-vet is switched off (HOOKBRAKE_DISABLE).\n")
+        return 0
+    servers: dict = {}
+    notes: List[str] = []
+    for path in args.tools_json or []:
+        servers.update(mcpcost.load_tools_json(path))
+    if args.config and args.probe:
+        got, notes = mcpcost.probe_servers(mcpcost.load_server_config(args.config), timeout=args.timeout)
+        servers.update(got)
+    if not servers:
+        sys.stderr.write("Nothing to check. Give --tools-json FILE or --config FILE --probe.\n")
+        return 1
+    flagged = []
+    for sname, tools in servers.items():
+        for t in tools:
+            blob = json.dumps(mcpcost._tool_payload(t), ensure_ascii=False)
+            res = scan_text(blob)
+            if res.flagged:
+                flagged.append({"server": sname, "tool": t.get("name", ""), "findings": res.findings})
+    out = {"servers": len(servers), "tools": sum(len(v) for v in servers.values()), "flagged": flagged, "notes": notes,
+           "limit": "pattern heuristics only; a clean result proves nothing"}
+    if args.json:
+        print(json.dumps(out, indent=2))
+    else:
+        print(f"Checked {out['tools']} tools on {out['servers']} server(s): {len(flagged)} flagged.")
+        for f in flagged:
+            print(f"  {f['server']}/{f['tool']}: " + ", ".join(f"{k} x{v}" for k, v in f["findings"].items()))
+        print("  (pattern heuristics only; a clean result proves nothing)")
+        for n in notes:
+            print(f"  note: {n}")
+    return 0
+
+
 def _handle_latency(args: argparse.Namespace) -> int:
     from . import latency
 
@@ -519,6 +574,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_wrap.add_argument("--no-redact", action="store_true", help="Disable secret redaction.")
     p_wrap.add_argument("cmd", nargs=argparse.REMAINDER, help="Command to execute (use '--' before command flags).")
 
+    p_mv = sub.add_parser("mcp-vet", help="Scan MCP tool names/descriptions/schemas for injection-style text (heuristic, warn only).")
+    p_mv.add_argument("--tools-json", action="append")
+    p_mv.add_argument("--config", default=None)
+    p_mv.add_argument("--probe", action="store_true")
+    p_mv.add_argument("--timeout", type=float, default=15.0)
+    p_mv.add_argument("--json", action="store_true")
+
     p_lat = sub.add_parser("latency", help="Summarise how long HookBrake hook calls took (p50/p95 per phase).")
     p_lat.add_argument("--json", action="store_true")
 
@@ -552,6 +614,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "doctor": _handle_doctor,
         "mcp-cost": _handle_mcp_cost,
         "latency": _handle_latency,
+        "mcp-vet": _handle_mcp_vet,
     }
     try:
         return handlers[args.command](args)

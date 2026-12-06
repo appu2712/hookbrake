@@ -269,6 +269,8 @@ class HookBrakeConfig:
     package_check_block: bool = False
     # Ask the model once per session to keep replies short. Off by default, unproven. See stylenote.py.
     concise_output_note: bool = False
+    # Warn when tool output looks like instructions aimed at the model. Warn-only. See injectscan.py.
+    injection_scan: bool = False
 
     @property
     def db_path(self) -> Path:
@@ -300,6 +302,7 @@ _BOOL_FIELDS = (
     "package_check",
     "package_check_block",
     "concise_output_note",
+    "injection_scan",
 )
 _INT_FIELDS = (
     "max_identical_retries",
