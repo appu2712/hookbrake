@@ -18,7 +18,7 @@ _TESTLOG_RX = _re.compile(r"test session starts|\d+ (passed|failed)|ERROR collec
 from .config import ConfigError, HookBrakeConfig, load_config
 from .firewall import check_pre_tool_firewall
 from .redactor import redact_secrets
-from . import rerun_delta
+from . import prefetch, rerun_delta
 from .state import StateStore
 
 
@@ -232,6 +232,10 @@ def run_wrapped_command(
                     fh.write(cmd_str + "\n")
             except OSError:
                 pass
+
+    # SO-D (v3e/v3f): definition prefetch - append matched definitions' source
+    # blocks to rg/grep definition-search results (append-only, capped; PREDICTION-SO1 S4).
+    combined += prefetch.prefetch_block(cmd_str, combined, resolved_cwd)
 
     store.attach_post_result(
         session_id=session_id,
