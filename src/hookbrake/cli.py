@@ -429,6 +429,24 @@ def _handle_doctor(args: argparse.Namespace) -> int:
     return 0
 
 
+def _handle_style_note(args: argparse.Namespace) -> int:
+    """SessionStart hook for Codex/Claude: print the concise-output note as model-visible context. Never fails the session."""
+    try:
+        from .features import feature_disabled
+        from .stylenote import NOTE
+
+        if feature_disabled("style"):
+            return 0
+        _read_stdin_safe()  # drain the hook payload
+        cfg = load_config()
+        if not cfg.concise_output_note:
+            return 0
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": NOTE}}))
+    except Exception as exc:  # noqa: BLE001
+        sys.stderr.write(f"[hookbrake] feature 'style' skipped after an internal error ({exc.__class__.__name__}: {exc}).\n")
+    return 0
+
+
 def _handle_mcp_vet(args: argparse.Namespace) -> int:
     from .features import feature_disabled
     from . import mcpcost
@@ -574,6 +592,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_wrap.add_argument("--no-redact", action="store_true", help="Disable secret redaction.")
     p_wrap.add_argument("cmd", nargs=argparse.REMAINDER, help="Command to execute (use '--' before command flags).")
 
+    sub.add_parser("style-note", help="SessionStart hook: add the concise-output note as model context (Codex, Claude Code). Needs concise_output_note = true.")
+
     p_mv = sub.add_parser("mcp-vet", help="Scan MCP tool names/descriptions/schemas for injection-style text (heuristic, warn only).")
     p_mv.add_argument("--tools-json", action="append")
     p_mv.add_argument("--config", default=None)
@@ -615,6 +635,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "mcp-cost": _handle_mcp_cost,
         "latency": _handle_latency,
         "mcp-vet": _handle_mcp_vet,
+        "style-note": _handle_style_note,
     }
     try:
         return handlers[args.command](args)

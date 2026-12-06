@@ -496,3 +496,33 @@ class InjectionScanTests(Base):
             self.assertEqual(cli.main(["mcp-vet", "--tools-json", str(p), "--json"]), 0)
         rep = json.loads(out.getvalue())
         self.assertEqual([f["tool"] for f in rep["flagged"]], ["bad"])
+
+
+class StyleNoteSessionStartTests(Base):
+    def _run(self, env=None):
+        out, err = io.StringIO(), io.StringIO()
+        stdin = io.TextIOWrapper(io.BytesIO(b'{"hook_event_name":"SessionStart","source":"startup"}'), encoding="utf-8")
+        e = {"HOOKBRAKE_HOME": str(self.home), "HOOKBRAKE_DISABLE": ""}
+        e.update(env or {})
+        with mock.patch.dict(os.environ, e), mock.patch.object(sys, "stdin", stdin), redirect_stdout(out), redirect_stderr(err):
+            code = cli.main(["style-note"])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_off_by_default_prints_nothing(self):
+        self.assertEqual(self._run(), (0, "", ""))
+
+    def test_on_prints_documented_shape(self):
+        self.write_cfg("concise_output_note = true\n")
+        code, out, err = self._run()
+        d = json.loads(out)
+        self.assertEqual(code, 0)
+        self.assertEqual(d["hookSpecificOutput"]["hookEventName"], "SessionStart")
+        self.assertIn("hookbrake:style", d["hookSpecificOutput"]["additionalContext"])
+
+    def test_switch_off_and_bad_config_never_fail(self):
+        self.write_cfg("concise_output_note = true\n")
+        self.assertEqual(self._run({"HOOKBRAKE_DISABLE": "style"}), (0, "", ""))
+        self.write_cfg("concise_output_note = \n")
+        code, out, err = self._run()
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "")
