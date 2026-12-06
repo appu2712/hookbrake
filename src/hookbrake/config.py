@@ -271,6 +271,7 @@ class HookBrakeConfig:
     concise_output_note: bool = False
     # Warn when tool output looks like instructions aimed at the model. Warn-only. See injectscan.py.
     injection_scan: bool = False
+    secret_scan: bool = False
     # Hash-chained log of pre-tool decisions (stores redacted, truncated commands). See actionlog.py.
     action_log: bool = False
     # Extra destructive-command rules (Windows cmd, cloud, kubectl, SQL/Redis/Mongo wipes). See firewall_ext.py.
@@ -307,6 +308,7 @@ _BOOL_FIELDS = (
     "package_check_block",
     "concise_output_note",
     "injection_scan",
+    "secret_scan",
     "action_log",
     "extended_firewall",
 )

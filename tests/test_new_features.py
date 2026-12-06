@@ -808,3 +808,60 @@ class ProjectReportTests(ReasoningReportTests):
             cli.main(["report", "--by", "project", str(self.cwd)])
         self.assertEqual(o.getvalue(), "")
         self.assertEqual(self._run(self.cwd)["reasoning_tokens"], 4)
+
+
+class SecretScanTests(Base):
+    PW = "db_password = Zk9fQ2xLm4Pq7RtV"
+    RAND = "Qm9Xk2LpA7ZrT4vN8sWc1YdE6uHgJ3bF5oIa0"
+
+    def test_off_by_default(self):
+        code, out, err = _run_hook(self.home, _post("cat x", self.PW, cwd=str(self.cwd)))
+        self.assertNotIn("unprefixed", out + err)
+
+    def test_warns_without_editing_or_leaking_value(self):
+        self.write_cfg("secret_scan = true\n")
+        code, out, err = _run_hook(self.home, _post("cat x", self.PW, cwd=str(self.cwd)))
+        self.assertEqual(code, 0)
+        self.assertIn("unprefixed", out)
+        self.assertNotIn("Zk9fQ2xLm4Pq7RtV", out)
+        self.assertNotIn("updatedToolOutput", out)
+
+    def test_common_non_secrets_not_flagged(self):
+        from hookbrake.secretscan import scan_text
+        for t in ["commit 9fceb02d0ae598e95dc970b74767f19372d61af8", "id 123e4567-e89b-12d3-a456-426614174000",
+                  "password = ${DB_PASSWORD}", "token: <your-token-here>", "api_key = os.environ['X']",
+                  "auth_token = None", "password = changeme123456", "path /usr/local/lib/python3/site-packages/x",
+                  "https://example.com/a/b/c/d/e", "def f(password, token): pass", "secret_name = my-secret-config"]:
+            self.assertFalse(scan_text(t).flagged, t)
+
+    def test_detects_unprefixed(self):
+        from hookbrake.secretscan import scan_text
+        self.assertTrue(scan_text(self.PW).flagged)
+        self.assertTrue(scan_text("API_KEY: " + self.RAND).flagged)
+        self.assertTrue(scan_text("here " + self.RAND + " end").flagged)
+
+    def test_combines_with_injection_and_redaction(self):
+        self.write_cfg("secret_scan = true\ninjection_scan = true\n")
+        ghp = "ghp_" + "a1B2c3D4e5F6g7H8i9J0" * 2
+        text = f"{self.PW}\nTOKEN={ghp}\n" + InjectionScanTests.BAD
+        code, out, err = _run_hook(self.home, _post("cat x", text, cwd=str(self.cwd)))
+        self.assertNotIn(ghp, out)
+        self.assertIn("possible-injection", out)
+        self.assertIn("unprefixed", out)
+
+    def test_error_skips_and_env_switch(self):
+        self.write_cfg("secret_scan = true\n")
+        with mock.patch("hookbrake.secretscan.scan_text", side_effect=RuntimeError("x")):
+            code, out, err = _run_hook(self.home, _post("cat x", self.PW, cwd=str(self.cwd)))
+        self.assertEqual(code, 0)
+        self.assertIn("feature 'secret-scan' skipped", err)
+        r = _run_hook(self.home, _post("cat x", self.PW, cwd=str(self.cwd)), {"HOOKBRAKE_DISABLE": "secret-scan"})
+        self.assertNotIn("unprefixed", r[1])
+
+    def test_huge_input_bounded(self):
+        import time
+        from hookbrake.secretscan import scan_text
+        t0 = time.time()
+        scan_text("password=Ab1" * 300000)
+        scan_text("A" * 2_000_000)
+        self.assertLess(time.time() - t0, 3)

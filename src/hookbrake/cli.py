@@ -227,6 +227,18 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
 
     injection_warning = run_feature("injection", _scan_injection, "", store, event.session_id)
 
+    def _scan_secrets() -> str:
+        if not config.secret_scan:
+            return ""
+        from .secretscan import scan_text as _sscan, warning_for as _swarn
+
+        r = _sscan(event.tool_output)
+        return _swarn(r, "tool output") if r.flagged else ""
+
+    secretscan_warning = run_feature("secret-scan", _scan_secrets, "", store, event.session_id)
+    if secretscan_warning:
+        injection_warning = (injection_warning + " " + secretscan_warning).strip()
+
     secrets_count = 0
     secret_warning = ""
     if config.redact_secrets:
