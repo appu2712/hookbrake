@@ -38,6 +38,16 @@ def _int(v: Any) -> int:
     return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0
 
 
+def _cwd(records: List[Dict[str, Any]]) -> str:
+    for r in records:
+        p = r.get("payload")
+        if isinstance(p, dict) and isinstance(p.get("cwd"), str) and p["cwd"]:
+            return p["cwd"]
+        if isinstance(r.get("cwd"), str) and r["cwd"]:
+            return r["cwd"]
+    return ""
+
+
 def _codex_session(records: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     best = None
     efforts = set()
@@ -106,6 +116,7 @@ def scan(paths: List[Path]) -> Dict[str, Any]:
             skipped += 1
             continue
         s["file"] = str(f)
+        s["cwd"] = _cwd(recs)
         s["reasoning_share"] = round(s["reasoning_tokens"] / s["output_tokens"], 3) if s["output_tokens"] else 0.0
         sessions.append(s)
     out_total = sum(s["output_tokens"] for s in sessions)

@@ -763,3 +763,48 @@ class ReasoningReportTests(Base):
         with mock.patch.dict(os.environ, {"HOOKBRAKE_HOME": str(self.home)}), redirect_stdout(io.StringIO()) as o:
             self.assertEqual(cli.main(["audit", str(p), "--json"]), 0)
         self.assertIn("sessions_scanned", o.getvalue())
+
+
+class ProjectReportTests(ReasoningReportTests):
+    def _w(self, name, cwd, out, rea, inp=100, cached=40):
+        recs = [{"type": "session_meta", "payload": {"id": name, "cwd": cwd}},
+                {"type": "event_msg", "payload": {"type": "token_count", "info": {"total_token_usage": {
+                    "input_tokens": inp, "cached_input_tokens": cached, "output_tokens": out, "reasoning_output_tokens": rea, "total_tokens": inp + out}}}}]
+        (self.cwd / name).write_text("\n".join(json.dumps(r) for r in recs) + "\n")
+
+    def _rep(self, *extra):
+        o = io.StringIO()
+        with redirect_stdout(o):
+            self.assertEqual(cli.main(["report", "--by", "project", "--json", str(self.cwd), *extra]), 0)
+        return json.loads(o.getvalue())
+
+    def test_groups_by_project_and_sums(self):
+        self._w("a.jsonl", "/w/alpha", 10, 4)
+        self._w("b.jsonl", "/w/alpha", 20, 5)
+        self._w("c.jsonl", "/w/beta", 5, 1)
+        rep = self._rep()
+        d = {p["project"]: p for p in rep["projects"]}
+        self.assertEqual((d["alpha"]["sessions"], d["alpha"]["output_tokens"], d["alpha"]["reasoning_tokens"]), (2, 30, 9))
+        self.assertEqual(d["beta"]["sessions"], 1)
+        self.assertFalse(rep["priced"])
+        self.assertNotIn("cost", d["alpha"])
+
+    def test_cost_only_with_user_prices(self):
+        self._w("a.jsonl", "/w/alpha", 1_000_000, 0, inp=1_000_000, cached=0)
+        rep = self._rep("--price-in", "2", "--price-out", "10")
+        self.assertEqual(rep["projects"][0]["cost"], 12.0)
+
+    def test_unknown_cwd_and_full_path(self):
+        self._w("a.jsonl", "", 3, 0)
+        self._w("b.jsonl", "/w/x", 3, 0)
+        names = {p["project"] for p in self._rep()["projects"]}
+        self.assertEqual(names, {"(unknown)", "x"})
+        self.assertIn("/w/x", {p["project"] for p in self._rep("--full-path")["projects"]})
+
+    def test_switch_off_and_reasoning_unchanged(self):
+        self._w("a.jsonl", "/w/alpha", 10, 4)
+        o = io.StringIO()
+        with mock.patch.dict(os.environ, {"HOOKBRAKE_DISABLE": "project-report"}), redirect_stdout(o):
+            cli.main(["report", "--by", "project", str(self.cwd)])
+        self.assertEqual(o.getvalue(), "")
+        self.assertEqual(self._run(self.cwd)["reasoning_tokens"], 4)

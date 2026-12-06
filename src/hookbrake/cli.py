@@ -468,6 +468,19 @@ def _handle_reasoning(args: argparse.Namespace) -> int:
     return 0
 
 
+def _handle_report(args: argparse.Namespace) -> int:
+    from .features import feature_disabled
+    from . import project_report
+
+    if feature_disabled("project-report"):
+        return 0
+    paths = [Path(p) for p in args.paths] or [Path.home() / ".codex" / "sessions", Path.home() / ".claude" / "projects"]
+    rep = project_report.build([p for p in paths if p.exists()], full_path=args.full_path, price_in=args.price_in,
+                               price_cached=args.price_cached, price_out=args.price_out)
+    print(json.dumps(rep, indent=2) if args.json else project_report.format_report(rep))
+    return 0
+
+
 def _handle_log(args: argparse.Namespace) -> int:
     from . import actionlog
 
@@ -652,6 +665,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_rs.add_argument("paths", nargs="*", help="Session files or folders (default: ~/.codex/sessions and ~/.claude/projects).")
     p_rs.add_argument("--json", action="store_true")
 
+    p_rp = sub.add_parser("report", help="Token use per project from local session logs (local only, no network).")
+    p_rp.add_argument("--by", choices=["project"], default="project")
+    p_rp.add_argument("paths", nargs="*")
+    p_rp.add_argument("--json", action="store_true")
+    p_rp.add_argument("--full-path", action="store_true")
+    p_rp.add_argument("--price-in", type=float, help="Your price per million input tokens.")
+    p_rp.add_argument("--price-cached", type=float, help="Your price per million cached input tokens.")
+    p_rp.add_argument("--price-out", type=float, help="Your price per million output tokens.")
+
     p_log = sub.add_parser("log", help="Tamper-evident action log (needs action_log = true): verify the hash chain or export it.")
     log_sub = p_log.add_subparsers(dest="log_cmd", required=True)
     p_lv = log_sub.add_parser("verify")
@@ -706,6 +728,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "style-note": _handle_style_note,
         "log": _handle_log,
         "reasoning": _handle_reasoning,
+        "report": _handle_report,
     }
     try:
         return handlers[args.command](args)
