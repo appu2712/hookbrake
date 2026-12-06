@@ -453,6 +453,21 @@ def _handle_doctor(args: argparse.Namespace) -> int:
     return 0
 
 
+def _handle_reasoning(args: argparse.Namespace) -> int:
+    from .features import feature_disabled
+    from . import reasoning
+
+    if feature_disabled("reasoning"):
+        return 0
+    paths = [Path(p) for p in args.paths] or [Path.home() / ".codex" / "sessions", Path.home() / ".claude" / "projects"]
+    rep = reasoning.scan([p for p in paths if p.exists()])
+    if args.json:
+        print(json.dumps(rep, indent=2))
+    else:
+        print(reasoning.format_report(rep))
+    return 0
+
+
 def _handle_log(args: argparse.Namespace) -> int:
     from . import actionlog
 
@@ -633,6 +648,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_wrap.add_argument("--no-redact", action="store_true", help="Disable secret redaction.")
     p_wrap.add_argument("cmd", nargs=argparse.REMAINDER, help="Command to execute (use '--' before command flags).")
 
+    p_rs = sub.add_parser("reasoning", help="Report hidden-reasoning tokens per session from Codex/Claude logs (measure only).")
+    p_rs.add_argument("paths", nargs="*", help="Session files or folders (default: ~/.codex/sessions and ~/.claude/projects).")
+    p_rs.add_argument("--json", action="store_true")
+
     p_log = sub.add_parser("log", help="Tamper-evident action log (needs action_log = true): verify the hash chain or export it.")
     log_sub = p_log.add_subparsers(dest="log_cmd", required=True)
     p_lv = log_sub.add_parser("verify")
@@ -686,6 +705,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "mcp-vet": _handle_mcp_vet,
         "style-note": _handle_style_note,
         "log": _handle_log,
+        "reasoning": _handle_reasoning,
     }
     try:
         return handlers[args.command](args)

@@ -695,3 +695,71 @@ class ExtendedFirewallTests(Base):
         self.assertFalse(_is_denied(*ok))
         from hookbrake import actionlog
         self.assertTrue(actionlog.verify(self.home)["ok"])
+
+
+class ReasoningReportTests(Base):
+    def _codex(self, name, totals):
+        recs = [{"type": "session_meta", "payload": {"id": "x"}}, {"type": "turn_context", "payload": {"effort": "high", "model": "m"}}]
+        for t in totals:
+            recs.append({"type": "event_msg", "payload": {"type": "token_count", "info": {"total_token_usage": t, "last_token_usage": t}}})
+        p = self.cwd / name
+        p.write_text("\n".join(json.dumps(r) for r in recs) + "\n")
+        return p
+
+    def _claude(self, name):
+        recs = [
+            {"type": "assistant", "message": {"id": "m1", "usage": {"output_tokens": 150}, "content": [{"type": "thinking", "thinking": "x" * 400}, {"type": "text", "text": "hi"}]}},
+            {"type": "assistant", "message": {"id": "m1", "usage": {"output_tokens": 160}, "content": [{"type": "thinking", "thinking": "x" * 400}]}},
+            {"type": "user", "message": {"content": "q"}},
+        ]
+        p = self.cwd / name
+        p.write_text("\n".join(json.dumps(r) for r in recs) + "\n")
+        return p
+
+    def _run(self, *paths):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(cli.main(["reasoning", "--json", *map(str, paths)]), 0)
+        return json.loads(out.getvalue())
+
+    def test_codex_uses_last_total_and_reports_share(self):
+        p = self._codex("a.jsonl", [
+            {"input_tokens": 100, "cached_input_tokens": 50, "output_tokens": 200, "reasoning_output_tokens": 100, "total_tokens": 300},
+            {"input_tokens": 400, "cached_input_tokens": 300, "output_tokens": 1000, "reasoning_output_tokens": 600, "total_tokens": 1400}])
+        rep = self._run(p)
+        s = rep["sessions"][0]
+        self.assertEqual((s["output_tokens"], s["reasoning_tokens"], s["reasoning_share"], s["effort"]), (1000, 600, 0.6, "high"))
+        self.assertEqual(s["reasoning_basis"], "reported")
+
+    def test_claude_estimate_dedupes_message_and_is_labelled(self):
+        rep = self._run(self._claude("c.jsonl"))
+        s = rep["sessions"][0]
+        self.assertEqual(s["output_tokens"], 160)
+        self.assertEqual(s["reasoning_tokens"], 100)  # 400 chars / 4, thinking block counted once
+        self.assertIn("estimated", s["reasoning_basis"])
+
+    def test_folder_and_bad_files(self):
+        self._codex("a.jsonl", [{"input_tokens": 1, "cached_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 4, "total_tokens": 11}])
+        (self.cwd / "junk.jsonl").write_text("not json\n{\"a\":1}\n")
+        (self.cwd / "empty.jsonl").write_text("")
+        rep = self._run(self.cwd)
+        self.assertEqual(len(rep["sessions"]), 1)
+        self.assertEqual(rep["skipped_files"], 2)
+        self.assertEqual(rep["reasoning_share"], 0.4)
+
+    def test_text_report_and_switch(self):
+        p = self._codex("a.jsonl", [{"input_tokens": 1, "cached_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 4, "total_tokens": 11}])
+        out = io.StringIO()
+        with redirect_stdout(out):
+            cli.main(["reasoning", str(p)])
+        self.assertIn("40%", out.getvalue())
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"HOOKBRAKE_DISABLE": "reasoning"}), redirect_stdout(out):
+            self.assertEqual(cli.main(["reasoning", str(p)]), 0)
+        self.assertEqual(out.getvalue(), "")
+
+    def test_existing_audit_still_runs_on_same_files(self):
+        p = self._codex("a.jsonl", [{"input_tokens": 1, "cached_input_tokens": 0, "output_tokens": 10, "reasoning_output_tokens": 4, "total_tokens": 11}])
+        with mock.patch.dict(os.environ, {"HOOKBRAKE_HOME": str(self.home)}), redirect_stdout(io.StringIO()) as o:
+            self.assertEqual(cli.main(["audit", str(p), "--json"]), 0)
+        self.assertIn("sessions_scanned", o.getvalue())
