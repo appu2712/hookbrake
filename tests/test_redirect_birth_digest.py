@@ -47,13 +47,17 @@ class TestRedirectBirthDigest(unittest.TestCase):
         self.assertLess(len(out), len(body))
         self.assertTrue(big.exists())  # raw file stays on disk
 
-    def test_small_redirected_log_is_shown_raw(self):
-        script = "python3 -c \"print('hello world\\n' * 500, end='')\" > small.log 2>&1"
+    def test_small_redirected_log_is_digested_v3c(self):
+        # v3c-r: no 50k floor - a small test-shaped redirected log is digested too.
+        script = ("python3 -c \"import sys; sys.stdout.write(''.join("
+                  "f'FAILED tests/test_s.py::test_{i} - assert {i} == {i+1}\\n' "
+                  "for i in range(40)))\" > small.log 2>&1")
         code, out = run_cap(["bash", "-c", script], self.cwd, self.cfg)
         self.assertEqual(code, 0)
-        self.assertIn("output was redirected to small.log (6,000 chars); showing it here", out)
-        self.assertIn("hello world\n" * 100, out)  # raw, not digested
-        self.assertNotIn("compacted", out)
+        self.assertIn("output was redirected to small.log (", out)
+        self.assertIn("digesting it here so it does not need to be re-read. The raw file stays on disk.]", out)
+        self.assertIn("FAILED tests/test_s.py::test_0", out)  # digest keeps failure ids
+        self.assertTrue((Path(self.cwd) / "small.log").exists())
 
     def test_no_fire_when_captured_output_not_small(self):
         script = "printf 'y%.0s' $(seq 2000); echo done > cap.log"
@@ -83,7 +87,7 @@ class TestRedirectBirthDigest(unittest.TestCase):
         code, out = run_cap(["bash", "-c", script], self.cwd, self.cfg)
         self.assertEqual(code, 0)
         self.assertIn("output was redirected to", out)
-        self.assertIn("showing it here", out)
+        self.assertIn("digesting it here", out)  # v3c-r: no size floor
         self.assertIn("payload", out)
 
 
