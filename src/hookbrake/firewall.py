@@ -575,6 +575,18 @@ def _extract_old_and_new_text(tool_input: dict) -> Tuple[str, str]:
     return "\n".join(old_parts), "\n".join(new_parts)
 
 
+def _extended_rule(cmd: str):
+    """Optional extra rules. Any internal error means 'no opinion'."""
+    try:
+        from .firewall_ext import check_extended
+
+        rid, msg = check_extended(cmd, search_only=_is_search_only(cmd))
+        return (rid, msg) if rid else None
+    except Exception as exc:  # noqa: BLE001
+        sys.stderr.write(f"[hookbrake] feature 'firewall-ext' skipped after an internal error ({exc.__class__.__name__}: {exc}).\n")
+        return None
+
+
 def _package_result(cmd: str, config: HookBrakeConfig):
     """Optional package-existence check. Any internal error means 'no opinion' and the command goes on."""
     try:
@@ -624,6 +636,10 @@ def check_pre_tool_firewall(event: HookEvent, config: HookBrakeConfig) -> Firewa
                     continue
                 if pat.search(cmd):
                     return FirewallResult(False, "deny", f"[hookbrake:{rule_id}] {msg} Set strict_policy = false to allow.", rule_id)
+        if config.extended_firewall and config.block_destructive_commands and not feature_disabled("firewall-ext"):
+            ext = _extended_rule(cmd)
+            if ext:
+                return FirewallResult(False, "deny", f"[hookbrake:{ext[0]}] {ext[1]} Set extended_firewall = false to allow.", ext[0])
         if config.block_exfiltration and _GIT_RECORD_PATTERN.search(cmd) and redact_secrets(cmd, strict=config.strict_policy).count:
             return FirewallResult(
                 False,

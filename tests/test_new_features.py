@@ -626,3 +626,72 @@ class ActionLogTests(Base):
             r = _run_hook(self.home, _pre("pip install fake-zz && rm -rf /", cwd=str(self.cwd)))
         self.assertTrue(_is_denied(*r))
         self.assertTrue(self._verify()[1]["ok"])
+
+
+EXT_BLOCK = [
+    r"rd /s /q C:\Users\me\project", r"rmdir /s /q %USERPROFILE%", r"del /f /s /q C:\*", "format D: /q",
+    "aws rds delete-db-instance --db-instance-identifier prod --skip-final-snapshot", "aws ec2 terminate-instances --instance-ids i-1",
+    "aws dynamodb delete-table --table-name t", "gcloud sql instances delete prod-db", "gcloud projects delete my-proj",
+    "az vm delete -n x -g y --yes", "kubectl delete pods --all -A", "kubectl delete deploy --all-namespaces",
+    'psql -c "TRUNCATE TABLE users"', 'mysql -e "DELETE FROM users"', "redis-cli FLUSHALL", 'mongo --eval "db.dropDatabase()"',
+    "docker volume rm $(docker volume ls -q)", "find / -name '*.log' -delete", "find ~ -type f -delete", "shred -u ~/.ssh/id_rsa",
+]
+EXT_ALLOW = [
+    "ls -la", "git status", 'git commit -m "delete from users table docs"', 'grep -rn "DELETE FROM users" src', 'rg "TRUNCATE TABLE" .',
+    "rm -rf node_modules", "rd /s /q build", "rmdir /s /q dist", "del /q temp.txt", "kubectl get pods -A", "kubectl delete pod my-pod",
+    "kubectl delete -f deploy.yaml", "aws s3 ls", "aws ec2 describe-instances", "gcloud projects list", "az vm list",
+    'psql -c "DELETE FROM users WHERE id=3"', 'psql -c "SELECT * FROM users"', "redis-cli GET key", "docker volume ls",
+    "find . -name '*.pyc' -delete", "find /tmp/x -name '*.log' -delete", "shred notes.txt", "python -m pytest",
+    'echo "dropping the table later"', "npm run db:truncate-test",
+]
+
+
+class ExtendedFirewallTests(Base):
+    def _fw(self, cmd, **cfg):
+        from hookbrake.adapters import HarnessType, HookEvent
+        from hookbrake.firewall import check_pre_tool_firewall
+        return check_pre_tool_firewall(HookEvent(HarnessType.CLAUDE, "pre_tool", "s", "Bash", {"command": cmd}), HookBrakeConfig(**cfg))
+
+    def test_off_by_default_changes_nothing(self):
+        for c in EXT_BLOCK:
+            self.assertTrue(self._fw(c).allowed or self._fw(c).rule_id, c)  # only pre-existing rules may block
+        self.assertTrue(self._fw("redis-cli FLUSHALL").allowed)
+        self.assertTrue(self._fw("kubectl delete pods --all -A").allowed)
+
+    def test_blocks_gaps_when_on(self):
+        for c in EXT_BLOCK:
+            r = self._fw(c, extended_firewall=True)
+            self.assertFalse(r.allowed, c)
+
+    def test_no_false_positives_on_ordinary_commands(self):
+        for c in EXT_ALLOW:
+            r = self._fw(c, extended_firewall=True)
+            self.assertTrue(r.allowed, f"{c} -> {r.rule_id}")
+
+    def test_respects_block_destructive_switch_and_env(self):
+        self.assertTrue(self._fw("redis-cli FLUSHALL", extended_firewall=True, block_destructive_commands=False).allowed)
+        with mock.patch.dict(os.environ, {"HOOKBRAKE_DISABLE": "firewall-ext"}):
+            self.assertTrue(self._fw("redis-cli FLUSHALL", extended_firewall=True).allowed)
+
+    def test_linear_time_on_hostile_input(self):
+        import time
+        for c in ["kubectl delete " + "x " * 50000, "find / " + "a " * 50000, "psql -c DELETE FROM " + "a" * 100000,
+                  "aws " * 50000, "shred " + "a" * 100000, "rd " + "/s " * 50000]:
+            t0 = time.time()
+            self._fw(c[:4900], extended_firewall=True)
+            self.assertLess(time.time() - t0, 1.0)
+
+    def test_error_in_extension_is_skipped(self):
+        with mock.patch("hookbrake.firewall_ext.check_extended", side_effect=RuntimeError("x")), redirect_stderr(io.StringIO()) as e:
+            self.assertTrue(self._fw("redis-cli FLUSHALL", extended_firewall=True).allowed)
+        self.assertIn("firewall-ext", e.getvalue())
+
+    def test_hook_end_to_end_with_all_features(self):
+        self.write_cfg("extended_firewall = true\naction_log = true\nsession_max_steps = 20\npackage_check = true\n")
+        r = _run_hook(self.home, _pre("kubectl delete pods --all -A", cwd=str(self.cwd)))
+        self.assertTrue(_is_denied(*r))
+        self.assertIn("ext-kubectl-bulk-delete", r[1] + r[2])
+        ok = _run_hook(self.home, _pre("kubectl get pods", session="s9", cwd=str(self.cwd)))
+        self.assertFalse(_is_denied(*ok))
+        from hookbrake import actionlog
+        self.assertTrue(actionlog.verify(self.home)["ok"])

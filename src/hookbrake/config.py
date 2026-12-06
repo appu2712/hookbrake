@@ -273,6 +273,8 @@ class HookBrakeConfig:
     injection_scan: bool = False
     # Hash-chained log of pre-tool decisions (stores redacted, truncated commands). See actionlog.py.
     action_log: bool = False
+    # Extra destructive-command rules (Windows cmd, cloud, kubectl, SQL/Redis/Mongo wipes). See firewall_ext.py.
+    extended_firewall: bool = False
 
     @property
     def db_path(self) -> Path:
@@ -306,6 +308,7 @@ _BOOL_FIELDS = (
     "concise_output_note",
     "injection_scan",
     "action_log",
+    "extended_firewall",
 )
 _INT_FIELDS = (
     "max_identical_retries",
