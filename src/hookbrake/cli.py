@@ -11,17 +11,42 @@ from typing import List, Optional
 
 from . import __version__
 from .adapters import format_hook_decision, parse_hook_event
-from .audit import audit_sessions
 from .circuit_breaker import _hash_args, check_loop_breaker
-from .compactor import compact_output
 from .caps import check_caps
 from .features import run_feature
 from .config import ConfigError, HookBrakeConfig, _default_home, load_config
 from .firewall import check_pre_tool_firewall
-from .installer import install_hooks
-from .redactor import redact_secrets
 from .state import StateStore, compute_git_state_hash
-from .wrapper import run_wrapped_command
+
+
+def audit_sessions(*a, **k):
+    from .audit import audit_sessions as f
+
+    return f(*a, **k)
+
+
+def compact_output(*a, **k):
+    from .compactor import compact_output as f
+
+    return f(*a, **k)
+
+
+def install_hooks(*a, **k):
+    from .installer import install_hooks as f
+
+    return f(*a, **k)
+
+
+def redact_secrets(*a, **k):
+    from .redactor import redact_secrets as f
+
+    return f(*a, **k)
+
+
+def run_wrapped_command(*a, **k):
+    from .wrapper import run_wrapped_command as f
+
+    return f(*a, **k)
 
 
 def _read_stdin_safe() -> str:

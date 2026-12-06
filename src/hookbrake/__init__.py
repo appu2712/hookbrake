@@ -5,14 +5,30 @@ and session waste auditor for AI coding agents.
 
 __version__ = "0.3.1"
 
-from .config import HookBrakeConfig, load_config
-from .adapters import HookEvent, HarnessType, parse_hook_event, format_hook_decision
-from .firewall import FirewallResult, check_pre_tool_firewall
-from .circuit_breaker import LoopDecision, check_loop_breaker
-from .redactor import RedactionResult, redact_secrets
-from .compactor import CompactionResult, compact_output
-from .audit import AuditReport, audit_sessions
-from .wrapper import run_wrapped_command
+_LAZY = {
+    "HookBrakeConfig": "config", "load_config": "config",
+    "HookEvent": "adapters", "HarnessType": "adapters", "parse_hook_event": "adapters", "format_hook_decision": "adapters",
+    "FirewallResult": "firewall", "check_pre_tool_firewall": "firewall",
+    "LoopDecision": "circuit_breaker", "check_loop_breaker": "circuit_breaker",
+    "RedactionResult": "redactor", "redact_secrets": "redactor",
+    "CompactionResult": "compactor", "compact_output": "compactor",
+    "AuditReport": "audit", "audit_sessions": "audit",
+    "run_wrapped_command": "wrapper",
+}
+
+
+def __getattr__(name):
+    """Import public names on first use so `hookbrake hook` does not load every module."""
+    mod = _LAZY.get(name)
+    if mod is None:
+        raise AttributeError(f"module 'hookbrake' has no attribute {name!r}")
+    import importlib
+
+    value = getattr(importlib.import_module(f".{mod}", __name__), name)
+    globals()[name] = value
+    return value
+
+
 
 __all__ = [
     "__version__",

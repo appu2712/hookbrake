@@ -11,7 +11,14 @@ from typing import List, Tuple
 from .adapters import HookEvent
 from .config import HookBrakeConfig
 from .features import feature_disabled
-from .redactor import redact_secrets
+
+
+def redact_secrets(*args, **kwargs):
+    """Lazy import: the redactor's patterns take ~10 ms to compile and most commands never need them here."""
+    from .redactor import redact_secrets as _impl
+
+    return _impl(*args, **kwargs)
+
 
 _SHELL_TOOLS = {"bash", "run_command", "run_shell_command", "shell", "execute_command", "terminal"}
 _WRITE_TOOLS = {"write", "edit", "multiedit", "replace", "write_file", "write_to_file", "replace_file_content", "multi_replace_file_content"}
