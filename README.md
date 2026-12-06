@@ -117,7 +117,28 @@ hookbrake redact <file|-> [--json]
 hookbrake install [--claude] [--gemini] [--cursor] [--uninstall]
 hookbrake doctor                        # read-only setup report
 hookbrake stats [--json]
+hookbrake mcp-cost | mcp-vet | latency | reasoning | report --by project | log verify|export | style-note   # optional features, see below
 ```
+
+### Optional features (branch `review/features`)
+
+Everything here is **off by default**, so default behaviour is unchanged. Each feature is fail-safe (if it raises, it is skipped, the command still runs and one note goes to stderr) and can be switched off alone with `HOOKBRAKE_DISABLE`, for example `HOOKBRAKE_DISABLE=caps,secret-scan` or `all`. Names: `caps`, `package`, `mcp-cost`, `latency`, `style`, `injection`, `mcp-vet`, `log`, `firewall-ext`, `reasoning`, `project-report`, `secret-scan`. A repo `hookbrake.toml` can only turn these on, not off.
+
+| Feature | Switch | What it does | Evidence |
+| :--- | :--- | :--- | :--- |
+| MCP tool-list cost | `hookbrake mcp-cost` | Estimates the tokens that tool names, descriptions and schemas cost per server and tool | Token counts are an estimate, not a billed number |
+| Session caps | `session_max_steps`, `session_max_minutes`, `session_max_same_command`, `session_caps_warn_only` | Stops or warns when a session passes a step, time or repeat limit | Unit and interaction tests only |
+| Package check | `package_check`, `package_check_block` | Looks up the package names in `pip`, `uv pip`, `pipx`, `npm` and `pnpm` install commands on the public PyPI and npm registries (other ecosystems are not checked) and warns (or blocks) when one does not exist. Uses the network and caches results | Unit tests with a mocked registry; a name that exists can still be malicious |
+| Hook latency | `hookbrake latency` | p50/p95 time per hook phase (about 13 ms in process, about 67 ms per call with Python start-up on one machine) | Measured on one Linux machine |
+| Concise-output note | `concise_output_note`, `hookbrake style-note` | Adds one short "keep replies brief" note per session | One-model chat test: median answer tokens 216.5 to 95.5 (ratio 0.44), checklist quality 0.943 vs 0.927. **Not shown in an agent run** |
+| Injection scan | `injection_scan`, `hookbrake mcp-vet` | Warns when tool output or MCP tool text looks like instructions aimed at the model | Heuristic, warn only, will miss and misfire |
+| Action log | `action_log`, `hookbrake log verify/export` | Hash-chained log of pre-tool decisions (redacted, truncated commands). `hookbrake log verify` checks the hash chain; keep the head hash and pass `--expect-head` to also catch removed trailing entries | Unit tests |
+| Extended firewall | `extended_firewall` | More destructive-command rules: Windows `rd`/`del`/`format`, cloud and `kubectl` deletes, SQL/Redis/Mongo wipes, `find -delete` on broad paths | Tested on 20 blocked and 25 allowed command lines. Pattern rules, same limits as the main firewall |
+| Reasoning report | `hookbrake reasoning` | Reasoning tokens per session from local logs. Codex: the reported `reasoning_output_tokens`. Claude: an estimate from thinking-block characters / 4 | Measure only. Tested on synthetic logs built from the Codex schema, not real logs. Gemini not supported |
+| Per-project report | `hookbrake report --by project` | Token use per working directory from local logs. Dollars only if you pass your own prices | Local only, no network. Synthetic fixtures |
+| Unprefixed-secret warning | `secret_scan` | Warns about secrets with no known prefix (a secret-looking name with a random-looking value, or a long random token). **Warn only: does not redact** | 1 flag in non-fixture files of one 104-file repo; real-world false-positive rate not measured |
+
+Compatibility: the original test suite passes unchanged with these features present, and `tests/test_new_features.py` runs them together (all on, each off alone, each made to crash in turn).
 
 ### Universal Command Wrapper (`hookbrake wrap`)
 
