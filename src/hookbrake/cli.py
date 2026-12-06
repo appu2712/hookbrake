@@ -69,6 +69,22 @@ def _read_text_input(target: str) -> str:
 _LAST_PHASE: dict = {}
 
 
+def _log_action(raw: str, args: argparse.Namespace) -> None:
+    """Append the pre-tool decision to the tamper-evident log when action_log is on. Errors are ignored."""
+    from .features import feature_disabled
+
+    if _LAST_PHASE.get("phase") != "pre_tool" or feature_disabled("log"):
+        return
+    ev = parse_hook_event(raw, harness_hint=args.harness)
+    cfg = load_config(ev.cwd)
+    if not cfg.action_log:
+        return
+    from . import actionlog
+
+    cmd = ev.tool_input.get("command") or ev.tool_input.get("CommandLine") or ev.tool_input.get("file_path") or ev.tool_input.get("path") or ""
+    actionlog.append(cfg.home_dir, ev.session_id, ev.tool_name, str(cmd), _LAST_PHASE.get("decision", "allow"), _LAST_PHASE.get("rule", ""))
+
+
 def _handle_hook(args: argparse.Namespace) -> int:
     import time as _time
 
@@ -79,6 +95,10 @@ def _handle_hook(args: argparse.Namespace) -> int:
         code = _handle_hook_inner(args, raw)
         return code
     finally:
+        try:
+            _log_action(raw, args)
+        except Exception:
+            pass
         try:
             from .features import feature_disabled
             from . import latency
@@ -131,6 +151,7 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                     store.record_metric(event.session_id, "firewall_blocked", reason=fw.rule_id)
                 except Exception:
                     pass
+            _LAST_PHASE.update(decision="deny", rule=fw.rule_id)
             code, out = format_hook_decision(event, "deny", reason=fw.reason)
             if out:
                 print(out)
@@ -146,6 +167,7 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                     store.record_metric(event.session_id, "cap_blocked", reason=cap.reason)
                 except Exception:
                     pass
+            _LAST_PHASE.update(decision="deny", rule=cap.reason)
             code, out = format_hook_decision(event, "deny", reason=cap.reason)
             if out:
                 print(out)
@@ -157,6 +179,7 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
 
         loop = check_loop_breaker(event, store, config) if store is not None else fw
         if not loop.allowed:
+            _LAST_PHASE.update(decision="deny", rule=getattr(loop, "loop_type", "") or "loop")
             code, out = format_hook_decision(event, "deny", reason=loop.reason)
             if out:
                 print(out)
@@ -169,6 +192,7 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
         style = run_feature("style", lambda: style_note_for(event, store, config), "", store, event.session_id)
         warning = "\n".join(p for p in (fw.reason if fw.action == "warn" else "", cap_warning, style) if p)
         if warning:
+            _LAST_PHASE.update(decision="warn", rule=fw.rule_id if fw.action == "warn" else "")
             code, out = format_hook_decision(event, "allow", warning=warning)
             if out:
                 print(out)
@@ -429,6 +453,23 @@ def _handle_doctor(args: argparse.Namespace) -> int:
     return 0
 
 
+def _handle_log(args: argparse.Namespace) -> int:
+    from . import actionlog
+
+    home = load_config().home_dir
+    if args.log_cmd == "verify":
+        res = actionlog.verify(home, expect_head=args.expect_head or "")
+        if args.json:
+            print(json.dumps(res, indent=2))
+        else:
+            print(("OK: " if res["ok"] else "PROBLEM: ") + (f"{res['records']} records, chain intact." if res["ok"] else res["problem"]))
+            print(f"head hash: {res['head']}  (save this somewhere else to detect lines cut off the end)")
+        return 0 if res["ok"] else 1
+    rows = actionlog.export_rows(home)
+    print(actionlog.to_csv(rows) if args.csv else json.dumps(rows, indent=2))
+    return 0
+
+
 def _handle_style_note(args: argparse.Namespace) -> int:
     """SessionStart hook for Codex/Claude: print the concise-output note as model-visible context. Never fails the session."""
     try:
@@ -592,6 +633,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_wrap.add_argument("--no-redact", action="store_true", help="Disable secret redaction.")
     p_wrap.add_argument("cmd", nargs=argparse.REMAINDER, help="Command to execute (use '--' before command flags).")
 
+    p_log = sub.add_parser("log", help="Tamper-evident action log (needs action_log = true): verify the hash chain or export it.")
+    log_sub = p_log.add_subparsers(dest="log_cmd", required=True)
+    p_lv = log_sub.add_parser("verify")
+    p_lv.add_argument("--expect-head", default="", help="Head hash you saved earlier; a mismatch means lines were cut off the end.")
+    p_lv.add_argument("--json", action="store_true")
+    p_le = log_sub.add_parser("export")
+    p_le.add_argument("--csv", action="store_true")
+
     sub.add_parser("style-note", help="SessionStart hook: add the concise-output note as model context (Codex, Claude Code). Needs concise_output_note = true.")
 
     p_mv = sub.add_parser("mcp-vet", help="Scan MCP tool names/descriptions/schemas for injection-style text (heuristic, warn only).")
@@ -636,6 +685,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "latency": _handle_latency,
         "mcp-vet": _handle_mcp_vet,
         "style-note": _handle_style_note,
+        "log": _handle_log,
     }
     try:
         return handlers[args.command](args)

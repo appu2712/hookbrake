@@ -526,3 +526,103 @@ class StyleNoteSessionStartTests(Base):
         code, out, err = self._run()
         self.assertEqual(code, 0)
         self.assertEqual(out, "")
+
+
+class ActionLogTests(Base):
+    def _verify(self, *a):
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"HOOKBRAKE_HOME": str(self.home)}), redirect_stdout(out):
+            code = cli.main(["log", "verify", "--json", *a])
+        return code, json.loads(out.getvalue())
+
+    def _fill(self, n=5):
+        for i in range(n):
+            _run_hook(self.home, _pre(f"echo {i}", cwd=str(self.cwd)))
+
+    def test_off_by_default(self):
+        self._fill(2)
+        self.assertFalse((self.home / "actions.log").exists())
+
+    def test_chain_ok_and_records_decisions(self):
+        self.write_cfg("action_log = true\n")
+        self._fill(3)
+        _run_hook(self.home, _pre("rm -rf /", cwd=str(self.cwd)))
+        code, res = self._verify()
+        self.assertEqual((code, res["ok"], res["records"]), (0, True, 4))
+        rows = json.loads(io.StringIO(json.dumps([json.loads(l) for l in (self.home / "actions.log").read_text().splitlines()])).read())
+        self.assertEqual(rows[-1]["decision"], "deny")
+        self.assertTrue(rows[-1]["rule"])
+        self.assertEqual(rows[0]["decision"], "allow")
+
+    def test_edit_detected(self):
+        self.write_cfg("action_log = true\n")
+        self._fill(5)
+        p = self.home / "actions.log"
+        lines = p.read_text().splitlines()
+        lines[2] = lines[2].replace("echo 2", "echo X")
+        p.write_text("\n".join(lines) + "\n")
+        code, res = self._verify()
+        self.assertEqual(code, 1)
+        self.assertIn("line 3", res["problem"])
+
+    def test_deleted_middle_line_detected(self):
+        self.write_cfg("action_log = true\n")
+        self._fill(5)
+        p = self.home / "actions.log"
+        lines = p.read_text().splitlines()
+        del lines[1]
+        p.write_text("\n".join(lines) + "\n")
+        code, res = self._verify()
+        self.assertEqual(code, 1)
+
+    def test_truncated_tail_needs_saved_head(self):
+        self.write_cfg("action_log = true\n")
+        self._fill(4)
+        _, res = self._verify()
+        head = res["head"]
+        p = self.home / "actions.log"
+        p.write_text("\n".join(p.read_text().splitlines()[:-1]) + "\n")
+        self.assertEqual(self._verify()[0], 0)  # undetectable alone, as documented
+        code, res2 = self._verify("--expect-head", head)
+        self.assertEqual(code, 1)
+        self.assertIn("head hash", res2["problem"])
+
+    def test_secrets_redacted_and_truncated(self):
+        self.write_cfg("action_log = true\n")
+        secret = "ghp_" + "a1B2c3D4e5F6g7H8i9J0" * 2
+        _run_hook(self.home, _pre("echo " + secret + " " + "x" * 1000, cwd=str(self.cwd)))
+        txt = (self.home / "actions.log").read_text()
+        self.assertNotIn(secret, txt)
+        self.assertLess(len(json.loads(txt.splitlines()[0])["summary"]), 301)
+
+    def test_concurrent_writers_keep_chain(self):
+        import threading
+        from hookbrake import actionlog
+        self.write_cfg("action_log = true\n")
+        ts = [threading.Thread(target=lambda i=i: actionlog.append(self.home, "s", "Bash", f"c{i}", "allow")) for i in range(15)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        self.assertTrue(actionlog.verify(self.home)["ok"])
+
+    def test_log_failure_does_not_break_hook_and_switch(self):
+        self.write_cfg("action_log = true\n")
+        with mock.patch("hookbrake.actionlog.append", side_effect=OSError("disk")):
+            code, out, err = _run_hook(self.home, _pre("echo 1", cwd=str(self.cwd)))
+        self.assertFalse(_is_denied(code, out, err))
+        _run_hook(self.home, _pre("echo 2", cwd=str(self.cwd)), {"HOOKBRAKE_DISABLE": "log"})
+        self.assertFalse((self.home / "actions.log").exists())
+
+    def test_export_csv(self):
+        self.write_cfg("action_log = true\n")
+        self._fill(2)
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"HOOKBRAKE_HOME": str(self.home)}), redirect_stdout(out):
+            self.assertEqual(cli.main(["log", "export", "--csv"]), 0)
+        self.assertEqual(len(out.getvalue().strip().splitlines()), 3)
+
+    def test_all_features_on_together_still_guard(self):
+        self.write_cfg("action_log = true\nsession_max_steps = 50\npackage_check = true\ninjection_scan = true\nconcise_output_note = true\n")
+        with mock.patch("hookbrake.packagecheck._fetch_exists", return_value=False):
+            r = _run_hook(self.home, _pre("pip install fake-zz && rm -rf /", cwd=str(self.cwd)))
+        self.assertTrue(_is_denied(*r))
+        self.assertTrue(self._verify()[1]["ok"])

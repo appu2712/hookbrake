@@ -271,6 +271,8 @@ class HookBrakeConfig:
     concise_output_note: bool = False
     # Warn when tool output looks like instructions aimed at the model. Warn-only. See injectscan.py.
     injection_scan: bool = False
+    # Hash-chained log of pre-tool decisions (stores redacted, truncated commands). See actionlog.py.
+    action_log: bool = False
 
     @property
     def db_path(self) -> Path:
@@ -303,6 +305,7 @@ _BOOL_FIELDS = (
     "package_check_block",
     "concise_output_note",
     "injection_scan",
+    "action_log",
 )
 _INT_FIELDS = (
     "max_identical_retries",
