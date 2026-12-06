@@ -84,6 +84,7 @@ def _launch_failure(name: str, cwd: str, exc: OSError) -> "tuple[int, str]":
 # too thin - the measured typ/lh harm class, PREDICTION-V3D).
 _REDIRECT_MAX_FILE_CHARS = 2_000_000
 _REDIRECT_DIGEST_MIN_CHARS = 0  # v3c-r: no size floor (PREDICTION-V3C F3 digests any redirected log <=2MB); v3d added the 50k scope
+_DIGEST_ENABLED = False  # v3c-nodigest ablation (PREDICTION-DEP7-ABLATION): F1 digest path off (mask-at-birth + F3 + test-log digestion)
 _REDIRECT_RX = _re.compile(r"(?:^|\s)(?:\d+>|&>|>)\s*(?:\"([^\"]+)\"|'([^']+)'|([^\s;|&<>]+))")
 
 
@@ -177,7 +178,7 @@ def run_wrapped_command(
 
     if len(combined) < 1500:
         _rt = _redirect_target(cmd_str)
-        if _rt:
+        if _rt and _DIGEST_ENABLED:
             _rp = _rt if os.path.isabs(_rt) else os.path.join(resolved_cwd, _rt)
             try:
                 _rok = (os.path.isfile(_rp) and not os.path.islink(_rp)
@@ -224,12 +225,12 @@ def run_wrapped_command(
             compact = False
         elif v2_class == "unknown" and not digestable_log(combined):
             v2_unknown = True
-    if compact and combined:
+    if compact and combined and (_DIGEST_ENABLED or not digestable_log(combined)):
         # v3 mask-at-birth: replayable bulk logs (test/build/install output) digest from a lower band
         # (1,500 chars) whatever the command, because their content is reproducible and the digest keeps
         # every failure id inline. File reads/searches/git output keep the full threshold.
         eff_threshold = cfg.compact_threshold_chars
-        if 1500 <= len(combined) <= cfg.compact_threshold_chars and digestable_log(combined):
+        if _DIGEST_ENABLED and 1500 <= len(combined) <= cfg.compact_threshold_chars and digestable_log(combined):
             eff_threshold = 1500
         comp = compact_output(
             combined,
