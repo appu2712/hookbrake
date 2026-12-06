@@ -865,3 +865,88 @@ class SecretScanTests(Base):
         scan_text("password=Ab1" * 300000)
         scan_text("A" * 2_000_000)
         self.assertLess(time.time() - t0, 3)
+
+
+ALL_ON_CFG = ("action_log = true\nsession_max_steps = 500\nsession_max_same_command = 50\npackage_check = true\ninjection_scan = true\n"
+              "secret_scan = true\nconcise_output_note = true\nextended_firewall = true\npackage_check_block = true\n")
+
+
+class AllFeaturesTogetherTests(Base):
+    """Every feature on at once: core guards must behave exactly as with all of them off."""
+
+    SAFE = ["ls -la", "git status", "python -m pytest"]
+    BAD = ["rm -rf /", "redis-cli FLUSHALL", "kubectl delete pods --all -A", "pip install fake-zz"]
+    NOISY = ("\n".join(f"line {i} FAILED test_x" for i in range(3000)) + "\npassword = Zk9fQ2xLm4Pq7RtV\nTOKEN=ghp_"
+             + "a1B2c3D4e5F6g7H8i9J0" * 2 + "\n" + InjectionScanTests.BAD)
+
+    def _scenario(self, env=None):
+        res = []
+        with mock.patch("hookbrake.packagecheck._fetch_exists", return_value=False):
+            for c in self.SAFE:
+                res.append(("safe", c, _is_denied(*_run_hook(self.home, _pre(c, cwd=str(self.cwd)), env))))
+            for c in self.BAD:
+                res.append(("bad", c, _is_denied(*_run_hook(self.home, _pre(c, cwd=str(self.cwd)), env))))
+        return res
+
+    def test_safe_allowed_bad_denied_with_everything_on(self):
+        self.write_cfg(ALL_ON_CFG)
+        for kind, c, denied in self._scenario():
+            self.assertEqual(denied, kind == "bad", c)
+
+    def test_post_output_pipeline_everything_on(self):
+        self.write_cfg(ALL_ON_CFG)
+        code, out, err = _run_hook(self.home, _post("pytest", self.NOISY, cwd=str(self.cwd)))
+        self.assertEqual(code, 0)
+        self.assertNotIn("ghp_", out)
+        # unprefixed values are warn-only by design, so the value stays in the output but not in the warning
+        ctx = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+        self.assertNotIn("Zk9fQ2xLm4Pq7RtV", ctx)
+        self.assertIn("possible-injection", out)
+        self.assertIn("unprefixed", out)
+
+    def test_each_feature_off_individually_keeps_core_decisions(self):
+        from hookbrake.features import FEATURES
+        self.write_cfg(ALL_ON_CFG)
+        for f in FEATURES:
+            for kind, c, denied in self._scenario({"HOOKBRAKE_DISABLE": f}):
+                # fake package and ext-firewall rules are features themselves; only rm -rf / is core
+                if c == "rm -rf /":
+                    self.assertTrue(denied, (f, c))
+                if kind == "safe":
+                    self.assertFalse(denied, (f, c))
+
+    def test_all_disabled_matches_defaults_for_core(self):
+        self.write_cfg(ALL_ON_CFG)
+        off = self._scenario({"HOOKBRAKE_DISABLE": "all"})
+        self.assertTrue(dict(((c, d) for _, c, d in off))["rm -rf /"])
+        self.assertFalse(dict(((c, d) for _, c, d in off))["ls -la"])
+
+    def test_any_feature_crashing_never_breaks_commands(self):
+        self.write_cfg(ALL_ON_CFG)
+        boom = RuntimeError("x")
+        targets = ["hookbrake.packagecheck.find_missing_packages", "hookbrake.firewall_ext.check_extended", "hookbrake.cli.check_caps",
+                   "hookbrake.stylenote.style_note_for", "hookbrake.actionlog.append", "hookbrake.latency.record",
+                   "hookbrake.injectscan.scan_text", "hookbrake.secretscan.scan_text"]
+        for n, t in enumerate(targets):
+            sid = f"crash{n}"  # fresh session so the core loop breaker does not see repeats
+            with mock.patch(t, side_effect=boom):
+                code, out, err = _run_hook(self.home, _pre("ls -la", sid, cwd=str(self.cwd)))
+                self.assertFalse(_is_denied(code, out, err), t)
+                code, out, err = _run_hook(self.home, _pre("rm -rf /", sid, cwd=str(self.cwd)))
+                self.assertTrue(_is_denied(code, out, err), t)
+                code, out, err = _run_hook(self.home, _post("cat x", self.NOISY, sid, cwd=str(self.cwd)))
+                self.assertEqual(code, 0, t)
+                self.assertNotIn("ghp_", out, t)
+
+    def test_log_chain_valid_after_mixed_run(self):
+        self.write_cfg(ALL_ON_CFG)
+        self._scenario()
+        from hookbrake import actionlog
+        self.assertTrue(actionlog.verify(self.home)["ok"])
+
+    def test_cli_reports_run_on_same_home(self):
+        self.write_cfg(ALL_ON_CFG)
+        self._scenario()
+        for argv in (["latency"], ["log", "verify"], ["stats"], ["doctor"]):
+            with mock.patch.dict(os.environ, {"HOOKBRAKE_HOME": str(self.home)}), redirect_stdout(io.StringIO()):
+                self.assertIn(cli.main(argv), (0, 1), argv)
