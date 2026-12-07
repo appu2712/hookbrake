@@ -96,6 +96,253 @@ def _redirect_target(cmd_str: str) -> Optional[str]:
         return None
     return next((g for g in m.groups() if g), None)
 
+
+_WRAP_MODE_ENV = "HOOKBRAKE_WRAP_MODE"
+# Overlap kept un-emitted at each streaming step so a secret split across pipe reads is
+# still redacted whole (redactor patterns are far shorter than this carry).
+_STREAM_CARRY_CHARS = 256
+
+
+def _wrap_mode() -> str:
+    """v4 wrap mode: 'hold' (default, v3 behaviour) or 'stream' (live stream with cutoff).
+    Fail-safe: unset, empty or unrecognised values fall back to 'hold'."""
+    mode = os.environ.get(_WRAP_MODE_ENV, "hold").strip().lower()
+    return mode if mode in ("hold", "stream") else "hold"
+
+
+def _run_stream(
+    cmd: List[str],
+    cmd_str: str,
+    session_id: str,
+    resolved_cwd: str,
+    compact: bool,
+    redact: bool,
+    cfg: HookBrakeConfig,
+    store: StateStore,
+    loop,
+) -> int:
+    """v4 stream-cutoff execution (PREDICTION-V4-STREAM).
+
+    Streams child output live (flushed per pipe read, stdout+stderr merged like a terminal)
+    up to cfg.compact_threshold_chars, teeing everything into memory. Past the cutoff the
+    remainder is held and the compacted digest (or the held remainder itself, when the
+    command-aware rules pass it through) is emitted at command end. Under the cutoff the
+    model-visible stream is byte-identical to the unwrapped command: no hold-back, no
+    digest, no artifact pointer. Fail-safe: launch/IO errors degrade to the same messages
+    and exit codes as hold mode, and a mid-stream failure emits what it has.
+    """
+    cutoff = max(0, cfg.compact_threshold_chars)
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=resolved_cwd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=False,
+        )
+    except OSError as exc:
+        code, message = _launch_failure(cmd[0], resolved_cwd, exc)
+        sys.stderr.write(message + "\n")
+        return code
+
+    secrets_count = 0
+    all_parts: List[str] = []
+    carry = ""
+    streamed = 0
+    crossed = False
+
+    def _marker() -> None:
+        sys.stdout.write(
+            f"\n[hookbrake: output exceeded {cutoff:,} chars; the rest is held and its "
+            f"digest follows when the command ends. The full raw output is saved under "
+            f".hookbrake/artifacts/.]\n"
+        )
+        sys.stdout.flush()
+
+    try:
+        raw = proc.stdout
+        assert raw is not None
+        while True:
+            chunk_b = raw.read1(65536) if hasattr(raw, "read1") else raw.read(65536)
+            if not chunk_b:
+                break
+            chunk = chunk_b.decode("utf-8", "replace")
+            all_parts.append(chunk)
+            if crossed:
+                continue  # held; redaction and emission happen at command end
+            pending = carry + chunk
+            if redact and cfg.redact_secrets:
+                red = redact_secrets(pending, strict=cfg.strict_policy)
+                pending = red.text
+                secrets_count += red.count
+            if len(pending) <= _STREAM_CARRY_CHARS:
+                carry = pending
+                continue
+            emit, carry = pending[:-_STREAM_CARRY_CHARS], pending[-_STREAM_CARRY_CHARS:]
+            if streamed + len(emit) <= cutoff:
+                sys.stdout.write(emit)
+                sys.stdout.flush()
+                streamed += len(emit)
+            else:
+                crossed = True
+                _marker()
+        rc = proc.wait()
+    except OSError:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+        rc = proc.wait()
+
+    if not crossed and carry:
+        if streamed + len(carry) <= cutoff:
+            sys.stdout.write(carry)
+            sys.stdout.flush()
+            streamed += len(carry)
+        else:
+            crossed = True
+            _marker()
+        carry = ""
+
+    combined_raw = "".join(all_parts)
+    combined = combined_raw
+    if redact and cfg.redact_secrets and combined:
+        red = redact_secrets(combined, strict=cfg.strict_policy)
+        combined = red.text
+
+    chars_saved = 0
+    strategy = "stream-passthrough"
+    tail_emit = ""
+
+    # F3 redirect digest: additive marker + content at command end (same semantics as hold).
+    if len(combined) < 1500:
+        _rt = _redirect_target(cmd_str)
+        if _rt:
+            _rp = _rt if os.path.isabs(_rt) else os.path.join(resolved_cwd, _rt)
+            try:
+                _rok = (os.path.isfile(_rp) and not os.path.islink(_rp)
+                        and os.path.getsize(_rp) <= _REDIRECT_MAX_FILE_CHARS)
+            except OSError:
+                _rok = False
+            if _rok:
+                with open(_rp, encoding="utf-8", errors="replace") as _fh:
+                    _rc = _fh.read()
+                if _rc:
+                    _red_min = 0 if cfg.compact_threshold_chars <= 2500 else cfg.compact_threshold_chars
+                    _how = "digesting" if len(_rc) > _red_min else "showing"
+                    tail_emit += (f"[hookbrake: output was redirected to {_rt} ({len(_rc):,} chars); "
+                                  f"{_how} it here so it does not need to be re-read. The raw file stays on disk.]" + "\n")
+                    if _how == "showing":
+                        tail_emit += _rc
+                        compact_redirect = False
+                    else:
+                        compact_redirect = True
+                    if redact and cfg.redact_secrets:
+                        red = redact_secrets(tail_emit, strict=cfg.strict_policy)
+                        tail_emit = red.text
+                        secrets_count += red.count
+                    if compact_redirect:
+                        from .compactor import compact_output as _co
+                        _comp = _co(_rc, threshold_chars=cfg.compact_threshold_chars,
+                                    min_input_chars=cfg.compact_min_input_chars,
+                                    artifacts_dir=cfg.artifacts_dir, pointer_mode=cfg.recovery_pointer)
+                        if _comp.was_compacted:
+                            tail_emit = tail_emit[:tail_emit.index("\n") + 1] + _comp.text
+                            chars_saved += _comp.chars_saved
+                            strategy += "+redirect-digest"
+
+    # Rerun-delta state tracks every run of this command, compacted or not.
+    state_dir = cfg.db_path.parent / "rerun"
+    cur_sigs = rerun_delta.failure_signatures(combined) if rc != 0 else None
+    prev_sigs = rerun_delta.load_previous(state_dir, session_id, resolved_cwd, cmd_str)
+
+    if crossed and compact and combined:
+        comp = compact_output(
+            combined,
+            threshold_chars=cutoff,
+            min_input_chars=cfg.compact_min_input_chars,
+            artifacts_dir=cfg.artifacts_dir,
+            pointer_mode=cfg.recovery_pointer,
+        )
+        v2_class = command_compaction_class(cmd_str)
+        if v2_class == "never" and len(combined) <= cfg.command_aware_hard_cap_chars and not digestable_log(combined):
+            comp = CompactionResult(text=combined, was_compacted=False, original_chars=len(combined),
+                                    final_chars=len(combined), strategy="passthrough")
+        if comp.was_compacted:
+            emit_text = comp.text
+            strategy = comp.strategy + "+stream"
+            if cur_sigs and prev_sigs and comp.artifact_path is not None:
+                delta = rerun_delta.describe(prev_sigs, cur_sigs)
+                if delta is None:
+                    pointer = "[hookbrake: " + _pointer_display(comp.artifact_path, cfg.recovery_pointer) + "]"
+                    reps = rerun_delta.bump_repeats(state_dir, session_id, resolved_cwd, cmd_str)
+                    emit_text = rerun_delta.same_failures_note(cur_sigs, pointer, repeats=reps)
+                    strategy += "+rerun-same"
+                else:
+                    rerun_delta.reset_repeats(state_dir, session_id, resolved_cwd, cmd_str)
+                    emit_text = delta + "\n" + emit_text
+                    strategy += "+rerun-delta"
+            tail_emit += emit_text
+            chars_saved += max(0, len(combined) - streamed - len(emit_text))
+        else:
+            # Rules pass the full output through: emit the held remainder so the model
+            # ends up with exactly the raw output, same as unwrapped.
+            tail_emit += combined[streamed:]
+            strategy += "+held-passthrough"
+    if state_dir is not None:
+        rerun_delta.save_current(state_dir, session_id, resolved_cwd, cmd_str, cur_sigs)
+
+    # v3b identical-retrieval nudge (additive trailing note, same as hold).
+    if state_dir is not None and ".hookbrake/artifacts/" in cmd_str and _re.match(
+            r"\s*(rg|grep|sed|cat|head|tail|awk|less|find|strings)\b", cmd_str):
+        seenp = state_dir / (session_id + ".retrieval-seen")
+        try:
+            seen = seenp.read_text().splitlines()
+        except OSError:
+            seen = []
+        if cmd_str in seen:
+            tail_emit += ("\n[hookbrake: this exact retrieval already ran above and its output is in context; "
+                          "scroll up instead of re-running it]")
+        else:
+            try:
+                with seenp.open("a") as fh:
+                    fh.write(cmd_str + "\n")
+            except OSError:
+                pass
+
+    # SO-D definition prefetch (additive trailing block, same as hold).
+    tail_emit += prefetch.prefetch_block(cmd_str, combined, resolved_cwd)
+
+    if tail_emit:
+        sys.stdout.write(("\n" if streamed and not tail_emit.startswith("\n") else "") + tail_emit)
+        if not tail_emit.endswith("\n"):
+            sys.stdout.write("\n")
+        sys.stdout.flush()
+
+    store.attach_post_result(
+        session_id=session_id,
+        tool_name="Bash",
+        output_hash=str(hash(combined)),
+        is_error=(rc != 0),
+        git_hash=compute_git_state_hash(resolved_cwd),
+        outcome="success" if rc == 0 else "failure",
+        call_id=loop.call_id,
+        output_chars=len(combined),
+    )
+    if secrets_count > 0 or chars_saved > 0:
+        store.record_metric(
+            session_id=session_id,
+            event_type="post_processed",
+            chars_saved=chars_saved,
+            secrets_redacted=secrets_count,
+            reason=strategy,
+        )
+
+    if os.name == "posix" and rc < 0:
+        return 128 - rc
+    return rc
+
+
 def run_wrapped_command(
     cmd: List[str],
     session_id: str = "wrap",
@@ -147,6 +394,11 @@ def run_wrapped_command(
     if not loop.allowed:
         sys.stderr.write(loop.reason + "\n")
         return 2
+
+    # v4: stream-cutoff mode is opt-in via HOOKBRAKE_WRAP_MODE=stream; default 'hold'
+    # (and any unrecognised value) keeps the v3 behaviour below untouched.
+    if _wrap_mode() == "stream":
+        return _run_stream(cmd, cmd_str, session_id, resolved_cwd, compact, redact, cfg, store, loop)
 
     try:
         proc = subprocess.run(
