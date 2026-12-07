@@ -188,7 +188,10 @@ def run_wrapped_command(
                 with open(_rp, encoding="utf-8", errors="replace") as _fh:
                     _rc = _fh.read()
                 if _rc:
-                    _how = "digesting" if len(_rc) > _REDIRECT_DIGEST_MIN_CHARS else "showing"
+                    # v3e: when the operator raises the compaction threshold, the redirect digest
+                    # follows it (small redirected logs are merely pointed to, not inlined).
+                    _red_min = 0 if cfg.compact_threshold_chars <= 2500 else cfg.compact_threshold_chars
+                    _how = "digesting" if len(_rc) > _red_min else "showing"
                     _marker = (f"[hookbrake: output was redirected to {_rt} ({len(_rc):,} chars); "
                                f"{_how} it here so it does not need to be re-read. The raw file stays on disk.]" + "\n")
                     # Recorded v3c firings all had empty captured output (cmd > log 2>&1);
@@ -229,7 +232,9 @@ def run_wrapped_command(
         # (1,500 chars) whatever the command, because their content is reproducible and the digest keeps
         # every failure id inline. File reads/searches/git output keep the full threshold.
         eff_threshold = cfg.compact_threshold_chars
-        if 1500 <= len(combined) <= cfg.compact_threshold_chars and digestable_log(combined):
+        # The 1500-char low band exists only at the default threshold; when the operator raises the
+        # threshold (v3e HOOKBRAKE_COMPACT_THRESHOLD_CHARS) small digestable logs pass through too.
+        if cfg.compact_threshold_chars <= 2500 and 1500 <= len(combined) <= cfg.compact_threshold_chars and digestable_log(combined):
             eff_threshold = 1500
         comp = compact_output(
             combined,

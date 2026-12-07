@@ -409,4 +409,16 @@ def load_config(cwd: str | Path | None = None) -> HookBrakeConfig:
 
     for name, value in baseline.items():
         setattr(cfg, name, value)
+    # Operator env override (v3e): lets the operator raise the F1 compaction threshold for
+    # small-output tasks where digesting costs more steps than it saves (suite: losses <=5.4k
+    # re-billed chars, wins >=13.9k). Fail-safe: unset, unparsable, or <=0 keeps the configured
+    # value (never raises, never disables policy fields).
+    env_thr = os.environ.get("HOOKBRAKE_COMPACT_THRESHOLD_CHARS")
+    if env_thr is not None:
+        try:
+            v = int(str(env_thr).strip())
+            if v > 0:
+                cfg.compact_threshold_chars = v
+        except (TypeError, ValueError):
+            pass
     return cfg
