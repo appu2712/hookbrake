@@ -12,13 +12,22 @@ from .adapters import HarnessType, HookEvent
 from .circuit_breaker import check_loop_breaker
 from .state import compute_git_state_hash
 import re as _re
-from .compactor import CompactionResult, _pointer_display, compact_output, command_compaction_class, digestable_log
 
 _TESTLOG_RX = _re.compile(r"test session starts|\d+ (passed|failed)|ERROR collecting|=+ (FAILURES|ERRORS) =+|short test summary|Traceback \(most recent")
+
+# v4.1 lazy heavy modules (PREDICTION-V4-1): compactor/redactor/prefetch/rerun_delta are
+# imported on first use inside a process, never at module load, so the wrap/hook startup
+# cost inside the agent yield window stays minimal.
+_LAZY = {}
+def _lazy(name):
+    m = _LAZY.get(name)
+    if m is None:
+        import importlib
+        m = importlib.import_module('.' + name, __package__)
+        _LAZY[name] = m
+    return m
 from .config import ConfigError, HookBrakeConfig, load_config
 from .firewall import check_pre_tool_firewall
-from .redactor import redact_secrets
-from . import prefetch, rerun_delta
 from .state import StateStore
 
 
@@ -172,7 +181,7 @@ def _run_stream(
                 continue  # held; redaction and emission happen at command end
             pending = carry + chunk
             if redact and cfg.redact_secrets:
-                red = redact_secrets(pending, strict=cfg.strict_policy)
+                red = _lazy("redactor").redact_secrets(pending, strict=cfg.strict_policy)
                 pending = red.text
                 secrets_count += red.count
             if len(pending) <= _STREAM_CARRY_CHARS:
@@ -207,7 +216,7 @@ def _run_stream(
     combined_raw = "".join(all_parts)
     combined = combined_raw
     if redact and cfg.redact_secrets and combined:
-        red = redact_secrets(combined, strict=cfg.strict_policy)
+        red = _lazy("redactor").redact_secrets(combined, strict=cfg.strict_policy)
         combined = red.text
 
     chars_saved = 0
@@ -238,12 +247,11 @@ def _run_stream(
                     else:
                         compact_redirect = True
                     if redact and cfg.redact_secrets:
-                        red = redact_secrets(tail_emit, strict=cfg.strict_policy)
+                        red = _lazy("redactor").redact_secrets(tail_emit, strict=cfg.strict_policy)
                         tail_emit = red.text
                         secrets_count += red.count
                     if compact_redirect:
-                        from .compactor import compact_output as _co
-                        _comp = _co(_rc, threshold_chars=cfg.compact_threshold_chars,
+                        _comp = _lazy("compactor").compact_output(_rc, threshold_chars=cfg.compact_threshold_chars,
                                     min_input_chars=cfg.compact_min_input_chars,
                                     artifacts_dir=cfg.artifacts_dir, pointer_mode=cfg.recovery_pointer)
                         if _comp.was_compacted:
@@ -253,33 +261,33 @@ def _run_stream(
 
     # Rerun-delta state tracks every run of this command, compacted or not.
     state_dir = cfg.db_path.parent / "rerun"
-    cur_sigs = rerun_delta.failure_signatures(combined) if rc != 0 else None
-    prev_sigs = rerun_delta.load_previous(state_dir, session_id, resolved_cwd, cmd_str)
+    cur_sigs = _lazy("rerun_delta").failure_signatures(combined) if rc != 0 else None
+    prev_sigs = _lazy("rerun_delta").load_previous(state_dir, session_id, resolved_cwd, cmd_str)
 
     if crossed and compact and combined:
-        comp = compact_output(
+        comp = _lazy("compactor").compact_output(
             combined,
             threshold_chars=cutoff,
             min_input_chars=cfg.compact_min_input_chars,
             artifacts_dir=cfg.artifacts_dir,
             pointer_mode=cfg.recovery_pointer,
         )
-        v2_class = command_compaction_class(cmd_str)
-        if v2_class == "never" and len(combined) <= cfg.command_aware_hard_cap_chars and not digestable_log(combined):
-            comp = CompactionResult(text=combined, was_compacted=False, original_chars=len(combined),
+        v2_class = _lazy("compactor").command_compaction_class(cmd_str)
+        if v2_class == "never" and len(combined) <= cfg.command_aware_hard_cap_chars and not _lazy("compactor").digestable_log(combined):
+            comp = _lazy("compactor").CompactionResult(text=combined, was_compacted=False, original_chars=len(combined),
                                     final_chars=len(combined), strategy="passthrough")
         if comp.was_compacted:
             emit_text = comp.text
             strategy = comp.strategy + "+stream"
             if cur_sigs and prev_sigs and comp.artifact_path is not None:
-                delta = rerun_delta.describe(prev_sigs, cur_sigs)
+                delta = _lazy("rerun_delta").describe(prev_sigs, cur_sigs)
                 if delta is None:
-                    pointer = "[hookbrake: " + _pointer_display(comp.artifact_path, cfg.recovery_pointer) + "]"
-                    reps = rerun_delta.bump_repeats(state_dir, session_id, resolved_cwd, cmd_str)
-                    emit_text = rerun_delta.same_failures_note(cur_sigs, pointer, repeats=reps)
+                    pointer = "[hookbrake: " + _lazy("compactor")._pointer_display(comp.artifact_path, cfg.recovery_pointer) + "]"
+                    reps = _lazy("rerun_delta").bump_repeats(state_dir, session_id, resolved_cwd, cmd_str)
+                    emit_text = _lazy("rerun_delta").same_failures_note(cur_sigs, pointer, repeats=reps)
                     strategy += "+rerun-same"
                 else:
-                    rerun_delta.reset_repeats(state_dir, session_id, resolved_cwd, cmd_str)
+                    _lazy("rerun_delta").reset_repeats(state_dir, session_id, resolved_cwd, cmd_str)
                     emit_text = delta + "\n" + emit_text
                     strategy += "+rerun-delta"
             tail_emit += emit_text
@@ -290,7 +298,7 @@ def _run_stream(
             tail_emit += combined[streamed:]
             strategy += "+held-passthrough"
     if state_dir is not None:
-        rerun_delta.save_current(state_dir, session_id, resolved_cwd, cmd_str, cur_sigs)
+        _lazy("rerun_delta").save_current(state_dir, session_id, resolved_cwd, cmd_str, cur_sigs)
 
     # v3b identical-retrieval nudge (additive trailing note, same as hold).
     if state_dir is not None and ".hookbrake/artifacts/" in cmd_str and _re.match(
@@ -311,7 +319,7 @@ def _run_stream(
                 pass
 
     # SO-D definition prefetch (additive trailing block, same as hold).
-    tail_emit += prefetch.prefetch_block(cmd_str, combined, resolved_cwd)
+    tail_emit += _lazy("prefetch").prefetch_block(cmd_str, combined, resolved_cwd)
 
     if tail_emit:
         sys.stdout.write(("\n" if streamed and not tail_emit.startswith("\n") else "") + tail_emit)
@@ -419,7 +427,7 @@ def run_wrapped_command(
 
     secrets_count = 0
     if redact and cfg.redact_secrets and combined:
-        red = redact_secrets(combined, strict=cfg.strict_policy)
+        red = _lazy("redactor").redact_secrets(combined, strict=cfg.strict_policy)
         combined = red.text
         secrets_count = red.count
         if secrets_count > 0:
@@ -452,7 +460,7 @@ def run_wrapped_command(
                     if _how == "showing":
                         compact = False
                     if redact and cfg.redact_secrets:
-                        red = redact_secrets(combined, strict=cfg.strict_policy)
+                        red = _lazy("redactor").redact_secrets(combined, strict=cfg.strict_policy)
                         combined = red.text
                         secrets_count += red.count
 
@@ -471,13 +479,13 @@ def run_wrapped_command(
     # Rerun delta (wrapper only): compare per-test failure signatures with the previous run
     # of this same command; failure details are only collapsed when they are identical.
     state_dir = cfg.db_path.parent / "rerun"
-    cur_sigs = rerun_delta.failure_signatures(redact_input) if proc.returncode != 0 else None
-    prev_sigs = rerun_delta.load_previous(state_dir, session_id, resolved_cwd, cmd_str)
+    cur_sigs = _lazy("rerun_delta").failure_signatures(redact_input) if proc.returncode != 0 else None
+    prev_sigs = _lazy("rerun_delta").load_previous(state_dir, session_id, resolved_cwd, cmd_str)
     if compact and combined and cfg.command_aware_compaction:
-        v2_class = command_compaction_class(cmd_str)
-        if v2_class == "never" and len(combined) <= cfg.command_aware_hard_cap_chars and not digestable_log(combined):
+        v2_class = _lazy("compactor").command_compaction_class(cmd_str)
+        if v2_class == "never" and len(combined) <= cfg.command_aware_hard_cap_chars and not _lazy("compactor").digestable_log(combined):
             compact = False
-        elif v2_class == "unknown" and not digestable_log(combined):
+        elif v2_class == "unknown" and not _lazy("compactor").digestable_log(combined):
             v2_unknown = True
     if compact and combined:
         # v3 mask-at-birth: replayable bulk logs (test/build/install output) digest from a lower band
@@ -486,9 +494,9 @@ def run_wrapped_command(
         eff_threshold = cfg.compact_threshold_chars
         # The 1500-char low band exists only at the default threshold; when the operator raises the
         # threshold (v3e HOOKBRAKE_COMPACT_THRESHOLD_CHARS) small digestable logs pass through too.
-        if cfg.compact_threshold_chars <= 2500 and 1500 <= len(combined) <= cfg.compact_threshold_chars and digestable_log(combined):
+        if cfg.compact_threshold_chars <= 2500 and 1500 <= len(combined) <= cfg.compact_threshold_chars and _lazy("compactor").digestable_log(combined):
             eff_threshold = 1500
-        comp = compact_output(
+        comp = _lazy("compactor").compact_output(
             combined,
             threshold_chars=eff_threshold,
             min_input_chars=cfg.compact_min_input_chars,
@@ -496,27 +504,27 @@ def run_wrapped_command(
             pointer_mode=cfg.recovery_pointer,
         )
         if v2_unknown and (comp.original_chars <= 2 * cfg.compact_threshold_chars or comp.final_chars > int(0.6 * comp.original_chars)):
-            comp = CompactionResult(text=combined, was_compacted=False, original_chars=len(combined), final_chars=len(combined), strategy="passthrough")
+            comp = _lazy("compactor").CompactionResult(text=combined, was_compacted=False, original_chars=len(combined), final_chars=len(combined), strategy="passthrough")
         combined = comp.text
         chars_saved = comp.chars_saved
         strategy = comp.strategy
         if cur_sigs and prev_sigs and comp.was_compacted and comp.artifact_path is not None:
-            delta = rerun_delta.describe(prev_sigs, cur_sigs)
+            delta = _lazy("rerun_delta").describe(prev_sigs, cur_sigs)
             if delta is None:
-                pointer = "[hookbrake: " + _pointer_display(comp.artifact_path, cfg.recovery_pointer) + "]"
-                reps = rerun_delta.bump_repeats(state_dir, session_id, resolved_cwd, cmd_str)
-                new_text = rerun_delta.same_failures_note(cur_sigs, pointer, repeats=reps)
+                pointer = "[hookbrake: " + _lazy("compactor")._pointer_display(comp.artifact_path, cfg.recovery_pointer) + "]"
+                reps = _lazy("rerun_delta").bump_repeats(state_dir, session_id, resolved_cwd, cmd_str)
+                new_text = _lazy("rerun_delta").same_failures_note(cur_sigs, pointer, repeats=reps)
                 chars_saved += max(0, len(combined) - len(new_text))
                 combined = new_text
                 strategy = strategy + "+rerun-same"
             else:
-                rerun_delta.reset_repeats(state_dir, session_id, resolved_cwd, cmd_str)
+                _lazy("rerun_delta").reset_repeats(state_dir, session_id, resolved_cwd, cmd_str)
                 combined = delta + "\n" + combined
                 strategy = strategy + "+rerun-delta"
     # Rerun-delta state tracks every run of this command, compacted or not: a passing
     # run must reset the previous-failure baseline even when v2 passed it through whole.
     if state_dir is not None:
-        rerun_delta.save_current(state_dir, session_id, resolved_cwd, cmd_str, cur_sigs)
+        _lazy("rerun_delta").save_current(state_dir, session_id, resolved_cwd, cmd_str, cur_sigs)
     # v3b identical-retrieval nudge: a byte-identical read of an artifact log already returned its
     # answer once; repeating it wastes a whole agent turn (~35k cached tokens measured on LV3-typ).
     if state_dir is not None and ".hookbrake/artifacts/" in cmd_str and _re.match(
@@ -538,7 +546,7 @@ def run_wrapped_command(
 
     # SO-D (v3e/v3f): definition prefetch - append matched definitions' source
     # blocks to rg/grep definition-search results (append-only, capped; PREDICTION-SO1 S4).
-    combined += prefetch.prefetch_block(cmd_str, combined, resolved_cwd)
+    combined += _lazy("prefetch").prefetch_block(cmd_str, combined, resolved_cwd)
 
     store.attach_post_result(
         session_id=session_id,

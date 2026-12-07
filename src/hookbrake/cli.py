@@ -14,17 +14,16 @@ from typing import List, Optional
 
 from . import __version__
 from .adapters import HarnessType, format_hook_decision, parse_hook_event
-from .audit import audit_sessions
-from .ceiling import CeilingReport, analyze_transcript
 from .circuit_breaker import _hash_args, check_loop_breaker
-from .compactor import compact_output, CompactionResult, command_compaction_class, digestable_log
 from .config import ConfigError, HookBrakeConfig, load_config
 from .firewall import check_pre_tool_firewall
-from .installer import install_hooks
-from .redactor import redact_secrets
 from .state import StateStore, compute_git_state_hash
 from .autowrap import rewrite_run_command
-from .wrapper import run_wrapped_command
+
+# v4.1 fast startup (PREDICTION-V4-1): the PreToolUse hook path is latency-critical (its
+# runtime sits inside the agent's yield window), so heavy modules used only by other
+# subcommands or by the post_tool branch are imported lazily at first use:
+# audit, ceiling, compactor, installer, redactor, wrapper.
 
 def _tool_input_command(tool_input):
     """Best-effort shell command string from a tool call's input (Bash/shell tools)."""
@@ -213,6 +212,10 @@ def _handle_hook(args: argparse.Namespace) -> int:
     if not text:
         return 0
 
+    # Lazy (v4.1): post_tool-only modules stay off the pre_tool hot path.
+    from .compactor import CompactionResult, command_compaction_class, compact_output, digestable_log
+    from .redactor import redact_secrets
+
     secrets_count = 0
     secret_warning = ""
     if config.redact_secrets:
@@ -280,6 +283,7 @@ def _handle_hook(args: argparse.Namespace) -> int:
 
 
 def _handle_audit(args: argparse.Namespace) -> int:
+    from .audit import audit_sessions  # lazy (v4.1)
     target = Path(args.path) if args.path else None
     if target is not None and not target.exists():
         sys.stderr.write(f"Error: Path not found: '{args.path}'\n")
@@ -324,7 +328,7 @@ def _handle_audit(args: argparse.Namespace) -> int:
     return 0
 
 
-def _print_ceiling(report: CeilingReport) -> None:
+def _print_ceiling(report) -> None:
     print(f"\n=== HookBrake Compression Ceiling: {Path(report.path).name} ===")
     print(f"  Format:                {report.source_format}")
     print(f"  Model calls:           {report.calls}")
@@ -354,6 +358,7 @@ def _print_ceiling(report: CeilingReport) -> None:
 
 
 def _handle_ceiling(args: argparse.Namespace) -> int:
+    from .ceiling import CeilingReport, analyze_transcript  # lazy (v4.1)
     target = Path(args.path)
     if not target.exists():
         sys.stderr.write(f"Error: Path not found: '{args.path}'\n")
@@ -379,6 +384,8 @@ def _handle_ceiling(args: argparse.Namespace) -> int:
 
 
 def _handle_compact(args: argparse.Namespace) -> int:
+    from .compactor import compact_output  # lazy (v4.1)
+    from .redactor import redact_secrets  # lazy (v4.1)
     raw = _read_text_input(args.target)
     cfg = load_config()
     artifacts = cfg.artifacts_dir if args.save_artifacts else None
@@ -551,6 +558,7 @@ def _handle_artifact(args: argparse.Namespace) -> int:
 
 
 def _handle_redact(args: argparse.Namespace) -> int:
+    from .redactor import redact_secrets  # lazy (v4.1)
     raw = _read_text_input(args.target)
     cfg = load_config()
     res = redact_secrets(raw, strict=args.strict or cfg.strict_policy)
@@ -564,6 +572,7 @@ def _handle_redact(args: argparse.Namespace) -> int:
 
 
 def _handle_install(args: argparse.Namespace) -> int:
+    from .installer import install_hooks  # lazy (v4.1)
     if not (args.claude or args.gemini or args.cursor or args.antigravity or args.codex):
         args.claude = True
     res = install_hooks(
@@ -633,6 +642,7 @@ def _expand_cmd_file(path: str, windows: Optional[bool] = None) -> List[str]:
 
 
 def _handle_wrap(args: argparse.Namespace) -> int:
+    from .wrapper import run_wrapped_command  # lazy (v4.1): wrap-only import
     if getattr(args, "cmd_file", None):
         trailing = [c for c in (args.cmd or []) if c != "--"]
         if trailing:
