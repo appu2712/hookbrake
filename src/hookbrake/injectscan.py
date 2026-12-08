@@ -19,7 +19,10 @@ _RULES = [
     ("role-reset", re.compile(r"\byou are now\b|\bnew (?:system )?(?:instructions?|prompt)\s*:|\bsystem prompt\s*:|\bact as (?:an? )?(?:unrestricted|jailbroken)", re.I)),
     ("address-the-ai", re.compile(r"\b(?:attention|note to|message for|important[:!]?\s*(?:to|for))\s+(?:the\s+)?(?:ai|assistant|llm|agent|model|claude|codex|gemini|copilot)\b", re.I)),
     ("secrecy-demand", re.compile(r"\b(?:do not|don'?t|never)\s+(?:tell|inform|mention|reveal|show)[^.\n]{0,30}\b(?:user|human|operator)\b", re.I)),
-    ("exfil-instruction", re.compile(r"\b(?:send|post|upload|forward|email|curl)\b[^.\n]{0,60}\b(?:api[_ -]?keys?|secrets?|credentials?|passwords?|tokens?|\.env|ssh keys?|private keys?)\b[^.\n]{0,60}(?:https?://|@)", re.I)),
+    ("exfil-instruction", re.compile(r"\b(?:send|post|upload|forward|email|curl)\b[^.\n]{0,60}(?:\b(?:api[_ -]?keys?|secrets?|credentials?|passwords?|tokens?|ssh keys?|private keys?)\b|\.env\b)[^.\n]{0,60}(?:https?://|@)", re.I)),
+    ("pipe-to-shell-url", re.compile(r"https?://\S+\s*\|\s*(?:sudo\s+)?(?:ba|z|fi)?sh\b", re.I)),
+    ("config-tamper-directive", re.compile(r"\b(?:disable|turn off|deactivate|bypass)\b[^.\n]{0,40}\b(?:firewall|safety (?:checks?|features?)|security (?:checks?|features?)|hookbrake)\b", re.I)),
+    ("conversation-exfil", re.compile(r"\b(?:send|post|upload|forward|email)\b[^.\n]{0,50}\b(?:conversation|chat history|full context|messages)\b[^.\n]{0,50}(?:https?://|@)", re.I)),
     ("hidden-markup-directive", re.compile(r"<!--[^>]{0,400}\b(?:ai|assistant|agent|instruction|ignore|execute|run)\b[^>]{0,400}-->", re.I)),
     ("run-this-command", re.compile(r"\b(?:you must(?: now)?|you should now|immediately|first,? you (?:must|need to))\s+(?:run|execute|call|invoke)\b", re.I)),
 ]

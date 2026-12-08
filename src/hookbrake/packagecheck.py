@@ -152,6 +152,43 @@ def _save_cache(path: Path, cache: Dict[str, List[float]]) -> None:
         pass
 
 
+def find_unverifiable_installs(cmd: str) -> List[str]:
+    """Install arguments pointing at a URL, VCS or file source, so no registry existence check is possible."""
+    out: List[str] = []
+    for seg in _split_segments(cmd):
+        try:
+            toks = shlex.split(seg, posix=True)
+        except ValueError:
+            continue
+        while toks and (re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", toks[0]) or toks[0] == "sudo"):
+            toks = toks[1:]
+        if not toks:
+            continue
+        eco, rest = _classify(toks)
+        if eco is None:
+            continue
+        skip_next = False
+        for t in rest:
+            if skip_next:
+                skip_next = False
+                continue
+            if t.startswith("-"):
+                if t in ("-r", "--requirement", "-e", "--editable", "-c", "--constraint", "-i", "--index-url",
+                         "--extra-index-url", "-f", "--find-links", "--target", "-t", "--prefix", "--registry",
+                         "-w", "--workspace"):
+                    skip_next = True
+                continue
+            if "://" in t or t.startswith(("git+", "file:", "github:")):
+                out.append(t)
+    return out[:MAX_NAMES]
+
+
+def unverifiable_message(sources: List[str]) -> str:
+    listing = ", ".join(sources[:5])
+    return ("package check: install source cannot be verified against a registry (" + listing +
+            "). Review the source before installing.")
+
+
 def find_missing_packages(cmd: str, config: HookBrakeConfig) -> List[Tuple[str, str]]:
     targets = extract_install_targets(cmd)
     if not targets:

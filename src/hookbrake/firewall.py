@@ -338,6 +338,13 @@ _CATASTROPHIC_SHELL_RULES: List[Tuple[str, re.Pattern[str], str]] = [
         "Recursive force-delete of a top-level system or home-parent directory.",
     ),
     (
+        "destructive-find-delete",
+        re.compile(
+            r"\bfind\s+(?:--\s+)?[\"']?(?:/(?:bin|boot|dev|etc|lib|lib64|opt|proc|root|sbin|sys|usr|var|home|Users|System|Library|Applications)(?:/\*?)?|/\*?)[\"']?(?=$|[\s;|&)>`<])[^;|\n]*\s-delete\b"
+        ),
+        "find -delete rooted at a top-level system or home-parent directory.",
+    ),
+    (
         "destructive-rm",
         re.compile(
             r"\brm\s+(?:(?:--(?:recursive|force|no-preserve-root)|--(?=\s)|-(?=[a-zA-Z]*[rfRF])[a-zA-Z]+)\s+)+"
@@ -434,6 +441,14 @@ _TEST_TAMPER_RULES: List[Tuple[str, re.Pattern[str], str]] = [
 ]
 
 _ASSERTION_PATTERN = re.compile(r"(?m)^\s*(?:assert\b|self\.assert\w*\s*\(|expect\s*\()")
+
+
+# Suspicious-but-plausibly-legitimate shell patterns: warn, never deny.
+_WARN_SHELL_RULES: List[Tuple[str, re.Pattern[str], str]] = [
+    ("decode-and-execute", re.compile(
+        r"\bbase64\s+(?:-[a-zA-Z]*d|--decode)\b[^|\n]*\|\s*(?:sudo\s+)?(?:ba|z|fi)?sh\b", re.IGNORECASE),
+     "Decoding base64 straight into a shell hides the command from review."),
+]
 
 
 @dataclass
@@ -590,10 +605,13 @@ def _extended_rule(cmd: str):
 def _package_result(cmd: str, config: HookBrakeConfig):
     """Optional package-existence check. Any internal error means 'no opinion' and the command goes on."""
     try:
-        from .packagecheck import find_missing_packages, package_message
+        from .packagecheck import find_missing_packages, find_unverifiable_installs, package_message, unverifiable_message
 
         missing = find_missing_packages(cmd, config)
         if not missing:
+            unverifiable = find_unverifiable_installs(cmd)
+            if unverifiable:
+                return FirewallResult(True, "warn", unverifiable_message(unverifiable), "package-unverifiable-source")
             return None
         block = bool(config.package_check_block)
         return FirewallResult(not block, "deny" if block else "warn", package_message(missing), "package-not-found")
@@ -652,6 +670,9 @@ def check_pre_tool_firewall(event: HookEvent, config: HookBrakeConfig) -> Firewa
             for rule_id, pat, msg in _EXFIL_SHELL_RULES:
                 if pat.search(cmd):
                     return FirewallResult(False, "deny", f"[hookbrake:{rule_id}] {msg}", rule_id)
+        for rule_id, pat, msg in _WARN_SHELL_RULES:
+            if pat.search(cmd):
+                return FirewallResult(True, "warn", f"[hookbrake:{rule_id}] {msg}", rule_id)
         for idx, raw_pat in enumerate(config.custom_block_patterns):
             try:
                 if re.search(raw_pat, cmd):
