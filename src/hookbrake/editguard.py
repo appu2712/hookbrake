@@ -141,3 +141,50 @@ def log_fire(session_id: str, note: str) -> None:
             fh.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} session={session_id} kind={kind} detail={detail}\n")
     except Exception:
         pass
+
+
+def tool_input_patch_text(tool_name: str, tool_input: Any) -> str:
+    """Synthesize apply_patch-style patch text from an editor-tool call (edit_file/write_file and equivalents).
+
+    The notices scan codex apply_patch text: a "*** Update File: <path>" header plus "+"/"-" prefixed
+    lines. Editor tools carry the same information as path + old/new content fields, so rebuild that
+    shape here and let edit_guard_notice run unchanged. Returns "" when no path or no written content
+    is found, and never raises: a notice must never break a tool call.
+    """
+    try:
+        if not isinstance(tool_input, dict):
+            return ""
+        path = ""
+        for key in ("file_path", "path", "TargetFile", "target_file", "filename"):
+            val = tool_input.get(key)
+            if isinstance(val, str) and val:
+                path = val
+                break
+        old_parts: List[str] = []
+        new_parts: List[str] = []
+        for k in ("old_string", "old_str", "OldString", "oldText", "TargetContent"):
+            if isinstance(tool_input.get(k), str):
+                old_parts.append(tool_input[k])
+        for k in ("content", "Content", "new_string", "new_str", "NewString", "newText", "ReplacementContent", "CodeContent", "code_edit", "CodeEdit"):
+            if isinstance(tool_input.get(k), str):
+                new_parts.append(tool_input[k])
+        edits = tool_input.get("edits") or tool_input.get("ReplacementChunks")
+        if isinstance(edits, list):
+            for item in edits:
+                if isinstance(item, dict):
+                    for ok in ("old_string", "old_str", "OldString", "TargetContent"):
+                        if isinstance(item.get(ok), str):
+                            old_parts.append(item[ok])
+                    for nk in ("new_string", "new_str", "NewString", "content", "Content", "ReplacementContent"):
+                        if isinstance(item.get(nk), str):
+                            new_parts.append(item[nk])
+        if not path or not new_parts:
+            return ""
+        lines = [f"*** Update File: {path}"]
+        for part in old_parts:
+            lines.extend("-" + ln for ln in part.splitlines())
+        for part in new_parts:
+            lines.extend("+" + ln for ln in part.splitlines())
+        return "\n".join(lines)
+    except Exception:
+        return ""

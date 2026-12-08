@@ -139,7 +139,27 @@ def _handle_hook(args: argparse.Namespace) -> int:
                     session_id="agy-" + event.session_id,
                     cmds_dir=config.artifacts_dir.parent / "cmds",
                 )
-            warn = fw.reason if fw.action == "warn" else ""
+            note = ""
+            if event.tool_name.strip().lower() in ("edit_file", "write_file"):
+                # Non-blocking notice when an edit reaches for test-client internals, edits a test helper,
+                # adds a warnings filter, or monkeypatches - the same guard codex gets on apply_patch.
+                # Never denies, never rewrites, never fails the call.
+                try:
+                    from .editguard import edit_guard_notice, tool_input_patch_text
+                    note = edit_guard_notice(
+                        tool_input_patch_text(event.tool_name, event.tool_input),
+                        config.artifacts_dir.parent / "guard",
+                        event.session_id,
+                    )
+                except Exception:
+                    note = ""
+                if note:
+                    try:
+                        from .editguard import log_fire
+                        log_fire(event.session_id, note)
+                    except Exception:
+                        pass
+            warn = "\n".join(p for p in (fw.reason if fw.action == "warn" else "", note) if p)
             code, out = format_hook_decision(event, "allow", warning=warn, rewritten_args=rewritten)
             if out:
                 print(out)

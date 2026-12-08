@@ -13,7 +13,7 @@ from .config import HookBrakeConfig
 from .redactor import redact_secrets
 
 _SHELL_TOOLS = {"bash", "run_command", "run_shell_command", "shell", "execute_command", "terminal"}
-_WRITE_TOOLS = {"write", "edit", "multiedit", "replace", "write_file", "write_to_file", "replace_file_content", "multi_replace_file_content"}
+_WRITE_TOOLS = {"write", "edit", "edit_file", "multiedit", "replace", "write_file", "write_to_file", "replace_file_content", "multi_replace_file_content"}
 _READ_TOOLS = {"read", "read_file", "view_file"}
 
 _PATH_END = r"""(?=$|[\s"'`;|&)>])"""
