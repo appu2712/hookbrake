@@ -100,12 +100,14 @@ def test_invalid_gate_falls_back_to_profit(tmp_path):
 
 def test_switches_evidence_file_written(tmp_path):
     _run_spew(tmp_path, 30000)
-    files = list((tmp_path / "hb" / "artifacts").glob("switches-*.json"))
+    files = list((tmp_path / "hb").glob("switches-*.json"))
     assert files, "switches-*.json missing"
     rec = json.loads(files[0].read_text())
-    assert rec["wrap_mode"] == "stream" and rec["threshold_chars"] == 12000
+    # schema matches the original v4g's per-run evidence files
+    assert rec["wrap_mode"] == "stream" and rec["compact_threshold_chars"] == 12000
     assert rec["stream_digest"] is True and rec["digest_gate"] == "profit"
-    assert rec["yield_hint"] is False
+    assert rec["yield_hint"] is False and rec["command_aware_compaction"] is True
+    assert rec["session_id"] in files[0].name
 
 
 def test_toml_switch_read(tmp_path):

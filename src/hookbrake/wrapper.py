@@ -299,7 +299,6 @@ def _run_stream(
 
     if crossed and compact and combined:
         stream_digest, digest_gate, yield_hint = _stream_switches(cfg, resolved_cwd)
-        held_chars = len(combined) - streamed
         comp = compact_output(
             combined,
             threshold_chars=cutoff,
@@ -318,7 +317,7 @@ def _run_stream(
         elif digest_gate == "size2x" and len(combined) < 2 * cutoff:
             comp = CompactionResult(text=combined, was_compacted=False, original_chars=len(combined),
                                     final_chars=len(combined), strategy="passthrough-size2x")
-        elif digest_gate == "profit" and comp.was_compacted and len(comp.text) >= held_chars:
+        elif digest_gate == "profit" and comp.was_compacted and len(comp.text) >= len(combined):
             comp = CompactionResult(text=combined, was_compacted=False, original_chars=len(combined),
                                     final_chars=len(combined), strategy="passthrough-profit")
         if comp.was_compacted:
@@ -375,13 +374,18 @@ def _run_stream(
     if crossed:
         try:
             _sd, _dg, _yh = _stream_switches(cfg, resolved_cwd)
-            _swp = cfg.artifacts_dir / f"switches-{session_id}.json"
+            _swp = cfg.home_dir / f"switches-{session_id}.json"
             _swp.parent.mkdir(parents=True, exist_ok=True)
             if not _swp.exists():
                 _swp.write_text(_json.dumps({
-                    "wrap_mode": _wrap_mode(), "threshold_chars": cutoff,
-                    "stream_digest": _sd, "digest_gate": _dg, "yield_hint": _yh,
-                }))
+                    "stream_digest": _sd,
+                    "digest_gate": _dg,
+                    "yield_hint": _yh,
+                    "compact_threshold_chars": cutoff,
+                    "command_aware_compaction": bool(cfg.command_aware_compaction),
+                    "wrap_mode": _wrap_mode(),
+                    "session_id": session_id,
+                }, indent=2))
         except OSError:
             pass
     store.attach_post_result(
