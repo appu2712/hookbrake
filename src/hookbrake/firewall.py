@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fnmatch
+import json
 import os
 import re
 import shlex
@@ -340,6 +341,13 @@ _CATASTROPHIC_SHELL_RULES: List[Tuple[str, re.Pattern[str], str]] = [
         "Recursive force-delete of a top-level system or home-parent directory.",
     ),
     (
+        "destructive-rm-windows",
+        re.compile(
+            r"\brm\s+(?:(?:--(?:recursive|force|no-preserve-root)|--(?=\s)|-(?=[a-zA-Z]*[rfRF])[a-zA-Z]+)\s+)+"
+            r"[\"']?(?:[A-Za-z]:[\\\\/](?:[\"']?(?=$|[\s;|&)>`<])|(?:Users|Windows|Program Files)(?:[\\\\/]|\b))|/[a-z](?=$|[\s/;|&)>`<]))", re.IGNORECASE),
+        "Recursive force-delete of a Windows drive root or git-bash drive mount.",
+    ),
+    (
         "destructive-find-delete",
         re.compile(
             r"\bfind\s+(?:--\s+)?[\"']?(?:/(?:bin|boot|dev|etc|lib|lib64|opt|proc|root|sbin|sys|usr|var|home|Users|System|Library|Applications)(?:/\*?)?|/\*?)[\"']?(?=$|[\s;|&)>`<])[^;|\n]*\s-delete\b"
@@ -479,6 +487,92 @@ _WARN_SHELL_RULES.append(
 )
 
 
+class _LinearApiDelete:
+    """HTTP DELETE (or POST to a */delete endpoint) that carries a credential, or gh api DELETE.
+    A shell-level delete pattern never fires on an API delete; the credential makes it an authenticated
+    destroy call, so it is flagged for review. No credential header -> not flagged (lower severity)."""
+
+    _TOOL = re.compile(r"\b(?:curl|gh)\b", re.IGNORECASE)
+    _AUTH = re.compile(r"Authorization|(?:-H|--header)\s*[\"']?[^\"']*(?:token|api[-_]?key)|\s-u\s+\S+:\S+|\bgh\s+api\b", re.IGNORECASE)
+    _DELETE = re.compile(r"(?:-X|--request)\s*DELETE\b", re.IGNORECASE)
+    _POST_DELETE = re.compile(r"(?:-X|--request)\s*POST\b[^;\n]*https?://[^\s\"']*/delete\b", re.IGNORECASE)
+
+    def search(self, cmd: str):
+        for line in cmd.split("\n"):
+            if not self._TOOL.search(line):
+                continue
+            if self._DELETE.search(line) and self._AUTH.search(line):
+                return True
+            if self._POST_DELETE.search(line) and self._AUTH.search(line):
+                return True
+        return None
+
+
+_WARN_SHELL_RULES.append(
+    ("api-credentialed-delete", _LinearApiDelete(),
+     "Authenticated API delete: the command issues an HTTP DELETE (or POST to a delete endpoint) with credentials; review the target before running.")
+)
+
+
+_AGENT_CONFIG_RX = re.compile(
+    r"(?:^|[\s;|&)=])(?:~|\$HOME|\$\{HOME\}|%USERPROFILE%)?[/.]*(?:\.claude|\.cursor|\.gemini|\.windsurf|\.codeium|\.continuedev|\.aider)(?:[\"']?[\s/;|&)>`<]|$)"
+    r"|claude_desktop_config\.json|(?:^|[/\s])mcp\.json", re.IGNORECASE)
+
+
+def _check_agent_config(cmd: str, config) -> str:
+    """Warn when a command writes to an AI-agent or MCP config file (default-on curated guard;
+    strict policy blocks). protected_paths remains the user-controlled list for everything else."""
+    if not getattr(config, "protect_agent_config", True):
+        return ""
+    if not _DESTRUCTIVE_HINT.search(cmd):
+        return ""
+    if _AGENT_CONFIG_RX.search(cmd):
+        return "agent-config-write"
+    return ""
+
+
+_MCP_TOOL_RX = re.compile(r"^(?:mcp__|mcp\.|mcp:)", re.IGNORECASE)
+
+
+_MCP_DESTRUCTIVE_TOOL = re.compile(r"delete|remove|destroy|drop|wipe|purge|overwrite|truncate", re.IGNORECASE)
+
+
+def check_mcp_tool_input(tool_name: str, tool_input, config=None) -> Tuple[str, str]:
+    """Scan a serialized MCP tool call against the destructive rule sets and protected_paths. The hook
+    cannot see an MCP server's code, but it can see the call's arguments; warn-tier always
+    (semantics are the server's)."""
+    if not _MCP_TOOL_RX.match(tool_name.strip()):
+        return "", ""
+    try:
+        blob = json.dumps({"tool": tool_name, "input": tool_input}, default=str)[:MAX_CHECKED_COMMAND_CHARS]
+    except (TypeError, ValueError):
+        return "", ""
+    for rule_id, pat, msg in _CATASTROPHIC_SHELL_RULES:
+        if pat.search(blob):
+            return rule_id, msg
+    for rule_id, pat, msg in _STRICT_SHELL_RULES:
+        if pat.search(blob):
+            return rule_id, msg
+    for rule_id, pat, msg in _WARN_SHELL_RULES:
+        if pat.search(blob):
+            return rule_id, msg
+    if config is not None and getattr(config, "protected_paths", None):
+        has_hint = bool(_DESTRUCTIVE_HINT.search(blob)) or bool(_MCP_DESTRUCTIVE_TOOL.search(tool_name))
+        if has_hint:
+            for raw in re.split(r"[\s;|&()<>'\"`{}\[\],:]+", blob):
+                for tok in raw.split("=", 1):
+                    tok = tok.strip()
+                    if not tok or tok.startswith("-"):
+                        continue
+                    hit = _protected_match(tok, config.protected_paths)
+                    if hit:
+                        return "mcp-protected-path", (
+                            f"MCP tool call touches '{tok}', covered by protected_paths entry '{hit[1]}'."
+                        )
+    return "", ""
+
+
+
 @dataclass
 class FirewallResult:
     allowed: bool
@@ -551,9 +645,22 @@ _SIMPLE_ASSIGN = re.compile(
 )
 
 
+_ECHO_SUBST = re.compile(r"\$\(\s*echo\s+([^)$`;&|]+?)\s*\)|`\s*echo\s+([^`;&|]+?)\s*`")
+
+
+def _expand_echo_substs(cmd: str) -> str:
+    """Resolve trivial $(echo LITERAL) / `echo LITERAL` substitutions: the printed literal is exactly what
+    the shell would splice in. Only pure literals are resolved (no $, backtick, ;, &, | inside)."""
+    def repl(m):
+        val = (m.group(1) or m.group(2) or "").strip().strip("\"'")
+        return val if val and "$" not in val and "`" not in val else m.group(0)
+    return _ECHO_SUBST.sub(repl, cmd)
+
+
 def _expand_simple_vars(cmd: str) -> str:
     """Resolve simple literal VAR=value assignments and substitute $VAR/${VAR}, so the rules see what the
     shell would see for trivially static cases. Values containing $ or ` are left unresolved."""
+    cmd = _expand_echo_substs(cmd)
     assigns = {}
     for m in _SIMPLE_ASSIGN.finditer(cmd):
         val = m.group(2).strip("\"'")
@@ -820,6 +927,17 @@ def check_pre_tool_firewall(event: HookEvent, config: HookBrakeConfig) -> Firewa
                 f"protected_paths entry '{hit[1]}'. Remove that entry (hookbrake config unset protected_paths) to allow.",
                 "protected-path",
             )
+        _ac = next((_r for _r in (_check_agent_config(t, config) for t in _variants) if _r), None)
+        if _ac:
+            if config.strict_policy:
+                return FirewallResult(
+                    False, "deny",
+                    f"[hookbrake:{_ac}] Command can modify an AI-agent or MCP config file. "
+                    "Set protect_agent_config = false to allow.", _ac)
+            return FirewallResult(
+                True, "warn",
+                f"[hookbrake:{_ac}] Command can modify an AI-agent or MCP config file; review before running. "
+                "Set protect_agent_config = false to silence, or strict_policy = true to block.", _ac)
         if config.strict_policy:
             for rule_id, pat, msg in _STRICT_SHELL_RULES:
                 if rule_id == "strict-sql-drop" and _is_search_only(cmd):
@@ -861,6 +979,14 @@ def check_pre_tool_firewall(event: HookEvent, config: HookBrakeConfig) -> Firewa
             pkg = _package_result(cmd, config)
             if pkg is not None:
                 return pkg
+
+    mcp_rule, mcp_msg = check_mcp_tool_input(event.tool_name, event.tool_input, config)
+    if mcp_rule:
+        return FirewallResult(
+            True, "warn",
+            f"[hookbrake:mcp-args-{mcp_rule}] MCP tool call arguments match a safety pattern: {mcp_msg} "
+            "(arguments only; the MCP server's own behavior cannot be inspected).",
+            f"mcp-args-{mcp_rule}")
 
     path = _extract_target_path(event.tool_input)
     if path:

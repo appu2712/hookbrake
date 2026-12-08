@@ -259,6 +259,7 @@ class HookBrakeConfig:
     custom_block_patterns: List[str] = field(default_factory=list)
     # Paths and data stores the agent may never delete or overwrite (fs prefixes, ~ ok, or glob/URI patterns).
     protected_paths: List[str] = field(default_factory=list)
+    protect_agent_config: bool = True  # v3: curated guard for AI-agent/MCP config files (warn; strict blocks).
     readonly_poll_commands: List[str] = field(default_factory=list)
     # Session caps (0 = off). See caps.py.
     session_caps_enabled: bool = True
@@ -324,7 +325,7 @@ _BOOL_FIELDS = (
     "injection_scan",
     "secret_scan",
     "action_log",
-    "extended_firewall",
+    "extended_firewall", "protect_agent_config",
     "rate_limit_warning",
 )
 _INT_FIELDS = (

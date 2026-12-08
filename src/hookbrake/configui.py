@@ -224,6 +224,7 @@ SETTING_INFO: Dict[str, str] = {
     "custom_block_patterns": "Your own regexes; any matching command is blocked",
     "readonly_poll_commands": "Read-only commands allowed to repeat past the loop limit (e.g. sleep)",
     "protected_paths": "Folders or data stores the agent may never delete or overwrite (prefixes, ~ ok, or glob/URI patterns)",
+    "protect_agent_config": "Warn when a command writes or deletes AI-agent/MCP config files (.claude, mcp.json, etc.); strict blocks",
 }
 
 _PRESET_FEATURES: Dict[str, Dict[str, bool]] = {
