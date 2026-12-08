@@ -109,9 +109,9 @@ def _handle_config(args: argparse.Namespace) -> int:
     cfg = load_config()
     try:
         if args.config_cmd == "list":
-            print(configui.config_table(cfg))
+            print(configui.config_table_helped(cfg))
         elif args.config_cmd == "get":
-            print(configui._toml_literal(configui.effective(cfg)[configui._check_key(args.key)]))
+            print(configui.describe_setting(cfg, args.key))
         elif args.config_cmd == "set":
             value = configui.parse_value(args.key, args.value)
             path = configui.set_value(cfg, args.key, value)
@@ -123,6 +123,20 @@ def _handle_config(args: argparse.Namespace) -> int:
         sys.stderr.write(f"Error: {exc}\n")
         return 1
     return 0
+
+
+def _handle_setup(args: argparse.Namespace) -> int:
+    from . import configui
+
+    cfg = load_config()
+    try:
+        return configui.run_setup(cfg, preset=args.preset)
+    except configui.ConfigUIError as exc:
+        sys.stderr.write(f"Error: {exc}\n")
+        return 1
+    except EOFError:
+        sys.stderr.write("No input available; run `hookbrake setup --preset minimal|balanced|strict` instead.\n")
+        return 1
 
 
 def _handle_hook(args: argparse.Namespace) -> int:
@@ -810,6 +824,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_cu = cfg_sub.add_parser("unset", help="Remove KEY from the global config; the default applies.")
     p_cu.add_argument("key")
 
+    p_setup = sub.add_parser("setup", help="Guided setup: pick a preset (minimal / balanced / strict) and set protected paths.")
+    p_setup.add_argument("--preset", choices=["minimal", "balanced", "strict"], default=None,
+                         help="Apply a preset without the interactive prompts.")
+
     return parser
 
 
@@ -839,6 +857,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "report": _handle_report,
         "features": _handle_features,
         "config": _handle_config,
+        "setup": _handle_setup,
     }
     try:
         return handlers[args.command](args)

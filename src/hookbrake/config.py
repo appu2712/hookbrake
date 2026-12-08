@@ -257,6 +257,8 @@ class HookBrakeConfig:
     check_test_tampering: bool = True
     home_dir: Path = field(default_factory=_default_home)
     custom_block_patterns: List[str] = field(default_factory=list)
+    # Paths and data stores the agent may never delete or overwrite (fs prefixes, ~ ok, or glob/URI patterns).
+    protected_paths: List[str] = field(default_factory=list)
     readonly_poll_commands: List[str] = field(default_factory=list)
     # Session caps (0 = off). See caps.py.
     session_caps_enabled: bool = True
@@ -342,7 +344,7 @@ _INT_FIELDS = (
     "rate_limit_repeat_window_secs",
 )
 _ZERO_OK_INTS = ("compact_min_input_chars", "session_max_steps", "session_max_minutes", "session_max_same_command", "project_token_budget", "action_log_max_bytes")
-_LIST_FIELDS = ("custom_block_patterns", "readonly_poll_commands")
+_LIST_FIELDS = ("custom_block_patterns", "readonly_poll_commands", "protected_paths")
 
 
 def _flatten_for_lookup(data: Dict[str, Any]) -> Dict[str, Any]:

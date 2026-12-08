@@ -46,6 +46,25 @@ Values are validated with friendly errors (a typo suggests the setting you proba
 live in `~/.hookbrake/config.toml`; a repo's `hookbrake.toml` can only turn optional features on,
 never off. `HOOKBRAKE_DISABLE=caps,budget` still disables features for a single run.
 
+Guided setup and presets:
+
+```
+hookbrake setup                    # interactive: pick a starting point, set protected paths
+hookbrake setup --preset strict    # non-interactive
+#   minimal:  just the always-on core
+#   balanced: core plus the low-noise guards (extra firewall, injection/secret scans, action log)
+#   strict:   everything on, plus strict policy, package blocking, session caps and a token budget
+```
+
+List settings take comma-separated values:
+
+```
+hookbrake config set protected_paths /data,/backups,s3://prod-*
+#   The agent may never delete or overwrite protected paths: rm, dd, redirects, mv/cp, sed -i,
+#   find -delete and file-write tools are all denied on them. Prefixes and ~ work; glob/URI
+#   patterns like s3://prod-* match command text. Reads stay allowed.
+```
+
 ## Quickstart
 
 ### 1. Audit your existing local sessions first (read-only)

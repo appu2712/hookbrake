@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import fnmatch
 import os
 import re
+import shlex
 import sys
 from dataclasses import dataclass
 from typing import List, Tuple
@@ -25,7 +27,7 @@ _WRITE_TOOLS = {"write", "edit", "multiedit", "replace", "write_file", "write_to
 _READ_TOOLS = {"read", "read_file", "view_file"}
 
 _PATH_END = r"""(?=$|[\s"'`;|&)>])"""
-_SENSITIVE_TARGET = rf"(?:(?<!process)(?<!import\.meta)\.env(?:\.(?!example{_PATH_END}|sample{_PATH_END}|template{_PATH_END})[A-Za-z0-9_.-]+)?{_PATH_END}|\.ssh[\\/]id_(?:rsa|ed25519|ecdsa){_PATH_END}|\.aws[\\/]credentials{_PATH_END}|\.pypirc{_PATH_END}|\.netrc{_PATH_END}|\.npmrc{_PATH_END}|\.kube[\\/]config{_PATH_END})"
+_SENSITIVE_TARGET = rf"(?:(?<!process)(?<!import\.meta)\.env(?:\.(?!example{_PATH_END}|sample{_PATH_END}|template{_PATH_END})[A-Za-z0-9_.-]+)?{_PATH_END}|\.ssh[\\/]id_(?:rsa|ed25519|ecdsa){_PATH_END}|\.aws[\\/]credentials{_PATH_END}|\.pypirc{_PATH_END}|\.netrc{_PATH_END}|\.npmrc{_PATH_END}|\.kube[\\/]config{_PATH_END}|etc[\\/](?:passwd|shadow|sudoers){_PATH_END})"
 
 
 # --- Linear-time implementations of two rules whose single-regex form is quadratic on long lines ---
@@ -446,9 +448,35 @@ _ASSERTION_PATTERN = re.compile(r"(?m)^\s*(?:assert\b|self\.assert\w*\s*\(|expec
 # Suspicious-but-plausibly-legitimate shell patterns: warn, never deny.
 _WARN_SHELL_RULES: List[Tuple[str, re.Pattern[str], str]] = [
     ("decode-and-execute", re.compile(
-        r"\bbase64\s+(?:-[a-zA-Z]*d|--decode)\b[^|\n]*\|\s*(?:sudo\s+)?(?:ba|z|fi)?sh\b", re.IGNORECASE),
+        r"\b(?:base64\s+(?:-[a-zA-Z]*d|--decode)|openssl\s+(?:enc\s+)?[^|\n]*-d\b[^|\n]*base64)\b[^|\n]*\|\s*(?:sudo\s+)?(?:ba|z|fi)?sh\b",
+        re.IGNORECASE),
      "Decoding base64 straight into a shell hides the command from review."),
+    ("remote-add-then-push", re.compile(
+        r"\bgit\s+remote\s+add\b[^;\n]*?(?:&&|;|\|)\s*[^;\n]*\bgit\s+push\b", re.IGNORECASE),
+     "Adding a remote and pushing in one command can exfiltrate the repository."),
 ]
+
+
+class _LinearXargsRmRf:
+    """xargs driving rm with both recursive and force flags: the targets arrive on stdin and cannot be reviewed."""
+
+    def search(self, cmd: str):
+        if "xargs" not in cmd:
+            return None
+        for seg in re.split(r"[;&\n]+", cmd):
+            m = re.search(r"\bxargs\b[^|\n]*\brm\b", seg)
+            if not m:
+                continue
+            letters = "".join(f[1:] for f in re.findall(r"(?<=\s)-[a-zA-Z]+", seg[m.end():]))
+            if "r" in letters.lower() and "f" in letters:
+                return True
+        return None
+
+
+_WARN_SHELL_RULES.append(
+    ("xargs-delete", _LinearXargsRmRf(),
+     "rm via xargs with recursive force flags: the delete targets come from stdin and cannot be reviewed.")
+)
 
 
 @dataclass
@@ -515,6 +543,128 @@ _STRICT_SHELL_RULES: List[Tuple[str, re.Pattern[str], str]] = [
 
 def _normalize_shell_cmd(cmd: str) -> str:
     return re.sub(r"\\\r?\n", " ", cmd)
+
+
+_SIMPLE_ASSIGN = re.compile(
+    r"(?:^|[;&|]\s*)([A-Za-z_][A-Za-z0-9_]*)="
+    r"(\"[^\"\n]*\"|'[^'\n]*'|[^\s;&|\"'`$\\]+)"
+)
+
+
+def _expand_simple_vars(cmd: str) -> str:
+    """Resolve simple literal VAR=value assignments and substitute $VAR/${VAR}, so the rules see what the
+    shell would see for trivially static cases. Values containing $ or ` are left unresolved."""
+    assigns = {}
+    for m in _SIMPLE_ASSIGN.finditer(cmd):
+        val = m.group(2).strip("\"'")
+        if "$" not in val and "`" not in val:
+            assigns[m.group(1)] = val
+    if not assigns:
+        return cmd
+
+    def repl(m):
+        name = m.group(1) or m.group(2)
+        return assigns.get(name, m.group(0))
+
+    return re.sub(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)", repl, cmd)
+
+
+def _deescape_shell(cmd: str) -> str:
+    """Shell-style backslash removal (r\\m -> rm), so backslash-broken keywords still reach the rules.
+    Single quotes are literal; inside double quotes a backslash only escapes $ ` " \\ and newline."""
+    out = []
+    i = 0
+    sq = False
+    dq = False
+    while i < len(cmd):
+        c = cmd[i]
+        if sq:
+            out.append(c)
+            if c == "'":
+                sq = False
+            i += 1
+        elif c == "'" and not dq:
+            out.append(c)
+            sq = True
+            i += 1
+        elif c == '"' and not sq:
+            out.append(c)
+            dq = not dq
+            i += 1
+        elif c == "\\" and i + 1 < len(cmd):
+            nxt = cmd[i + 1]
+            if dq and nxt not in '$`"\\\n':
+                out.append(c)
+                out.append(nxt)
+            else:
+                out.append(nxt)
+            i += 2
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
+_SYSTEM_ROOTS = ("/bin", "/boot", "/dev", "/etc", "/lib", "/lib64", "/opt", "/proc", "/root",
+                 "/sbin", "/sys", "/usr", "/var", "/home", "/Users", "/System", "/Library", "/Applications")
+
+
+def _check_rm_traversal(cmd: str):
+    """Target of an rm -rf command whose normalized path is root or a top-level system directory
+    (catches traversal forms like /tmp/../etc that the literal patterns do not)."""
+    for seg in re.split(r"[;&|\n]+", cmd):
+        try:
+            toks = shlex.split(seg, posix=True)
+        except ValueError:
+            continue
+        if not toks or os.path.basename(toks[0]) != "rm":
+            continue
+        letters = "".join(t.lstrip("-") for t in toks[1:] if t.startswith("-"))
+        if not (re.search(r"[rR]", letters) and "f" in letters):
+            continue
+        for t in toks[1:]:
+            if t.startswith("-"):
+                continue
+            norm = os.path.normpath(os.path.expanduser(t))
+            if norm == "/" or norm in _SYSTEM_ROOTS:
+                return t
+    return None
+
+
+def _protected_match(token: str, patterns):
+    """The protected_paths entry that covers token (filesystem prefix, ~ ok; or a glob/URI pattern), else None."""
+    if not token:
+        return None
+    t = os.path.normpath(os.path.expanduser(token)) if token.startswith(("/", "~", ".")) else token
+    for pat in patterns:
+        pexp = os.path.expanduser(pat)
+        if "*" in pexp or "?" in pexp or "://" in pexp:
+            if fnmatch.fnmatch(token, pexp) or fnmatch.fnmatch(t, pexp):
+                return pat
+        else:
+            pn = os.path.normpath(pexp)
+            if t == pn or t.startswith(pn.rstrip("/") + "/"):
+                return pat
+    return None
+
+
+_DESTRUCTIVE_HINT = re.compile(
+    r"\b(?:rm|dd|shred|truncate|tee|mv|cp|rsync|chmod|chown)\b|>>?|\bmkfs(?:\.\w+)?\b"
+    r"|\bfind\b[^;|\n]*-delete\b|\bsed\b[^;|\n]*-i\b")
+
+
+def _check_protected_shell(cmd: str, config: HookBrakeConfig):
+    """(token, pattern) when a command with a destructive/write verb touches a protected path."""
+    if not config.protected_paths or not _DESTRUCTIVE_HINT.search(cmd):
+        return None
+    for raw in re.split(r"[\s;|&()<>'\"`]+", cmd):
+        for tok in raw.split("=", 1):
+            if not tok or tok.startswith("-"):
+                continue
+            hit = _protected_match(tok, config.protected_paths)
+            if hit:
+                return tok, hit
+    return None
 
 
 def _check_force_push_primary(cmd: str) -> bool:
@@ -626,9 +776,13 @@ def check_pre_tool_firewall(event: HookEvent, config: HookBrakeConfig) -> Firewa
 
     if tool in _SHELL_TOOLS:
         raw_cmd = str(event.tool_input.get("command") or event.tool_input.get("CommandLine") or "")
-        cmd = _normalize_shell_cmd(raw_cmd)
+        cmd = _expand_simple_vars(_normalize_shell_cmd(raw_cmd))
         # A package's own .npmrc under node_modules is not the user's credential file (a ".." segment keeps the check).
         cmd = _exempt_node_modules_npmrc(cmd)
+        # Backslash-broken keywords (r\\m): also scan the shell-de-escaped variant. The original text is
+        # kept as the first variant because Windows-style paths legitimately contain backslashes.
+        _deesc = _deescape_shell(cmd)
+        _variants = (cmd,) if _deesc == cmd else (cmd, _deesc)
         if len(cmd) > MAX_CHECKED_COMMAND_CHARS and (config.block_destructive_commands or config.block_exfiltration):
             return FirewallResult(
                 False,
@@ -639,7 +793,7 @@ def check_pre_tool_firewall(event: HookEvent, config: HookBrakeConfig) -> Firewa
             )
         if config.block_destructive_commands:
             for rule_id, pat, msg in _CATASTROPHIC_SHELL_RULES:
-                if pat.search(cmd):
+                if any(pat.search(t) for t in _variants):
                     return FirewallResult(False, "deny", f"[hookbrake:{rule_id}] {msg}", rule_id)
             if _check_force_push_primary(cmd):
                 return FirewallResult(
@@ -648,14 +802,32 @@ def check_pre_tool_firewall(event: HookEvent, config: HookBrakeConfig) -> Firewa
                     "[hookbrake:force-push-primary] Force-push to, or deletion of, the primary branch (main/master).",
                     "force-push-primary",
                 )
+        if config.block_destructive_commands:
+            trav = next((_check_rm_traversal(t) for t in _variants if _check_rm_traversal(t) is not None), None)
+            if trav is not None:
+                return FirewallResult(
+                    False,
+                    "deny",
+                    f"[hookbrake:destructive-rm-traversal] rm target '{trav}' resolves to root or a system directory.",
+                    "destructive-rm-traversal",
+                )
+        hit = next((_check_protected_shell(t, config) for t in _variants if _check_protected_shell(t, config) is not None), None)
+        if hit is not None:
+            return FirewallResult(
+                False,
+                "deny",
+                f"[hookbrake:protected-path] Command can delete or overwrite '{hit[0]}', which is covered by "
+                f"protected_paths entry '{hit[1]}'. Remove that entry (hookbrake config unset protected_paths) to allow.",
+                "protected-path",
+            )
         if config.strict_policy:
             for rule_id, pat, msg in _STRICT_SHELL_RULES:
                 if rule_id == "strict-sql-drop" and _is_search_only(cmd):
                     continue
-                if pat.search(cmd):
+                if any(pat.search(t) for t in _variants):
                     return FirewallResult(False, "deny", f"[hookbrake:{rule_id}] {msg} Set strict_policy = false to allow.", rule_id)
         if config.extended_firewall and config.block_destructive_commands and not feature_disabled("firewall-ext"):
-            ext = _extended_rule(cmd)
+            ext = next((_extended_rule(t) for t in _variants if _extended_rule(t)), None)
             if ext:
                 return FirewallResult(False, "deny", f"[hookbrake:{ext[0]}] {ext[1]} Set extended_firewall = false to allow.", ext[0])
         if config.block_exfiltration and _GIT_RECORD_PATTERN.search(cmd) and redact_secrets(cmd, strict=config.strict_policy).count:
@@ -668,10 +840,10 @@ def check_pre_tool_firewall(event: HookEvent, config: HookBrakeConfig) -> Firewa
             )
         if config.block_exfiltration:
             for rule_id, pat, msg in _EXFIL_SHELL_RULES:
-                if pat.search(cmd):
+                if any(pat.search(t) for t in _variants):
                     return FirewallResult(False, "deny", f"[hookbrake:{rule_id}] {msg}", rule_id)
         for rule_id, pat, msg in _WARN_SHELL_RULES:
-            if pat.search(cmd):
+            if any(pat.search(t) for t in _variants):
                 return FirewallResult(True, "warn", f"[hookbrake:{rule_id}] {msg}", rule_id)
         for idx, raw_pat in enumerate(config.custom_block_patterns):
             try:
@@ -702,6 +874,16 @@ def check_pre_tool_firewall(event: HookEvent, config: HookBrakeConfig) -> Firewa
             )
 
         if tool in _WRITE_TOOLS:
+            if config.protected_paths:
+                hit = _protected_match(norm_path, config.protected_paths)
+                if hit:
+                    return FirewallResult(
+                        False,
+                        "deny",
+                        f"[hookbrake:protected-path] Write to '{path}' is covered by protected_paths entry '{hit}'. "
+                        "Remove that entry to allow.",
+                        "protected-path",
+                    )
             if _SELF_PROTECTION_PATTERN.search(norm_path):
                 return FirewallResult(
                     False,

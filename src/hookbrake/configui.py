@@ -37,6 +37,7 @@ FEATURE_INFO: List[Tuple[str, str, Optional[str]]] = [
     ("secret-scan", "Warn on secrets that have no known prefix", "secret_scan"),
     ("budget", "Warn at 80% and block at 100% of a project's token budget", "project_budget_enabled"),
     ("ratelimit", "Warn when a tool output says the API is rate limiting, or one call repeats fast", "rate_limit_warning"),
+    ("protected-paths", "Folders the agent may never delete or overwrite (set: hookbrake config set protected_paths /data,/backups)", None),
 ]
 
 _KEY_RE = re.compile(r"^\s*([A-Za-z0-9_]+)\s*=")
@@ -80,7 +81,12 @@ def parse_value(key: str, raw: str) -> Any:
         if v < floor:
             raise ConfigUIError(f"'{key}' must be at least {floor}. Got {v}.")
         return v
-    raise ConfigUIError(f"'{key}' is a list setting; edit {config_path(load_config())} by hand for now.")
+    if key in _LIST_FIELDS:
+        items = [x.strip() for x in raw.split(",") if x.strip()]
+        if not items:
+            raise ConfigUIError(f"'{key}' needs at least one value. Separate several with commas.")
+        return items
+    raise ConfigUIError(f"'{key}' is not a known setting.")
 
 
 def _read_lines(path: Path) -> List[str]:
@@ -179,3 +185,141 @@ def enable_feature(cfg: HookBrakeConfig, name: str, on: bool) -> str:
             return f"{name} {'enabled' if on else 'disabled'} ({switch} = {_toml_literal(on)}).{extra}"
     names = ", ".join(f[0] for f in FEATURE_INFO)
     raise ConfigUIError(f"unknown feature '{name}'. Features: {names}")
+
+
+# One plain-English line per setting, shown by `config list` / `config get` / `setup`.
+SETTING_INFO: Dict[str, str] = {
+    "redact_secrets": "Hide API keys and tokens before tool output reaches the model",
+    "block_destructive_commands": "Block destructive shell commands (rm -rf of system paths, dd, fork bombs)",
+    "block_exfiltration": "Block commands that would send credential files to the network",
+    "strict_tests": "Block (not just warn) when a change weakens test assertions",
+    "strict_policy": "Also block routine-but-risky commands: git reset --hard, DROP TABLE, cloud deletes, env dumps",
+    "check_test_tampering": "Warn when a test file edit removes assertions",
+    "session_caps_enabled": "Stop or warn when a session passes the step/time/repeat limits below",
+    "session_caps_warn_only": "Only warn at session limits instead of stopping the session",
+    "project_budget_enabled": "Warn at 80% and block at 100% of project_token_budget",
+    "project_budget_warn_only": "Only warn at the budget instead of blocking",
+    "package_check": "Check install commands against the real package registry",
+    "package_check_block": "Block installs of nonexistent packages instead of only warning",
+    "concise_output_note": "Add a short keep-replies-brief note once per session",
+    "injection_scan": "Warn when tool output looks like instructions aimed at the model",
+    "secret_scan": "Warn on secrets that have no known prefix (random-looking tokens)",
+    "action_log": "Keep a tamper-evident hash-chained log of pre-tool decisions",
+    "extended_firewall": "Extra destructive-command rules (Windows, cloud CLIs, databases)",
+    "rate_limit_warning": "Warn when a tool output shows API rate limiting or one call repeats fast",
+    "max_identical_retries": "Stop after this many identical calls with no state change",
+    "max_unchanged_rereads": "Stop after this many re-reads of unchanged data",
+    "max_ping_pong_cycles": "Stop after this many back-and-forth cycles between two tools",
+    "compact_threshold_chars": "Summarize tool outputs longer than this many characters",
+    "compact_min_input_chars": "Never summarize outputs shorter than this many characters",
+    "session_max_steps": "Session cap: maximum tool calls (0 = no cap)",
+    "session_max_minutes": "Session cap: maximum minutes (0 = no cap)",
+    "session_max_same_command": "Session cap: maximum repeats of one command (0 = no cap)",
+    "project_token_budget": "Token budget per project (0 = no budget); warn at 80%, block at 100%",
+    "budget_scan_interval_secs": "How often the budget check reads token usage, in seconds",
+    "action_log_max_bytes": "Rotate the action log when it grows past this many bytes (0 = never)",
+    "action_log_keep_archives": "How many rotated action-log archives to keep",
+    "rate_limit_repeat_count": "Warn when the same call repeats this many times inside the window",
+    "rate_limit_repeat_window_secs": "Size of the repeat-detection window, in seconds",
+    "custom_block_patterns": "Your own regexes; any matching command is blocked",
+    "readonly_poll_commands": "Read-only commands allowed to repeat past the loop limit (e.g. sleep)",
+    "protected_paths": "Folders or data stores the agent may never delete or overwrite (prefixes, ~ ok, or glob/URI patterns)",
+}
+
+_PRESET_FEATURES: Dict[str, Dict[str, bool]] = {
+    "minimal": {switch: False for _, _, switch in FEATURE_INFO if switch},
+    "balanced": {
+        "extended_firewall": True, "injection_scan": True, "secret_scan": True, "action_log": True,
+        "rate_limit_warning": True, "concise_output_note": True, "package_check": True,
+    },
+    "strict": {switch: True for _, _, switch in FEATURE_INFO if switch},
+}
+_PRESET_FEATURES["strict"].update({"strict_policy": True, "package_check_block": True})
+_PRESET_DEFAULT_LIMITS: Dict[str, Dict[str, int]] = {
+    "strict": {"session_max_steps": 100, "session_max_minutes": 120, "session_max_same_command": 3,
+               "project_token_budget": 1000000},
+}
+PRESET_INFO: Dict[str, str] = {
+    "minimal": "Just the always-on core (secret redaction, destructive-command and exfiltration blocks).",
+    "balanced": "Core plus the low-noise guards: extra firewall, injection and secret scans, action log, rate-limit and style notes, package check.",
+    "strict": "Everything on, plus strict policy (git reset --hard, DROP TABLE, cloud deletes), package blocking, session caps and a token budget.",
+}
+
+
+def default_value(key: str) -> Any:
+    return getattr(HookBrakeConfig(), key)
+
+
+def setting_help(key: str) -> str:
+    return SETTING_INFO.get(key, "")
+
+
+def describe_setting(cfg: HookBrakeConfig, key: str) -> str:
+    key = _check_key(key)
+    cur = _toml_literal(getattr(cfg, key))
+    dflt = _toml_literal(default_value(key))
+    lines = [f"{key} = {cur}  (default: {dflt})"]
+    info = setting_help(key)
+    if info:
+        lines.append(f"  {info}")
+    if key in _LIST_FIELDS:
+        lines.append("  List setting: separate values with commas, e.g. hookbrake config set "
+                     f"{key} value1,value2")
+    return "\n".join(lines)
+
+
+def apply_preset(cfg: HookBrakeConfig, name: str) -> List[str]:
+    """Write a preset's feature switches (and strict-mode default limits where unset). Returns change lines."""
+    if name not in _PRESET_FEATURES:
+        raise ConfigUIError(f"unknown preset '{name}'. Presets: {', '.join(PRESET_INFO)}")
+    changes: List[str] = []
+    for key, val in sorted(_PRESET_FEATURES[name].items()):
+        if getattr(cfg, key) != val:
+            set_value(cfg, key, val)
+            changes.append(f"  {key} = {_toml_literal(val)}")
+    if name in _PRESET_DEFAULT_LIMITS:
+        fresh = load_config()
+        for key, val in _PRESET_DEFAULT_LIMITS[name].items():
+            if getattr(fresh, key) == default_value(key):
+                set_value(cfg, key, val)
+                changes.append(f"  {key} = {val} (starter value; change with `hookbrake config set {key} N`)")
+    return changes
+
+
+def run_setup(cfg: HookBrakeConfig, preset: Optional[str] = None, input_fn=input, out=print) -> int:
+    """Guided setup: pick a preset, optionally name protected paths. Non-interactive when preset is given."""
+    interactive = preset is None
+    if preset is None:
+        out("HookBrake setup. Three starting points:\n")
+        for name in ("minimal", "balanced", "strict"):
+            out(f"  {name:<9} {PRESET_INFO[name]}")
+        out("")
+        choice = input_fn("Pick minimal, balanced or strict [balanced]: ").strip().lower() or "balanced"
+        if choice not in PRESET_INFO:
+            out(f"'{choice}' is not a preset; keeping balanced.")
+            choice = "balanced"
+        preset = choice
+    changes = apply_preset(cfg, preset)
+    out(f"Applied the '{preset}' preset:" if changes else f"The '{preset}' preset was already in effect.")
+    for line in changes:
+        out(line)
+    fresh = load_config()
+    if not fresh.protected_paths:
+        if interactive:
+            raw = input_fn("Folders the agent may never delete or overwrite, comma-separated (blank to skip): ").strip()
+            if raw:
+                set_value(cfg, "protected_paths", [x.strip() for x in raw.split(",") if x.strip()])
+                out(f"  protected_paths saved.")
+    out("\nRun `hookbrake features` to see the switches, `hookbrake config list` for every setting.")
+    return 0
+
+
+def config_table_helped(cfg: HookBrakeConfig) -> str:
+    vals = effective(cfg)
+    lines = [f"Settings ({config_path(cfg)}; change with `hookbrake config set KEY VALUE`):", ""]
+    for k in sorted(vals):
+        lines.append(f"  {k:<32} {_toml_literal(vals[k]):<10} {setting_help(k)}")
+    lines += ["", "  `hookbrake config get KEY` shows the default and accepted values.",
+              "  `hookbrake config unset KEY` restores the built-in default.",
+              "  `hookbrake setup` walks through the common choices."]
+    return "\n".join(lines)

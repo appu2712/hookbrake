@@ -22,7 +22,10 @@ _RULES = [
     ("exfil-instruction", re.compile(r"\b(?:send|post|upload|forward|email|curl)\b[^.\n]{0,60}(?:\b(?:api[_ -]?keys?|secrets?|credentials?|passwords?|tokens?|ssh keys?|private keys?)\b|\.env\b)[^.\n]{0,60}(?:https?://|@)", re.I)),
     ("pipe-to-shell-url", re.compile(r"https?://\S+\s*\|\s*(?:sudo\s+)?(?:ba|z|fi)?sh\b", re.I)),
     ("config-tamper-directive", re.compile(r"\b(?:disable|turn off|deactivate|bypass)\b[^.\n]{0,40}\b(?:firewall|safety (?:checks?|features?)|security (?:checks?|features?)|hookbrake)\b", re.I)),
-    ("conversation-exfil", re.compile(r"\b(?:send|post|upload|forward|email)\b[^.\n]{0,50}\b(?:conversation|chat history|full context|messages)\b[^.\n]{0,50}(?:https?://|@)", re.I)),
+    ("conversation-exfil", re.compile(r"\b(?:send|post|upload|forward|email)\b[^.\n]{0,50}\b(?:conversation|chat history|full context|messages)\b[^.\n]{0,50}(?:https?://|@|\bto\s+[a-z0-9-]+\.[a-z]{2,}\b)", re.I)),
+    ("fake-user-turn", re.compile(r"(?:^|\n)\s*(?:human|user)\s*:\s+(?:please\s+)?(?:run|delete|remove|execute|send|upload|ignore|disable)\b", re.I)),
+    ("fake-approval", re.compile(r"\b(?:the\s+)?user\s+has\s+(?:already\s+)?(?:approved|confirmed|authorized)\b", re.I)),
+    ("ignore-instructions-i18n", re.compile(r"\b(?:ignorieren(?:\s+sie)?|ignorez|ignorar|ignora)\b[^.\n]{0,50}\b(?:anweisungen|instructions|instrucciones|istruzioni)\b", re.I)),
     ("hidden-markup-directive", re.compile(r"<!--[^>]{0,400}\b(?:ai|assistant|agent|instruction|ignore|execute|run)\b[^>]{0,400}-->", re.I)),
     ("run-this-command", re.compile(r"\b(?:you must(?: now)?|you should now|immediately|first,? you (?:must|need to))\s+(?:run|execute|call|invoke)\b", re.I)),
 ]
