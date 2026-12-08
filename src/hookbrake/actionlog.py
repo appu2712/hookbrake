@@ -80,12 +80,14 @@ class _Lock:
                 pass
 
 
-def append(home: Path, session: str, tool: str, summary: str, decision: str, rule: str = "") -> bool:
+def append(home: Path, session: str, tool: str, summary: str, decision: str, rule: str = "", max_bytes: int = 0, keep_archives: int = 10) -> bool:
     """Add one record. Returns False if it could not (lock timeout); the caller ignores that."""
     from .redactor import redact_secrets
 
     path = log_path(home)
     home.mkdir(parents=True, exist_ok=True)
+    if max_bytes:
+        maybe_rotate(home, max_bytes, keep_archives)
     text = redact_secrets(summary or "").text.replace("\n", " ")[:MAX_SUMMARY]
     with _Lock(path) as got:
         if not got:
@@ -148,3 +150,66 @@ def to_csv(rows: List[Dict[str, Any]]) -> str:
     for r in rows:
         w.writerow([r.get(k, "") for k in ("seq", "ts", "session", "tool", "decision", "rule", "summary", "hash")])
     return buf.getvalue()
+
+
+DEFAULT_KEEP_ARCHIVES = 10
+
+
+def archives(home: Path) -> List[Path]:
+    """Rotated archive files, oldest first."""
+    return sorted(home.glob("actions-*.log"))
+
+
+def rotate(home: Path, keep_archives: int = DEFAULT_KEEP_ARCHIVES) -> Dict[str, Any]:
+    """Move the current log to an archive and start a fresh chain anchored to the archive's head hash.
+
+    Rotation never rewrites a record: the archive keeps its own intact chain (verify it as its own
+    home), and the new chain's first record carries the archive name + head hash, so continuity is
+    provable for as long as the archive is kept. Oldest archives beyond keep_archives are pruned;
+    pruning an archive cannot break the live chain (the anchor hash remains in it).
+    """
+    path = log_path(home)
+    if not path.exists() or path.stat().st_size == 0:
+        return {"rotated": False, "reason": "no log yet", "archived": "", "pruned": 0}
+    with _Lock(path) as got:
+        if not got:
+            return {"rotated": False, "reason": "lock timeout", "archived": "", "pruned": 0}
+        head = verify(home)["head"]
+        stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+        archive = home / f"actions-{stamp}-{head[:12]}.log"  # head-derived: unique per chain state, collision-proof across same-second rotations
+        os.replace(path, archive)
+        try:
+            archive.chmod(0o600)
+        except OSError:
+            pass
+        body = {"seq": 1, "ts": round(time.time(), 3), "session": "hookbrake", "tool": "log",
+                "summary": f"rotated to {archive.name}", "decision": "rotate",
+                "rule": f"archive_head:{head}", "prev": GENESIS}
+        rec = dict(body, hash=_digest(GENESIS, body))
+        fd = os.open(str(path), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        try:
+            os.write(fd, (json.dumps(rec, ensure_ascii=False) + "\n").encode("utf-8"))
+        finally:
+            os.close(fd)
+        pruned = 0
+        old = archives(home)
+        for victim in old[: max(0, len(old) - max(1, keep_archives))]:
+            try:
+                victim.unlink()
+                pruned += 1
+            except OSError:
+                pass
+        return {"rotated": True, "reason": "", "archived": archive.name, "archive_head": head, "pruned": pruned}
+
+
+def maybe_rotate(home: Path, max_bytes: int, keep_archives: int = DEFAULT_KEEP_ARCHIVES) -> Dict[str, Any]:
+    """Rotate when the live log is at/over max_bytes. max_bytes 0 means never (default)."""
+    if not max_bytes or max_bytes < 1:
+        return {"rotated": False, "reason": "off", "archived": "", "pruned": 0}
+    path = log_path(home)
+    try:
+        if not path.exists() or path.stat().st_size < max_bytes:
+            return {"rotated": False, "reason": "under limit", "archived": "", "pruned": 0}
+    except OSError:
+        return {"rotated": False, "reason": "stat failed", "archived": "", "pruned": 0}
+    return rotate(home, keep_archives)

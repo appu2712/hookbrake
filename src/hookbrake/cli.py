@@ -82,7 +82,7 @@ def _log_action(raw: str, args: argparse.Namespace) -> None:
     from . import actionlog
 
     cmd = ev.tool_input.get("command") or ev.tool_input.get("CommandLine") or ev.tool_input.get("file_path") or ev.tool_input.get("path") or ""
-    actionlog.append(cfg.home_dir, ev.session_id, ev.tool_name, str(cmd), _LAST_PHASE.get("decision", "allow"), _LAST_PHASE.get("rule", ""))
+    actionlog.append(cfg.home_dir, ev.session_id, ev.tool_name, str(cmd), _LAST_PHASE.get("decision", "allow"), _LAST_PHASE.get("rule", ""), max_bytes=getattr(cfg, "action_log_max_bytes", 0), keep_archives=getattr(cfg, "action_log_keep_archives", 10))
 
 
 def _handle_hook(args: argparse.Namespace) -> int:
@@ -497,6 +497,10 @@ def _handle_log(args: argparse.Namespace) -> int:
     from . import actionlog
 
     home = load_config().home_dir
+    if args.log_cmd == "rotate":
+        res = actionlog.rotate(home, keep_archives=getattr(load_config(), "action_log_keep_archives", 10))
+        print(json.dumps(res, indent=2) if args.json else (f"rotated to {res['archived']} (pruned {res['pruned']} old archives)" if res["rotated"] else f"not rotated: {res['reason']}"))
+        return 0 if res["rotated"] or res["reason"] == "no log yet" else 1
     if args.log_cmd == "verify":
         res = actionlog.verify(home, expect_head=args.expect_head or "")
         if args.json:
@@ -691,6 +695,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_lv = log_sub.add_parser("verify")
     p_lv.add_argument("--expect-head", default="", help="Head hash you saved earlier; a mismatch means lines were cut off the end.")
     p_lv.add_argument("--json", action="store_true")
+    p_lr = log_sub.add_parser("rotate", help="Archive the current log and start a fresh chain anchored to the archive's head hash; prunes archives past action_log_keep_archives.")
+    p_lr.add_argument("--json", action="store_true")
     p_le = log_sub.add_parser("export")
     p_le.add_argument("--csv", action="store_true")
 

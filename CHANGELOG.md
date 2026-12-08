@@ -3,7 +3,7 @@
 ## Unreleased (review/features)
 
 ### Added (all opt-in, off by default, fail-safe, each switchable with HOOKBRAKE_DISABLE)
-- `hookbrake mcp-cost`, session caps, package-existence check, hook latency log, concise-output note and `style-note`, injection scan and `mcp-vet`, action log, extended firewall rules, `hookbrake reasoning`, `hookbrake report --by project`, `secret_scan`, per-project token budgets with warn/block alerts (`budget`). See the README section "Optional features". Evidence per feature is stated there; no agent-level saving is claimed.
+- `hookbrake mcp-cost`, session caps, package-existence check, hook latency log, concise-output note and `style-note`, injection scan and `mcp-vet`, action log, extended firewall rules, `hookbrake reasoning`, `hookbrake report --by project`, `secret_scan`, per-project token budgets with warn/block alerts (`budget`), action-log retention: size-triggered rotation with archive anchoring + archive pruning (`hookbrake log rotate`, `action_log_max_bytes`, `action_log_keep_archives`). See the README section "Optional features". Evidence per feature is stated there; no agent-level saving is claimed.
 - Interaction tests for all features together.
 
 ## 0.3.1 - 2026-11-29
