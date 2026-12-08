@@ -133,6 +133,16 @@ def run_wrapped_command(
     if cap is not None and cap.warn:
         sys.stderr.write(cap.warn + "\n")
 
+    from .budgets import check_budget
+
+    bud = run_feature("budget", lambda: check_budget(event, store, cfg), None, store, session_id)
+    if bud is not None and bud.deny:
+        store.record_metric(session_id, "budget_blocked", reason=bud.reason)
+        sys.stderr.write(bud.reason + "\n")
+        return 2
+    if bud is not None and bud.warn:
+        sys.stderr.write(bud.warn + "\n")
+
     loop = check_loop_breaker(event, store, cfg)
     if not loop.allowed:
         sys.stderr.write(loop.reason + "\n")

@@ -264,6 +264,10 @@ class HookBrakeConfig:
     session_max_steps: int = 0
     session_max_minutes: int = 0
     session_max_same_command: int = 0
+    project_budget_enabled: bool = False
+    project_budget_warn_only: bool = True
+    project_token_budget: int = 0
+    budget_scan_interval_secs: int = 120
     # Package-existence check for install commands (network lookup, off by default). See packagecheck.py.
     package_check: bool = False
     package_check_block: bool = False
@@ -304,6 +308,8 @@ _BOOL_FIELDS = (
     "check_test_tampering",
     "session_caps_enabled",
     "session_caps_warn_only",
+    "project_budget_enabled",
+    "project_budget_warn_only",
     "package_check",
     "package_check_block",
     "concise_output_note",
@@ -321,8 +327,10 @@ _INT_FIELDS = (
     "session_max_steps",
     "session_max_minutes",
     "session_max_same_command",
+    "project_token_budget",
+    "budget_scan_interval_secs",
 )
-_ZERO_OK_INTS = ("compact_min_input_chars", "session_max_steps", "session_max_minutes", "session_max_same_command")
+_ZERO_OK_INTS = ("compact_min_input_chars", "session_max_steps", "session_max_minutes", "session_max_same_command", "project_token_budget")
 _LIST_FIELDS = ("custom_block_patterns", "readonly_poll_commands")
 
 
