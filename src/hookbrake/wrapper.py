@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json as _json
 import os
 import subprocess
 import sys
@@ -103,6 +104,43 @@ _WRAP_MODE_ENV = "HOOKBRAKE_WRAP_MODE"
 _STREAM_CARRY_CHARS = 256
 
 
+_STREAM_SWITCH_CACHE = {}
+
+
+def _switch_raw(name: str, cfg, cwd: str = "") -> str:
+    """Explicit operator switches (v4g): HOOKBRAKE_<NAME> env wins, then a flat key in ./hookbrake.toml
+    or <home>/config.toml. Unknown/invalid values fall back to defaults in _stream_switches."""
+    env_v = os.environ.get("HOOKBRAKE_" + name.upper())
+    if env_v is not None:
+        return env_v
+    for cand in (Path(cwd or ".") / "hookbrake.toml", cfg.home_dir / "config.toml"):
+        try:
+            txt = cand.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        m = _re.search(r"(?m)^\s*" + _re.escape(name) + r"\s*=\s*\"?([^\"\n#]+)\"?", txt)
+        if m:
+            return m.group(1).strip()
+    return ""
+
+
+def _stream_switches(cfg, cwd: str = ""):
+    """(stream_digest, digest_gate, yield_hint): the v4g explicit switch surface with fail-safe defaults."""
+    key = (id(cfg), cwd)
+    if key in _STREAM_SWITCH_CACHE:
+        return _STREAM_SWITCH_CACHE[key]
+    sd = _switch_raw("stream_digest", cfg, cwd).strip().lower()
+    stream_digest = sd not in ("off", "false", "0", "no")
+    gate = _switch_raw("digest_gate", cfg, cwd).strip().lower()
+    if gate not in ("none", "size2x", "profit"):
+        gate = "profit"
+    yh = _switch_raw("yield_hint", cfg, cwd).strip().lower()
+    yield_hint = yh in ("on", "true", "1", "yes")
+    out = (stream_digest, gate, yield_hint)
+    _STREAM_SWITCH_CACHE[key] = out
+    return out
+
+
 def _wrap_mode() -> str:
     """v4 wrap mode: 'hold' (default, v3 behaviour) or 'stream' (live stream with cutoff).
     Fail-safe: unset, empty or unrecognised values fall back to 'hold'."""
@@ -150,6 +188,9 @@ def _run_stream(
     carry = ""
     streamed = 0
     crossed = False
+    # v4g: with the digest switched off there is nothing to hold for; stream everything
+    # through (byte-identical passthrough) instead of crossing into hold-and-emit.
+    digest_enabled = _stream_switches(cfg, resolved_cwd)[0] and _stream_switches(cfg, resolved_cwd)[1] != "none"
 
     def _marker() -> None:
         sys.stdout.write(
@@ -179,7 +220,7 @@ def _run_stream(
                 carry = pending
                 continue
             emit, carry = pending[:-_STREAM_CARRY_CHARS], pending[-_STREAM_CARRY_CHARS:]
-            if streamed + len(emit) <= cutoff:
+            if streamed + len(emit) <= cutoff or not digest_enabled:
                 sys.stdout.write(emit)
                 sys.stdout.flush()
                 streamed += len(emit)
@@ -195,7 +236,7 @@ def _run_stream(
         rc = proc.wait()
 
     if not crossed and carry:
-        if streamed + len(carry) <= cutoff:
+        if streamed + len(carry) <= cutoff or not digest_enabled:
             sys.stdout.write(carry)
             sys.stdout.flush()
             streamed += len(carry)
@@ -257,6 +298,8 @@ def _run_stream(
     prev_sigs = rerun_delta.load_previous(state_dir, session_id, resolved_cwd, cmd_str)
 
     if crossed and compact and combined:
+        stream_digest, digest_gate, yield_hint = _stream_switches(cfg, resolved_cwd)
+        held_chars = len(combined) - streamed
         comp = compact_output(
             combined,
             threshold_chars=cutoff,
@@ -268,6 +311,16 @@ def _run_stream(
         if v2_class == "never" and len(combined) <= cfg.command_aware_hard_cap_chars and not digestable_log(combined):
             comp = CompactionResult(text=combined, was_compacted=False, original_chars=len(combined),
                                     final_chars=len(combined), strategy="passthrough")
+        # v4f/v4g gates on the digest of the held tail (zero model cost: compact-then-compare).
+        if not stream_digest or digest_gate == "none":
+            comp = CompactionResult(text=combined, was_compacted=False, original_chars=len(combined),
+                                    final_chars=len(combined), strategy="passthrough-digest-off")
+        elif digest_gate == "size2x" and len(combined) < 2 * cutoff:
+            comp = CompactionResult(text=combined, was_compacted=False, original_chars=len(combined),
+                                    final_chars=len(combined), strategy="passthrough-size2x")
+        elif digest_gate == "profit" and comp.was_compacted and len(comp.text) >= held_chars:
+            comp = CompactionResult(text=combined, was_compacted=False, original_chars=len(combined),
+                                    final_chars=len(combined), strategy="passthrough-profit")
         if comp.was_compacted:
             emit_text = comp.text
             strategy = comp.strategy + "+stream"
@@ -319,6 +372,18 @@ def _run_stream(
             sys.stdout.write("\n")
         sys.stdout.flush()
 
+    if crossed:
+        try:
+            _sd, _dg, _yh = _stream_switches(cfg, resolved_cwd)
+            _swp = cfg.artifacts_dir / f"switches-{session_id}.json"
+            _swp.parent.mkdir(parents=True, exist_ok=True)
+            if not _swp.exists():
+                _swp.write_text(_json.dumps({
+                    "wrap_mode": _wrap_mode(), "threshold_chars": cutoff,
+                    "stream_digest": _sd, "digest_gate": _dg, "yield_hint": _yh,
+                }))
+        except OSError:
+            pass
     store.attach_post_result(
         session_id=session_id,
         tool_name="Bash",
