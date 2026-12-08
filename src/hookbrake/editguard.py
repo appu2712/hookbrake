@@ -155,17 +155,18 @@ def tool_input_patch_text(tool_name: str, tool_input: Any) -> str:
         if not isinstance(tool_input, dict):
             return ""
         path = ""
-        for key in ("file_path", "path", "TargetFile", "target_file", "filename"):
+        for key in ("file_path", "path", "Path", "TargetFile", "target_file", "filename"):
             val = tool_input.get(key)
             if isinstance(val, str) and val:
                 path = val
                 break
         old_parts: List[str] = []
         new_parts: List[str] = []
-        for k in ("old_string", "old_str", "OldString", "oldText", "TargetContent"):
+        # Antigravity edit_file args are verified live: {"Path": ..., "Target": old text, "Replacement": new text}.
+        for k in ("old_string", "old_str", "OldString", "oldText", "TargetContent", "Target"):
             if isinstance(tool_input.get(k), str):
                 old_parts.append(tool_input[k])
-        for k in ("content", "Content", "new_string", "new_str", "NewString", "newText", "ReplacementContent", "CodeContent", "code_edit", "CodeEdit"):
+        for k in ("content", "Content", "new_string", "new_str", "NewString", "newText", "Replacement", "ReplacementContent", "CodeContent", "code_edit", "CodeEdit"):
             if isinstance(tool_input.get(k), str):
                 new_parts.append(tool_input[k])
         edits = tool_input.get("edits") or tool_input.get("ReplacementChunks")

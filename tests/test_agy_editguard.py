@@ -48,7 +48,7 @@ def test_notice_fires_on_synthesized_patch(tmp_path):
 
 
 def test_edit_file_shim_notice_end_to_end(monkeypatch, capsys, tmp_path):
-    raw = _pre("edit_file", {"path": "src/flask_login/login_manager.py", "old_string": "def init_app(self, app):", "new_string": SHIM_SRC})
+    raw = _pre("edit_file", {"Path": "src/flask_login/login_manager.py", "Target": "def init_app(self, app):", "Replacement": SHIM_SRC})
     code, out = _run_hook(monkeypatch, capsys, tmp_path, raw)
     assert code == 0
     decision = json.loads(out)
@@ -60,7 +60,7 @@ def test_edit_file_shim_notice_end_to_end(monkeypatch, capsys, tmp_path):
 
 
 def test_write_file_clean_content_no_notice(monkeypatch, capsys, tmp_path):
-    raw = _pre("write_file", {"path": "src/flask_login/utils.py", "content": "from urllib.parse import parse_qsl\n"})
+    raw = _pre("write_file", {"Path": "src/flask_login/utils.py", "Content": "from urllib.parse import parse_qsl\n"})
     code, out = _run_hook(monkeypatch, capsys, tmp_path, raw)
     assert code == 0
     decision = json.loads(out)
@@ -72,9 +72,9 @@ def test_write_file_clean_content_no_notice(monkeypatch, capsys, tmp_path):
 def test_edit_file_test_tamper_warns(monkeypatch, capsys, tmp_path):
     # Removing assertions from a test file must hit the firewall warn path for edit_file too.
     raw = _pre("edit_file", {
-        "path": "tests/test_login.py",
-        "old_string": "assert a == b\nassert c == d",
-        "new_string": "assert a == b",
+        "Path": "tests/test_login.py",
+        "Target": "assert a == b\nassert c == d",
+        "Replacement": "assert a == b",
     })
     code, out = _run_hook(monkeypatch, capsys, tmp_path, raw)
     assert code == 0
@@ -86,7 +86,7 @@ def test_edit_file_test_tamper_warns(monkeypatch, capsys, tmp_path):
 def test_notice_cap_per_session_and_fire_log(monkeypatch, capsys, tmp_path):
     # Same cap as codex apply_patch: MAX_NOTICES (3) per session per kind, then silence.
     monkeypatch.setenv("HOOKBRAKE_GUARD_LOG", str(tmp_path / "fires.log"))
-    args = {"path": "src/flask_login/test_client.py", "new_string": "class FlaskLoginClient(FlaskClient):\n    pass\n"}
+    args = {"Path": "src/flask_login/test_client.py", "Target": "", "Replacement": "class FlaskLoginClient(FlaskClient):\n    pass\n"}
     outs = []
     for _ in range(4):
         code, out = _run_hook(monkeypatch, capsys, tmp_path, _pre("edit_file", args))
@@ -107,3 +107,27 @@ def test_run_command_path_unchanged(monkeypatch, capsys, tmp_path):
     assert code == 0
     assert json.loads(out)["decision"] == "allow"
     assert not (tmp_path / "hb" / "guard").exists()
+
+
+def test_agy_real_schema_shim_fires(monkeypatch, capsys, tmp_path):
+    """Regression: the exact arg schema agy 1.5.26 emits ({"Path","Target","Replacement"}),
+    captured from a live session where a cookie-shim edit got NO notice before the schema fix."""
+    shim = ("from flask.testing import FlaskClient\n\n\n"
+            "class _CompatFlaskClient(FlaskClient):\n"
+            "    @property\n"
+            "    def cookie_jar(self):\n"
+            "        return self._cookies\n\n"
+            "    def set_cookie(self, *args, **kwargs):\n"
+            "        return super().set_cookie(*args, **kwargs)\n")
+    raw = _pre("edit_file", {"Path": "src/flask_login/test_client.py", "Target": "", "Replacement": shim})
+    code, out = _run_hook(monkeypatch, capsys, tmp_path, raw)
+    assert code == 0
+    decision = json.loads(out)
+    assert decision["decision"] == "allow"
+    assert "test-client internals" in decision.get("reason", "")
+    assert (tmp_path / "hb" / "guard").is_dir()
+
+
+def test_tool_input_patch_text_generic_keys_still_work():
+    txt = tool_input_patch_text("edit_file", {"file_path": "a.py", "old_string": "x=1", "new_string": "x=2"})
+    assert txt.startswith("*** Update File: a.py") and "\n-x=1" in txt and "\n+x=2" in txt

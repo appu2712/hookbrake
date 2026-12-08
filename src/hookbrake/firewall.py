@@ -539,7 +539,8 @@ def _deletes_primary_branch(tokens: list) -> bool:
 
 
 def _extract_target_path(tool_input: dict) -> str:
-    for key in ("file_path", "path", "TargetFile", "target_file", "filename"):
+    # "Path" (capital P) is Antigravity's edit_file/write_file arg name, verified from live hook events.
+    for key in ("file_path", "path", "Path", "TargetFile", "target_file", "filename"):
         val = tool_input.get(key)
         if isinstance(val, str) and val:
             return val
@@ -549,10 +550,11 @@ def _extract_target_path(tool_input: dict) -> str:
 def _extract_old_and_new_text(tool_input: dict) -> Tuple[str, str]:
     old_parts: List[str] = []
     new_parts: List[str] = []
-    for k in ("old_string", "TargetContent"):
+    # "Target"/"Replacement" are Antigravity's edit_file old/new arg names, verified from live hook events.
+    for k in ("old_string", "TargetContent", "Target"):
         if isinstance(tool_input.get(k), str):
             old_parts.append(tool_input[k])
-    for k in ("content", "new_string", "ReplacementContent", "CodeContent"):
+    for k in ("content", "new_string", "Replacement", "ReplacementContent", "CodeContent"):
         if isinstance(tool_input.get(k), str):
             new_parts.append(tool_input[k])
     edits = tool_input.get("edits") or tool_input.get("ReplacementChunks")
