@@ -282,6 +282,10 @@ class HookBrakeConfig:
     action_log: bool = False
     # Extra destructive-command rules (Windows cmd, cloud, kubectl, SQL/Redis/Mongo wipes). See firewall_ext.py.
     extended_firewall: bool = False
+    # Warn once per session when a tool output shows a rate-limit signal, or one call repeats fast. See ratelimit.py.
+    rate_limit_warning: bool = False
+    rate_limit_repeat_count: int = 5
+    rate_limit_repeat_window_secs: int = 60
 
     @property
     def db_path(self) -> Path:
@@ -319,6 +323,7 @@ _BOOL_FIELDS = (
     "secret_scan",
     "action_log",
     "extended_firewall",
+    "rate_limit_warning",
 )
 _INT_FIELDS = (
     "max_identical_retries",
@@ -333,6 +338,8 @@ _INT_FIELDS = (
     "budget_scan_interval_secs",
     "action_log_max_bytes",
     "action_log_keep_archives",
+    "rate_limit_repeat_count",
+    "rate_limit_repeat_window_secs",
 )
 _ZERO_OK_INTS = ("compact_min_input_chars", "session_max_steps", "session_max_minutes", "session_max_same_command", "project_token_budget", "action_log_max_bytes")
 _LIST_FIELDS = ("custom_block_patterns", "readonly_poll_commands")

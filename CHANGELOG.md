@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased (review/features)
+- Added the rate-limit warning (`hookbrake features enable ratelimit`): warns once per session when a tool output shows a rate-limit signal (429, "too many requests", quota, retry-after, throttling) with back-off advice, and once when the same call repeats 5+ times inside 60s. Warn-only, off by default, `rate_limit_repeat_count`/`rate_limit_repeat_window_secs` adjustable.
 - Added `hookbrake features list/enable/disable` and `hookbrake config get/set/unset/list`: every optional feature and setting is discoverable and changeable without hand-editing TOML, with validated values and did-you-mean errors. Settings are written to `~/.hookbrake/config.toml`.
 
 ### Added (all opt-in, off by default, fail-safe, each switchable with HOOKBRAKE_DISABLE)

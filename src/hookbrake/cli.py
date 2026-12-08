@@ -230,7 +230,10 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
         from .stylenote import style_note_for
 
         style = run_feature("style", lambda: style_note_for(event, store, config), "", store, event.session_id)
-        warning = "\n".join(p for p in (fw.reason if fw.action == "warn" else "", cap_warning, style) if p)
+        from .ratelimit import repeat_warning
+
+        rl = run_feature("ratelimit", lambda: repeat_warning(event, store, config), "", store, event.session_id)
+        warning = "\n".join(p for p in (fw.reason if fw.action == "warn" else "", cap_warning, style, rl) if p)
         if warning:
             _LAST_PHASE.update(decision="warn", rule=fw.rule_id if fw.action == "warn" else "")
             code, out = format_hook_decision(event, "allow", warning=warning)
@@ -278,6 +281,12 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
     secretscan_warning = run_feature("secret-scan", _scan_secrets, "", store, event.session_id)
     if secretscan_warning:
         injection_warning = (injection_warning + " " + secretscan_warning).strip()
+
+    from .ratelimit import output_warning as _rl_output
+
+    ratelimit_warning = run_feature("ratelimit", lambda: _rl_output(event, store, config), "", store, event.session_id)
+    if ratelimit_warning:
+        injection_warning = (injection_warning + " " + ratelimit_warning).strip()
 
     secrets_count = 0
     secret_warning = ""

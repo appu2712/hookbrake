@@ -28,6 +28,8 @@ You never need to edit TOML by hand. See every optional feature in plain languag
 ```
 hookbrake features list            # all features, on/off state, what each one does
 hookbrake features enable caps     # turn one on (writes your config for you)
+#   14 features: caps, package, mcp-cost, latency, style, injection, mcp-vet, log,
+#   firewall-ext, reasoning, project-report, secret-scan, budget, ratelimit
 hookbrake features disable budget  # turn one off
 ```
 

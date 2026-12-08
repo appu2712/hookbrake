@@ -36,6 +36,7 @@ FEATURE_INFO: List[Tuple[str, str, Optional[str]]] = [
     ("project-report", "Report token use per project (command: hookbrake report --by project)", None),
     ("secret-scan", "Warn on secrets that have no known prefix", "secret_scan"),
     ("budget", "Warn at 80% and block at 100% of a project's token budget", "project_budget_enabled"),
+    ("ratelimit", "Warn when a tool output says the API is rate limiting, or one call repeats fast", "rate_limit_warning"),
 ]
 
 _KEY_RE = re.compile(r"^\s*([A-Za-z0-9_]+)\s*=")
