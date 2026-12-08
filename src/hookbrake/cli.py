@@ -85,6 +85,46 @@ def _log_action(raw: str, args: argparse.Namespace) -> None:
     actionlog.append(cfg.home_dir, ev.session_id, ev.tool_name, str(cmd), _LAST_PHASE.get("decision", "allow"), _LAST_PHASE.get("rule", ""), max_bytes=getattr(cfg, "action_log_max_bytes", 0), keep_archives=getattr(cfg, "action_log_keep_archives", 10))
 
 
+
+def _handle_features(args: argparse.Namespace) -> int:
+    from . import configui
+
+    cfg = load_config()
+    try:
+        if args.features_cmd == "list":
+            print(configui.features_table(cfg))
+        elif args.features_cmd == "enable":
+            print(configui.enable_feature(cfg, args.name, True))
+        elif args.features_cmd == "disable":
+            print(configui.enable_feature(cfg, args.name, False))
+    except configui.ConfigUIError as exc:
+        sys.stderr.write(f"Error: {exc}\n")
+        return 1
+    return 0
+
+
+def _handle_config(args: argparse.Namespace) -> int:
+    from . import configui
+
+    cfg = load_config()
+    try:
+        if args.config_cmd == "list":
+            print(configui.config_table(cfg))
+        elif args.config_cmd == "get":
+            print(configui._toml_literal(configui.effective(cfg)[configui._check_key(args.key)]))
+        elif args.config_cmd == "set":
+            value = configui.parse_value(args.key, args.value)
+            path = configui.set_value(cfg, args.key, value)
+            print(f"{args.key} = {configui._toml_literal(value)}  (saved to {path})")
+        elif args.config_cmd == "unset":
+            path, removed = configui.unset_value(cfg, args.key)
+            print(f"{args.key} removed from {path}; the built-in default applies." if removed else f"{args.key} was not set in {path}; nothing changed.")
+    except configui.ConfigUIError as exc:
+        sys.stderr.write(f"Error: {exc}\n")
+        return 1
+    return 0
+
+
 def _handle_hook(args: argparse.Namespace) -> int:
     import time as _time
 
@@ -720,6 +760,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_mc.add_argument("--top", type=int, default=5, help="Tools to list per server.")
     p_mc.add_argument("--json", action="store_true")
 
+    p_feat = sub.add_parser("features", help="List the optional features in plain language and turn them on or off.")
+    feat_sub = p_feat.add_subparsers(dest="features_cmd", required=True)
+    feat_sub.add_parser("list", help="Show every optional feature, its state and what it does.")
+    p_fe = feat_sub.add_parser("enable", help="Turn one feature on (writes the global config).")
+    p_fe.add_argument("name")
+    p_fd = feat_sub.add_parser("disable", help="Turn one feature off.")
+    p_fd.add_argument("name")
+
+    p_cfg = sub.add_parser("config", help="View and change settings without editing TOML by hand.")
+    cfg_sub = p_cfg.add_subparsers(dest="config_cmd", required=True)
+    cfg_sub.add_parser("list", help="Show every setting and its current value.")
+    p_cg = cfg_sub.add_parser("get", help="Show one setting.")
+    p_cg.add_argument("key")
+    p_cs = cfg_sub.add_parser("set", help="Set KEY to VALUE (validated; saved to the global config).")
+    p_cs.add_argument("key")
+    p_cs.add_argument("value")
+    p_cu = cfg_sub.add_parser("unset", help="Remove KEY from the global config; the default applies.")
+    p_cu.add_argument("key")
+
     return parser
 
 
@@ -747,6 +806,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         "log": _handle_log,
         "reasoning": _handle_reasoning,
         "report": _handle_report,
+        "features": _handle_features,
+        "config": _handle_config,
     }
     try:
         return handlers[args.command](args)

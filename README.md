@@ -21,6 +21,29 @@ Autonomous coding agents (**Claude Code**, **OpenAI Codex CLI**, **Gemini CLI**,
 **HookBrake** offers a retroactive audit of past sessions (`hookbrake audit`) and real-time hook interception (`hookbrake hook`) in one pure-stdlib Python CLI with no external dependencies. Speed is measured by the benchmark script below and varies by machine.
 
 
+## Easy configuration
+
+You never need to edit TOML by hand. See every optional feature in plain language and turn it on or off:
+
+```
+hookbrake features list            # all features, on/off state, what each one does
+hookbrake features enable caps     # turn one on (writes your config for you)
+hookbrake features disable budget  # turn one off
+```
+
+View and change individual settings:
+
+```
+hookbrake config list                          # every setting and its current value
+hookbrake config get project_token_budget
+hookbrake config set project_token_budget 1000000
+hookbrake config unset project_token_budget    # back to the built-in default
+```
+
+Values are validated with friendly errors (a typo suggests the setting you probably meant). Settings
+live in `~/.hookbrake/config.toml`; a repo's `hookbrake.toml` can only turn optional features on,
+never off. `HOOKBRAKE_DISABLE=caps,budget` still disables features for a single run.
+
 ## Quickstart
 
 ### 1. Audit your existing local sessions first (read-only)
