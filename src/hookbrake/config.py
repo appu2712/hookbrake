@@ -284,7 +284,7 @@ class HookBrakeConfig:
     extended_firewall: bool = False
     # Warn once per session when a tool output shows a rate-limit signal, or one call repeats fast. See ratelimit.py.
     rate_limit_warning: bool = False
-    rate_limit_repeat_count: int = 5
+    rate_limit_repeat_count: int = 3
     rate_limit_repeat_window_secs: int = 60
 
     @property

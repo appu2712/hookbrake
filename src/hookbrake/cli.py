@@ -217,23 +217,45 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
         if cap is not None and cap.warn:
             cap_warning = cap.warn
 
-        loop = check_loop_breaker(event, store, config) if store is not None else fw
-        if not loop.allowed:
-            _LAST_PHASE.update(decision="deny", rule=getattr(loop, "loop_type", "") or "loop")
-            code, out = format_hook_decision(event, "deny", reason=loop.reason)
+        from .budgets import check_budget
+
+        bud = run_feature("budget", lambda: check_budget(event, store, config), None, store, event.session_id)
+        budget_warning = ""
+        if bud is not None and bud.deny:
+            if store is not None:
+                try:
+                    store.record_metric(event.session_id, "budget_blocked", reason=bud.reason)
+                except Exception:
+                    pass
+            _LAST_PHASE.update(decision="deny", rule="project-budget")
+            code, out = format_hook_decision(event, "deny", reason=bud.reason)
             if out:
                 print(out)
-            if code != 0 and loop.reason:
-                sys.stderr.write(loop.reason + "\n")
+            if code != 0 and bud.reason:
+                sys.stderr.write(bud.reason + "\n")
+            return code
+        if bud is not None and bud.warn:
+            budget_warning = bud.warn
+
+        from .ratelimit import repeat_warning
+
+        rl = run_feature("ratelimit", lambda: repeat_warning(event, store, config), "", store, event.session_id)
+
+        loop = check_loop_breaker(event, store, config) if store is not None else fw
+        if not loop.allowed:
+            reason = "\n".join(p for p in (rl, loop.reason) if p)
+            _LAST_PHASE.update(decision="deny", rule=getattr(loop, "loop_type", "") or "loop")
+            code, out = format_hook_decision(event, "deny", reason=reason)
+            if out:
+                print(out)
+            if code != 0 and reason:
+                sys.stderr.write(reason + "\n")
             return code
 
         from .stylenote import style_note_for
 
         style = run_feature("style", lambda: style_note_for(event, store, config), "", store, event.session_id)
-        from .ratelimit import repeat_warning
-
-        rl = run_feature("ratelimit", lambda: repeat_warning(event, store, config), "", store, event.session_id)
-        warning = "\n".join(p for p in (fw.reason if fw.action == "warn" else "", cap_warning, style, rl) if p)
+        warning = "\n".join(p for p in (fw.reason if fw.action == "warn" else "", cap_warning, budget_warning, style, rl) if p)
         if warning:
             _LAST_PHASE.update(decision="warn", rule=fw.rule_id if fw.action == "warn" else "")
             code, out = format_hook_decision(event, "allow", warning=warning)

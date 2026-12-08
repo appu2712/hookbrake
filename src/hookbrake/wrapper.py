@@ -143,6 +143,12 @@ def run_wrapped_command(
     if bud is not None and bud.warn:
         sys.stderr.write(bud.warn + "\n")
 
+    from .ratelimit import repeat_warning
+
+    rl = run_feature("ratelimit", lambda: repeat_warning(event, store, cfg), "", store, session_id)
+    if rl:
+        sys.stderr.write(rl + "\n")
+
     loop = check_loop_breaker(event, store, cfg)
     if not loop.allowed:
         sys.stderr.write(loop.reason + "\n")

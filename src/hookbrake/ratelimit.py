@@ -6,8 +6,9 @@ Two tripwires, both warn-only and at most once per session each:
    HTTP 429, "rate limit", "too many requests", "quota exceeded", "retry-after",
    throttling. Agents tend to answer a 429 by retrying immediately, which burns
    quota and tokens. The warning tells the model to back off instead.
-2. Hammering (pre_tool): the same call repeated many times inside a short window,
-   the pattern that usually precedes (or follows) a rate limit.
+2. Hammering (pre_tool): the same call repeated inside a short window (default:
+   3rd identical call within 60s) - the pattern that trips rate limits. It runs
+   before the loop breaker and is prepended to the breaker's block when both fire.
 
 Off by default; fail-safe like every optional feature; HOOKBRAKE_DISABLE=ratelimit
 turns it off alone.

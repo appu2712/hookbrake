@@ -145,3 +145,33 @@ def test_none_store_skips(tmp_path):
     _rollout(logs / "r1.jsonl", "/work/proj", 500_000, 50_000)
     res = check_budget(_event("/work/proj"), None, _cfg(), log_paths=[logs])
     assert res == BudgetResult()
+
+
+def test_hook_path_budget_deny(tmp_path, monkeypatch):
+    """End-to-end through the plain hook path: budget reached + warn_only off -> deny."""
+    import json, subprocess, os
+    home = tmp_path / "home"
+    work = tmp_path / "proj"
+    work.mkdir()
+    (home).mkdir()
+    (home / "config.toml").write_text(
+        "project_budget_enabled = true\nproject_token_budget = 1\nproject_budget_warn_only = false\n"
+    )
+    # seed the budget cache so no session logs are needed for this path test
+    (home / "budget-cache.json").write_text(json.dumps({"ts": 9999999999, "projects": {"proj": 10}}))
+    env = dict(os.environ)
+    env["PYTHONPATH"] = "/tmp/hbfeat/src"
+    env["HOOKBRAKE_HOME"] = str(home)
+    event = {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_input": {"command": "ls"},
+        "session_id": "s-bud",
+        "cwd": str(work),
+    }
+    r = subprocess.run(
+        ["/tmp/lr/venv-dep/bin/python", "-m", "hookbrake.cli", "hook", "--harness", "claude"],
+        input=json.dumps(event), capture_output=True, text=True, env=env,
+    )
+    assert r.returncode == 2, r.stderr[-300:]
+    assert "budget" in (r.stdout + r.stderr).lower()
