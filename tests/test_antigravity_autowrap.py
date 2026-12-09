@@ -1,0 +1,138 @@
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+from hookbrake.adapters import HarnessType, format_hook_decision, parse_hook_event
+from hookbrake.autowrap import LAUNCH_CODE, already_wrapped, rewrite_run_command
+from hookbrake.cli import _expand_cmd_file, main
+from hookbrake.installer import install_hooks
+
+
+def _pre(cmd, name="run_command", **extra):
+    args = {"CommandLine": cmd, **extra}
+    return json.dumps({"hookEventName": "PreToolUse", "toolCall": {"id": "t1", "name": name, "args": args}, "stepIdx": 3,
+                       "conversationId": "conv-1", "cwd": os.getcwd()})
+
+
+def test_parse_antigravity_pre_tool():
+    ev = parse_hook_event(_pre("npm test"))
+    assert ev.harness == HarnessType.ANTIGRAVITY and ev.phase == "pre_tool"
+    assert ev.tool_name == "run_command" and ev.tool_input["CommandLine"] == "npm test" and ev.session_id == "conv-1"
+
+
+def test_parse_antigravity_post_tool_phase():
+    raw = json.dumps({"hookEventName": "PostToolUse", "toolCall": {"id": "t", "name": "run_command", "args": {}}, "conversationId": "c"})
+    ev = parse_hook_event(raw)
+    assert ev.phase == "post_tool" and ev.harness == HarnessType.ANTIGRAVITY
+    assert format_hook_decision(ev, "allow", modified_output="x") == (0, "{}")
+
+
+def test_decision_formats():
+    ev = parse_hook_event(_pre("ls"))
+    assert json.loads(format_hook_decision(ev, "deny", reason="no")[1]) == {"decision": "deny", "reason": "no"}
+    code, out = format_hook_decision(ev, "allow", rewritten_args={"CommandLine": "x"})
+    assert code == 0 and json.loads(out) == {"decision": "allow", "overwrite": {"CommandLine": "x"}}
+
+
+def test_rewrite_writes_exact_bytes_and_quotes(tmp_path):
+    cmd = "echo 'a b' | findstr \"a\"\nSelect-String -Path *.py -Pattern x"
+    ow = rewrite_run_command({"CommandLine": cmd}, session_id="agy-s", cmds_dir=tmp_path, python="/usr/bin/python3")
+    new = ow["CommandLine"]
+    assert "wrap --session" in new and "--cmd-file" in new and LAUNCH_CODE in new
+    files = list(tmp_path.glob("*.cmd"))
+    assert len(files) == 1 and files[0].read_bytes() == cmd.encode()
+
+
+@pytest.mark.parametrize("args", [{"CommandLine": ""}, {"CommandLine": "   "}, {"CommandLine": "x", "IsDaemon": True}, {},
+                                  {"CommandLine": "hookbrake wrap -- pytest"}, {"CommandLine": "python -m hookbrake hook --harness x"}])
+def test_rewrite_leaves_alone(tmp_path, args):
+    assert rewrite_run_command(args, session_id="s", cmds_dir=tmp_path) is None
+    assert not list(tmp_path.glob("*"))
+
+
+def test_no_double_wrap_of_own_output(tmp_path):
+    new = rewrite_run_command({"CommandLine": "pytest"}, session_id="s", cmds_dir=tmp_path)["CommandLine"]
+    assert already_wrapped(new)
+
+
+def test_env_disable(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOOKBRAKE_NO_AUTOWRAP", "1")
+    assert rewrite_run_command({"CommandLine": "ls"}, session_id="s", cmds_dir=tmp_path) is None
+
+
+def test_unwritable_dir_fails_open(tmp_path):
+    blocker = tmp_path / "f"
+    blocker.write_text("x")
+    assert rewrite_run_command({"CommandLine": "ls"}, session_id="s", cmds_dir=blocker / "sub") is None
+
+
+def _run_hook(monkeypatch, capsys, tmp_path, raw):
+    monkeypatch.setenv("HOOKBRAKE_HOME", str(tmp_path / "hb"))
+    monkeypatch.setattr(sys, "stdin", __import__("io").StringIO(raw))
+    code = main(["hook", "--harness", "antigravity"])
+    return code, capsys.readouterr().out
+
+
+@pytest.mark.skipif(os.name == "nt", reason="posix quoting path")
+def test_hook_end_to_end_rewrite_and_run(monkeypatch, capsys, tmp_path):
+    code, out = _run_hook(monkeypatch, capsys, tmp_path, _pre("printf 'hello\\n'; echo done"))
+    assert code == 0
+    payload = json.loads(out)
+    assert payload["decision"] == "allow"
+    new = payload["overwrite"]["CommandLine"]
+    env = {**os.environ, "HOOKBRAKE_HOME": str(tmp_path / "hb")}
+    env["PYTHONPATH"] = os.pathsep.join(p for p in sys.path if p)
+    res = subprocess.run(["bash", "-c", new], capture_output=True, text=True, env=env)
+    assert res.returncode == 0, res.stderr
+    assert res.stdout.split() == ["hello", "done"]
+
+
+def test_hook_denies_dangerous_command_without_rewrite(monkeypatch, capsys, tmp_path):
+    code, out = _run_hook(monkeypatch, capsys, tmp_path, _pre("rm -rf /"))
+    payload = json.loads(out)
+    assert payload["decision"] == "deny" and "overwrite" not in payload
+
+
+def test_hook_leaves_other_tools_alone(monkeypatch, capsys, tmp_path):
+    code, out = _run_hook(monkeypatch, capsys, tmp_path, _pre("x", name="read_file"))
+    assert json.loads(out) == {"decision": "allow"}
+
+
+def test_cmd_file_windows_shell(monkeypatch, tmp_path):
+    f = tmp_path / "c.cmd"
+    f.write_bytes(b"Get-ChildItem | Select-String x")
+    monkeypatch.setattr("shutil.which", lambda n: "C:/ps/powershell.exe" if n == "powershell" else None)
+    assert _expand_cmd_file(str(f), windows=True) == ["C:/ps/powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "Get-ChildItem | Select-String x"]
+
+
+def test_install_and_uninstall_antigravity(tmp_path):
+    hooks = tmp_path / ".agents" / "hooks.json"
+    hooks.parent.mkdir()
+    hooks.write_text(json.dumps({"other": {"PostToolUse": []}}))
+    assert install_hooks(antigravity=True, project_dir=tmp_path) == {"antigravity": "installed"}
+    d = json.loads(hooks.read_text())
+    assert "other" in d and [e["matcher"] for e in d["hookbrake"]["PreToolUse"]] == ["run_command", "write_file", "edit_file"]
+    assert not (tmp_path / ".gemini").exists()
+    install_hooks(antigravity=True, project_dir=tmp_path)
+    assert json.loads(hooks.read_text()) == d
+    install_hooks(antigravity=True, uninstall=True, project_dir=tmp_path)
+    assert json.loads(hooks.read_text()) == {"other": {"PostToolUse": []}}
+
+
+def test_install_resolves_workspace_root(tmp_path, monkeypatch):
+    (tmp_path / ".git").mkdir()
+    sub = tmp_path / "pkg" / "src"
+    sub.mkdir(parents=True)
+    monkeypatch.chdir(sub)
+    res = install_hooks(antigravity=True)
+    assert (tmp_path / ".agents" / "hooks.json").exists() and not (sub / ".agents").exists()
+    assert "workspace root" in res["antigravity"]
+
+
+def test_hook_post_tool_prints_empty_object(monkeypatch, capsys, tmp_path):
+    raw = json.dumps({"hookEventName": "PostToolUse", "toolCall": {"id": "t", "name": "run_command", "args": {}}, "conversationId": "c"})
+    code, out = _run_hook(monkeypatch, capsys, tmp_path, raw)
+    assert code == 0 and json.loads(out) == {}

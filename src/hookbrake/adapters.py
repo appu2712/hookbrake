@@ -13,6 +13,8 @@ class HarnessType(str, Enum):
     CLAUDE = "claude"
     GEMINI = "gemini"
     CURSOR = "cursor"
+    ANTIGRAVITY = "antigravity"
+    CODEX = "codex"
     GENERIC = "generic"
 
 
@@ -65,6 +67,8 @@ def _extract_output_text(response: Any) -> Tuple[str, bool]:
 def _detect_harness(data: Dict[str, Any], hint: str = "auto") -> HarnessType:
     if hint and hint != "auto":
         return HarnessType(hint.lower())
+    if isinstance(data.get("toolCall"), dict):
+        return HarnessType.ANTIGRAVITY
     ev = str(data.get("hook_event_name") or data.get("event") or "")
     if ev in ("PreToolUse", "PostToolUse"):
         return HarnessType.CLAUDE
@@ -86,7 +90,7 @@ def parse_hook_event(raw_json: str, harness_hint: str = "auto") -> HookEvent:
     """Parse raw JSON hook input from Claude Code, Gemini CLI, Cursor, or generic runners."""
     data = json.loads(raw_json) if raw_json.strip() else {}
     harness = _detect_harness(data, hint=harness_hint)
-    ev_name = str(data.get("hook_event_name") or data.get("event") or data.get("phase") or "")
+    ev_name = str(data.get("hook_event_name") or data.get("hookEventName") or data.get("event") or data.get("phase") or "")
 
     # Determine phase
     ev_lower = ev_name.lower()
@@ -105,6 +109,12 @@ def parse_hook_event(raw_json: str, harness_hint: str = "auto") -> HookEvent:
     if not isinstance(tool_input, dict):
         tool_input = {"raw": tool_input}
 
+    if harness == HarnessType.ANTIGRAVITY:
+        call = data.get("toolCall") if isinstance(data.get("toolCall"), dict) else {}
+        tool_name = str(call.get("name") or tool_name)
+        args = call.get("args")
+        tool_input = dict(args) if isinstance(args, dict) else {}
+
     if harness == HarnessType.CURSOR and not tool_name:
         if "command" in data:
             tool_name = "Bash"
@@ -122,6 +132,7 @@ def parse_hook_event(raw_json: str, harness_hint: str = "auto") -> HookEvent:
     session_id = str(
         data.get("session_id")
         or data.get("conversation_id")
+        or data.get("conversationId")
         or os.environ.get("HOOKBRAKE_SESSION_ID")
         or "default"
     )
@@ -146,12 +157,38 @@ def format_hook_decision(
     reason: str = "",
     modified_output: Optional[str] = None,
     warning: str = "",
+    rewritten_args: Optional[Dict[str, Any]] = None,
 ) -> Tuple[int, str]:
     """
     Format a normalized decision ('allow', 'deny', 'warn') into the target harness JSON contract.
     Returns (process_exit_code, stdout_payload).
     """
     if event.phase == "pre_tool":
+        if event.harness == HarnessType.CODEX:
+            # Codex PreToolUse: exit 0 with hookSpecificOutput. A rewrite needs permissionDecision "allow" plus updatedInput.
+            out: Dict[str, Any] = {"hookEventName": "PreToolUse"}
+            if decision == "deny":
+                out["permissionDecision"] = "deny"
+                out["permissionDecisionReason"] = reason
+            else:
+                if rewritten_args:
+                    out["permissionDecision"] = "allow"
+                    out["updatedInput"] = rewritten_args
+                if warning:
+                    out["additionalContext"] = warning
+                if len(out) == 1:
+                    return 0, ""
+            return 0, json.dumps({"hookSpecificOutput": out})
+        if event.harness == HarnessType.ANTIGRAVITY:
+            # Antigravity reads a JSON decision from stdout; a deny is a hard block, an allow defers to the user's own rules.
+            if decision == "deny":
+                return 0, json.dumps({"decision": "deny", "reason": reason})
+            payload = {"decision": "allow"}
+            if warning:
+                payload["reason"] = warning
+            if rewritten_args:
+                payload["overwrite"] = rewritten_args
+            return 0, json.dumps(payload)
         if decision == "deny":
             if event.harness == HarnessType.CLAUDE:
                 payload = {
@@ -186,6 +223,10 @@ def format_hook_decision(
         return 0, ""
 
     # post_tool phase
+    if event.harness == HarnessType.CODEX:
+        return 0, ""  # Codex PostToolUse cannot replace a result; HookBrake installs no PostToolUse hook for it
+    if event.harness == HarnessType.ANTIGRAVITY:
+        return 0, "{}"  # Antigravity PostToolUse cannot change the tool result; its contract is an empty JSON object
     payload: Dict[str, Any] = {}
     notes = [p for p in (warning, reason) if p]
     if event.harness == HarnessType.CLAUDE:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import os
 import sys
 from pathlib import Path
 from typing import Any, Dict, List
@@ -184,12 +185,75 @@ def _upsert_cursor(hooks_path: Path, uninstall: bool = False) -> str:
     return "uninstalled" if uninstall else "installed"
 
 
+def _workspace_root(start: Path) -> Path:
+    """Nearest parent holding .agents or .git (agy reads <workspace>/.agents/hooks.json); the start directory when none does."""
+    for d in (start, *start.parents):
+        if (d / ".agents").is_dir() or (d / ".git").exists():
+            return d
+    return start
+
+
+def _upsert_antigravity(hooks_path: Path, uninstall: bool = False) -> str:
+    """Antigravity CLI loads <project>/.agents/hooks.json (a map of hook name to events); hooks placed in its settings.json are not loaded.
+    Only the "hookbrake" entry is touched. No permission rules are added."""
+    _backup_file(hooks_path)
+    data = _read_json(hooks_path)
+    existing = data.get("hookbrake")
+    if uninstall:
+        if existing is not None:
+            del data["hookbrake"]
+            if data:
+                _write_json(hooks_path, data)
+            else:
+                _write_json(hooks_path, {})
+        return "uninstalled"
+    hook = {"type": "command", "command": _hook_command("antigravity"), "timeout": 30}
+    # One entry per tool keeps each matcher a plain tool name, which works whether or not a regex is allowed.
+    data["hookbrake"] = {
+        "PreToolUse": [{"matcher": tool, "hooks": [dict(hook)]} for tool in ("run_command", "write_file", "edit_file")]
+    }
+    _write_json(hooks_path, data)
+    return "installed"
+
+
+def _upsert_codex(hooks_path: Path, uninstall: bool = False) -> str:
+    """Codex CLI loads <project>/.codex/hooks.json (trusted projects only). Only HookBrake's own Bash entry is touched."""
+    _backup_file(hooks_path)
+    data = _read_json(hooks_path)
+    hooks = _hooks_object(data, hooks_path)
+    entries = hooks.get("PreToolUse", [])
+    if not isinstance(entries, list):
+        raise ValueError(f"Expected hooks.PreToolUse in '{hooks_path}' to be a JSON list. File not changed; fix it first.")
+
+    def _ours(e: object) -> bool:
+        return isinstance(e, dict) and any(
+            isinstance(h, dict) and _is_hookbrake_command(h.get("command", "")) for h in (e.get("hooks") or [])
+        )
+
+    cleaned = [e for e in entries if not _ours(e)]
+    if not uninstall:
+        mode = os.environ.get("HOOKBRAKE_CODEX_MODE", "")
+        if mode != "guard":
+            cleaned.append({"matcher": "Bash", "hooks": [{"type": "command", "command": _hook_command("codex"), "timeout": 30}]})
+        if mode in ("guard", "full"):
+            cleaned.append({"matcher": "apply_patch", "hooks": [{"type": "command", "command": _hook_command("codex"), "timeout": 30}]})
+    if cleaned:
+        hooks["PreToolUse"] = cleaned
+    elif "PreToolUse" in hooks:
+        del hooks["PreToolUse"]
+    _write_json(hooks_path, data)
+    return "uninstalled" if uninstall else "installed"
+
+
 def install_hooks(
     claude: bool = False,
     gemini: bool = False,
     cursor: bool = False,
     uninstall: bool = False,
     home_override: Path | None = None,
+    antigravity: bool = False,
+    codex: bool = False,
+    project_dir: Path | None = None,
 ) -> Dict[str, str]:
     """Install or remove HookBrake hooks across selected coding-agent harnesses."""
     home = home_override or Path.home()
@@ -213,4 +277,12 @@ def install_hooks(
     if cursor:
         status = _upsert_cursor(home / ".cursor" / "hooks.json", uninstall=uninstall)
         results["cursor"] = status
+    if antigravity:
+        base = project_dir or _workspace_root(Path.cwd())
+        results["antigravity"] = _upsert_antigravity(base / ".agents" / "hooks.json", uninstall=uninstall)
+        if project_dir is None and base != Path.cwd():
+            results["antigravity"] += f" (workspace root {base}, not the current directory)"
+    if codex:
+        base = project_dir or _workspace_root(Path.cwd())
+        results["codex"] = _upsert_codex(base / ".codex" / "hooks.json", uninstall=uninstall)
     return results

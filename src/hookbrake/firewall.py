@@ -24,7 +24,7 @@ def redact_secrets(*args, **kwargs):
 
 
 _SHELL_TOOLS = {"bash", "run_command", "run_shell_command", "shell", "execute_command", "terminal"}
-_WRITE_TOOLS = {"write", "edit", "multiedit", "replace", "write_file", "write_to_file", "replace_file_content", "multi_replace_file_content"}
+_WRITE_TOOLS = {"write", "edit", "edit_file", "multiedit", "replace", "write_file", "write_to_file", "replace_file_content", "multi_replace_file_content"}
 _READ_TOOLS = {"read", "read_file", "view_file"}
 
 _PATH_END = r"""(?=$|[\s"'`;|&)>])"""
@@ -587,9 +587,10 @@ _GIT_VALUE_OPTS = r"(?:-[Cc]|--git-dir|--work-tree|--namespace|--exec-path|--sup
 _GIT_PREFIX = r"\bgit\s+(?:" + _GIT_VALUE_OPTS + r"\s+" + _GIT_ARG + r"\s+|(?!" + _GIT_VALUE_OPTS + r"\s)-\S*\s+)*"
 _GIT_RECORD_PATTERN = re.compile(_GIT_PREFIX + r"(?:commit|tag)\b")
 
-# Several rules scan to the end of the line, which is quadratic on long inputs. Instead of silently skipping
-# the checks on huge commands, deny them with an explicit reason.
-MAX_CHECKED_COMMAND_CHARS = 5000
+# The shell rules are bounded linear scans (see tests/test_linear_rules_equivalence.py), so commands up to
+# 32,768 chars are checked normally; beyond that, deny with an explicit reason instead of silently skipping.
+# (v3c F2a: was 5,000 - real agent commands of 5.2-5.4k were force-retried by the blanket deny.)
+MAX_CHECKED_COMMAND_CHARS = 32768
 
 _NODE_MODULES_NPMRC = re.compile(r"(?:[^\s;|&<>]*/)?node_modules/(?:(?!\.\.(?:/|\s|$))[^\s/;|&<>]+/)*\.npmrc(?![\w.-])")
 _NPMRC_TOKEN_SPLIT = re.compile(r"([\s;|&<>]+)")
@@ -818,7 +819,8 @@ def _deletes_primary_branch(tokens: list) -> bool:
 
 
 def _extract_target_path(tool_input: dict) -> str:
-    for key in ("file_path", "path", "TargetFile", "target_file", "filename"):
+    # "Path" (capital P) is Antigravity's edit_file/write_file arg name, verified from live hook events.
+    for key in ("file_path", "path", "Path", "TargetFile", "target_file", "filename"):
         val = tool_input.get(key)
         if isinstance(val, str) and val:
             return val
@@ -828,10 +830,11 @@ def _extract_target_path(tool_input: dict) -> str:
 def _extract_old_and_new_text(tool_input: dict) -> Tuple[str, str]:
     old_parts: List[str] = []
     new_parts: List[str] = []
-    for k in ("old_string", "TargetContent"):
+    # "Target"/"Replacement" are Antigravity's edit_file old/new arg names, verified from live hook events.
+    for k in ("old_string", "TargetContent", "Target"):
         if isinstance(tool_input.get(k), str):
             old_parts.append(tool_input[k])
-    for k in ("content", "new_string", "ReplacementContent", "CodeContent"):
+    for k in ("content", "new_string", "Replacement", "ReplacementContent", "CodeContent"):
         if isinstance(tool_input.get(k), str):
             new_parts.append(tool_input[k])
     edits = tool_input.get("edits") or tool_input.get("ReplacementChunks")

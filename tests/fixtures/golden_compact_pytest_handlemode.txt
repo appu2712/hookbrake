@@ -1,0 +1,18 @@
+[hookbrake: collapsed 59 passing test items; failure details preserved below]
+============================= test session starts ==============================
+platform linux -- Python 3.10.12, pytest-7.2.2, pluggy-1.7.0 -- /venv/bin/python
+cachedir: .pytest_cache
+rootdir: /repo, configfile: pyproject.toml
+collecting ... collected 60 items
+tests/test_blueprints.py::test_empty_name_not_allowed FAILED             [ 35%]
+=================================== FAILURES ===================================
+_________________________ test_empty_name_not_allowed __________________________
+app = <Flask 'flask_test'>, client = <FlaskClient <Flask 'flask_test'>>
+    def test_empty_name_not_allowed(app, client):
+>       with pytest.raises(ValueError):
+E       Failed: DID NOT RAISE <class 'ValueError'>
+tests/test_blueprints.py:260: Failed
+=========================== short test summary info ============================
+FAILED tests/test_blueprints.py::test_empty_name_not_allowed - Failed: DID NO...
+========================= 1 failed, 59 passed in 0.36s =========================
+[hookbrake: compacted 5,869 -> 1,230 chars (-79.0%) | retrieve full output: hookbrake retrieve hb-80f3e2097b25 | recover: hookbrake artifact 80f3e2097b25]

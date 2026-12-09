@@ -1,0 +1,95 @@
+"""Offline validation for the redirect-aware birth digest (v3c F3, v3d scope).
+
+Frozen in PREDICTION-V3C (F3) and PREDICTION-V3D (50k size scope):
+- `cmd > /tmp/log 2>&1` with captured output < 1,500 chars: read the
+  redirected file (regular file, <= 2MB) and show it in the same tool result.
+- v3d: > 50,000 chars -> "digesting it here" (through the normal compactor);
+  <= 50,000 -> "showing it here", raw, compaction skipped.
+"""
+
+import io
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from hookbrake.config import HookBrakeConfig
+from hookbrake.wrapper import run_wrapped_command
+
+
+def run_cap(cmd, cwd, cfg):
+    out = io.StringIO()
+    with mock.patch.object(sys, "stdout", out), mock.patch.object(sys, "stderr", io.StringIO()):
+        code = run_wrapped_command(cmd, cwd=cwd, config=cfg)
+    return code, out.getvalue()
+
+
+class TestRedirectBirthDigest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.cwd = self.tmp.name
+        self.cfg = HookBrakeConfig(home_dir=Path(self.cwd) / "hb")
+
+    def test_large_redirected_log_is_digested(self):
+        big = Path(self.cwd) / "big.log"
+        # pytest-shaped so the digest engages; > 50k chars
+        body = "".join(f"FAILED tests/test_x.py::test_{i} - assert {i} == {i+1}\n" for i in range(2000))
+        script = ("python3 -c \"import sys; sys.stdout.write(''.join("
+                  "f'FAILED tests/test_x.py::test_{i} - assert {i} == {i+1}\\n' "
+                  "for i in range(2000)))\" > big.log 2>&1")
+        code, out = run_cap(["bash", "-c", script], self.cwd, self.cfg)
+        self.assertEqual(code, 0)
+        self.assertIn("output was redirected to big.log (", out)
+        self.assertIn("digesting it here so it does not need to be re-read. The raw file stays on disk.]", out)
+        self.assertLess(len(out), len(body))
+        self.assertTrue(big.exists())  # raw file stays on disk
+
+    def test_small_redirected_log_is_digested_v3c(self):
+        # v3c-r: no 50k floor - a small test-shaped redirected log is digested too.
+        script = ("python3 -c \"import sys; sys.stdout.write(''.join("
+                  "f'FAILED tests/test_s.py::test_{i} - assert {i} == {i+1}\\n' "
+                  "for i in range(40)))\" > small.log 2>&1")
+        code, out = run_cap(["bash", "-c", script], self.cwd, self.cfg)
+        self.assertEqual(code, 0)
+        self.assertIn("output was redirected to small.log (", out)
+        self.assertIn("digesting it here so it does not need to be re-read. The raw file stays on disk.]", out)
+        self.assertIn("FAILED tests/test_s.py::test_0", out)  # digest keeps failure ids
+        self.assertTrue((Path(self.cwd) / "small.log").exists())
+
+    def test_no_fire_when_captured_output_not_small(self):
+        script = "printf 'y%.0s' $(seq 2000); echo done > cap.log"
+        code, out = run_cap(["bash", "-c", script], self.cwd, self.cfg)
+        self.assertEqual(code, 0)
+        self.assertNotIn("output was redirected", out)
+
+    def test_no_fire_when_file_missing(self):
+        code, out = run_cap(["bash", "-c", "echo hi > /tmp/nonexistent-dir-hbf3/x.log 2>/dev/null; true"], self.cwd, self.cfg)
+        self.assertNotIn("output was redirected", out)
+
+    def test_no_fire_when_file_too_big(self):
+        big = Path(self.cwd) / "huge.log"
+        big.write_text("z" * (2_000_001))
+        code, out = run_cap(["bash", "-c", "echo nothing > /dev/null; true"], self.cwd, self.cfg)
+        self.assertNotIn("output was redirected", out)
+
+    def test_no_fire_without_redirect(self):
+        code, out = run_cap(["bash", "-c", "echo plain"], self.cwd, self.cfg)
+        self.assertEqual(code, 0)
+        self.assertNotIn("output was redirected", out)
+
+    def test_absolute_and_quoted_paths(self):
+        target = Path(self.cwd) / "q dir" / "log.txt"
+        target.parent.mkdir()
+        script = f"echo payload > \"{target}\""
+        code, out = run_cap(["bash", "-c", script], self.cwd, self.cfg)
+        self.assertEqual(code, 0)
+        self.assertIn("output was redirected to", out)
+        self.assertIn("digesting it here", out)  # v3c-r: no size floor
+        self.assertIn("payload", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

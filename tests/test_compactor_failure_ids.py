@@ -4,6 +4,8 @@ import shlex
 import subprocess
 import tempfile
 import unittest
+
+from hookbrake.compactor import _strip_id_block as _noid
 from pathlib import Path
 
 from hookbrake.compactor import compact_output
@@ -110,8 +112,8 @@ class TestRawLogHint(unittest.TestCase):
         self.assertIn("some failures are not shown", r.text)
         self.assertIn("compact_threshold_chars", r.text)
         self.assertIn(str(r.artifact_path), r.text)
-        self.assertIn("not tied to test ids", r.text)
-        self.assertIn("rerun that test", r.text)
+        self.assertIn("Check the failures shown above first", r.text)
+        self.assertIn("source context", r.text)
 
     @unittest.skipUnless(os.name == "posix", "grep hint is POSIX only")
     def test_posix_command_runs_and_lists_the_omitted_ids(self):
@@ -125,7 +127,7 @@ class TestRawLogHint(unittest.TestCase):
     def test_hint_does_not_claim_context(self):
         r = self._run(300)
         self.assertNotIn("full context", r.text)
-        self.assertIn("FAILURES section", r.text)
+        self.assertIn("source context", r.text)
 
 
 
@@ -164,7 +166,7 @@ class TestGroupedFailures(unittest.TestCase):
         self.assertIn("[60x]", r.text)
         self.assertIn("ValueError: bad value at", r.text)
         self.assertIn("300 failed, 400 passed", r.text)
-        self.assertLessEqual(len(r.text), 8000)
+        self.assertLessEqual(len(_noid(r.text)), 8000)
 
     def test_identical_first_lines_group_together(self):
         r = compact_output(grouped_run(self.MSGS, 60), 4000)
@@ -231,7 +233,7 @@ class TestSizeContract(unittest.TestCase):
 
     def test_footer_and_hint_overhead_is_bounded(self):
         r = self._r(grouped_run(TestGroupedFailures.MSGS, 60), 4000)
-        txt = r.text
+        txt = _noid(r.text)
         body_end = txt.index("\n[hookbrake: compacted")
         overhead = len(txt) - body_end
         self.assertLessEqual(overhead, 650 + 2 * len(str(r.artifact_path)))
@@ -461,7 +463,7 @@ class TestTotalBoundAndSelection(unittest.TestCase):
             with self.subTest(thr=thr), tempfile.TemporaryDirectory() as d:
                 raw = self._log(specials)
                 r = compact_output(raw, thr, artifacts_dir=Path(d))
-                self.assertLessEqual(len(r.text), min(len(raw), 2 * thr))
+                self.assertLessEqual(len(_noid(r.text)), min(len(raw), 2 * thr))
                 m = re.search(r"compacted ([\d,]+) -> ([\d,]+) chars", r.text)
                 self.assertEqual(int(m.group(2).replace(",", "")), len(r.text))
 
@@ -469,8 +471,8 @@ class TestTotalBoundAndSelection(unittest.TestCase):
         a = self._sec("test_dataclasses", [">       assert a == b"], ["E       AssertionError: assert S == S", "E         one"])
         with tempfile.TemporaryDirectory() as d:
             r = compact_output(self._log([a]), 4000, artifacts_dir=Path(d))
-        self.assertRegex(r.text, r"no detail shown for \d+ failures")
-        self.assertIn("test_expr", r.text.split("no detail shown for")[1])
+        self.assertRegex(r.text, r"full detail for \d+ of \d+ failures")
+        self.assertIn("test_expr", r.text.split("grouped by file")[1])
 
     def test_non_pytest_output_is_byte_identical_to_before_the_detail_work(self):
         raw = "\n".join(f"2026-01-01 INFO line {i} " + "x" * 40 for i in range(500))
@@ -546,21 +548,21 @@ class TestActualOutputOfNestedPytestRun(unittest.TestCase):
             self.assertEqual(sum(ln == f"E         ...Full output truncated-{n}" for ln in lines), 1)
         self.assertEqual(sum(ln == ">       assert left == right" for ln in lines), 2)
         self.assertNotIn("cut from the middle", r.text)
-        self.assertLessEqual(len(r.text), min(len(raw), 8000))
+        self.assertLessEqual(len(_noid(r.text)), min(len(raw), 8000))
         self.assertTrue(self._footer_ok(r.text))
 
     def test_eight_failures_over_budget_say_which_got_no_detail(self):
         raw = self._log(8, 80, n_outer_e=60)
         with tempfile.TemporaryDirectory() as d:
             r = compact_output(raw, 2000, artifacts_dir=Path(d))
-        self.assertLessEqual(len(r.text), min(len(raw), 4000))
+        self.assertLessEqual(len(_noid(r.text)), min(len(raw), 4000))
         self.assertTrue(self._footer_ok(r.text))
-        m = re.search(r"no detail shown for (\d+) failures", r.text)
-        shown = len(re.findall(r"^_______ test_outer\d+ _______$", r.text, re.M))
-        if m:
-            self.assertEqual(int(m.group(1)) + len(re.findall(r"first one shown\]", r.text)), 8)
-        else:
-            self.assertEqual(shown, 8)  # all eight fit, nothing omitted
+        # v3b: every failed id is always listed inline; the note says how many got full detail
+        m = re.search(r"full detail for (\d+) of (\d+) failures", r.text)
+        self.assertIsNotNone(m)
+        self.assertEqual(int(m.group(2)), 8)
+        for i in range(8):
+            self.assertIn(f"test_outer{i}", r.text)
 
     def test_many_competing_failures_with_long_inner_reports_never_lose_actual_output_silently(self):
         for nf in (5, 8, 9, 20):
@@ -568,16 +570,16 @@ class TestActualOutputOfNestedPytestRun(unittest.TestCase):
                 raw = self._log(nf, 80, 20)
                 r = compact_output(raw, 4000, artifacts_dir=Path(d))
                 lines = r.text.splitlines()
-                self.assertLessEqual(len(r.text), min(len(raw), 8000))
+                self.assertLessEqual(len(_noid(r.text)), min(len(raw), 8000))
                 self.assertTrue(self._footer_ok(r.text))
                 missing_last = [n for n in range(nf) if f"E         actual-{n}-79" not in lines]
                 missing_first = [n for n in range(nf) if f"E         actual-{n}-0" not in lines]
                 if missing_last or missing_first:
                     # Whatever is not shown must be declared: a middle-cut notice, or the no-detail line with its count.
-                    declared = "cut from the middle" in r.text or re.search(r"no detail shown for \d+ failures", r.text)
+                    declared = "cut from the middle" in r.text or re.search(r"full detail for \d+ of \d+ failures", r.text)
                     self.assertTrue(declared)
-                m = re.search(r"no detail shown for (\d+) failures", r.text)
+                m = re.search(r"full detail for (\d+) of (\d+) failures", r.text)
                 if m:
-                    self.assertLessEqual(len(missing_last), int(m.group(1)))
+                    self.assertLessEqual(len(missing_last), int(m.group(2)) - int(m.group(1)))
                 else:
                     self.assertEqual(missing_last, [])

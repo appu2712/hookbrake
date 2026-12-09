@@ -1,0 +1,93 @@
+============================= test session starts ==============================
+platform linux -- Python 3.10.12, pytest-7.2.2, pluggy-1.7.0 -- /venv/bin/python
+cachedir: .pytest_cache
+... [hookbrake: 202 lines that look like failures; listing 37, the rest are only in the raw log; test ids shortened] ...
+... [hookbrake: failures grouped by first error line (E line text, padding stripped, otherwise exact; shown line is from the group's first test): 16 of 40 distinct first error lines shown, covering 16 of 40 failure sections] ...
+[1x] E       AssertionError: mismatch in case 0: got 0  (e.g. test_check_00)
+[1x] E       AssertionError: mismatch in case 1: got 2  (e.g. test_check_01)
+[1x] E       AssertionError: mismatch in case 2: got 4  (e.g. test_check_02)
+[1x] E       AssertionError: mismatch in case 3: got 6  (e.g. test_check_03)
+[1x] E       AssertionError: mismatch in case 4: got 8  (e.g. test_check_04)
+[1x] E       AssertionError: mismatch in case 5: got 10  (e.g. test_check_05)
+[1x] E       AssertionError: mismatch in case 6: got 12  (e.g. test_check_06)
+[1x] E       AssertionError: mismatch in case 7: got 14  (e.g. test_check_07)
+[1x] E       AssertionError: mismatch in case 8: got 16  (e.g. test_check_08)
+[1x] E       AssertionError: mismatch in case 9: got 18  (e.g. test_check_09)
+[1x] E       AssertionError: mismatch in case 10: got 20  (e.g. test_check_10)
+[1x] E       AssertionError: mismatch in case 11: got 22  (e.g. test_check_11)
+[1x] E       AssertionError: mismatch in case 12: got 24  (e.g. test_check_12)
+[1x] E       AssertionError: mismatch in case 13: got 26  (e.g. test_check_13)
+[1x] E       AssertionError: mismatch in case 14: got 28  (e.g. test_check_14)
+[1x] E       AssertionError: mismatch in case 15: got 30  (e.g. test_check_15)
+FAILED tests/test_many_fail.py::test_check_00
+FAILED tests/test_many_fail.py::test_check_01
+FAILED tests/test_many_fail.py::test_check_02
+FAILED tests/test_many_fail.py::test_check_03
+FAILED tests/test_many_fail.py::test_check_04
+FAILED tests/test_many_fail.py::test_check_05
+FAILED tests/test_many_fail.py::test_check_06
+FAILED tests/test_many_fail.py::test_check_07
+FAILED tests/test_many_fail.py::test_check_08
+FAILED tests/test_many_fail.py::test_check_09
+FAILED tests/test_many_fail.py::test_check_10
+FAILED tests/test_many_fail.py::test_check_11
+FAILED tests/test_many_fail.py::test_check_12
+FAILED tests/test_many_fail.py::test_check_13
+FAILED tests/test_many_fail.py::test_check_14
+FAILED tests/test_many_fail.py::test_check_19
+FAILED tests/test_many_fail.py::test_check_20
+FAILED tests/test_many_fail.py::test_check_21
+FAILED tests/test_many_fail.py::test_check_22
+FAILED tests/test_many_fail.py::test_check_23
+FAILED tests/test_many_fail.py::test_check_24
+FAILED tests/test_many_fail.py::test_check_25
+FAILED tests/test_many_fail.py::test_check_26
+FAILED tests/test_many_fail.py::test_check_27
+FAILED tests/test_many_fail.py::test_check_28
+FAILED tests/test_many_fail.py::test_check_29
+FAILED tests/test_many_fail.py::test_check_30
+FAILED tests/test_many_fail.py::test_check_31
+FAILED tests/test_many_fail.py::test_check_32
+... [hookbrake: last lines] ...
+FAILED tests/test_many_fail.py::test_check_33 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_34 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_35 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_36 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_37 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_38 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_39 - AssertionError: mismatch in c...
+============================== 40 failed in 0.16s ==============================
+... [hookbrake: full detail of 4 of 40 failures, rarest symptom first picked, one per distinct first error line first, then different error blocks; not all failures are shown] ...
+[1x with this error block; first one shown]
+________________________________ test_check_00 _________________________________
+... [hookbrake omitted 2 lines of source context or captured output] ...
+>       assert got == 0 * 2 + 1, 'mismatch in case 0: got %r' % got
+E       AssertionError: mismatch in case 0: got 0
+E       assert 0 == ((0 * 2) + 1)
+tests/test_many_fail.py:4: AssertionError
+[1x with this error block; first one shown]
+________________________________ test_check_01 _________________________________
+... [hookbrake omitted 2 lines of source context or captured output] ...
+>       assert got == 1 * 2 + 1, 'mismatch in case 1: got %r' % got
+E       AssertionError: mismatch in case 1: got 2
+E       assert 2 == ((1 * 2) + 1)
+tests/test_many_fail.py:8: AssertionError
+[1x with this error block; first one shown]
+________________________________ test_check_02 _________________________________
+... [hookbrake omitted 2 lines of source context or captured output] ...
+>       assert got == 2 * 2 + 1, 'mismatch in case 2: got %r' % got
+E       AssertionError: mismatch in case 2: got 4
+E       assert 4 == ((2 * 2) + 1)
+tests/test_many_fail.py:12: AssertionError
+[1x with this error block; first one shown]
+________________________________ test_check_03 _________________________________
+... [hookbrake omitted 2 lines of source context or captured output] ...
+>       assert got == 3 * 2 + 1, 'mismatch in case 3: got %r' % got
+E       AssertionError: mismatch in case 3: got 6
+E       assert 6 == ((3 * 2) + 1)
+tests/test_many_fail.py:16: AssertionError
+... [hookbrake: full detail for 4 of 40 failures; all 40 failed ids listed below; shown blocks need no lookup] ...
+... [hookbrake: all 40 failed/errored tests, grouped by file; raw log only for source context] ...
+tests/test_many_fail.py: test_check_00, test_check_01, test_check_02, test_check_03, test_check_04, test_check_05, test_check_06, test_check_07, test_check_08, test_check_09, test_check_10, test_check_11, test_check_12, test_check_13, test_check_14, test_check_15, test_check_16, test_check_17, test_check_18, test_check_19, test_check_20, test_check_21, test_check_22, test_check_23, test_check_24, test_check_25, test_check_26, test_check_27, test_check_28, test_check_29, test_check_30, test_check_31, test_check_32, test_check_33, test_check_34, test_check_35, test_check_36, test_check_37, test_check_38, test_check_39
+[hookbrake: compacted 20,074 -> 6,992 chars (-65.2%) | retrieve full output: hookbrake retrieve hb-428edcf4d0ca | raw log: {ARTDIR}/428edcf4d0ca.log]
+[hookbrake: some failures are not shown here. to list the FAILED, ERROR and E lines: grep -E '^(FAILED|ERROR|E  )' {ARTDIR}/428edcf4d0ca.log (matching lines only, no surrounding context). Check the failures shown above first: this log is only needed for failures not shown or for source context. The size limit is the compact_threshold_chars setting.]

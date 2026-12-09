@@ -9,25 +9,25 @@ from typing import List, Tuple
 
 _SECRET_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
     ("PEM_PRIVATE_KEY", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:[\s\S]*?)-----END [A-Z0-9 ]*PRIVATE KEY-----")),
-    ("ANTHROPIC_KEY", re.compile(r"\bsk-ant-(?:api\d+-)?[A-Za-z0-9_-]{20,}\b")),
-    ("OPENAI_KEY", re.compile(r"\bsk-(?:(?:proj|svcacct|admin)-[A-Za-z0-9_-]{16,}|[A-Za-z0-9]{20,})\b")),
-    ("GITHUB_PAT", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b")),
-    ("AWS_ACCESS_KEY", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
+    ("ANTHROPIC_KEY", re.compile(r"(?<![A-Za-z0-9])sk-ant-(?:api\d+-)?[A-Za-z0-9_-]{20,}(?![A-Za-z0-9])")),
+    ("OPENAI_KEY", re.compile(r"(?<![A-Za-z0-9])sk-(?:(?:proj|svcacct|admin)-[A-Za-z0-9_-]{16,}|[A-Za-z0-9]{20,})(?![A-Za-z0-9])")),
+    ("GITHUB_PAT", re.compile(r"(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})(?![A-Za-z0-9])")),
+    ("AWS_ACCESS_KEY", re.compile(r"(?<![A-Za-z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Za-z0-9])")),
     ("AWS_SECRET_KEY", re.compile(r"(?i)((?:AWS_SECRET_ACCESS_KEY|aws_secret_access_key)\s*[=:]\s*[\"']?)([A-Za-z0-9/+=]{40})([\"']?)")),
-    ("PYPI_TOKEN", re.compile(r"\bpypi-[A-Za-z0-9_-]{30,}\b")),
-    ("STRIPE_KEY", re.compile(r"\b(?:(?:sk|rk)_(?:live|test)|whsec)_[A-Za-z0-9]{16,}\b")),
+    ("PYPI_TOKEN", re.compile(r"(?<![A-Za-z0-9])pypi-[A-Za-z0-9_-]{30,}(?![A-Za-z0-9])")),
+    ("STRIPE_KEY", re.compile(r"(?<![A-Za-z0-9])(?:(?:sk|rk)_(?:live|test)|whsec)_[A-Za-z0-9]{16,}(?![A-Za-z0-9])")),
     ("SLACK_WEBHOOK", re.compile(r"https://hooks\.slack\.com/services/T[A-Z0-9]+/B[A-Z0-9]+/[A-Za-z0-9]+")),
-    ("SLACK_TOKEN", re.compile(r"\bxox[baprs]-[0-9A-Za-z-]{15,}\b")),
-    ("SENDGRID_KEY", re.compile(r"\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b")),
-    ("GOOGLE_API_KEY", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
-    ("GOOGLE_OAUTH", re.compile(r"\bya29\.[A-Za-z0-9_-]{20,}\b")),
-    ("NPM_TOKEN", re.compile(r"\bnpm_[A-Za-z0-9]{20,}\b")),
-    ("DOCKER_PAT", re.compile(r"\bdckr_pat_[A-Za-z0-9_-]{20,}\b")),
-    ("VERCEL_TOKEN", re.compile(r"\bvcp_[A-Za-z0-9]{20,}\b")),
-    ("SUPABASE_KEY", re.compile(r"\b(?:sbp_[A-Za-z0-9]{20,}|sb_secret_[A-Za-z0-9_-]{20,})\b")),
-    ("HF_TOKEN", re.compile(r"\bhf_(?=(?:[^-\s]*\d){2,})[A-Za-z0-9]{20,}\b")),
-    ("REPLICATE_TOKEN", re.compile(r"\br8_(?=(?:[^-\s]*\d){2,})[A-Za-z0-9]{20,}\b")),
-    ("JWT_TOKEN", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}\b")),
+    ("SLACK_TOKEN", re.compile(r"(?<![A-Za-z0-9])xox[baprs]-[0-9A-Za-z-]{15,}(?![A-Za-z0-9])")),
+    ("SENDGRID_KEY", re.compile(r"(?<![A-Za-z0-9])SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}(?![A-Za-z0-9])")),
+    ("GOOGLE_API_KEY", re.compile(r"(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9])")),
+    ("GOOGLE_OAUTH", re.compile(r"(?<![A-Za-z0-9])ya29\.[A-Za-z0-9_-]{20,}(?![A-Za-z0-9])")),
+    ("NPM_TOKEN", re.compile(r"(?:(?<![A-Za-z0-9_])|(?<=_)(?=npm_[A-Za-z]{0,19}[0-9]))npm_[A-Za-z0-9]{20,}(?![A-Za-z0-9])")),
+    ("DOCKER_PAT", re.compile(r"(?<![A-Za-z0-9])dckr_pat_[A-Za-z0-9_-]{20,}(?![A-Za-z0-9])")),
+    ("VERCEL_TOKEN", re.compile(r"(?:(?<![A-Za-z0-9_])|(?<=_)(?=vcp_[A-Za-z]{0,19}[0-9]))vcp_[A-Za-z0-9]{20,}(?![A-Za-z0-9])")),
+    ("SUPABASE_KEY", re.compile(r"(?:(?:(?<![A-Za-z0-9_])|(?<=_)(?=sbp_[A-Za-z]{0,19}[0-9]))sbp_[A-Za-z0-9]{20,}|(?<![A-Za-z0-9])sb_secret_[A-Za-z0-9_-]{20,})(?![A-Za-z0-9])")),
+    ("HF_TOKEN", re.compile(r"(?<![A-Za-z0-9])hf_(?=[^-\s\d]{0,64}\d[^-\s\d]{0,64}\d)[A-Za-z0-9]{20,}(?![A-Za-z0-9])")),
+    ("REPLICATE_TOKEN", re.compile(r"(?<![A-Za-z0-9])r8_(?=[^-\s\d]{0,64}\d[^-\s\d]{0,64}\d)[A-Za-z0-9]{20,}(?![A-Za-z0-9])")),
+    ("JWT_TOKEN", re.compile(r"(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}(?![A-Za-z0-9])")),
     ("DB_URL_PASSWORD", re.compile(r"((?:postgres|postgresql|mysql|mongodb\+srv|mongodb|redis|amqp)://[^:\s/@]*:)(?!<REDACTED:)(.+)(?=@[A-Za-z0-9._-]+)")),
     # scheme://user:password@host in any URL scheme (git remotes, clone logs, curl -v, JSON logs with "\/" escapes). The
     # scheme is case-insensitive. The password may contain "@" (the last "@" before a host starts the host) but no space,
@@ -88,7 +88,115 @@ class RedactionResult:
 
 
 # Generic NAME=value secrets. Off by default because ordinary configuration text can match; enabled by strict_policy.
-_BENIGN_NAME_SUFFIX = re.compile(r"(?i)(?:COUNT|LIMIT|LENGTH|SIZE|TTL|FILE|PATH|DIR|NAME|PREFIX|SUFFIX|LABEL|REF)[A-Z0-9_.-]{0,8}\\?[\"']?\s*[=:]\s*\\?[\"']?$")
+# Source code that merely mentions a secret-named variable: `password: Optional[str]`, `token = os.environ["X"]`, `key = settings.api_key`,
+# `h = self.password_helper.hash(password)`. The value must be an identifier path (letters and underscores only, no digits) and one of:
+#   1. a call or subscript: every paren and bracket it opens must balance. The assignment capture stops at `,`, `)`, `]` or whitespace,
+#      so the closer can sit just past the match (`Optional[str` + `]`); look ahead in the source, up to 200 characters on the same
+#      line, for the balance. A trailing opener that never closes, such as `swordfish(`, stays redacted.
+#   2. a dotted attribute path rooted at a known code object, e.g. `settings.api_key` or `os.environ`. Bare dotted passphrases such as
+#      `correct.horse.battery` and hostnames such as `mail.example.com` stay redacted.
+# Residual false positives kept on purpose: bare PascalCase names (`SecretStr`), identifiers containing digits
+# (`oauth2_scheme.tokenUrl`), calls whose closer sits past the look-ahead or on the next line, and any value whose bracket characters
+# inside string literals unbalance the count; every one of these fails toward redaction, not disclosure.
+_SEG = r"(?:[a-z_]+|_*[A-Z]?[a-z]{2,}(?:[A-Z][a-z]{2,})*_*)"      # snake_case word, or a word / PascalCase / camelCase name whose every hump has 2+ lowercase letters
+_CODE_VALUE = re.compile(rf"({_SEG}(?:\.{_SEG})*)((?:[\[(].*)?)$", re.S)
+_CODE_ROOTS = frozenset({"self", "cls", "os", "settings", "config", "cfg", "env", "args", "kwargs", "request", "secrets", "getpass", "vault"})
+
+
+def _balanced_brackets(text: str) -> bool:
+    depth = {"(": 0, "[": 0}
+    closer = {")": "(", "]": "["}
+    for ch in text:
+        if ch in depth:
+            depth[ch] += 1
+        elif ch in closer:
+            depth[closer[ch]] -= 1
+            if depth[closer[ch]] < 0:
+                return False
+    return not depth["("] and not depth["["]
+
+
+def _looks_like_code_value(match: "re.Match[str]") -> bool:
+    parsed = _CODE_VALUE.match(match.group(2))
+    if not parsed:
+        return False
+    head, tail = parsed.group(1), parsed.group(2)
+    if "." in head and head.split(".", 1)[0] in _CODE_ROOTS:
+        return True  # `self.password_helper.verify_and_update(` : the call may close on a later line
+    if tail:
+        pos = match.end(2)  # the capture stopped at a closer, comma or whitespace; the balancing closer can sit just past it
+        while not _balanced_brackets(tail):
+            if pos >= len(match.string) or match.string[pos] in "\r\n" or pos - match.end(2) >= 200:
+                return False
+            tail += match.string[pos]
+            pos += 1
+        return True
+    return False
+
+# More shapes of code that merely names a secret variable (each one fails toward redaction when in doubt):
+#   * the value is the variable's own name and is followed by , ) } or ] (`{"password": password}`), or an upper-case constant `X_Y = "X_Y"`. A bare `PASSWORD=password` is still redacted.
+#   * an annotation whose type name ends in Type or Protocol: `secret: SecretType`, `password_helper: PasswordHelperProtocol`.
+#   * the separator is on the line after the name (`... token.\n    :attribute`), which is prose.
+#   * the name sits inside a string literal that ends right at the separator, so the quote the pattern took for the opening quote of a value is really
+#     the closing quote of that literal: `key_prefix: str = "fastapi_users_token:",`. Without this the quoted-value patterns redact up to the next quote,
+#     which can be many lines of code.
+_IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+_TYPE_NAME = re.compile(r"[A-Z][A-Za-z]*(?:Type|Protocol)\Z")
+_NAME_BEFORE_SEP = re.compile(r"([A-Za-z0-9_.-]+)[\"']?\s*[=:]\s*\\?[\"']?\Z")
+
+
+def _open_string_delimiter(line_prefix: str):
+    """Quote character of the single-line string literal still open at the end of line_prefix, else None. Triple quotes and comments give None (unknown: keep redacting)."""
+    state = None
+    i = 0
+    while i < len(line_prefix):
+        ch = line_prefix[i]
+        if state is None:
+            if line_prefix.startswith(('"""', "\'\'\'"), i):
+                return None
+            if ch == "#":
+                return None
+            if ch in "\"'":
+                state = ch
+        elif ch == "\\":
+            i += 1
+        elif ch == state:
+            state = None
+        i += 1
+    return state
+
+
+def _is_code_context(match: "re.Match[str]") -> bool:
+    prefix, value = match.group(1), match.group(2)
+    if prefix[-1:] in ("\"", "'") and prefix[-2:-1] != "\\":
+        body = prefix[:-1]
+        if not re.search(r"[\"']\s*[=:]\s*\Z", body):  # no closing quote between the name and the separator
+            text = match.string
+            line_start = max(text.rfind("\n", 0, match.start()) + 1, match.start() - 240)
+            # Bounded look-back (a very long line cannot make this quadratic); a line that long and cut mid-string reads as unknown.
+            if line_start > 0 and text[line_start - 1] != "\n" and match.start() - line_start >= 240:
+                pass
+            elif _open_string_delimiter(text[line_start:match.start()]) == prefix[-1]:
+                return True
+    if re.search(r"\n\s*[=:]\s*\\?[\"']?\Z", prefix):
+        return True  # the name ended a previous line (`... token.`) and the separator is on the next one: prose, not an assignment
+    nm = _NAME_BEFORE_SEP.search(prefix)
+    if nm is not None:
+        name = nm.group(1).split(".")[-1].strip("-")
+        if _IDENT.match(value) and name and value.lower() == name.lower() and "." in nm.group(1) and nm.group(1).split(".", 1)[0] in _CODE_ROOTS:
+            return True  # `self.password_helper = password_helper`
+        if _IDENT.match(value) and name and value.lower() == name.lower():
+            quoted = prefix[-1:] in ("\"", "'")
+            if quoted and value.isupper() and "_" in value:
+                return True  # X = "X" message-code constants
+            if not quoted and match.string[match.end(2):match.end(2) + 1] in (",", ")", "}", "]"):
+                return True  # `{"password": password}`, `f(password=password)`; `PASSWORD=password` on its own line stays redacted
+        if prefix.rstrip().endswith(":") and _TYPE_NAME.match(value):
+            return True
+    return False
+
+
+_BENIGN_NAME_SUFFIX = re.compile(r"(?i)(?:COUNT|LIMIT|LENGTH|SIZE|TTL|FILE|PATH|DIR|NAME|PREFIX|SUFFIX|LABEL|REF|SECONDS|AUDIENCE)[A-Z0-9_.-]{0,8}\\?[\"']?\s*[=:]\s*\\?[\"']?$")
 _GENERIC_SECRET_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
     # Order matters: the quoted-value patterns run before the unquoted one so a quoted value is redacted whole. The unquoted
     # pattern stops at the first character outside its charset and would leave the rest of a quoted value behind.
@@ -369,6 +477,8 @@ def redact_secrets(text: str, strict: bool = False) -> RedactionResult:
 
             if kind == "GENERIC_ASSIGNMENT" and _BENIGN_NAME_SUFFIX.search(match.group(1)):
                 return match.group(0)  # settings such as TOKEN_COUNT=..., API_KEY_FILE=/path are not secrets
+            if kind == "GENERIC_ASSIGNMENT" and match.lastindex and match.lastindex >= 2 and (_looks_like_code_value(match) or _is_code_context(match)):
+                return match.group(0)  # code that names a secret variable, not a secret value
             total += 1
             if kind not in found_types:
                 found_types.append(kind)

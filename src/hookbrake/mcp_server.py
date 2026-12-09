@@ -138,7 +138,11 @@ def _tool_redact_text(args: Dict[str, Any]) -> Dict[str, Any]:
     text = args.get("text")
     if not isinstance(text, str) or len(text) > MAX_TEXT:
         raise _RpcError(INVALID_PARAMS, "text must be a string of at most %d characters" % MAX_TEXT)
-    r = redact_secrets(text)
+    try:
+        cfg = load_config()
+    except ConfigError as exc:
+        return {"error": "config_error", "message": str(exc)[:300]}
+    r = redact_secrets(text, strict=cfg.strict_policy)
     return {"redacted_text": r.text, "count": r.count, "types": list(r.types_found), "advisory": True}
 
 
@@ -279,4 +283,7 @@ def serve(stdin: IO[str] = None, stdout: IO[str] = None) -> int:
 
 
 def main() -> int:
+    from .cli import harden_stdio
+
+    harden_stdio()
     return serve()

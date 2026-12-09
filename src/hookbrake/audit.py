@@ -441,7 +441,7 @@ def _audit_single_file(path: Path, agent_hint: str, config: HookBrakeConfig, rep
             report.original_output_chars += len(out_txt)
 
             # Check secrets
-            red = redact_secrets(out_txt)
+            red = redact_secrets(out_txt, strict=config.strict_policy)
             if red.count > 0:
                 report.secrets_exposed += red.count
                 for kind in red.types_found:

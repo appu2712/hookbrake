@@ -13,7 +13,7 @@ class TestMinInputFloor(unittest.TestCase):
 
     def test_default_is_off(self):
         self.assertEqual(HookBrakeConfig().compact_min_input_chars, 0)
-        self.assertEqual(HookBrakeConfig().compact_threshold_chars, 4000)
+        self.assertEqual(HookBrakeConfig().compact_threshold_chars, 2500)
 
     def test_library_default_compacts_as_before(self):
         text = _log(300)
@@ -89,7 +89,23 @@ class TestWiring(unittest.TestCase):
             return out.getvalue()
 
     def test_off_by_default_compacts(self):
-        self.assertIn("hookbrake: compacted", self.run_wrap())
+        # v2: an unknown command's plain noise under 2x the threshold passes through
+        # (see test_passthrough_boundary); compaction-on-by-default is pinned here with
+        # test-runner-shaped output, which the digest always compacts.
+        import contextlib, io, sys, tempfile
+        from pathlib import Path
+        from hookbrake.wrapper import run_wrapped_command
+        code = (
+            "print('= test session starts ='); "
+            "print('\\n'.join('noise build line %d with some ordinary text here' % i for i in range(150))); "
+            "print('=== 150 passed in 1.23s ===')"
+        )
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as h:
+            cfg = HookBrakeConfig(home_dir=Path(h))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                run_wrapped_command([sys.executable, "-c", code], session_id="w", cwd=d, config=cfg)
+            self.assertIn("hookbrake: compacted", out.getvalue())
 
     def test_floor_reaches_wrap(self):
         out = self.run_wrap(compact_min_input_chars=12000)

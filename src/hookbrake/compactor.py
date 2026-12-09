@@ -6,6 +6,7 @@ import hashlib
 import os
 import re
 import shlex
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional, Set, Tuple
@@ -365,7 +366,7 @@ def _cap_middle(txt: str, cap: int) -> str:
 _DIGEST_MAX_SECTIONS = 8
 _FULL_KEEP_MAX_SECTIONS = 3  # candidate value, chosen from pilot logs, not validated
 _DIGEST_SECTION_CHARS = 1200
-_DIGEST_TOTAL_CHARS = 20000
+_DIGEST_TOTAL_CHARS = 5000
 _DIGEST_STATEMENT_LINES = 40
 _DIGEST_E_HEAD = 15
 _DIGEST_E_TAIL = 25
@@ -502,7 +503,7 @@ def _pytest_failure_digest(text: str, budget: int = _DIGEST_TOTAL_CHARS) -> Opti
 
 _REP_MAX = 4
 _REP_SECTION_CHARS = 1200
-_REP_TOTAL_CHARS = 10000
+_REP_TOTAL_CHARS = 5000
 
 
 def _representative_digests(text: str, budget: int = _REP_TOTAL_CHARS) -> Optional[str]:
@@ -576,18 +577,79 @@ def _representative_digests(text: str, budget: int = _REP_TOTAL_CHARS) -> Option
             sect = [lines[h]] + _digest_section(lines[h + 1:e])
             blocks.append(f"[{cnt}x with this error block; first one shown]\n" + _cap_middle("\n".join(sect), cap))
         res = "\n".join([head] + blocks)
+        # v3b call-reduction: the digest must inline everything a fix loop needs, because every archive
+        # retrieval is an extra agent turn whose prefix re-billing dwarfs the compaction saving (measured on
+        # LV3-typ: 3-7 retrieval calls per run, ~35-38k cached tokens per turn). So the COMPLETE failed-test
+        # id list goes inline here, outside the representative budget: ids come from the short test summary
+        # when present (full path::id), else from the section header names.
+        ids: List[str] = []
+        for ln in lines[end:]:
+            if _FAILURE_ID_LINE.match(ln):
+                ids.append(re.sub(r"^(?:FAILED|FAIL|ERROR|--- FAIL:|not ok)\s+", "", ln.strip()).split(" - ", 1)[0][:160])
+        if not ids:
+            ids = [name_of(h) for h, _ in secs]
         left = [name_of(h) for h, _ in secs if h not in shown_heads]
         if left:
-            tailln = f"... [hookbrake: no detail shown for {len(left)} failures; they are in the list above and the raw log"
-            names = ""
-            for i, nm in enumerate(left[:6]):
-                if len(res) + len(tailln) + len(names) + len(nm) + 40 > budget:
+            res = res + (f"\n... [hookbrake: full detail for {len(sel)} of {len(secs)} failures; "
+                         f"all {len(ids)} failed ids listed below; shown blocks need no lookup] ...")
+        if len(res) > budget:
+            return None
+        # Group by file so the shared path is written once (measured: one id per line cost ~25k chars on a
+        # 288-failure log, more than the whole v2 digest; grouping keeps the complete list at about half that).
+        by_file: dict = {}
+        order_f: List[str] = []
+        for i_ in ids:
+            f_, sep, nm_ = i_.partition("::")
+            key_ = f_ if sep else ""
+            if key_ not in by_file:
+                by_file[key_] = []
+                order_f.append(key_)
+            by_file[key_].append(nm_ if sep else f_)
+        glines = [(f"{k_}: " if k_ else "") + ", ".join(by_file[k_]) for k_ in order_f]
+        full_txt = "\n".join(glines)
+        if len(full_txt) <= _ID_LIST_BUDGET:
+            res = res + (f"\n... [hookbrake: all {len(ids)} failed/errored tests, grouped by file; "
+                         f"raw log only for source context] ...\n") + full_txt
+            return res
+        # Too long to inline in full (measured: 18-25k chars for 288 failures, 2-3x the v2 digest). The failures a
+        # fix loop must tell apart are the ones that do NOT share the dominant error. So when one first error line
+        # covers more than half of all failures (and at least 30), those are counted with that line and the
+        # remaining failures keep every test name; otherwise files with few failures keep names and big files count.
+        first_e: dict = {}
+        for h_, e_ in secs:
+            for ln_ in lines[h_ + 1:e_]:
+                if _PYTEST_E_LINE.match(ln_):
+                    first_e[h_] = ln_.strip()[:140]
                     break
-                names += (", " if names else ": ") + nm
-            if names and len(left) > 6:
-                names += f" and {len(left) - 6} more"
-            res = res + "\n" + tailln + names + "] ..."
-        return res if len(res) <= budget else None
+        from collections import Counter as _C
+        cnt_e = _C(first_e.values())
+        dom, dom_n = (cnt_e.most_common(1)[0] if cnt_e else (None, 0))
+        if dom is not None and dom_n >= 30 and dom_n * 2 > len(secs):
+            dom_names = {name_of(h_) for h_, _ in secs if first_e.get(h_) == dom}
+            rest = [i_ for i_ in ids if i_.partition("::")[2].replace("::", ".")[:60] not in dom_names]
+            by_f2: dict = {}
+            of2: List[str] = []
+            for i_ in rest:
+                f_, sep, nm_ = i_.partition("::")
+                k_ = f_ if sep else ""
+                if k_ not in by_f2:
+                    by_f2[k_] = []
+                    of2.append(k_)
+                by_f2[k_].append(nm_ if sep else f_)
+            rl = [(f"{k_}: " if k_ else "") + ", ".join(by_f2[k_]) for k_ in of2]
+            res = res + (f"\n... [hookbrake: {len(ids)} failed/errored tests, grouped by file; {dom_n} of them share "
+                         f"the first error line `{dom}` and are counted, not listed; the other {len(rest)} are listed "
+                         f"in full] ...\n") + "\n".join(rl)
+            return res
+        clines = []
+        for k_ in order_f:
+            if len(by_file[k_]) <= _ID_LIST_FILE_MAX or not k_:
+                clines.append((f"{k_}: " if k_ else "") + ", ".join(by_file[k_]))
+            else:
+                clines.append(f"{k_}: {len(by_file[k_])} failed (names not listed; same file, see raw log)")
+        res = res + (f"\n... [hookbrake: {len(ids)} failed/errored tests, grouped by file; files with more than "
+                     f"{_ID_LIST_FILE_MAX} failures are counted, all other test names are listed in full] ...\n") + "\n".join(clines)
+        return res
 
     for k in range(len(picks), 0, -1):
         out = build(picks[:k])
@@ -596,7 +658,48 @@ def _representative_digests(text: str, budget: int = _REP_TOTAL_CHARS) -> Option
     return None
 
 
-def _failure_list_trim(lines: List[str], clipped: List[str], fail_idx: List[int], budget: int) -> Optional[str]:
+_FAILED_PATH_LINE = re.compile(r"^\s*(?:FAILED|ERROR)\s+((?:<REDACTED:[^>\s]*>|[^\s:<])+?\.[A-Za-z0-9]+)(?:::|\s|$)")
+
+
+def _failing_files(lines: List[str], max_files: int = 8, max_chars: int = 600) -> Optional[str]:
+    """
+    Bounded inventory of which files the FAILED/ERROR lines name, with a count of lines per file, largest first.
+    Counts distinct FAILED/ERROR test ids (the same id with or without a " - reason" counts once). Only pytest-style
+    "FAILED path::test" lines are read; other formats (jest "FAIL path", pytest -v "path::t FAILED", paths with
+    spaces, Windows paths) give no block rather than a wrong one. A long path is shown by its tail. At most max_files files and
+    max_chars characters are listed; the rest are counted, not named. None when no such lines name a file.
+    """
+    counts: dict = {}
+    seen = set()
+    for ln in lines:
+        m = _FAILED_PATH_LINE.match(ln)
+        if not m:
+            continue
+        key = ln.strip().split(" - ", 1)[0]  # same test id with or without a reason counts once
+        if key in seen:
+            continue
+        seen.add(key)
+        counts[m.group(1)] = counts.get(m.group(1), 0) + 1
+    if len(counts) < 2:
+        return None  # one file adds nothing the FAILED lines and the summary do not already say
+    ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    total = sum(counts.values())
+    shown: List[str] = []
+    used = 0
+    for path, c in ranked[:max_files]:
+        item = f"{path if len(path) <= 80 else '...' + path[-77:]} {c}x"
+        if used + len(item) + 2 > max_chars:
+            break
+        shown.append(item)
+        used += len(item) + 2
+    hidden = len(ranked) - len(shown)
+    tail = f"; {hidden} more file(s) not named" if hidden else ""
+    return (f"... [hookbrake: failing files, from pytest-style FAILED/ERROR lines ({total} distinct lines in {len(ranked)} file(s)): "
+            + ", ".join(shown) + tail + "] ...")
+
+
+def _failure_list_trim(lines: List[str], clipped: List[str], fail_idx: List[int], budget: int,
+                       inventory: bool = True) -> Optional[str]:
     """
     Used when the per-failure context view cannot show every failure. Lists failure lines back to back, in log order,
     with no gap marker between them (about 55 chars per failure instead of about 100), after the first 3 and before the
@@ -610,6 +713,7 @@ def _failure_list_trim(lines: List[str], clipped: List[str], fail_idx: List[int]
     used = sum(len(clipped[i]) + 1 for i in fixed) + 2 * 46 + 90
     # Group failures by first error line: one line per distinct first error line, with how many tests share it. Not a root cause. This keeps the meaning
     # of the failures when the ids alone would use the whole budget. At most 45% of the budget goes to it.
+    files_line = _failing_files(lines) if inventory else None
     group_lines: List[str] = []
     groups = _failure_groups(lines)
     if len(groups) >= 1:
@@ -627,7 +731,7 @@ def _failure_list_trim(lines: List[str], clipped: List[str], fail_idx: List[int]
         if group_lines:
             covered = sum(g[0] for g in groups[:listed_groups])
             total = sum(g[0] for g in groups)
-            head_note = (f"... [hookbrake: failures grouped by first error line (exact full line after the E prefix, nothing normalised; the line shown is from the first test of each group): {listed_groups} of "
+            head_note = (f"... [hookbrake: failures grouped by first error line (E line text, padding stripped, otherwise exact; shown line is from the group's first test): {listed_groups} of "
                          f"{len(groups)} distinct first error lines shown, covering {covered} of {total} failure sections] ...")
             group_lines.insert(0, head_note)
             gused += len(head_note) + 1
@@ -663,22 +767,33 @@ def _failure_list_trim(lines: List[str], clipped: List[str], fail_idx: List[int]
         return t[:160]
 
     # Identifier lines come first. If they do not all fit in full, shorten them to the bare test id.
-    full = sum(len(_text(i, False)) + 1 for i in ids)
-    short = full > budget - used
-    keep: List[int] = []
-    for i in _alt(ids) + _alt(others):
-        c = len(_text(i, short)) + 1
-        if used + c > budget:
-            continue
-        used += c
-        keep.append(i)
-    keep.sort()
+    # The failing-files inventory is only worth its space when some ids end up unlisted, so try without it first.
+    def _select(used0: int):
+        full = sum(len(_text(i, False)) + 1 for i in ids)
+        short_ = full > budget - used0
+        keep_: List[int] = []
+        u = used0
+        for i in _alt(ids) + _alt(others):
+            c = len(_text(i, short_)) + 1
+            if u + c > budget:
+                continue
+            u += c
+            keep_.append(i)
+        keep_.sort()
+        return short_, keep_
+
+    short, keep = _select(used)
+    # The inventory is charged to the output bound, not to the id/group budget: it must not push out ids or groups.
+    if not (files_line and sum(1 for k in keep if k in id_set) < len(ids)):
+        files_line = None
     listed_all = len(keep) == len(cand)
     shown = len(keep) + sum(1 for i in fail_idx if i in fixed)
     out = [clipped[i] for i in head]
     out.append(f"... [hookbrake: {len(fail_idx)} lines that look like failures; listing {shown}"
                f"{'' if listed_all else ', the rest are only in the raw log'}"
                f"{'; test ids shortened' if short else ''}] ...")
+    if files_line:
+        out.append(files_line)
     out.extend(group_lines)
     out.extend(_text(i, short) for i in keep)
     out.append("... [hookbrake: last lines] ...")
@@ -686,7 +801,7 @@ def _failure_list_trim(lines: List[str], clipped: List[str], fail_idx: List[int]
     return "\n".join(out)
 
 
-def _failure_preserving_trim(text: str, budget_chars: int) -> str:
+def _failure_preserving_trim(text: str, budget_chars: int, inventory: bool = True) -> str:
     """
     Trim oversized text to about budget_chars. Order of priority: the last 8 and first 3 lines (final summary, command),
     one identifying line for every failure marker, then context around failures (alternating from both ends), warnings,
@@ -758,7 +873,7 @@ def _failure_preserving_trim(text: str, budget_chars: int) -> str:
             break
 
     if fail_idx and shown_failures < len(fail_idx):
-        compact = _failure_list_trim(lines, clipped, fail_idx, budget)
+        compact = _failure_list_trim(lines, clipped, fail_idx, budget, inventory)
         if compact is not None:
             return compact
 
@@ -778,11 +893,48 @@ def _failure_preserving_trim(text: str, budget_chars: int) -> str:
 
 _OMITTED_FAILURES_NOTE = re.compile(r"\[hookbrake: [^\]]*the rest are (?:only )?in the raw log")
 
+_ID_BLOCK_START = "\n... [hookbrake: "
+_ID_LIST_BUDGET = 8000
+_ID_LIST_FILE_MAX = 12
+
+
+def _strip_id_block(text: str) -> str:
+    """Remove the v3b complete failed-test id block from an assembled output. The id block rides OUTSIDE the
+    documented total cap (min(raw, 2 x threshold)): an id line costs tens of characters while the archive
+    retrieval it prevents costs a whole agent turn (measured ~35-38k cached tokens on LV3-typ), so the list is
+    always inlined in full. Cap accounting therefore measures everything except this block."""
+    k = text.find("failed/errored tests, grouped by file")
+    if k == -1:
+        return text
+    i = text.rfind(_ID_BLOCK_START, 0, k + 1)
+    if i == -1:
+        return text
+    j = text.find("\n[hookbrake: compacted", i)
+    return text[:i] if j == -1 else text[:i] + text[j:]
+
+
+def _pointer_display(artifact_path: Path, pointer_mode: str) -> str:
+    """Model-visible recovery pointer (no leading separator). "path" prints the absolute path;
+    "handle" prints the artifact-id retrieval command, disclosing no local layout."""
+    if pointer_mode == "handle":
+        return f"recover: hookbrake artifact {artifact_path.stem}"
+    return f"raw log: {artifact_path}"
+
+
+def _raw_log_hint_handle(artifact_id: str) -> str:
+    """Handle-mode equivalent of _raw_log_hint: same guidance, no local path."""
+    tail = ("Check the failures shown above first: this log is only needed for failures not shown or for "
+            "source context. The size limit is the compact_threshold_chars setting.")
+    how = ("to list the FAILED, ERROR and E lines: "
+           f"hookbrake artifact {artifact_id} --full | grep -E '^(FAILED|ERROR|E  )' "
+           "(matching lines only, no surrounding context)")
+    return f"[hookbrake: some failures are not shown here. {how}. {tail}]"
+
 
 def _raw_log_hint(path: Path) -> str:
     """One-line note on how to find failure lines left out of the compacted text. The path is quoted for the shell."""
-    tail = ("The E lines are not tied to test ids there: to see one failure, rerun that test or open the "
-            "FAILURES section of the file. The size limit is the compact_threshold_chars setting.")
+    tail = ("Check the failures shown above first: this log is only needed for failures not shown or for "
+            "source context. The size limit is the compact_threshold_chars setting.")
     if os.name == "posix":
         how = (f"to list the FAILED, ERROR and E lines: grep -E '^(FAILED|ERROR|E  )' {shlex.quote(str(path))} "
                "(matching lines only, no surrounding context)")
@@ -793,13 +945,21 @@ def _raw_log_hint(path: Path) -> str:
 
 def _write_artifact(text: str, artifacts_dir: Path) -> Optional[Path]:
     """
-    Save already-redacted text under artifacts_dir as <sha256 prefix>.log, mode 0600, and return its path, or None when
-    it cannot be saved safely (the caller then advertises no file). Never raises for filesystem problems.
+    Save already-redacted text under artifacts_dir as <sha256 prefix>.log, mode 0600, and return its path, or None
+    when it cannot be saved safely (the caller then advertises "full output could not be saved"). Never raises for
+    filesystem problems.
 
-    The file is written to a fresh temporary name (O_EXCL, never follows a link) and renamed over the final name, so
-    a link or stale file planted at the final name is replaced, never written through, chmodded or trusted. A
-    directory that is itself a symbolic link is refused. The content is always written, not reused by name, so a
-    partial file from an earlier crash is never advertised.
+    Collision- and crash-safe: the content is written to a fresh temporary name in the same directory (O_EXCL,
+    0600 from creation, never follows a link), closed, then hard-linked to the final name. A hard link fails
+    rather than overwrite, so:
+      - a reader never sees a partial file: the final name appears only after the temp file is fully written;
+      - an existing file at the final name is never clobbered. If its content is identical (a concurrent or
+        repeated write of the same output), it is kept and reused; if it differs (hash-prefix collision or a
+        planted file), nothing is written and None is returned, so the marker honestly reports that the output
+        could not be saved instead of pointing at foreign content;
+      - a symlink planted at the final name is never written through.
+    A symlinked artifacts_dir itself is refused. The content is always written fresh, not reused by name, so a
+    partial temp file from an earlier crash is never advertised.
     """
     tmp = None
     try:
@@ -812,19 +972,54 @@ def _write_artifact(text: str, artifacts_dir: Path) -> Optional[Path]:
                 os.chmod(artifacts_dir, 0o700)
             except OSError:
                 pass
-        name = hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()[:12] + ".log"
-        path = artifacts_dir / name
         data = text.encode("utf-8", errors="replace")
+        name = hashlib.sha256(data).hexdigest()[:12] + ".log"
+        path = artifacts_dir / name
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
         tmp = artifacts_dir / (".tmp-" + os.urandom(6).hex())
-        fd = os.open(str(tmp), flags, 0o600)
+        fd = os.open(str(tmp), flags, 0o600)  # 0600 from creation, not chmod after
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
         try:
-            with os.fdopen(fd, "wb") as fh:
-                fh.write(data)
-        except BaseException:
-            raise
-        os.replace(str(tmp), str(path))
-        tmp = None
+            os.link(str(tmp), str(path))  # atomic, fails instead of overwriting
+        except FileExistsError:
+            # Something already sits at the content-derived name. Inspect it through a
+            # no-follow fd: only a regular file owned by this user with identical content is
+            # reused (a concurrent or repeated write of the same output); its mode is tightened
+            # to 0600 via fchmod on that fd if needed. Anything else - different content
+            # (hash-prefix collision or plant), a symlink, another user's file - is left
+            # untouched and the write fails safe with None.
+            try:
+                efd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+            except OSError:
+                return None
+            try:
+                est = os.fstat(efd)
+                if not stat.S_ISREG(est.st_mode):
+                    return None
+                if os.name == "posix" and est.st_uid != os.geteuid():
+                    return None
+                existing = b""
+                while True:
+                    chunk = os.read(efd, 1 << 20)
+                    if not chunk:
+                        break
+                    existing += chunk
+                    if len(existing) > len(data):
+                        return None
+                if existing != data:
+                    return None  # different content at the id: never clobber, advertise no file
+                if os.name == "posix" and stat.S_IMODE(est.st_mode) != 0o600:
+                    os.fchmod(efd, 0o600)  # same content, our file: tighten legacy loose mode
+                return path
+            finally:
+                os.close(efd)
+        finally:
+            try:
+                os.unlink(str(tmp))
+            except OSError:
+                pass
+            tmp = None
         return path
     except OSError:
         return None
@@ -835,12 +1030,38 @@ def _write_artifact(text: str, artifacts_dir: Path) -> Optional[Path]:
             except OSError:
                 pass
 
-
 def compact_output(
     text: str,
     threshold_chars: int = 4000,
     artifacts_dir: Optional[Path] = None,
     min_input_chars: int = 0,
+    token_gate: bool = True,
+    shapes: bool = False,
+    pointer_mode: str = "path",
+) -> CompactionResult:
+    """
+    Compact oversized tool outputs (see _compact_output_impl for the size contract).
+
+    The failing-file inventory is extra to the id and group budget. If the fully assembled output (body, failure
+    detail, footer and hint) would exceed the documented total cap, min(raw size, 2 x threshold), the whole
+    compaction is redone without the inventory, so the result is then exactly what it was without that feature.
+    """
+    res = _compact_output_impl(text, threshold_chars, artifacts_dir, min_input_chars, pointer_mode, True,
+                               token_gate=token_gate, shapes=shapes)
+    if (res.was_compacted and len(_strip_id_block(res.text)) > min(res.original_chars, 2 * threshold_chars)
+            and "failing files, from pytest-style" in res.text):
+        res = _compact_output_impl(text, threshold_chars, artifacts_dir, min_input_chars, pointer_mode, False,
+                                   token_gate=token_gate, shapes=shapes)
+    return res
+
+
+def _compact_output_impl(
+    text: str,
+    threshold_chars: int,
+    artifacts_dir: Optional[Path],
+    min_input_chars: int,
+    pointer_mode: str,
+    _inventory: bool,
     token_gate: bool = True,
     shapes: bool = False,
 ) -> CompactionResult:
@@ -852,8 +1073,14 @@ def compact_output(
     lines). The footer (pointer line with the raw log path) and, when failures were left out, one hint line are added
     after the body: about 100 characters plus the path for the footer and about 450 plus the path for the hint. The
     "compacted A -> B chars" figure in the footer is the length of the whole output. A very small threshold is raised to
-    a floor of 200 characters for the body. Exception for pytest logs with failure sections: the TOTAL output (body, failure detail, footer and hint) is at most min(raw size, 2 x threshold_chars). Up to 8 failures are kept as a digest (each failing statement whole, head and tail of its E lines, at most 1,200 chars each); with more failures, up to 4 representative digests (one per distinct first E line, rarest first, then failures whose E block differs) fill what is left of that bound after the budgeted body, and a line names the failures with no detail. If not even one fits, no detail block is added. The bound does not hold for very small thresholds: the body has a 200-char floor and the footer plus hint are about 600 chars plus the path twice, so with 2 x threshold below roughly 1,200 the output is that floor plus footer and hint (observed 1,136 chars at thresholds 50 to 500, no detail block). Verified for thresholds from 1,000 up. The footer length counts the whole output. If the whole output would not be shorter than the input, the input is
+    a floor of 200 characters for the body. Exception for pytest logs with failure sections: the TOTAL output (body, failure detail, footer and hint) is at most min(raw size, 2 x threshold_chars). Up to 8 failures are kept as a digest (each failing statement whole, head and tail of its E lines, at most 1,200 chars each); with more failures, up to 4 representative digests (one per distinct first E line, rarest first, then failures whose E block differs) fill what is left of that bound after the budgeted body, and a line names the failures with no detail. If not even one fits, no detail block is added. The bound does not hold for very small thresholds: the body has a 200-char floor and the footer plus hint are about 600 chars plus the path twice, so with 2 x threshold below roughly 1,200 the output is that floor plus footer and hint (observed 1,136 chars at thresholds 50 to 500, no detail block). Verified for thresholds from 1,200 up (artifacts path up to about 200 characters, both pointer modes, on four test logs). Between 1,000 and 1,200 it can be exceeded: observed overruns were up to about 150 characters with a long artifacts path in path mode, about 22 with a short path and 3 in handle mode. The footer length counts the whole output. If the whole output would not be shorter than the input, the input is
     returned unchanged.
+
+    v3b amendment: for pytest logs with failure sections, the COMPLETE list of failed/errored test ids is always
+    inlined after the representative digests ("all N failed/errored tests, grouped by file") and is NOT counted against
+    the 2 x threshold bound above (see _strip_id_block). Reason: an id line costs tens of characters, while the
+    archive lookup it prevents costs a whole extra agent turn (about 35-38k cached tokens measured on a 10-pair
+    Typer batch). The raw-log hint now says to check the shown failures first.
     """
     orig_len = len(text)
     if not text:
@@ -903,13 +1130,19 @@ def compact_output(
     if not shaped and len(candidate) > threshold_chars:
         # Total-output bound: body + detail + footer + hint <= min(raw size, 2 x threshold). Estimate the footer and hint
         # at their largest (the artifact path length is known before the file is written).
+        if pointer_mode not in ("path", "handle"):
+            raise ValueError(f"unknown pointer_mode: {pointer_mode!r}")
         _fake = (artifacts_dir / ("0" * 12 + ".log")) if artifacts_dir is not None else None
         _overhead = len(f"\n[hookbrake: compacted {orig_len:,} -> {orig_len:,} chars (-100.0%)"
-                        + (f" | raw log: {_fake}" if _fake is not None else "")
                         + (f" | retrieve full output: hookbrake retrieve {handle_for_path(_fake)}"
+                           if _fake is not None else "")
+                        + ((f" | raw log: {_fake}" if pointer_mode == "path" else f" | {_pointer_display(_fake, pointer_mode)}")
                            if _fake is not None else "") + "]")
         if _fake is not None:
-            _overhead += 1 + len(_raw_log_hint(_fake))
+            _fake_hint = _raw_log_hint(_fake) if pointer_mode == "path" else _raw_log_hint_handle(_fake.stem)
+            _overhead += 1 + len(_fake_hint)
+        else:
+            _overhead += 1 + len("[hookbrake: no raw log saved; failures not shown cannot be recovered here, rerun to see them]")
         _total_budget = 2 * threshold_chars - _overhead
         digest = _pytest_failure_digest(candidate, _total_budget)
         if digest is not None:
@@ -917,7 +1150,18 @@ def compact_output(
             strategy = "pytest_digest" if strategy == "none" else f"{strategy}+pytest_digest"
         else:
             candidate_full = candidate
-            candidate = _failure_preserving_trim(candidate, threshold_chars)
+            candidate = _failure_preserving_trim(candidate_full, threshold_chars, inventory=_inventory)
+            # The failure-preserving trim can overshoot its budget (it keeps every failing statement whole), so a
+            # footer that grew (the retrieve handle) could push the total past the documented min(raw, 2 x threshold)
+            # bound. Re-trim the body with a smaller budget until the assembled total fits.
+            _cap = min(orig_len, 2 * threshold_chars)
+            for _ in range(6):
+                if len(candidate) + _overhead <= _cap:
+                    break
+                _budget = max(200, len(candidate) - max(100, len(candidate) + _overhead - _cap))
+                if _budget >= len(candidate):
+                    break
+                candidate = _failure_preserving_trim(candidate_full, _budget, inventory=_inventory)
             reps = _representative_digests(candidate_full, _total_budget - len(candidate) - 1)
             strategy = "head_tail" if strategy == "none" else f"{strategy}+head_tail"
             if reps:
@@ -939,18 +1183,37 @@ def compact_output(
     # The stored file is named after the content hash, so the handle is stable and free (retrieval.py).
     handle: Optional[str] = handle_for_path(artifact_path) if artifact_path is not None else None
 
+    # The documented total bound: body + footer + hint <= min(raw size, 2 x threshold).
+    _cap_total = min(orig_len, 2 * threshold_chars)
+    _hint_len = 0
+    if artifact_path is not None and _OMITTED_FAILURES_NOTE.search(candidate):
+        _hint_len = 1 + len(_raw_log_hint(artifact_path) if pointer_mode == "path"
+                            else _raw_log_hint_handle(artifact_path.stem))
+
     def _footer(final_len: int) -> str:
         pct = round((1.0 - (final_len / orig_len)) * 100.0, 1)
-        ptr = f"\n[hookbrake: compacted {orig_len:,} -> {final_len:,} chars (-{pct}%)"
+        head = f"\n[hookbrake: compacted {orig_len:,} -> {final_len:,} chars (-{pct}%)"
+        tail = ""
         if artifact_path is not None:
-            ptr += f" | raw log: {artifact_path}"
-            if handle is not None:
-                ptr += f" | retrieve full output: hookbrake retrieve {handle}"
+            # Path mode prints the raw-log path; handle mode prints only the artifact id (no local layout).
+            tail += (f" | raw log: {artifact_path}" if pointer_mode == "path"
+                     else f" | {_pointer_display(artifact_path, pointer_mode)}")
         elif artifacts_dir is not None:
-            ptr += " | full output could not be saved"
-        ptr += "]"
+            tail += " | full output could not be saved"
+        tail += "]"
+        hseg = ""
+        if handle is not None and artifact_path is not None:
+            cand_hseg = f" | retrieve full output: hookbrake retrieve {handle}"
+            # Best effort under the documented bound (body + footer + hint <= min(raw, 2 x threshold)): an output
+            # already at its size cap keeps the plain pointer rather than break the contract for one extra segment.
+            if len(candidate) + len(head) + len(tail) + len(cand_hseg) + _hint_len <= _cap_total:
+                hseg = cand_hseg
+        ptr = head + hseg + tail
+        if artifact_path is None and _OMITTED_FAILURES_NOTE.search(candidate):
+            ptr += "\n[hookbrake: no raw log saved; failures not shown cannot be recovered here, rerun to see them]"
         if artifact_path is not None and _OMITTED_FAILURES_NOTE.search(candidate):
-            ptr += "\n" + _raw_log_hint(artifact_path)
+            ptr += "\n" + (_raw_log_hint(artifact_path) if pointer_mode == "path"
+                          else _raw_log_hint_handle(artifact_path.stem))
         return ptr
 
     # The reported length is the length of the whole output (body plus footer and hint). The footer contains that
@@ -1001,3 +1264,66 @@ def compact_output(
         final_tokens=estimate_tokens(final_text),
         handle=handle,
     )
+
+
+# Output signatures: content that is safe to digest regardless of the command that
+# produced it (e.g. `cat run.log`). Test-runner output and compiler/build diagnostics.
+_TESTLOG_RX = re.compile(r"test session starts|\d+ (passed|failed)|ERROR collecting|=+ (FAILURES|ERRORS) =+|short test summary|Traceback \(most recent")
+_BUILDLOG_RX = re.compile(r"^\S+:\d+:\d+: (fatal error|error|warning):", re.M)
+
+
+def digestable_log(text: str) -> bool:
+    """True when output content is test-runner or build diagnostics, safe to compact
+    even when the producing command is a plain file read (cat build.log)."""
+    return bool(_TESTLOG_RX.search(text) or _BUILDLOG_RX.search(text))
+
+
+# --- Command-aware compaction (v2) -------------------------------------------------
+# Measured basis (LV1/LV2 rollouts, 2026-12-05): command-agnostic elision cut middles from
+# full source-file reads the agent needed complete; it re-read the ranges (sed -n), adding
+# +2.5 calls/round on Flask-WTF (ratio 1.181, a significant loss). Test-runner digests were
+# the real win (Flask-Login 0.880). So: compact bulk/test output, never elide content the
+# agent edits or reviews.
+_READ_CMD_RE = re.compile(
+    r"^\s*(cat|bat|head|tail|less|more|sed\s+-[a-zA-Z]*n\b|sed\s+--quiet\b|awk\b|perl\s+-[a-zA-Z]*n)"
+)
+_SEARCH_CONTENT_RE = re.compile(r"^\s*(rg|grep|egrep|fgrep|ag|ack)\b")
+_GIT_REVIEW_RE = re.compile(r"^\s*git\s+(diff|show|blame|log)\b")
+_BULK_RE = re.compile(
+    r"(^|[\s/\\])(python[\d.]*\s+-m\s+)(pytest|py\.test|pip|build|unittest|coverage)\b"
+    r"|(^|[\s/\\])(pytest|py\.test|tox|nosetests|coverage)\b"
+    r"|(^|[\s/\\])(pip|pip3|pipx|uv)\s+(install|download|wheel)\b"
+    r"|(^|[\s/\\])(npm|pnpm|yarn|bun|node)\s+(install|test|ci|run\s+test|build|run\s+build)\b"
+    r"|(^|[\s/\\])(cargo|go)\s+(test|build|vet)\b"
+    r"|(^|[\s/\\])(make|ninja|gradle|gradlew|mvn|mvnw|cmake)\b"
+)
+_SEG_SPLIT_RE = re.compile(r"&&|\|\||;|\n|(?<!-)\|")
+_SHELL_C_RE = re.compile(r"^\s*(?:bash|sh|zsh|dash|ksh|pwsh|powershell(?:\.exe)?|cmd(?:\.exe)?)\s+(?:-c|/c)\s+", re.I)
+
+
+def command_compaction_class(cmd: str) -> str:
+    """Classify a shell command for command-aware compaction.
+
+    "never": output is content the agent edits or reviews in full (file reads, content
+    searches, git diff/show/blame/log). Eliding it forces re-reads; pass byte-identical
+    (up to the hard cap handled by callers). "bulk": test-runner/installer/build output,
+    safe for the failure-preserving digest. "unknown": anything else.
+    """
+    # Unwrap `bash -c <script>` (how wrap --cmd-file and most agent shell tools arrive):
+    # classify the script, not the interpreter prefix.
+    cmd = _SHELL_C_RE.sub("", cmd, count=1)
+    segs = [t for t in _SEG_SPLIT_RE.split(cmd) if t.strip()]
+    if not segs:
+        return "unknown"
+    for seg in segs:
+        if _GIT_REVIEW_RE.match(seg):
+            return "never"
+        if _READ_CMD_RE.match(seg):
+            return "never"
+        if _SEARCH_CONTENT_RE.match(seg):
+            # Content search or file listing: both are lookup results the agent navigates by.
+            return "never"
+    for seg in segs:
+        if _BULK_RE.search(seg):
+            return "bulk"
+    return "unknown"

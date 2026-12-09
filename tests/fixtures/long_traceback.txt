@@ -1,0 +1,304 @@
+Traceback (most recent call last):
+  File "/app/pipeline.py", line 301, in <module>
+    layer_149()
+  File "/app/pipeline.py", line 300, in layer_149
+    return layer_148()  # dispatch step 149 in the request pipeline
+  File "/app/pipeline.py", line 298, in layer_148
+    return layer_147()  # dispatch step 148 in the request pipeline
+  File "/app/pipeline.py", line 296, in layer_147
+    return layer_146()  # dispatch step 147 in the request pipeline
+  File "/app/pipeline.py", line 294, in layer_146
+    return layer_145()  # dispatch step 146 in the request pipeline
+  File "/app/pipeline.py", line 292, in layer_145
+    return layer_144()  # dispatch step 145 in the request pipeline
+  File "/app/pipeline.py", line 290, in layer_144
+    return layer_143()  # dispatch step 144 in the request pipeline
+  File "/app/pipeline.py", line 288, in layer_143
+    return layer_142()  # dispatch step 143 in the request pipeline
+  File "/app/pipeline.py", line 286, in layer_142
+    return layer_141()  # dispatch step 142 in the request pipeline
+  File "/app/pipeline.py", line 284, in layer_141
+    return layer_140()  # dispatch step 141 in the request pipeline
+  File "/app/pipeline.py", line 282, in layer_140
+    return layer_139()  # dispatch step 140 in the request pipeline
+  File "/app/pipeline.py", line 280, in layer_139
+    return layer_138()  # dispatch step 139 in the request pipeline
+  File "/app/pipeline.py", line 278, in layer_138
+    return layer_137()  # dispatch step 138 in the request pipeline
+  File "/app/pipeline.py", line 276, in layer_137
+    return layer_136()  # dispatch step 137 in the request pipeline
+  File "/app/pipeline.py", line 274, in layer_136
+    return layer_135()  # dispatch step 136 in the request pipeline
+  File "/app/pipeline.py", line 272, in layer_135
+    return layer_134()  # dispatch step 135 in the request pipeline
+  File "/app/pipeline.py", line 270, in layer_134
+    return layer_133()  # dispatch step 134 in the request pipeline
+  File "/app/pipeline.py", line 268, in layer_133
+    return layer_132()  # dispatch step 133 in the request pipeline
+  File "/app/pipeline.py", line 266, in layer_132
+    return layer_131()  # dispatch step 132 in the request pipeline
+  File "/app/pipeline.py", line 264, in layer_131
+    return layer_130()  # dispatch step 131 in the request pipeline
+  File "/app/pipeline.py", line 262, in layer_130
+    return layer_129()  # dispatch step 130 in the request pipeline
+  File "/app/pipeline.py", line 260, in layer_129
+    return layer_128()  # dispatch step 129 in the request pipeline
+  File "/app/pipeline.py", line 258, in layer_128
+    return layer_127()  # dispatch step 128 in the request pipeline
+  File "/app/pipeline.py", line 256, in layer_127
+    return layer_126()  # dispatch step 127 in the request pipeline
+  File "/app/pipeline.py", line 254, in layer_126
+    return layer_125()  # dispatch step 126 in the request pipeline
+  File "/app/pipeline.py", line 252, in layer_125
+    return layer_124()  # dispatch step 125 in the request pipeline
+  File "/app/pipeline.py", line 250, in layer_124
+    return layer_123()  # dispatch step 124 in the request pipeline
+  File "/app/pipeline.py", line 248, in layer_123
+    return layer_122()  # dispatch step 123 in the request pipeline
+  File "/app/pipeline.py", line 246, in layer_122
+    return layer_121()  # dispatch step 122 in the request pipeline
+  File "/app/pipeline.py", line 244, in layer_121
+    return layer_120()  # dispatch step 121 in the request pipeline
+  File "/app/pipeline.py", line 242, in layer_120
+    return layer_119()  # dispatch step 120 in the request pipeline
+  File "/app/pipeline.py", line 240, in layer_119
+    return layer_118()  # dispatch step 119 in the request pipeline
+  File "/app/pipeline.py", line 238, in layer_118
+    return layer_117()  # dispatch step 118 in the request pipeline
+  File "/app/pipeline.py", line 236, in layer_117
+    return layer_116()  # dispatch step 117 in the request pipeline
+  File "/app/pipeline.py", line 234, in layer_116
+    return layer_115()  # dispatch step 116 in the request pipeline
+  File "/app/pipeline.py", line 232, in layer_115
+    return layer_114()  # dispatch step 115 in the request pipeline
+  File "/app/pipeline.py", line 230, in layer_114
+    return layer_113()  # dispatch step 114 in the request pipeline
+  File "/app/pipeline.py", line 228, in layer_113
+    return layer_112()  # dispatch step 113 in the request pipeline
+  File "/app/pipeline.py", line 226, in layer_112
+    return layer_111()  # dispatch step 112 in the request pipeline
+  File "/app/pipeline.py", line 224, in layer_111
+    return layer_110()  # dispatch step 111 in the request pipeline
+  File "/app/pipeline.py", line 222, in layer_110
+    return layer_109()  # dispatch step 110 in the request pipeline
+  File "/app/pipeline.py", line 220, in layer_109
+    return layer_108()  # dispatch step 109 in the request pipeline
+  File "/app/pipeline.py", line 218, in layer_108
+    return layer_107()  # dispatch step 108 in the request pipeline
+  File "/app/pipeline.py", line 216, in layer_107
+    return layer_106()  # dispatch step 107 in the request pipeline
+  File "/app/pipeline.py", line 214, in layer_106
+    return layer_105()  # dispatch step 106 in the request pipeline
+  File "/app/pipeline.py", line 212, in layer_105
+    return layer_104()  # dispatch step 105 in the request pipeline
+  File "/app/pipeline.py", line 210, in layer_104
+    return layer_103()  # dispatch step 104 in the request pipeline
+  File "/app/pipeline.py", line 208, in layer_103
+    return layer_102()  # dispatch step 103 in the request pipeline
+  File "/app/pipeline.py", line 206, in layer_102
+    return layer_101()  # dispatch step 102 in the request pipeline
+  File "/app/pipeline.py", line 204, in layer_101
+    return layer_100()  # dispatch step 101 in the request pipeline
+  File "/app/pipeline.py", line 202, in layer_100
+    return layer_99()  # dispatch step 100 in the request pipeline
+  File "/app/pipeline.py", line 200, in layer_99
+    return layer_98()  # dispatch step 99 in the request pipeline
+  File "/app/pipeline.py", line 198, in layer_98
+    return layer_97()  # dispatch step 98 in the request pipeline
+  File "/app/pipeline.py", line 196, in layer_97
+    return layer_96()  # dispatch step 97 in the request pipeline
+  File "/app/pipeline.py", line 194, in layer_96
+    return layer_95()  # dispatch step 96 in the request pipeline
+  File "/app/pipeline.py", line 192, in layer_95
+    return layer_94()  # dispatch step 95 in the request pipeline
+  File "/app/pipeline.py", line 190, in layer_94
+    return layer_93()  # dispatch step 94 in the request pipeline
+  File "/app/pipeline.py", line 188, in layer_93
+    return layer_92()  # dispatch step 93 in the request pipeline
+  File "/app/pipeline.py", line 186, in layer_92
+    return layer_91()  # dispatch step 92 in the request pipeline
+  File "/app/pipeline.py", line 184, in layer_91
+    return layer_90()  # dispatch step 91 in the request pipeline
+  File "/app/pipeline.py", line 182, in layer_90
+    return layer_89()  # dispatch step 90 in the request pipeline
+  File "/app/pipeline.py", line 180, in layer_89
+    return layer_88()  # dispatch step 89 in the request pipeline
+  File "/app/pipeline.py", line 178, in layer_88
+    return layer_87()  # dispatch step 88 in the request pipeline
+  File "/app/pipeline.py", line 176, in layer_87
+    return layer_86()  # dispatch step 87 in the request pipeline
+  File "/app/pipeline.py", line 174, in layer_86
+    return layer_85()  # dispatch step 86 in the request pipeline
+  File "/app/pipeline.py", line 172, in layer_85
+    return layer_84()  # dispatch step 85 in the request pipeline
+  File "/app/pipeline.py", line 170, in layer_84
+    return layer_83()  # dispatch step 84 in the request pipeline
+  File "/app/pipeline.py", line 168, in layer_83
+    return layer_82()  # dispatch step 83 in the request pipeline
+  File "/app/pipeline.py", line 166, in layer_82
+    return layer_81()  # dispatch step 82 in the request pipeline
+  File "/app/pipeline.py", line 164, in layer_81
+    return layer_80()  # dispatch step 81 in the request pipeline
+  File "/app/pipeline.py", line 162, in layer_80
+    return layer_79()  # dispatch step 80 in the request pipeline
+  File "/app/pipeline.py", line 160, in layer_79
+    return layer_78()  # dispatch step 79 in the request pipeline
+  File "/app/pipeline.py", line 158, in layer_78
+    return layer_77()  # dispatch step 78 in the request pipeline
+  File "/app/pipeline.py", line 156, in layer_77
+    return layer_76()  # dispatch step 77 in the request pipeline
+  File "/app/pipeline.py", line 154, in layer_76
+    return layer_75()  # dispatch step 76 in the request pipeline
+  File "/app/pipeline.py", line 152, in layer_75
+    return layer_74()  # dispatch step 75 in the request pipeline
+  File "/app/pipeline.py", line 150, in layer_74
+    return layer_73()  # dispatch step 74 in the request pipeline
+  File "/app/pipeline.py", line 148, in layer_73
+    return layer_72()  # dispatch step 73 in the request pipeline
+  File "/app/pipeline.py", line 146, in layer_72
+    return layer_71()  # dispatch step 72 in the request pipeline
+  File "/app/pipeline.py", line 144, in layer_71
+    return layer_70()  # dispatch step 71 in the request pipeline
+  File "/app/pipeline.py", line 142, in layer_70
+    return layer_69()  # dispatch step 70 in the request pipeline
+  File "/app/pipeline.py", line 140, in layer_69
+    return layer_68()  # dispatch step 69 in the request pipeline
+  File "/app/pipeline.py", line 138, in layer_68
+    return layer_67()  # dispatch step 68 in the request pipeline
+  File "/app/pipeline.py", line 136, in layer_67
+    return layer_66()  # dispatch step 67 in the request pipeline
+  File "/app/pipeline.py", line 134, in layer_66
+    return layer_65()  # dispatch step 66 in the request pipeline
+  File "/app/pipeline.py", line 132, in layer_65
+    return layer_64()  # dispatch step 65 in the request pipeline
+  File "/app/pipeline.py", line 130, in layer_64
+    return layer_63()  # dispatch step 64 in the request pipeline
+  File "/app/pipeline.py", line 128, in layer_63
+    return layer_62()  # dispatch step 63 in the request pipeline
+  File "/app/pipeline.py", line 126, in layer_62
+    return layer_61()  # dispatch step 62 in the request pipeline
+  File "/app/pipeline.py", line 124, in layer_61
+    return layer_60()  # dispatch step 61 in the request pipeline
+  File "/app/pipeline.py", line 122, in layer_60
+    return layer_59()  # dispatch step 60 in the request pipeline
+  File "/app/pipeline.py", line 120, in layer_59
+    return layer_58()  # dispatch step 59 in the request pipeline
+  File "/app/pipeline.py", line 118, in layer_58
+    return layer_57()  # dispatch step 58 in the request pipeline
+  File "/app/pipeline.py", line 116, in layer_57
+    return layer_56()  # dispatch step 57 in the request pipeline
+  File "/app/pipeline.py", line 114, in layer_56
+    return layer_55()  # dispatch step 56 in the request pipeline
+  File "/app/pipeline.py", line 112, in layer_55
+    return layer_54()  # dispatch step 55 in the request pipeline
+  File "/app/pipeline.py", line 110, in layer_54
+    return layer_53()  # dispatch step 54 in the request pipeline
+  File "/app/pipeline.py", line 108, in layer_53
+    return layer_52()  # dispatch step 53 in the request pipeline
+  File "/app/pipeline.py", line 106, in layer_52
+    return layer_51()  # dispatch step 52 in the request pipeline
+  File "/app/pipeline.py", line 104, in layer_51
+    return layer_50()  # dispatch step 51 in the request pipeline
+  File "/app/pipeline.py", line 102, in layer_50
+    return layer_49()  # dispatch step 50 in the request pipeline
+  File "/app/pipeline.py", line 100, in layer_49
+    return layer_48()  # dispatch step 49 in the request pipeline
+  File "/app/pipeline.py", line 98, in layer_48
+    return layer_47()  # dispatch step 48 in the request pipeline
+  File "/app/pipeline.py", line 96, in layer_47
+    return layer_46()  # dispatch step 47 in the request pipeline
+  File "/app/pipeline.py", line 94, in layer_46
+    return layer_45()  # dispatch step 46 in the request pipeline
+  File "/app/pipeline.py", line 92, in layer_45
+    return layer_44()  # dispatch step 45 in the request pipeline
+  File "/app/pipeline.py", line 90, in layer_44
+    return layer_43()  # dispatch step 44 in the request pipeline
+  File "/app/pipeline.py", line 88, in layer_43
+    return layer_42()  # dispatch step 43 in the request pipeline
+  File "/app/pipeline.py", line 86, in layer_42
+    return layer_41()  # dispatch step 42 in the request pipeline
+  File "/app/pipeline.py", line 84, in layer_41
+    return layer_40()  # dispatch step 41 in the request pipeline
+  File "/app/pipeline.py", line 82, in layer_40
+    return layer_39()  # dispatch step 40 in the request pipeline
+  File "/app/pipeline.py", line 80, in layer_39
+    return layer_38()  # dispatch step 39 in the request pipeline
+  File "/app/pipeline.py", line 78, in layer_38
+    return layer_37()  # dispatch step 38 in the request pipeline
+  File "/app/pipeline.py", line 76, in layer_37
+    return layer_36()  # dispatch step 37 in the request pipeline
+  File "/app/pipeline.py", line 74, in layer_36
+    return layer_35()  # dispatch step 36 in the request pipeline
+  File "/app/pipeline.py", line 72, in layer_35
+    return layer_34()  # dispatch step 35 in the request pipeline
+  File "/app/pipeline.py", line 70, in layer_34
+    return layer_33()  # dispatch step 34 in the request pipeline
+  File "/app/pipeline.py", line 68, in layer_33
+    return layer_32()  # dispatch step 33 in the request pipeline
+  File "/app/pipeline.py", line 66, in layer_32
+    return layer_31()  # dispatch step 32 in the request pipeline
+  File "/app/pipeline.py", line 64, in layer_31
+    return layer_30()  # dispatch step 31 in the request pipeline
+  File "/app/pipeline.py", line 62, in layer_30
+    return layer_29()  # dispatch step 30 in the request pipeline
+  File "/app/pipeline.py", line 60, in layer_29
+    return layer_28()  # dispatch step 29 in the request pipeline
+  File "/app/pipeline.py", line 58, in layer_28
+    return layer_27()  # dispatch step 28 in the request pipeline
+  File "/app/pipeline.py", line 56, in layer_27
+    return layer_26()  # dispatch step 27 in the request pipeline
+  File "/app/pipeline.py", line 54, in layer_26
+    return layer_25()  # dispatch step 26 in the request pipeline
+  File "/app/pipeline.py", line 52, in layer_25
+    return layer_24()  # dispatch step 25 in the request pipeline
+  File "/app/pipeline.py", line 50, in layer_24
+    return layer_23()  # dispatch step 24 in the request pipeline
+  File "/app/pipeline.py", line 48, in layer_23
+    return layer_22()  # dispatch step 23 in the request pipeline
+  File "/app/pipeline.py", line 46, in layer_22
+    return layer_21()  # dispatch step 22 in the request pipeline
+  File "/app/pipeline.py", line 44, in layer_21
+    return layer_20()  # dispatch step 21 in the request pipeline
+  File "/app/pipeline.py", line 42, in layer_20
+    return layer_19()  # dispatch step 20 in the request pipeline
+  File "/app/pipeline.py", line 40, in layer_19
+    return layer_18()  # dispatch step 19 in the request pipeline
+  File "/app/pipeline.py", line 38, in layer_18
+    return layer_17()  # dispatch step 18 in the request pipeline
+  File "/app/pipeline.py", line 36, in layer_17
+    return layer_16()  # dispatch step 17 in the request pipeline
+  File "/app/pipeline.py", line 34, in layer_16
+    return layer_15()  # dispatch step 16 in the request pipeline
+  File "/app/pipeline.py", line 32, in layer_15
+    return layer_14()  # dispatch step 15 in the request pipeline
+  File "/app/pipeline.py", line 30, in layer_14
+    return layer_13()  # dispatch step 14 in the request pipeline
+  File "/app/pipeline.py", line 28, in layer_13
+    return layer_12()  # dispatch step 13 in the request pipeline
+  File "/app/pipeline.py", line 26, in layer_12
+    return layer_11()  # dispatch step 12 in the request pipeline
+  File "/app/pipeline.py", line 24, in layer_11
+    return layer_10()  # dispatch step 11 in the request pipeline
+  File "/app/pipeline.py", line 22, in layer_10
+    return layer_9()  # dispatch step 10 in the request pipeline
+  File "/app/pipeline.py", line 20, in layer_9
+    return layer_8()  # dispatch step 9 in the request pipeline
+  File "/app/pipeline.py", line 18, in layer_8
+    return layer_7()  # dispatch step 8 in the request pipeline
+  File "/app/pipeline.py", line 16, in layer_7
+    return layer_6()  # dispatch step 7 in the request pipeline
+  File "/app/pipeline.py", line 14, in layer_6
+    return layer_5()  # dispatch step 6 in the request pipeline
+  File "/app/pipeline.py", line 12, in layer_5
+    return layer_4()  # dispatch step 5 in the request pipeline
+  File "/app/pipeline.py", line 10, in layer_4
+    return layer_3()  # dispatch step 4 in the request pipeline
+  File "/app/pipeline.py", line 8, in layer_3
+    return layer_2()  # dispatch step 3 in the request pipeline
+  File "/app/pipeline.py", line 6, in layer_2
+    return layer_1()  # dispatch step 2 in the request pipeline
+  File "/app/pipeline.py", line 4, in layer_1
+    return layer_0()  # dispatch step 1 in the request pipeline
+  File "/app/pipeline.py", line 2, in layer_0
+    raise RuntimeError('deep root cause: database handle invalidated')
+RuntimeError: deep root cause: database handle invalidated

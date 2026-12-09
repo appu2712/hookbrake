@@ -276,6 +276,8 @@ class StateStore:
                     _add_column(conn, "ALTER TABLE tool_calls ADD COLUMN post_git_hash TEXT NOT NULL DEFAULT ''")
                 if "outcome" not in cols:
                     _add_column(conn, "ALTER TABLE tool_calls ADD COLUMN outcome TEXT NOT NULL DEFAULT 'unknown'")
+                if "output_chars" not in cols:
+                    _add_column(conn, "ALTER TABLE tool_calls ADD COLUMN output_chars INTEGER NOT NULL DEFAULT 0")
                 conn.execute(
                     """
                     CREATE INDEX IF NOT EXISTS idx_calls_session
@@ -332,6 +334,7 @@ class StateStore:
         outcome: str | None = None,
         call_id: int | None = None,
         args_hash: str | None = None,
+        output_chars: int = 0,
     ) -> None:
         """Attach execution outcome hash to the most recent matching call in the session.
 
@@ -377,8 +380,8 @@ class StateStore:
                     ).fetchone()
                 if row:
                     conn.execute(
-                        "UPDATE tool_calls SET output_hash = ?, is_error = ? WHERE id = ?",
-                        (output_hash, int(is_error), row[0]),
+                        "UPDATE tool_calls SET output_hash = ?, is_error = ?, output_chars = ? WHERE id = ?",
+                        (output_hash, int(is_error), max(0, int(output_chars)), row[0]),
                     )
                     if git_hash:
                         conn.execute("UPDATE tool_calls SET post_git_hash = ? WHERE id = ?", (git_hash, row[0]))
@@ -527,6 +530,26 @@ class StateStore:
 
         return self._run_with_retry(_op)
 
+    def last_output_chars(self, session_id: str, target_key: str) -> int:
+        """Size of the most recent recorded output for this target in this session, or 0 when unknown.
+
+        Used to estimate what a blocked repeat would have cost: a repeated command tends to produce a
+        same-sized output. 0 means unknown (no recorded output yet), never a claim the output is empty.
+        """
+        def _op() -> int:
+            with self._connect() as conn:
+                row = conn.execute(
+                    """
+                    SELECT output_chars FROM tool_calls
+                    WHERE session_id = ? AND target_key = ? AND output_chars > 0
+                    ORDER BY id DESC LIMIT 1
+                    """,
+                    (session_id, target_key),
+                ).fetchone()
+            return int(row[0]) if row else 0
+
+        return self._run_with_retry(_op)
+
     def get_lifetime_stats(self) -> Dict[str, int]:
         def _op() -> Dict[str, int]:
             with self._connect() as conn:
@@ -534,15 +557,17 @@ class StateStore:
                     """
                     SELECT
                         COUNT(*),
-                        COALESCE(SUM(chars_saved), 0),
+                        COALESCE(SUM(CASE WHEN event_type != 'loop_blocked' THEN chars_saved ELSE 0 END), 0),
                         COALESCE(SUM(secrets_redacted), 0),
                         COALESCE(SUM(CASE WHEN event_type = 'loop_blocked' THEN 1 ELSE 0 END), 0),
-                        COALESCE(SUM(CASE WHEN event_type = 'firewall_blocked' THEN 1 ELSE 0 END), 0)
+                        COALESCE(SUM(CASE WHEN event_type = 'firewall_blocked' THEN 1 ELSE 0 END), 0),
+                        COALESCE(SUM(CASE WHEN event_type = 'loop_blocked' THEN chars_saved ELSE 0 END), 0)
                     FROM metrics
                     """
                 ).fetchone()
                 total_calls = conn.execute("SELECT COUNT(*) FROM tool_calls").fetchone()[0]
             chars_saved = int(row[1])
+            loop_avoided_chars = int(row[5])
             return {
                 "total_calls_observed": int(total_calls),
                 "total_events_triggered": int(row[0]),
@@ -551,6 +576,8 @@ class StateStore:
                 "secrets_redacted": int(row[2]),
                 "loops_blocked": int(row[3]),
                 "firewall_blocks": int(row[4]),
+                "loop_avoided_output_chars_est": loop_avoided_chars,
+                "loop_avoided_output_tokens_est": loop_avoided_chars // 4,
             }
 
         return self._run_with_retry(_op)

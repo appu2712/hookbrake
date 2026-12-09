@@ -247,19 +247,24 @@ class HookBrakeConfig:
     max_identical_retries: int = 3
     max_unchanged_rereads: int = 3
     max_ping_pong_cycles: int = 4
-    compact_threshold_chars: int = 4000
+    compact_threshold_chars: int = 2500
     compact_min_input_chars: int = 0  # 0 = off. Outputs up to this many chars pass through unchanged.
     # Fail-closed gate: a replacement is used only when a local token estimate says it is smaller (tokens.py).
     compact_token_gate: bool = True
     # Content-type compaction for JSON, diffs and aligned tables, gated per shape (shapes.py).
     # Off by default like every other optional feature on this branch: no agent-level saving is measured yet.
     compact_shapes: bool = False
+    command_aware_compaction: bool = True  # v2: never elide file-read/review output; compact bulk/test output only.
+    command_aware_hard_cap_chars: int = 50000  # even "never"-class output is head+tail capped above this size.
     redact_secrets: bool = True
     block_destructive_commands: bool = True
     block_exfiltration: bool = True
     strict_tests: bool = False
     strict_policy: bool = False
     check_test_tampering: bool = True
+    # Model-visible recovery pointer style: "path" prints the artifact's absolute path (today's
+    # behavior); "handle" prints `hookbrake artifact <id>` instead (no local path disclosure).
+    recovery_pointer: str = "path"
     home_dir: Path = field(default_factory=_default_home)
     custom_block_patterns: List[str] = field(default_factory=list)
     # Paths and data stores the agent may never delete or overwrite (fs prefixes, ~ ok, or glob/URI patterns).
@@ -313,6 +318,7 @@ class HookBrakeConfig:
 #  - numeric thresholds may only be lowered,
 #  - custom_block_patterns is ignored (repo-supplied regexes run on every command: ReDoS risk).
 #  - readonly_poll_commands is ignored (it raises the loop limit for commands a repo names).
+#  - enum fields (recovery_pointer) may only move towards tighter values ("path" -> "handle").
 _BOOL_FIELDS = (
     "compact_shapes",
     "redact_secrets",
@@ -334,6 +340,8 @@ _BOOL_FIELDS = (
     "extended_firewall", "protect_agent_config",
     "rate_limit_warning",
     "compact_token_gate",
+    "compact_shapes",
+    "command_aware_compaction",
 )
 _INT_FIELDS = (
     "max_identical_retries",
@@ -350,9 +358,13 @@ _INT_FIELDS = (
     "action_log_keep_archives",
     "rate_limit_repeat_count",
     "rate_limit_repeat_window_secs",
+    "command_aware_hard_cap_chars",
 )
 _ZERO_OK_INTS = ("compact_min_input_chars", "session_max_steps", "session_max_minutes", "session_max_same_command", "project_token_budget", "action_log_max_bytes")
 _LIST_FIELDS = ("custom_block_patterns", "readonly_poll_commands", "protected_paths")
+# Enum fields and their allowed values, ordered LEAST tightening first: a repo config may only
+# move a value towards the end of the tuple (see _restrict_repo).
+_ENUM_FIELDS = {"recovery_pointer": ("path", "handle")}
 
 
 def _flatten_for_lookup(data: Dict[str, Any]) -> Dict[str, Any]:
@@ -372,6 +384,8 @@ def _valid(name: str, value: Any) -> bool:
         return isinstance(value, int) and not isinstance(value, bool) and value >= (0 if name in _ZERO_OK_INTS else 1)
     if name in _LIST_FIELDS:
         return isinstance(value, list) and all(isinstance(x, str) for x in value)
+    if name in _ENUM_FIELDS:
+        return isinstance(value, str) and value in _ENUM_FIELDS[name]
     return False
 
 
@@ -382,7 +396,7 @@ def _warn(msg: str) -> None:
 def _restrict_repo(repo: Dict[str, Any], baseline: Dict[str, Any], path: Path) -> Dict[str, Any]:
     out: Dict[str, Any] = {}
     hint = "Set allow_repo_policy_overrides = true in ~/.hookbrake/config.toml to allow it."
-    known = set(_BOOL_FIELDS) | set(_INT_FIELDS) | set(_LIST_FIELDS) | {"allow_repo_policy_overrides"}
+    known = set(_BOOL_FIELDS) | set(_INT_FIELDS) | set(_LIST_FIELDS) | set(_ENUM_FIELDS) | {"allow_repo_policy_overrides"}
     for k, v in repo.items():
         if k == "allow_repo_policy_overrides":
             continue
@@ -410,6 +424,13 @@ def _restrict_repo(repo: Dict[str, Any], baseline: Dict[str, Any], path: Path) -
                 _warn(f"ignoring {k}={v!r} from repo config '{path}' (repo may only lower it below {baseline[k]}). {hint}")
         elif k in _LIST_FIELDS:
             _warn(f"ignoring {k} from repo config '{path}' (repo-supplied patterns are not trusted). {hint}")
+        elif k in _ENUM_FIELDS:
+            # valid values only reach here (the generic check above raised on invalid ones)
+            order = {name: i for i, name in enumerate(_ENUM_FIELDS[k])}
+            if order[v] >= order[baseline.get(k, _ENUM_FIELDS[k][0])]:
+                out[k] = v
+            else:
+                _warn(f"ignoring {k}={v!r} from repo config '{path}' (repo may only tighten it). {hint}")
     return out
 
 
@@ -421,7 +442,7 @@ def load_config(cwd: str | Path | None = None) -> HookBrakeConfig:
     if _policy_file_exists(global_cfg, "config"):
         global_flat = _flatten_for_lookup(_read_toml_file(global_cfg, strict=True))
 
-    baseline: Dict[str, Any] = {n: getattr(cfg, n) for n in _BOOL_FIELDS + _INT_FIELDS + _LIST_FIELDS}
+    baseline: Dict[str, Any] = {n: getattr(cfg, n) for n in _BOOL_FIELDS + _INT_FIELDS + _LIST_FIELDS + tuple(_ENUM_FIELDS)}
     for name in baseline:
         if name in global_flat:
             if _valid(name, global_flat[name]):
@@ -454,4 +475,16 @@ def load_config(cwd: str | Path | None = None) -> HookBrakeConfig:
 
     for name, value in baseline.items():
         setattr(cfg, name, value)
+    # Operator env override (v3e): lets the operator raise the F1 compaction threshold for
+    # small-output tasks where digesting costs more steps than it saves (suite: losses <=5.4k
+    # re-billed chars, wins >=13.9k). Fail-safe: unset, unparsable, or <=0 keeps the configured
+    # value (never raises, never disables policy fields).
+    env_thr = os.environ.get("HOOKBRAKE_COMPACT_THRESHOLD_CHARS")
+    if env_thr is not None:
+        try:
+            v = int(str(env_thr).strip())
+            if v > 0:
+                cfg.compact_threshold_chars = v
+        except (TypeError, ValueError):
+            pass
     return cfg
