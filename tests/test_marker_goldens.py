@@ -175,10 +175,11 @@ class TestRealWrapStdoutGoldens(unittest.TestCase):
             p = self._run_wrap(home, Path(d))
             self.assertEqual(p.returncode, 0, p.stderr[:500])
             golden = (FIX / "golden_wrap_stdout_pathmode.txt").read_text(encoding="utf-8")
-            self.assertEqual(p.stdout.replace(str(home), "{HBHOME}"), golden,
+            stdout = _norm(p.stdout.replace(str(home), "{HBHOME}"))
+            self.assertEqual(stdout, _norm(golden),
                              "wrap stdout drifted from golden_wrap_stdout_pathmode.txt")
-            self.assertTrue(p.stdout.endswith("]\n") and not p.stdout.endswith("]\n\n"))
-            self.assertIn("| raw log: ", p.stdout.rstrip("\n").splitlines()[-1])
+            self.assertTrue(stdout.endswith("]\n") and not stdout.endswith("]\n\n"))
+            self.assertIn("| raw log: ", stdout.rstrip("\n").splitlines()[-1])
             # artifact-content equality is covered by test_wrap_recovery.py
 
     def test_wrap_stdout_handle_mode_golden(self):
@@ -189,12 +190,13 @@ class TestRealWrapStdoutGoldens(unittest.TestCase):
             p = self._run_wrap(home, Path(d))
             self.assertEqual(p.returncode, 0, p.stderr[:500])
             golden = (FIX / "golden_wrap_stdout_handlemode.txt").read_text(encoding="utf-8")
-            self.assertEqual(p.stdout.replace(str(home), "{HBHOME}"), golden,
+            stdout = _norm(p.stdout.replace(str(home), "{HBHOME}"))
+            self.assertEqual(stdout, _norm(golden),
                              "wrap stdout drifted from golden_wrap_stdout_handlemode.txt")
-            self.assertTrue(p.stdout.endswith("]\n"))
+            self.assertTrue(stdout.endswith("]\n"))
             self.assertNotIn(str(home), p.stdout)
             self.assertNotIn(str(Path(d)), p.stdout)
-            self.assertNotIn("| raw log: ", p.stdout)
+            self.assertNotIn("| raw log: ", stdout)
 
 
 class TestRepoTrustForPointerMode(unittest.TestCase):
