@@ -189,6 +189,8 @@ def run_wrapped_command(
             threshold_chars=cfg.compact_threshold_chars,
             min_input_chars=cfg.compact_min_input_chars,
             artifacts_dir=cfg.artifacts_dir,
+            token_gate=cfg.compact_token_gate,
+            shapes=cfg.compact_shapes,
         )
         combined = comp.text
         chars_saved = comp.chars_saved

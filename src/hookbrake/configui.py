@@ -37,6 +37,7 @@ FEATURE_INFO: List[Tuple[str, str, Optional[str]]] = [
     ("secret-scan", "Warn on secrets that have no known prefix", "secret_scan"),
     ("budget", "Warn at 80% and block at 100% of a project's token budget", "project_budget_enabled"),
     ("ratelimit", "Warn when a tool output says the API is rate limiting, or one call repeats fast", "rate_limit_warning"),
+    ("shapes", "Shrink large JSON, diffs and aligned tables, with a line saying what was elided", "compact_shapes"),
     ("protected-paths", "Folders the agent may never delete or overwrite (set: hookbrake config set protected_paths /data,/backups)", None),
 ]
 
@@ -212,6 +213,8 @@ SETTING_INFO: Dict[str, str] = {
     "max_ping_pong_cycles": "Stop after this many back-and-forth cycles between two tools",
     "compact_threshold_chars": "Summarize tool outputs longer than this many characters",
     "compact_min_input_chars": "Never summarize outputs shorter than this many characters",
+    "compact_token_gate": "Keep the original when the local token estimate says the replacement is not smaller",
+    "compact_shapes": "Also shrink large JSON, diffs and aligned tables (each gated on the token estimate)",
     "session_max_steps": "Session cap: maximum tool calls (0 = no cap)",
     "session_max_minutes": "Session cap: maximum minutes (0 = no cap)",
     "session_max_same_command": "Session cap: maximum repeats of one command (0 = no cap)",

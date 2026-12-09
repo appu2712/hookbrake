@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sqlite3
 import sys
 from pathlib import Path
@@ -13,10 +14,12 @@ from . import __version__
 from .adapters import format_hook_decision, parse_hook_event
 from .circuit_breaker import _hash_args, check_loop_breaker
 from .caps import check_caps
-from .features import run_feature
+from .features import feature_disabled, run_feature
 from .config import ConfigError, HookBrakeConfig, _default_home, load_config
 from .firewall import check_pre_tool_firewall
 from .state import StateStore, compute_git_state_hash
+from .ledger import build_ledger, format_ledger
+from .retrieval import HandleError, read as read_handle, search_dirs as retrieval_dirs
 
 
 def audit_sessions(*a, **k):
@@ -338,6 +341,8 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
         threshold_chars=config.compact_threshold_chars,
         min_input_chars=config.compact_min_input_chars,
         artifacts_dir=config.artifacts_dir,
+        token_gate=config.compact_token_gate,
+        shapes=config.compact_shapes and not feature_disabled("shapes"),
     )
     if store is not None:
         try:
@@ -376,6 +381,8 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                 f"[hookbrake] Compacted output {comp.original_chars:,} -> {comp.final_chars:,} chars "
                 f"({comp.strategy}). Raw log saved at {comp.artifact_path}"
             )
+            if comp.handle:
+                compact_note += f". Retrieve full output: hookbrake retrieve {comp.handle}"
         combined_note = "\n".join(p for p in (secret_warning, compact_note, injection_warning) if p)
         code, out = format_hook_decision(event, "allow", modified_output=modified, warning=combined_note)
         if out:
@@ -437,7 +444,13 @@ def _handle_compact(args: argparse.Namespace) -> int:
     if artifacts is not None and cfg.redact_secrets:
         # Never persist raw secrets to the shared artifacts dir.
         raw = redact_secrets(raw).text
-    res = compact_output(raw, threshold_chars=args.threshold if args.threshold is not None else cfg.compact_threshold_chars, artifacts_dir=artifacts)
+    res = compact_output(
+        raw,
+        threshold_chars=args.threshold if args.threshold is not None else cfg.compact_threshold_chars,
+        artifacts_dir=artifacts,
+        token_gate=cfg.compact_token_gate,
+        shapes=cfg.compact_shapes and not feature_disabled("shapes"),
+    )
     if args.json:
         out = {
             "was_compacted": res.was_compacted,
@@ -446,6 +459,9 @@ def _handle_compact(args: argparse.Namespace) -> int:
             "final_chars": res.final_chars,
             "chars_saved": res.chars_saved,
             "artifact_path": str(res.artifact_path) if res.artifact_path else None,
+            "handle": res.handle,
+            "original_tokens": res.original_tokens,
+            "final_tokens": res.final_tokens,
             "text": res.text,
         }
         print(json.dumps(out, indent=2))
@@ -539,6 +555,51 @@ def _handle_stats(args: argparse.Namespace) -> int:
     for k, v in stats.items():
         print(f"  {k:<25}: {v:,}")
     print()
+    return 0
+
+
+def _handle_retrieve(args: argparse.Namespace) -> int:
+    """Print the stored original for a retrieve handle, byte-exact."""
+    cfg = load_config()
+    dirs = retrieval_dirs(cfg.artifacts_dir)
+    try:
+        text = read_handle(args.handle, dirs)
+    except HandleError as exc:
+        sys.stderr.write(f"[hookbrake] Error: {exc}\n")
+        return 2
+    if text is None:
+        sys.stderr.write(
+            f"[hookbrake] No stored output for handle '{args.handle}'. Looked in {cfg.artifacts_dir}. "
+            "A handle is printed on every compacted output as 'retrieve full output: hookbrake retrieve hb-...'. "
+            "If the output was never compacted, or the store was cleared, the original is gone.\n"
+        )
+        return 1
+    if args.out:
+        target = Path(args.out)
+        try:
+            fd = os.open(str(target), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(text)
+        except OSError as exc:
+            sys.stderr.write(f"[hookbrake] Error: cannot write '{target}': {exc}\n")
+            return 1
+        print(str(target))
+        return 0
+    if args.json:
+        print(json.dumps({"handle": args.handle, "chars": len(text), "text": text}, indent=2))
+        return 0
+    sys.stdout.write(text)
+    return 0
+
+
+def _handle_ledger(args: argparse.Namespace) -> int:
+    cfg = load_config()
+    store = StateStore(cfg.db_path) if cfg.db_path.exists() else None
+    report = build_ledger(store, days=args.days, price_per_mtok=args.price_per_mtok)
+    if args.json:
+        print(json.dumps(report, indent=2))
+        return 0
+    print(format_ledger(report))
     return 0
 
 
@@ -755,6 +816,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_stats = sub.add_parser("stats", help="Display cumulative tokens saved, secrets redacted, and loops blocked.")
     p_stats.add_argument("--json", action="store_true")
 
+    p_ret = sub.add_parser("retrieve", help="Print the full original of a compacted output from its retrieve handle.")
+    p_ret.add_argument("handle", help="Handle printed by a compacted output (hb-...).")
+    p_ret.add_argument("--out", default=None, help="Write the original to this file (mode 0600) instead of stdout.")
+    p_ret.add_argument("--json", action="store_true")
+
+    p_led = sub.add_parser("ledger", help="What HookBrake trimmed per day and per session, from local counters only.")
+    p_led.add_argument("--days", type=int, default=7, help="Window in days (default 7).")
+    p_led.add_argument("--price-per-mtok", type=float, default=None, help="Your own list price per million input tokens, for an estimated saving figure. Omit for tokens only.")
+    p_led.add_argument("--json", action="store_true")
+
     p_wrap = sub.add_parser("wrap", help="Run any command with HookBrake firewall, loop breaker, redactor, and compactor.")
     p_wrap.add_argument("--session", default=None, help="Session ID for stateful loop tracking (default: derived from the working directory and CI run id, if any).")
     p_wrap.add_argument("--threshold", type=int, default=None, help="Compaction character threshold override.")
@@ -845,6 +916,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         "redact": _handle_redact,
         "install": _handle_install,
         "stats": _handle_stats,
+        "retrieve": _handle_retrieve,
+        "ledger": _handle_ledger,
         "wrap": _handle_wrap,
         "mcp": _handle_mcp,
         "doctor": _handle_doctor,

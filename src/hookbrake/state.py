@@ -12,7 +12,7 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, Iterator, List, TypeVar
+from typing import Any, Callable, Dict, Iterator, List, TypeVar
 
 T = TypeVar("T")
 
@@ -459,6 +459,71 @@ class StateStore:
                         "SELECT COUNT(*) FROM tool_calls WHERE session_id = ? AND args_hash = ?", (session_id, args_hash)
                     ).fetchone()[0]
             return int(n), float(first), (int(same) if same is not None else None)
+
+        return self._run_with_retry(_op)
+
+    def metrics_by_day(self, since_ts: float) -> List[Dict[str, Any]]:
+        """Per-day counters for the savings ledger: trimmed chars, compactions, blocks, secrets. Local dates."""
+
+        def _op() -> List[Dict[str, Any]]:
+            with self._connect() as conn:
+                rows = conn.execute(
+                    """
+                    SELECT strftime('%Y-%m-%d', ts, 'unixepoch', 'localtime') AS day,
+                           COUNT(*),
+                           COALESCE(SUM(chars_saved), 0),
+                           COALESCE(SUM(CASE WHEN event_type = 'post_processed' THEN 1 ELSE 0 END), 0),
+                           COALESCE(SUM(CASE WHEN event_type = 'loop_blocked' THEN 1 ELSE 0 END), 0),
+                           COALESCE(SUM(CASE WHEN event_type = 'cap_blocked' THEN 1 ELSE 0 END), 0),
+                           COALESCE(SUM(CASE WHEN event_type = 'budget_blocked' THEN 1 ELSE 0 END), 0),
+                           COALESCE(SUM(CASE WHEN event_type = 'firewall_blocked' THEN 1 ELSE 0 END), 0),
+                           COALESCE(SUM(secrets_redacted), 0)
+                    FROM metrics WHERE ts >= ? GROUP BY day ORDER BY day
+                    """,
+                    (float(since_ts),),
+                ).fetchall()
+            return [
+                {
+                    "day": r[0],
+                    "events": int(r[1]),
+                    "trimmed_chars": int(r[2]),
+                    "compactions": int(r[3]),
+                    "loops_blocked": int(r[4]),
+                    "cap_blocks": int(r[5]),
+                    "budget_blocks": int(r[6]),
+                    "firewall_blocks": int(r[7]),
+                    "secrets_redacted": int(r[8]),
+                }
+                for r in rows
+            ]
+
+        return self._run_with_retry(_op)
+
+    def metrics_by_session(self, since_ts: float, limit: int = 20) -> List[Dict[str, Any]]:
+        """Top sessions in the window by characters trimmed (for the savings ledger)."""
+
+        def _op() -> List[Dict[str, Any]]:
+            with self._connect() as conn:
+                rows = conn.execute(
+                    """
+                    SELECT session_id,
+                           COALESCE(SUM(chars_saved), 0),
+                           COALESCE(SUM(CASE WHEN event_type = 'post_processed' THEN 1 ELSE 0 END), 0),
+                           COALESCE(SUM(secrets_redacted), 0)
+                    FROM metrics WHERE ts >= ? GROUP BY session_id
+                    ORDER BY 2 DESC, session_id LIMIT ?
+                    """,
+                    (float(since_ts), int(limit)),
+                ).fetchall()
+            return [
+                {
+                    "session_id": r[0],
+                    "trimmed_chars": int(r[1]),
+                    "compactions": int(r[2]),
+                    "secrets_redacted": int(r[3]),
+                }
+                for r in rows
+            ]
 
         return self._run_with_retry(_op)
 

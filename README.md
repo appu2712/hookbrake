@@ -147,6 +147,9 @@ Gemini CLI note: Google ended "Login with Google" for consumer Gemini CLI accoun
 * **Structured Output Compactor**:
   * Collapses lockfile hunks (`package-lock.json`, `poetry.lock`, `uv.lock`, `Cargo.lock`) inside `git diff` while leaving source code diffs untouched.
   * Strips verbose passing test dots/lines from `pytest`, `unittest`, `jest`, `cargo test`, and `go test` while preserving failing assertions and tracebacks.
+  * **Retrieve handle.** Every compacted output ends with `retrieve full output: hookbrake retrieve hb-<hash>`. That handle is the content hash of the saved file, so it is stable and needs no index. `hookbrake retrieve <handle>` prints the saved text byte-for-byte, `--out FILE` writes it (mode 0600), and the advisory MCP server exposes the same read as the `hookbrake_retrieve` tool (`offset`/`limit` for large originals). A model that sees an elision line can therefore get the original back instead of re-running the command or asking for the output again. Handles are refused if they are not a handle shape or do not resolve to a regular file inside the store (a planted symbolic link is not followed). Nothing prunes the store yet: the files stay until you delete them, and each is named after its content hash, so identical output is stored once.
+  * **Fail-closed token gate** (`compact_token_gate`, on by default). Before a replacement is used, a local token estimate (the larger of characters / 4 and the number of word and punctuation runs, labelled *inferred*) must say the replacement is smaller than the original. If it does not, the original is passed through unchanged and nothing is counted. This is a heuristic, not a provider tokenizer, and it only compares two texts seen in the same session.
+  * **Content-type compaction** (`compact_shapes`, off by default; `hookbrake features enable shapes` or `HOOKBRAKE_DISABLE=shapes` to switch off). Large JSON keeps every key and the first and last items of a long list with `... [hookbrake: N more items elided] ...`, and stays valid JSON. Large diffs keep every changed line and the edges of each context run. Large aligned tables keep the header, the first 12 and last 6 rows. Each shape is gated on the token estimate and returns nothing when it cannot shrink the text; a table block that would drop a row mentioning trouble (error, fail, crash, backoff, pending, evicted, ...) is left alone, and blocks that are mostly log lines are never treated as tables. Output the log path can handle is left to the log path, which pins failures.
   * When output is compacted, saves the full text HookBrake received to `~/.hookbrake/artifacts/<sha>.log` and appends the exact path. That text is saved after secret redaction (on by default; with `--no-redact` or `redact_secrets = false` it is saved unredacted), so redacted secrets are not recoverable from it. If the artifacts directory is itself a symbolic link, or cannot be written, nothing is saved: the output is still shown and the footer says the full output could not be saved. The saved file is the redacted, newline-normalized text, not the original bytes.
 
 ---
@@ -157,6 +160,8 @@ Gemini CLI note: Google ended "Login with Google" for consumer Gemini CLI accoun
 hookbrake audit [path] [--agent all|claude|codex|gemini] [--json]
 hookbrake wrap -- <command> [args...]   # Guard any CLI/agent command without native hooks
 hookbrake compact <file|-> [--threshold 4000] [--save-artifacts] [--json]
+hookbrake retrieve <handle> [--out FILE] [--json]
+hookbrake ledger [--days 7] [--price-per-mtok 3.0] [--json]
 hookbrake redact <file|-> [--json]
 hookbrake install [--claude] [--gemini] [--cursor] [--uninstall]
 hookbrake doctor                        # read-only setup report
@@ -166,7 +171,7 @@ hookbrake mcp-cost | mcp-vet | latency | reasoning | report --by project | log v
 
 ### Optional features (branch `review/features`)
 
-Everything here is **off by default**, so default behaviour is unchanged. Each feature is fail-safe (if it raises, it is skipped, the command still runs and one note goes to stderr) and can be switched off alone with `HOOKBRAKE_DISABLE`, for example `HOOKBRAKE_DISABLE=caps,secret-scan` or `all`. Names: `caps`, `package`, `mcp-cost`, `latency`, `style`, `injection`, `mcp-vet`, `log`, `firewall-ext`, `reasoning`, `project-report`, `secret-scan`, `budget`. A repo `hookbrake.toml` can only turn these on, not off.
+Everything here is **off by default**, so default behaviour is unchanged. Each feature is fail-safe (if it raises, it is skipped, the command still runs and one note goes to stderr) and can be switched off alone with `HOOKBRAKE_DISABLE`, for example `HOOKBRAKE_DISABLE=caps,secret-scan` or `all`. Names: `caps`, `package`, `mcp-cost`, `latency`, `style`, `injection`, `mcp-vet`, `log`, `firewall-ext`, `reasoning`, `project-report`, `secret-scan`, `budget`, `ratelimit`, `shapes`. A repo `hookbrake.toml` can only turn these on, not off.
 
 | Feature | Switch | What it does | Evidence |
 | :--- | :--- | :--- | :--- |
@@ -181,6 +186,8 @@ Everything here is **off by default**, so default behaviour is unchanged. Each f
 | Project budget | `project_budget_enabled`, `project_token_budget`, `project_budget_warn_only`, `budget_scan_interval_secs` | Warns at 80% and (unless warn-only) blocks when a project's cumulative tokens, from local session logs, pass a configured budget. Scans cached (default 120 s); trails the live session: a tripwire, not a meter | Unit tests on synthetic Codex-format logs |
 | Reasoning report | `hookbrake reasoning` | Reasoning tokens per session from local logs. Codex: the reported `reasoning_output_tokens`. Claude: an estimate from thinking-block characters / 4 | Measure only. Tested on synthetic logs built from the Codex schema, not real logs. Gemini not supported |
 | Per-project report | `hookbrake report --by project` | Token use per working directory from local logs. Dollars only if you pass your own prices | Local only, no network. Synthetic fixtures |
+| Shape compaction | `compact_shapes` (off), `HOOKBRAKE_DISABLE=shapes` | Shrinks large JSON, diffs and aligned tables with one annotated elision line, each gated on the local token estimate | Unit tests only, on synthetic JSON, diffs and tables. No agent-level saving measured |
+| Savings ledger | `hookbrake ledger` | Per-day and per-session report of characters trimmed, compactions, loops blocked, blocks and secrets redacted, from HookBrake's own counters. Money only when you pass `--price-per-mtok` | Local counters only; tokens inferred (characters / 4) |
 | Unprefixed-secret warning | `secret_scan` | Warns about secrets with no known prefix (a secret-looking name with a random-looking value, or a long random token). **Warn only: does not redact** | 1 flag in non-fixture files of one 104-file repo; real-world false-positive rate not measured |
 
 Compatibility: the original test suite passes unchanged with these features present, and `tests/test_new_features.py` runs them together (all on, each off alone, each made to crash in turn).
@@ -205,6 +212,8 @@ max_unchanged_rereads = 3
 max_ping_pong_cycles = 4
 compact_threshold_chars = 4000
 compact_min_input_chars = 0   # opt-in: outputs up to this many characters pass through unchanged (0 = off)
+compact_token_gate = true     # keep the original unless a local token estimate says the replacement is smaller
+compact_shapes = false        # opt-in: also compact large JSON, diffs and aligned tables (each shape gated)
 redact_secrets = true
 block_destructive_commands = true
 block_exfiltration = true
@@ -270,6 +279,9 @@ A synthetic pytest log (148 passed, 2 failed; 8,023 chars) was shortened to **1,
 What is established and what is not, as of this branch:
 
 * **Retry control, secret redaction and the command firewall** are covered by unit tests and small offline fixtures. Under the default setting, retry control blocks a 3rd identical call when the 2 earlier runs failed or had an unknown result and the working tree did not change. None of this is measured on real agent sessions.
+* **The retrieve store is local and unpruned.** Saved originals live in `~/.hookbrake/artifacts/` (mode 0600, named after the content hash) and nothing deletes them, so the directory grows with use; delete old files when you need the space, and any handle pointing at a deleted file stops working (`hookbrake retrieve` says so and exits 1). Handles resolve only inside that directory and never through a symbolic link. The saved text is what HookBrake received after redaction, not the original bytes of the tool's output.
+* **The token gate is a heuristic, not a tokenizer.** It estimates tokens as the larger of characters / 4 and the number of word and punctuation runs. It is used only to compare a replacement against its own original, so a wrong absolute count does not change a decision; a replacement that is genuinely smaller but estimated as larger would be skipped (the original is kept, nothing is claimed). It does not measure what a provider bills.
+* **Shape compaction is lossy and says how much.** A large JSON document keeps every key and the first 24 and last 4 items of a long list; a long diff keeps every changed line and the first and last 2 lines of each context run; a table keeps its first 12 and last 6 rows. Anything in between is replaced by a count, and the handle in the footer is the way back. A table block whose middle rows mention trouble is left alone, but a payload that hides its only important row inside an otherwise quiet table can still be cut, exactly as with the log path.
 * **Output compaction is a bounded heuristic.** It cuts tool-output characters a lot on synthetic and one real-project log. It does not keep every line. See Limits.
 * **No benefit to agent outcomes or total tokens is demonstrated.** In paired and repeated Codex CLI runs on small tasks (details and every failed or invalid run in [docs/real-task-demo.md](docs/real-task-demo.md)), the wrapped arm used more CLI-reported tokens than plain in all three first pairs, and in the later repeated bug-fix arms no wrapped arm beat the plain median. The latest arm on the build in this branch fixed the task in 0 of 3 launched runs, with environment and time-cap deviations. Sample sizes are far too small to rank the arms. Do not read the character reductions above as session savings.
 

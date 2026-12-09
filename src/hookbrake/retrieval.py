@@ -1,0 +1,77 @@
+"""Stable retrieve handles for trimmed tool output (store-then-lossy, with byte-exact recovery).
+
+Every compacted output keeps its full text on disk in the artifacts directory, named after the content
+hash (see compactor._write_artifact). That makes the handle stable and free: it is the file name with an
+`hb-` prefix. A model that sees an elision line can get the original back byte-for-byte with
+`hookbrake retrieve <handle>` or the advisory MCP tool `hookbrake_retrieve`, instead of guessing at file
+paths, re-running the command or asking for the whole output again.
+
+Nothing here trusts a handle: it must match the handle shape, resolve to a regular file (never a symlink)
+inside one of the store directories, and be readable.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import stat
+from pathlib import Path
+from typing import Iterable, List, Optional
+
+HANDLE_PREFIX = "hb-"
+HANDLE_RE = re.compile(r"^(?:hb-)?([0-9a-f]{8,64})(?:\.log)?$")
+
+
+class HandleError(ValueError):
+    """The text is not a handle HookBrake could have issued."""
+
+
+def handle_for_path(path: Path) -> str:
+    """Handle for a stored output file. The file name is the content hash, so the handle is stable."""
+    return HANDLE_PREFIX + Path(path).stem
+
+
+def normalize_handle(handle: str) -> str:
+    """Return the bare hex id for a handle, or raise HandleError."""
+    m = HANDLE_RE.match((handle or "").strip().lower())
+    if not m:
+        raise HandleError(
+            f"not a hookbrake handle: {handle!r} (expected hb-<hex>, as printed by a compacted output)"
+        )
+    return m.group(1)
+
+
+def resolve(handle: str, dirs: Iterable[Path]) -> Optional[Path]:
+    """Find the stored file for a handle, or None. Never returns a symlink or a path outside a store dir."""
+    hexid = normalize_handle(handle)
+    for directory in dirs:
+        cand = Path(directory) / f"{hexid}.log"
+        try:
+            st = os.lstat(str(cand))
+        except OSError:
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            continue
+        try:
+            if Path(cand).resolve().parent != Path(directory).resolve():
+                continue
+        except OSError:
+            continue
+        return cand
+    return None
+
+
+def read(handle: str, dirs: Iterable[Path]) -> Optional[str]:
+    """Full stored text for a handle, or None when it is unknown or unreadable."""
+    path = resolve(handle, dirs)
+    if path is None:
+        return None
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+
+def search_dirs(artifacts_dir: Path) -> List[Path]:
+    """Directories searched for a handle. One store today; a list so an older store can be added later."""
+    return [Path(artifacts_dir)]

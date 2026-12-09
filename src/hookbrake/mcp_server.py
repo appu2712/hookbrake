@@ -1,8 +1,9 @@
 """Minimal ADVISORY MCP server over stdio (`hookbrake mcp`).
 
-It exposes two read-only, side-effect-free tools so a model or user can ask HookBrake's rules a question:
+It exposes three read-only, side-effect-free tools:
   hookbrake_check_command  - would the PreToolUse firewall allow this shell command?
   hookbrake_redact_text    - scrub recognised secrets from a piece of text.
+  hookbrake_retrieve       - read back the full original of a compacted tool output from its handle.
 It is NOT enforcement: the model decides whether to call it, and it never sees other tools' calls. Use the hooks or
 `hookbrake wrap` to enforce. Nothing is logged: stderr carries only fixed diagnostics, never request content.
 
@@ -24,6 +25,7 @@ from .adapters import HarnessType, HookEvent
 from .config import ConfigError, HookBrakeConfig, load_config
 from .firewall import check_pre_tool_firewall
 from .redactor import redact_secrets
+from .retrieval import HandleError, read as read_handle, search_dirs as retrieval_dirs
 
 MODERN = "2026-07-28"
 LEGACY = "2025-11-25"
@@ -61,6 +63,24 @@ TOOLS: List[Dict[str, Any]] = [
             "type": "object",
             "properties": {"text": {"type": "string", "maxLength": MAX_TEXT, "description": "Text to scrub"}},
             "required": ["text"],
+            "additionalProperties": False,
+        },
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "hookbrake_retrieve",
+        "title": "Read the full original of a compacted tool output",
+        "description": "Returns the stored, byte-exact original of an output HookBrake compacted, by the handle "
+                       "printed on that output ('retrieve full output: hookbrake retrieve hb-...'). Reads the local "
+                       "store only; it cannot fetch anything else. Use offset and limit to page a large original.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "handle": {"type": "string", "maxLength": 80, "description": "Handle from a compacted output, e.g. hb-1a2b3c4d5e6f"},
+                "offset": {"type": "integer", "minimum": 0, "description": "Start character (default 0)"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": MAX_TEXT, "description": "Maximum characters to return"},
+            },
+            "required": ["handle"],
             "additionalProperties": False,
         },
         "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
@@ -122,7 +142,40 @@ def _tool_redact_text(args: Dict[str, Any]) -> Dict[str, Any]:
     return {"redacted_text": r.text, "count": r.count, "types": list(r.types_found), "advisory": True}
 
 
-_HANDLERS = {"hookbrake_check_command": _tool_check_command, "hookbrake_redact_text": _tool_redact_text}
+def _tool_retrieve(args: Dict[str, Any]) -> Dict[str, Any]:
+    """Stored original text for a retrieve handle, paged. Unknown handle -> error payload, never an exception."""
+    handle = args.get("handle")
+    if not isinstance(handle, str) or len(handle) > 80:
+        raise _RpcError(INVALID_PARAMS, "handle must be a string of at most 80 characters")
+    offset = args.get("offset", 0)
+    limit = args.get("limit", MAX_TEXT)
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+        raise _RpcError(INVALID_PARAMS, "offset must be a non-negative integer")
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1 or limit > MAX_TEXT:
+        raise _RpcError(INVALID_PARAMS, "limit must be an integer between 1 and %d" % MAX_TEXT)
+    try:
+        cfg = load_config()
+    except ConfigError as exc:
+        return {"error": "config_error", "message": str(exc)[:300]}
+    try:
+        text = read_handle(handle, retrieval_dirs(cfg.artifacts_dir))
+    except HandleError as exc:
+        return {"error": "bad_handle", "message": str(exc)[:200]}
+    if text is None:
+        return {"error": "not_found", "handle": handle,
+                "message": "no stored output for this handle; it was never issued here or the store was cleared"}
+    chunk = text[offset:offset + limit]
+    return {
+        "handle": handle,
+        "chars_total": len(text),
+        "offset": offset,
+        "returned_chars": len(chunk),
+        "truncated": offset + len(chunk) < len(text),
+        "text": chunk,
+    }
+
+
+_HANDLERS = {"hookbrake_check_command": _tool_check_command, "hookbrake_redact_text": _tool_redact_text, "hookbrake_retrieve": _tool_retrieve}
 
 
 def handle_message(msg: Any, state: Dict[str, Any]) -> Optional[Dict[str, Any]]:

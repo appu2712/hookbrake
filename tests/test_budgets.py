@@ -149,7 +149,7 @@ def test_none_store_skips(tmp_path):
 
 def test_hook_path_budget_deny(tmp_path, monkeypatch):
     """End-to-end through the plain hook path: budget reached + warn_only off -> deny."""
-    import json, subprocess, os
+    import json, subprocess, os, sys
     home = tmp_path / "home"
     work = tmp_path / "proj"
     work.mkdir()
@@ -160,7 +160,7 @@ def test_hook_path_budget_deny(tmp_path, monkeypatch):
     # seed the budget cache so no session logs are needed for this path test
     (home / "budget-cache.json").write_text(json.dumps({"ts": 9999999999, "projects": {"proj": 10}}))
     env = dict(os.environ)
-    env["PYTHONPATH"] = "/tmp/hbfeat/src"
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
     env["HOOKBRAKE_HOME"] = str(home)
     event = {
         "hook_event_name": "PreToolUse",
@@ -170,7 +170,7 @@ def test_hook_path_budget_deny(tmp_path, monkeypatch):
         "cwd": str(work),
     }
     r = subprocess.run(
-        ["/tmp/lr/venv-dep/bin/python", "-m", "hookbrake.cli", "hook", "--harness", "claude"],
+        [sys.executable, "-m", "hookbrake.cli", "hook", "--harness", "claude"],
         input=json.dumps(event), capture_output=True, text=True, env=env,
     )
     assert r.returncode == 2, r.stderr[-300:]

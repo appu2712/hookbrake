@@ -10,6 +10,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional, Set, Tuple
 
+from .retrieval import handle_for_path
+from .shapes import compact_shape
+from .tokens import estimate_tokens, is_smaller
+
 _LOCKFILE_NAMES = (
     "package-lock.json",
     "yarn.lock",
@@ -52,7 +56,8 @@ _FAILURE_MARKER = re.compile(
 # Cheap substring prefilter: every _FAILURE_MARKER alternative contains one of these (case-insensitively), or starts with "at ".
 _FAILURE_KEYS = ("fail", "error", "fatal", "panic", "exception", "segmentation", "err!", "abort", "killed", "denied",
                  "refused", "time", "exit", "undefined", "cannot", "not found", "assert", "traceback", "\u00d7", "-->")
-_WEAK_MARKER = re.compile(r"\bno such file\b|\bunauthori[sz]ed\b|\bforbidden\b|\bconnection reset\b|\bcertificate problem\b|\bquota exceeded\b|\bunhandled\b|\boomkilled\b|\bout of memory\b", re.IGNORECASE)
+_WEAK_MARKER = re.compile(r"\bno such file\b|\bunauthori[sz]ed\b|\bforbidden\b|\bconnection reset\b|\bcertificate problem\b|\bquota exceeded\b|\bunhandled\b|\boomkilled\b|\bout of memory\b"
+                        r"|\bcrashloop\w*|\bbackoff\b|\bevicted\b|\bnotready\b|\bdegraded\b|\bunhealthy\b", re.IGNORECASE)
 _WARNING_KEYS = ("warn", "deprecat", "err", "not ok", "skipped")
 
 
@@ -87,6 +92,11 @@ class CompactionResult:
     final_chars: int
     strategy: str
     artifact_path: Optional[Path] = None
+    # Local token estimates (inferred, not a provider count): the fail-closed gate compares these.
+    original_tokens: int = 0
+    final_tokens: int = 0
+    # Stable retrieve handle for the stored original, when it was saved (see retrieval.py).
+    handle: Optional[str] = None
 
     @property
     def chars_saved(self) -> int:
@@ -831,6 +841,8 @@ def compact_output(
     threshold_chars: int = 4000,
     artifacts_dir: Optional[Path] = None,
     min_input_chars: int = 0,
+    token_gate: bool = True,
+    shapes: bool = False,
 ) -> CompactionResult:
     """
     Compact oversized tool outputs while preserving failures and saving the full raw log
@@ -866,22 +878,36 @@ def compact_output(
             strategy="passthrough",
         )
 
-    test_compacted = _compact_test_output(candidate)
-    if test_compacted is not None:
-        candidate = test_compacted
-        strategy = "test_output" if strategy == "none" else f"{strategy}+test_output"
+    # Content-type compaction (JSON, diff, aligned table) first, because the log path below rewrites lines and
+    # would break structured text (a JSON document must stay parseable). Each shape is gated on the token
+    # estimate and returns None when it cannot shrink the text, and then the log path handles it as before.
+    shaped = False
+    if shapes and len(candidate) > threshold_chars:
+        shape_result = compact_shape(candidate)
+        if shape_result is not None:
+            candidate, shape_name = shape_result
+            strategy = shape_name if strategy == "none" else f"{strategy}+{shape_name}"
+            shaped = True
 
-    deduped = _dedup_repeated_lines(candidate)
-    if len(deduped) < len(candidate):
-        candidate = deduped
-        strategy = "log_dedup" if strategy == "none" else f"{strategy}+log_dedup"
+    if not shaped:
+        test_compacted = _compact_test_output(candidate)
+        if test_compacted is not None:
+            candidate = test_compacted
+            strategy = "test_output" if strategy == "none" else f"{strategy}+test_output"
 
-    if len(candidate) > threshold_chars:
+        deduped = _dedup_repeated_lines(candidate)
+        if len(deduped) < len(candidate):
+            candidate = deduped
+            strategy = "log_dedup" if strategy == "none" else f"{strategy}+log_dedup"
+
+    if not shaped and len(candidate) > threshold_chars:
         # Total-output bound: body + detail + footer + hint <= min(raw size, 2 x threshold). Estimate the footer and hint
         # at their largest (the artifact path length is known before the file is written).
         _fake = (artifacts_dir / ("0" * 12 + ".log")) if artifacts_dir is not None else None
         _overhead = len(f"\n[hookbrake: compacted {orig_len:,} -> {orig_len:,} chars (-100.0%)"
-                        + (f" | raw log: {_fake}" if _fake is not None else "") + "]")
+                        + (f" | raw log: {_fake}" if _fake is not None else "")
+                        + (f" | retrieve full output: hookbrake retrieve {handle_for_path(_fake)}"
+                           if _fake is not None else "") + "]")
         if _fake is not None:
             _overhead += 1 + len(_raw_log_hint(_fake))
         _total_budget = 2 * threshold_chars - _overhead
@@ -910,12 +936,16 @@ def compact_output(
     artifact_path: Optional[Path] = (
         _write_artifact(text, artifacts_dir) if artifacts_dir is not None else None
     )
+    # The stored file is named after the content hash, so the handle is stable and free (retrieval.py).
+    handle: Optional[str] = handle_for_path(artifact_path) if artifact_path is not None else None
 
     def _footer(final_len: int) -> str:
         pct = round((1.0 - (final_len / orig_len)) * 100.0, 1)
         ptr = f"\n[hookbrake: compacted {orig_len:,} -> {final_len:,} chars (-{pct}%)"
         if artifact_path is not None:
             ptr += f" | raw log: {artifact_path}"
+            if handle is not None:
+                ptr += f" | retrieve full output: hookbrake retrieve {handle}"
         elif artifacts_dir is not None:
             ptr += " | full output could not be saved"
         ptr += "]"
@@ -948,6 +978,18 @@ def compact_output(
             final_chars=orig_len,
             strategy="passthrough",
         )
+    # Fail-closed token gate: a shorter string is not automatically fewer tokens, and a replacement that
+    # does not lower the local token estimate is not worth the risk of hiding something. Keep the original.
+    if token_gate and not is_smaller(text, final_text):
+        return CompactionResult(
+            text=text,
+            was_compacted=False,
+            original_chars=orig_len,
+            final_chars=orig_len,
+            strategy="token_gate_passthrough",
+            original_tokens=estimate_tokens(text),
+            final_tokens=estimate_tokens(text),
+        )
     return CompactionResult(
         text=final_text,
         was_compacted=True,
@@ -955,4 +997,7 @@ def compact_output(
         final_chars=len(final_text),
         strategy=strategy,
         artifact_path=artifact_path,
+        original_tokens=estimate_tokens(text),
+        final_tokens=estimate_tokens(final_text),
+        handle=handle,
     )

@@ -249,6 +249,11 @@ class HookBrakeConfig:
     max_ping_pong_cycles: int = 4
     compact_threshold_chars: int = 4000
     compact_min_input_chars: int = 0  # 0 = off. Outputs up to this many chars pass through unchanged.
+    # Fail-closed gate: a replacement is used only when a local token estimate says it is smaller (tokens.py).
+    compact_token_gate: bool = True
+    # Content-type compaction for JSON, diffs and aligned tables, gated per shape (shapes.py).
+    # Off by default like every other optional feature on this branch: no agent-level saving is measured yet.
+    compact_shapes: bool = False
     redact_secrets: bool = True
     block_destructive_commands: bool = True
     block_exfiltration: bool = True
@@ -309,6 +314,7 @@ class HookBrakeConfig:
 #  - custom_block_patterns is ignored (repo-supplied regexes run on every command: ReDoS risk).
 #  - readonly_poll_commands is ignored (it raises the loop limit for commands a repo names).
 _BOOL_FIELDS = (
+    "compact_shapes",
     "redact_secrets",
     "block_destructive_commands",
     "block_exfiltration",
@@ -327,6 +333,7 @@ _BOOL_FIELDS = (
     "action_log",
     "extended_firewall", "protect_agent_config",
     "rate_limit_warning",
+    "compact_token_gate",
 )
 _INT_FIELDS = (
     "max_identical_retries",
