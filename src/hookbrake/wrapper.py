@@ -124,6 +124,11 @@ def _switch_raw(name: str, cfg, cwd: str = "") -> str:
     return ""
 
 
+def _retrieve_banner() -> bool:
+    """Retrieve banner switch (HOOKBRAKE_RETRIEVE_BANNER=1): state the handle at the top of a compacted output."""
+    return os.environ.get("HOOKBRAKE_RETRIEVE_BANNER") == "1"
+
+
 def _stream_switches(cfg, cwd: str = ""):
     """(stream_digest, digest_gate, yield_hint): the v4g explicit switch surface with fail-safe defaults."""
     key = (id(cfg), cwd)
@@ -286,7 +291,8 @@ def _run_stream(
                         from .compactor import compact_output as _co
                         _comp = _co(_rc, threshold_chars=cfg.compact_threshold_chars,
                                     min_input_chars=cfg.compact_min_input_chars,
-                                    artifacts_dir=cfg.artifacts_dir, pointer_mode=cfg.recovery_pointer)
+                                    artifacts_dir=cfg.artifacts_dir, pointer_mode=cfg.recovery_pointer,
+                                    banner=_retrieve_banner())
                         if _comp.was_compacted:
                             tail_emit = tail_emit[:tail_emit.index("\n") + 1] + _comp.text
                             chars_saved += _comp.chars_saved
@@ -305,6 +311,7 @@ def _run_stream(
             min_input_chars=cfg.compact_min_input_chars,
             artifacts_dir=cfg.artifacts_dir,
             pointer_mode=cfg.recovery_pointer,
+            banner=_retrieve_banner(),
         )
         v2_class = command_compaction_class(cmd_str)
         if v2_class == "never" and len(combined) <= cfg.command_aware_hard_cap_chars and not digestable_log(combined):
@@ -595,6 +602,7 @@ def run_wrapped_command(
             token_gate=cfg.compact_token_gate,
             shapes=cfg.compact_shapes,
             pointer_mode=cfg.recovery_pointer,
+            banner=_retrieve_banner(),
         )
         if v2_unknown and (comp.original_chars <= 2 * cfg.compact_threshold_chars or comp.final_chars > int(0.6 * comp.original_chars)):
             comp = CompactionResult(text=combined, was_compacted=False, original_chars=len(combined), final_chars=len(combined), strategy="passthrough")
