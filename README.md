@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 
-> **0.4.0 is published on PyPI (2026-12-09).** `pip install hookbrake` installs 0.4.0. The changelog entry "0.4.0" lists exactly what is on by default and what stays opt-in, and the [release notes](https://github.com/appu2712/hookbrake/releases/tag/v0.4.0) summarise it.
+> **0.4.1 is published on PyPI (2026-12-09).** `pip install hookbrake` installs 0.4.1. It is a metadata-only release: no code change from 0.4.0, whose [changelog entry](CHANGELOG.md) lists exactly what is on by default and what stays opt-in. The [release notes](https://github.com/appu2712/hookbrake/releases/tag/v0.4.1) cover 0.4.1.
 
 ## What it does
 
