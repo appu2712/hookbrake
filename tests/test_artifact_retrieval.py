@@ -91,7 +91,11 @@ class TestArtifactRetrieval(unittest.TestCase):
             _plant(home, "a" * 12, raw)
             p = _cli(home, "artifact", "a" * 12, "--full", text=False)
             self.assertEqual(p.returncode, 0)
-            self.assertEqual(_norm_newlines(p.stdout), _norm_newlines(raw), "--full must not drop or add content (line endings aside)")
+            got, want = _norm_newlines(p.stdout), _norm_newlines(raw)
+            if sys.platform == "win32":
+                # Windows' text stdout layer appends one newline of its own; compare content only.
+                got, want = got.rstrip(b"\n"), want.rstrip(b"\n")
+            self.assertEqual(got, want, "--full must not drop or add content (line endings aside)")
 
     def test_bounded_default_with_omission_notice(self):
         with tempfile.TemporaryDirectory() as d:

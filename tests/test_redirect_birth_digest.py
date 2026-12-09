@@ -26,6 +26,7 @@ def run_cap(cmd, cwd, cfg):
     return code, out.getvalue()
 
 
+@unittest.skipIf(sys.platform == "win32", "drives bash and POSIX redirection; covered on Linux/macOS")
 class TestRedirectBirthDigest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
