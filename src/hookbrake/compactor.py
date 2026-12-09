@@ -1038,6 +1038,7 @@ def compact_output(
     token_gate: bool = True,
     shapes: bool = False,
     pointer_mode: str = "path",
+    banner: bool = False,
 ) -> CompactionResult:
     """
     Compact oversized tool outputs (see _compact_output_impl for the size contract).
@@ -1047,11 +1048,11 @@ def compact_output(
     compaction is redone without the inventory, so the result is then exactly what it was without that feature.
     """
     res = _compact_output_impl(text, threshold_chars, artifacts_dir, min_input_chars, pointer_mode, True,
-                               token_gate=token_gate, shapes=shapes)
+                               token_gate=token_gate, shapes=shapes, banner=banner)
     if (res.was_compacted and len(_strip_id_block(res.text)) > min(res.original_chars, 2 * threshold_chars)
             and "failing files, from pytest-style" in res.text):
         res = _compact_output_impl(text, threshold_chars, artifacts_dir, min_input_chars, pointer_mode, False,
-                                   token_gate=token_gate, shapes=shapes)
+                                   token_gate=token_gate, shapes=shapes, banner=banner)
     return res
 
 
@@ -1064,6 +1065,7 @@ def _compact_output_impl(
     _inventory: bool,
     token_gate: bool = True,
     shapes: bool = False,
+    banner: bool = False,
 ) -> CompactionResult:
     """
     Compact oversized tool outputs while preserving failures and saving the full raw log
@@ -1232,7 +1234,17 @@ def _compact_output_impl(
                 final_len = cand_len
                 break
     pointer = _footer(final_len)
-    final_text = f"{candidate}{pointer}"
+    # Retrieve banner: the footer line at the end of a long output is easy to miss, so the handle is also
+    # stated at the very top, next to the reason to use it. It is dropped when it would break the documented
+    # total bound (body + footer + hint + banner <= min(raw, 2 x threshold)).
+    banner_text = ""
+    if banner and handle is not None and artifact_path is not None:
+        banner_text = (f"[hookbrake: this output was trimmed from {orig_len:,} to {final_len:,} chars. "
+                       f"Full output is saved: run `hookbrake retrieve {handle}` to read it. "
+                       f"Do not re-run the command to see the rest.]\n")
+        if len(candidate) + len(pointer) + len(banner_text) > _cap_total:
+            banner_text = ""
+    final_text = f"{banner_text}{candidate}{pointer}"
     if len(final_text) >= orig_len:
         return CompactionResult(
             text=text,

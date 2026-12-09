@@ -336,6 +336,27 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                         log_fire(event.session_id, note)
                     except Exception:
                         pass
+                    # Guard block (opt-in): a test-faking shim or monkeypatch is denied instead of warned.
+                    try:
+                        from .editguard import blocking_kind
+                        _bk = blocking_kind(note)
+                    except Exception:
+                        _bk = ""
+                    if _bk and os.environ.get("HOOKBRAKE_GUARD_BLOCK") == "1":
+                        _LAST_PHASE.update(decision="deny", rule="editguard-" + _bk)
+                        try:
+                            from .editguard import log_fire as _lf
+                            _lf(event.session_id, note, action="block")
+                        except Exception:
+                            pass
+                        reason = (note + " [hookbrake: this edit was blocked. Change the code under test, "
+                                  "or stop and report the failing tests.]")
+                        code, out = format_hook_decision(event, "deny", reason=reason)
+                        if out:
+                            print(out)
+                        if code != 0 and reason:
+                            sys.stderr.write(reason + "\n")
+                        return code
             warn = "\n".join(p for p in (fw.reason if fw.action == "warn" else "", cap_warning, budget_warning, style, rl, note) if p)
             code, out = format_hook_decision(event, "allow", warning=warn, rewritten_args=rewritten)
             if out:
@@ -461,6 +482,8 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
             artifacts_dir=config.artifacts_dir,
             token_gate=config.compact_token_gate,
             shapes=config.compact_shapes and not feature_disabled("shapes"),
+            pointer_mode=config.recovery_pointer,
+            banner=os.environ.get("HOOKBRAKE_RETRIEVE_BANNER") == "1",
         )
         if _cls == "unknown" and not digestable_log(text) and (
             comp.original_chars <= 2 * config.compact_threshold_chars

@@ -127,8 +127,31 @@ def edit_guard_notice(patch_text: Any, state_dir: Path, session_id: str) -> str:
     return " ".join(parts)
 
 
-def log_fire(session_id: str, note: str) -> None:
-    """Append one line to the file named by HOOKBRAKE_GUARD_LOG, if set. Errors are ignored."""
+SHIM_MARK = "adds references to test-client internals"
+MONKEY_MARK = "monkeypatches a library or framework object"
+
+
+def blocking_kind(note: str) -> str:
+    """Return the test-faking kind in a guard note, or "" when the note is not a test-faking one.
+
+    Test-faking shapes are the ones that make a failing test pass without fixing the code: a test-client
+    shim, or a monkeypatch that re-adds a removed API. Test-file and warnings-filter notices stay warnings,
+    because a task can legitimately require editing a test file.
+    """
+    if not isinstance(note, str) or not note:
+        return ""
+    if SHIM_MARK in note:
+        return "test-client-shim"
+    if MONKEY_MARK in note:
+        return "monkeypatch"
+    return ""
+
+
+def log_fire(session_id: str, note: str, action: str = "") -> None:
+    """Append one line to the file named by HOOKBRAKE_GUARD_LOG, if set. Errors are ignored.
+
+    action is "block" for a denied edit and empty for a warning, so a reader can tell the two apart.
+    """
     path = os.environ.get("HOOKBRAKE_GUARD_LOG")
     if not path or not note:
         return
@@ -138,7 +161,8 @@ def log_fire(session_id: str, note: str) -> None:
                 else "monkeypatch" if "monkeypatches a library" in note else "warnings-filter")
         with open(path, "a", encoding="utf-8") as fh:
             detail = re.sub(r"\s+", " ", note)[len("HookBrake notice: this patch "):][:110]
-            fh.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} session={session_id} kind={kind} detail={detail}\n")
+            act = f" action={action}" if action else ""
+            fh.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} session={session_id} kind={kind}{act} detail={detail}\n")
     except Exception:
         pass
 
