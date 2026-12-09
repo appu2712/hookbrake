@@ -1,15 +1,73 @@
 # HookBrake
 
-**Guardrails for AI coding agents: stops runaway retry loops, redacts secrets in tool output, blocks a short list of destructive commands, and trims noisy test and diff output.**
+**Stops your AI coding agent from deleting your repo, leaking your API keys, or retrying the same failing command until your quota runs out.** Local, offline, one `pip install`, no dependencies.
 
 [![PyPI Version](https://img.shields.io/pypi/v/hookbrake.svg?color=blue)](https://pypi.org/project/hookbrake/)
 [![CI](https://github.com/appu2712/hookbrake/actions/workflows/ci.yml/badge.svg)](https://github.com/appu2712/hookbrake/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 
+> **0.4.0 is a release candidate on the `review/0.4-rc` branch, not a published release.** `pip install hookbrake` still installs 0.3.1. The changelog entry "0.4.0 - release candidate" lists exactly what is on by default and what stays opt-in.
+
+## What it does
+
+| Guard | What happens |
+| :--- | :--- |
+| **Destructive commands** | `rm -rf /`, piping a downloaded script straight into a shell, a force-push to `main`, a read of `.env` or an SSH key: denied before they run, with a plain-English reason and the shortest way to allow it on purpose. |
+| **Secrets in output** | Known token shapes (OpenAI, Anthropic, AWS, GitHub, PyPI, Stripe, Slack, Google, PEM private keys) become `<REDACTED:TYPE:sha6>` before the model sees them. |
+| **Retry loops** | The 3rd identical failing command with no file change in between is blocked, so the agent has to change approach instead of burning quota. |
+| **Noisy output** | A 25 KB test log arrives as about 1 KB, with every failing test and assertion kept and the full log one command away. |
+
+## 30-second start
+
+```bash
+pip install hookbrake
+hookbrake setup                  # guided: pick a preset, set folders the agent may never touch
+hookbrake install --claude       # or --gemini, --cursor, --antigravity, --codex
+hookbrake doctor                 # what is installed, and what HookBrake cannot verify
+```
+
+No hooks, just guard one command:
+
+```bash
+hookbrake wrap -- pytest -v
+```
+
+Real output from a 301-test run with one failing test:
+
+```
+[hookbrake: collapsed 300 passing test items; failure details preserved below]
+============================= test session starts ==============================
+platform linux -- Python 3.10.12, pytest-9.2.0, pluggy-1.7.0 -- /tmp/venv/bin/python
+cachedir: .pytest_cache
+rootdir: /tmp/demo
+collecting ... collected 301 items
+test_big.py::test_total_rounds_up FAILED                                 [100%]
+=================================== FAILURES ===================================
+_____________________________ test_total_rounds_up _____________________________
+    def test_total_rounds_up():
+>       assert 1.1 + 2.2 == 3.3
+E       assert (1.1 + 2.2) == 3.3
+test_big.py:902: AssertionError
+=========================== short test summary info ============================
+FAILED test_big.py::test_total_rounds_up - assert (1.1 + 2.2) == 3.3
+======================== 1 failed, 300 passed in 0.14s =========================
+[hookbrake: compacted 24,851 -> 1,095 chars (-95.6%) | retrieve full output: hookbrake retrieve hb-27a7e14b49fe | raw log: ~/.hookbrake/artifacts/27a7e14b49fe.log]
+```
+
+`hookbrake retrieve hb-27a7e14b49fe` prints that full original, byte for byte. It is one command's output, not a whole session.
+
+## Token savings: next stage, benchmarking
+
+Compaction shrinks a single tool output, as above. **No whole-session token or cost saving is claimed on this page, and no number is promised** until the counted benchmark finishes. The protocol is written down in [docs/measurement-methodology.md](docs/measurement-methodology.md) before any run, so the result can be checked rather than trusted.
+
+## Where it fits next to a sandbox
+
+A sandbox is the stronger wall, and HookBrake is not a replacement for one. It covers what a sandbox leaves open: the agent can still delete files inside the workspace, print a secret, retry a failing command, and flood the context window with output. Hooks are not a security boundary either; the Limits section below says what is and is not covered.
+
 ---
 
-## Why HookBrake exists
+## The four failure modes, in detail
 
 Autonomous coding agents (**Claude Code**, **OpenAI Codex CLI**, **Gemini CLI**, **Cursor**) regularly hit four failure modes at the tool-execution boundary:
 
@@ -28,8 +86,8 @@ You never need to edit TOML by hand. See every optional feature in plain languag
 ```
 hookbrake features list            # all features, on/off state, what each one does
 hookbrake features enable caps     # turn one on (writes your config for you)
-#   14 features: caps, package, mcp-cost, latency, style, injection, mcp-vet, log,
-#   firewall-ext, reasoning, project-report, secret-scan, budget, ratelimit
+#   15 features: caps, package, mcp-cost, latency, style, injection, mcp-vet, log,
+#   firewall-ext, reasoning, project-report, secret-scan, budget, ratelimit, shapes
 hookbrake features disable budget  # turn one off
 ```
 
@@ -109,7 +167,7 @@ How the audit classifies repeated calls (identical tool name and arguments, with
 hookbrake install --claude
 
 # Gemini CLI (~/.gemini/settings.json) and Cursor (~/.cursor/hooks.json)
-hookbrake install --claude --gemini --cursor
+hookbrake install --claude --gemini --cursor --antigravity
 ```
 
 Gemini CLI note: Google ended "Login with Google" for consumer Gemini CLI accounts on 2026-06-18 (see the table below).
@@ -128,7 +186,7 @@ Gemini CLI note: Google ended "Login with Google" for consumer Gemini CLI accoun
 | Gemini CLI | Native hooks: `hookbrake install --gemini`. Google ended "Login with Google" for consumer accounts on 2026-06-18 and points them to Antigravity CLI; Standard and Enterprise follow a separate schedule ([notice](https://developers.google.com/gemini-code-assist/resources/privacy-notice-gemini-code-assist-individuals), [announcement](https://developers.googleblog.com/en/an-important-update-transitioning-gemini-cli-to-antigravity-cli/)) | No |
 | Cursor | Native hooks: `hookbrake install --cursor` (follows Cursor's documented hook format). In one toy test with cursor-agent CLI 2026.11.22 the installed hooks showed no activity and a 3rd identical failing command was not blocked, so native hooks are not confirmed for that CLI version; `hookbrake wrap` and the advisory MCP server (`hookbrake mcp`) worked in the same toy test. Not tested in the Cursor IDE | Only `wrap` and MCP, in one toy CLI test; native hooks not confirmed |
 | Codex CLI | No hook adapter. Use `hookbrake wrap` around commands; `hookbrake audit --agent codex` reads past sessions | Only wrap and MCP, in one toy Codex session (wrap, MCP and retry-block checks passed; the MCP non-execution was constrained by the prompt, so it is advisory, not enforcement proof) |
-| Antigravity CLI | No native hook adapter. The advisory MCP server (`hookbrake mcp`, stdio) can be added through Antigravity's [documented MCP config](https://antigravity.google/docs/mcp/); advisory only, not enforcement, not tested in a live Antigravity session | No |
+| Antigravity CLI | Project-level hooks: `hookbrake install --antigravity` writes `.agents/hooks.json`, runs the firewall on `run_command`, `write_file` and `edit_file`, and rewrites `run_command` through `hookbrake wrap`. The advisory MCP server (`hookbrake mcp`, stdio) can also be added through Antigravity's [documented MCP config](https://antigravity.google/docs/mcp/). Tested with payload fixtures and a real bash run; the Windows PowerShell path of `wrap --cmd-file` is untested, and no live Antigravity session has been run | No |
 
 "Live-tested: No" means the adapters follow each tool's documented hook format but have not been run in live sessions by the maintainers. The Cursor row records the one live toy test that was run; it is not evidence for other versions or for the IDE.
 
@@ -166,13 +224,13 @@ hookbrake ledger [--days 7] [--price-per-mtok 3.0] [--json]
 hookbrake redact <file|-> [--json]
 hookbrake artifact <id> [--full] [--lines A:B]   # Read a saved raw log by its recovery id
 hookbrake redact <file|-> [--json] [--strict]   # --strict also redacts generic NAME=value secrets; without it, redact honors strict_policy from your config
-hookbrake install [--claude] [--gemini] [--cursor] [--uninstall]
+hookbrake install [--claude] [--gemini] [--cursor] [--antigravity] [--uninstall]
 hookbrake doctor                        # read-only setup report
 hookbrake stats [--json]
 hookbrake mcp-cost | mcp-vet | latency | reasoning | report --by project | log verify|export | style-note   # optional features, see below
 ```
 
-### Optional features (branch `review/features`)
+### Optional features (off by default)
 
 Everything here is **off by default**, so default behaviour is unchanged. Each feature is fail-safe (if it raises, it is skipped, the command still runs and one note goes to stderr) and can be switched off alone with `HOOKBRAKE_DISABLE`, for example `HOOKBRAKE_DISABLE=caps,secret-scan` or `all`. Names: `caps`, `package`, `mcp-cost`, `latency`, `style`, `injection`, `mcp-vet`, `log`, `firewall-ext`, `reasoning`, `project-report`, `secret-scan`, `budget`, `ratelimit`, `shapes`. A repo `hookbrake.toml` can only turn these on, not off.
 

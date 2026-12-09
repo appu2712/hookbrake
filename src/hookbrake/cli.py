@@ -126,7 +126,7 @@ def _handle_features(args: argparse.Namespace) -> int:
 
     cfg = load_config()
     try:
-        if args.features_cmd == "list":
+        if not args.features_cmd or args.features_cmd == "list":
             print(configui.features_table(cfg))
         elif args.features_cmd == "enable":
             print(configui.enable_feature(cfg, args.name, True))
@@ -143,7 +143,7 @@ def _handle_config(args: argparse.Namespace) -> int:
 
     cfg = load_config()
     try:
-        if args.config_cmd == "list":
+        if not args.config_cmd or args.config_cmd == "list":
             print(configui.config_table_helped(cfg))
         elif args.config_cmd == "get":
             print(configui.describe_setting(cfg, args.key))
@@ -849,6 +849,16 @@ def _handle_install(args: argparse.Namespace) -> int:
         return 0
     for harness, status in res.items():
         print(f"  {harness:<10} -> {status}")
+    if args.uninstall:
+        tail = ["Removed. Your own settings in those files were left alone."]
+    else:
+        tail = [
+            "Next: restart the tool so it loads the hook, then run `hookbrake doctor` to check what it found.",
+            "No hooks? Guard one command instead: `hookbrake wrap -- <command>`.",
+        ]
+    if res:
+        print()
+    print("\n".join(tail))
     return 0
 
 
@@ -1191,69 +1201,92 @@ def _handle_mcp_cost(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="hookbrake",
-        description="Runtime circuit-breaker, secret vault, and output compactor for AI coding agents.",
+        description=(
+            "Guardrails for AI coding agents: block destructive commands, redact secrets in tool output, "
+            "stop retry loops, and trim noisy output. Local, offline, no dependencies."
+        ),
+        epilog=(
+            "Start here:\n"
+            "  hookbrake setup              guided setup: pick a preset and set folders the agent may never touch\n"
+            "  hookbrake install --claude   install hooks (also --gemini, --cursor, --antigravity, --codex)\n"
+            "  hookbrake doctor             what is installed, and what HookBrake cannot verify\n"
+            "  hookbrake features list      every optional feature, on or off, in plain English\n"
+            "  hookbrake wrap -- <command>  guard one command without installing hooks\n"
+            "\n"
+            "Docs: https://github.com/appu2712/hookbrake"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("-v", "--version", action="version", version=f"hookbrake {__version__}")
     sub = parser.add_subparsers(dest="command")
 
-    p_hook = sub.add_parser("hook", help="Process PreToolUse / PostToolUse JSON hook event from stdin.")
+    p_hook = sub.add_parser("hook", help="Process PreToolUse / PostToolUse JSON hook event from stdin.", description="Process PreToolUse / PostToolUse JSON hook event from stdin.")
     p_hook.add_argument("--harness", default="auto", choices=["auto", "claude", "gemini", "cursor", "antigravity", "codex", "generic"])
     p_hook.add_argument("--strict-tests", action="store_true", help="Hard-block suspected test-skip/assertion tampering.")
 
-    p_audit = sub.add_parser("audit", help="Scan historical Claude/Codex/Gemini JSONL logs for waste, loops, secrets, and cache breaks.")
+    p_audit = sub.add_parser("audit", help="Scan historical Claude/Codex/Gemini JSONL logs for waste, loops, secrets, and cache breaks.", description="Scan historical Claude/Codex/Gemini JSONL logs for waste, loops, secrets, and cache breaks.")
     p_audit.add_argument("path", nargs="?", help="Optional session file or directory.")
     p_audit.add_argument("--agent", default="all", choices=["all", "claude", "codex", "gemini"])
     p_audit.add_argument("--json", action="store_true")
 
-    p_ceiling = sub.add_parser("ceiling", help="Replay an Antigravity/Claude session transcript and compute the maximum savings output compression could have achieved.")
+    p_ceiling = sub.add_parser("ceiling", help="Replay an Antigravity/Claude session transcript and compute the maximum savings output compression could have achieved.", description="Replay an Antigravity/Claude session transcript and compute the maximum savings output compression could have achieved.")
     p_ceiling.add_argument("path", help="Transcript .jsonl file or a directory of them.")
     p_ceiling.add_argument("--json", action="store_true")
 
-    p_compact = sub.add_parser("compact", help="Compact a noisy test log or diff file.")
+    p_compact = sub.add_parser("compact", help="Compact a noisy test log or diff file.", description="Compact a noisy test log or diff file.")
     p_compact.add_argument("target", help="File path or '-' for stdin.")
     p_compact.add_argument("--threshold", type=int, default=None, help="Compaction character threshold (default: compact_threshold_chars from config).")
     p_compact.add_argument("--save-artifacts", action="store_true")
     p_compact.add_argument("--json", action="store_true")
 
-    p_art = sub.add_parser("artifact", help="Print a saved raw-log artifact by its recovery id (bounded by default; no paths shown).")
+    p_art = sub.add_parser("artifact", help="Print a saved raw-log artifact by its recovery id (bounded by default; no paths shown).", description="Print a saved raw-log artifact by its recovery id (bounded by default; no paths shown).")
     p_art.add_argument("id", help="The 12 lowercase hex characters from a 'recover:' marker.")
     p_art.add_argument("--full", action="store_true", help="Print the whole artifact byte-exactly.")
     p_art.add_argument("--lines", metavar="A:B", default=None, help="Print only lines A through B (1-based, inclusive).")
 
-    p_redact = sub.add_parser("redact", help="Scan and scrub secrets from a log file or stdin.")
+    p_redact = sub.add_parser("redact", help="Scan and scrub secrets from a log file or stdin.", description="Scan and scrub secrets from a log file or stdin.")
     p_redact.add_argument("target", help="File path or '-' for stdin.")
     p_redact.add_argument("--json", action="store_true")
     p_redact.add_argument("--strict", action="store_true",
                           help="Also redact generic NAME=value secrets (same as strict_policy = true).")
 
-    p_inst = sub.add_parser("install", help="Install HookBrake hooks into Claude Code, Gemini CLI, or Cursor.")
-    p_inst.add_argument("--claude", action="store_true")
-    p_inst.add_argument("--gemini", action="store_true")
-    p_inst.add_argument("--cursor", action="store_true")
+    p_inst = sub.add_parser(
+        "install",
+        help="Install HookBrake hooks into Claude Code, Gemini CLI, Cursor, Antigravity CLI or Codex CLI.",
+        description=(
+            "Install HookBrake hooks. Claude Code, Gemini CLI and Cursor use the tool's own settings file. "
+            "Antigravity and Codex get a project-level hook file (.agents/hooks.json, .codex/hooks.json) in the "
+            "current directory. Existing settings are backed up; re-run after upgrading; --uninstall removes "
+            "only what HookBrake added."
+        ),
+    )
+    p_inst.add_argument("--claude", action="store_true", help="Install the Claude Code hook in ~/.claude/settings.json.")
+    p_inst.add_argument("--gemini", action="store_true", help="Install the Gemini CLI hook in ~/.gemini/settings.json.")
+    p_inst.add_argument("--cursor", action="store_true", help="Install the Cursor hook in ~/.cursor/hooks.json.")
     p_inst.add_argument("--antigravity", action="store_true", help="Install the Antigravity CLI hook in this project (.agents/hooks.json).")
     p_inst.add_argument("--codex", action="store_true", help="Install the Codex CLI hook in this project (.codex/hooks.json).")
-    p_inst.add_argument("--uninstall", action="store_true")
+    p_inst.add_argument("--uninstall", action="store_true", help="Remove the hook entries HookBrake added.")
     p_inst.add_argument("--json", action="store_true")
 
-    p_doc = sub.add_parser("doctor", help="Read-only setup report. Reports unknown for anything it cannot verify.")
+    p_doc = sub.add_parser("doctor", help="Read-only setup report. Reports unknown for anything it cannot verify.", description="Read-only setup report. Reports unknown for anything it cannot verify.")
     p_doc.add_argument("--json", action="store_true")
 
-    sub.add_parser("mcp", help="Run the advisory MCP server over stdio (check a command, redact text). Not enforcement.")
+    sub.add_parser("mcp", help="Run the advisory MCP server over stdio (check a command, redact text). Not enforcement.", description="Run the advisory MCP server over stdio (check a command, redact text). Not enforcement.")
 
-    p_stats = sub.add_parser("stats", help="Display cumulative tokens saved, secrets redacted, and loops blocked.")
+    p_stats = sub.add_parser("stats", help="Display cumulative tokens saved, secrets redacted, and loops blocked.", description="Display cumulative tokens saved, secrets redacted, and loops blocked.")
     p_stats.add_argument("--json", action="store_true")
 
-    p_ret = sub.add_parser("retrieve", help="Print the full original of a compacted output from its retrieve handle.")
+    p_ret = sub.add_parser("retrieve", help="Print the full original of a compacted output from its retrieve handle.", description="Print the full original of a compacted output from its retrieve handle.")
     p_ret.add_argument("handle", help="Handle printed by a compacted output (hb-...).")
     p_ret.add_argument("--out", default=None, help="Write the original to this file (mode 0600) instead of stdout.")
     p_ret.add_argument("--json", action="store_true")
 
-    p_led = sub.add_parser("ledger", help="What HookBrake trimmed per day and per session, from local counters only.")
+    p_led = sub.add_parser("ledger", help="What HookBrake trimmed per day and per session, from local counters only.", description="What HookBrake trimmed per day and per session, from local counters only.")
     p_led.add_argument("--days", type=int, default=7, help="Window in days (default 7).")
     p_led.add_argument("--price-per-mtok", type=float, default=None, help="Your own list price per million input tokens, for an estimated saving figure. Omit for tokens only.")
     p_led.add_argument("--json", action="store_true")
 
-    p_wrap = sub.add_parser("wrap", help="Run any command with HookBrake firewall, loop breaker, redactor, and compactor.")
+    p_wrap = sub.add_parser("wrap", help="Run any command with HookBrake firewall, loop breaker, redactor, and compactor.", description="Run any command with HookBrake firewall, loop breaker, redactor, and compactor.")
     p_wrap.add_argument("--session", default=None, help="Session ID for stateful loop tracking (default: derived from the working directory and CI run id, if any).")
     p_wrap.add_argument("--threshold", type=int, default=None, help="Compaction character threshold override.")
     p_wrap.add_argument("--no-compact", action="store_true", help="Disable output compaction.")
@@ -1261,11 +1294,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_wrap.add_argument("--cmd-file", default=None, help="Read the exact command bytes from this file and run them as a shell -c string (for agent-CLI hook handoff; mutually exclusive with a trailing command).")
     p_wrap.add_argument("cmd", nargs=argparse.REMAINDER, help="Command to execute (use '--' before command flags).")
 
-    p_rs = sub.add_parser("reasoning", help="Report hidden-reasoning tokens per session from Codex/Claude logs (measure only).")
+    p_rs = sub.add_parser("reasoning", help="Report hidden-reasoning tokens per session from Codex/Claude logs (measure only).", description="Report hidden-reasoning tokens per session from Codex/Claude logs (measure only).")
     p_rs.add_argument("paths", nargs="*", help="Session files or folders (default: ~/.codex/sessions and ~/.claude/projects).")
     p_rs.add_argument("--json", action="store_true")
 
-    p_rp = sub.add_parser("report", help="Token use per project from local session logs (local only, no network).")
+    p_rp = sub.add_parser("report", help="Token use per project from local session logs (local only, no network).", description="Token use per project from local session logs (local only, no network).")
     p_rp.add_argument("--by", choices=["project"], default="project")
     p_rp.add_argument("paths", nargs="*")
     p_rp.add_argument("--json", action="store_true")
@@ -1274,29 +1307,31 @@ def build_parser() -> argparse.ArgumentParser:
     p_rp.add_argument("--price-cached", type=float, help="Your price per million cached input tokens.")
     p_rp.add_argument("--price-out", type=float, help="Your price per million output tokens.")
 
-    p_log = sub.add_parser("log", help="Tamper-evident action log (needs action_log = true): verify the hash chain or export it.")
+    p_log = sub.add_parser("log", help="Tamper-evident action log (needs action_log = true): verify the hash chain or export it.", description="Tamper-evident action log (needs action_log = true): verify the hash chain or export it.")
     log_sub = p_log.add_subparsers(dest="log_cmd", required=True)
-    p_lv = log_sub.add_parser("verify")
+    p_lv = log_sub.add_parser("verify", help="Check the hash chain of the action log; a mismatch means a line was edited or cut.",
+                            description="Check the hash chain of the action log. Exit 0 when intact, 1 when a line was edited or cut off.")
     p_lv.add_argument("--expect-head", default="", help="Head hash you saved earlier; a mismatch means lines were cut off the end.")
     p_lv.add_argument("--json", action="store_true")
-    p_lr = log_sub.add_parser("rotate", help="Archive the current log and start a fresh chain anchored to the archive's head hash; prunes archives past action_log_keep_archives.")
+    p_lr = log_sub.add_parser("rotate", help="Archive the current log and start a fresh chain anchored to the archive's head hash; prunes archives past action_log_keep_archives.", description="Archive the current log and start a fresh chain anchored to the archive's head hash; prunes archives past action_log_keep_archives.")
     p_lr.add_argument("--json", action="store_true")
-    p_le = log_sub.add_parser("export")
+    p_le = log_sub.add_parser("export", help="Print the action log as JSON (or --csv) for your own tooling.",
+                            description="Print the action log as JSON, or as CSV with --csv.")
     p_le.add_argument("--csv", action="store_true")
 
-    sub.add_parser("style-note", help="SessionStart hook: add the concise-output note as model context (Codex, Claude Code). Needs concise_output_note = true.")
+    sub.add_parser("style-note", help="SessionStart hook: add the concise-output note as model context (Codex, Claude Code). Needs concise_output_note = true.", description="SessionStart hook: add the concise-output note as model context (Codex, Claude Code). Needs concise_output_note = true.")
 
-    p_mv = sub.add_parser("mcp-vet", help="Scan MCP tool names/descriptions/schemas for injection-style text (heuristic, warn only).")
+    p_mv = sub.add_parser("mcp-vet", help="Scan MCP tool names/descriptions/schemas for injection-style text (heuristic, warn only).", description="Scan MCP tool names/descriptions/schemas for injection-style text (heuristic, warn only).")
     p_mv.add_argument("--tools-json", action="append")
     p_mv.add_argument("--config", default=None)
     p_mv.add_argument("--probe", action="store_true")
     p_mv.add_argument("--timeout", type=float, default=15.0)
     p_mv.add_argument("--json", action="store_true")
 
-    p_lat = sub.add_parser("latency", help="Summarise how long HookBrake hook calls took (p50/p95 per phase).")
+    p_lat = sub.add_parser("latency", help="Summarise how long HookBrake hook calls took (p50/p95 per phase).", description="Summarise how long HookBrake hook calls took (p50/p95 per phase).")
     p_lat.add_argument("--json", action="store_true")
 
-    p_mc = sub.add_parser("mcp-cost", help="Estimate the token cost of MCP tool lists (name, description, schema) per server and tool.")
+    p_mc = sub.add_parser("mcp-cost", help="Estimate the token cost of MCP tool lists (name, description, schema) per server and tool.", description="Estimate the token cost of MCP tool lists (name, description, schema) per server and tool.")
     p_mc.add_argument("--tools-json", action="append", help="Saved tools/list JSON ({'tools': [...]} or {server: ...}); '-' for stdin. Repeatable.")
     p_mc.add_argument("--config", default=None, help="MCP config file with mcpServers (default: ./.mcp.json if present).")
     p_mc.add_argument("--probe", action="store_true", help="Start each stdio server in --config and read its tool list (runs those commands).")
@@ -1304,26 +1339,26 @@ def build_parser() -> argparse.ArgumentParser:
     p_mc.add_argument("--top", type=int, default=5, help="Tools to list per server.")
     p_mc.add_argument("--json", action="store_true")
 
-    p_feat = sub.add_parser("features", help="List the optional features in plain language and turn them on or off.")
-    feat_sub = p_feat.add_subparsers(dest="features_cmd", required=True)
-    feat_sub.add_parser("list", help="Show every optional feature, its state and what it does.")
-    p_fe = feat_sub.add_parser("enable", help="Turn one feature on (writes the global config).")
+    p_feat = sub.add_parser("features", help="List the optional features in plain language and turn them on or off.", description="List the optional features in plain language and turn them on or off.")
+    feat_sub = p_feat.add_subparsers(dest="features_cmd")  # no subcommand = list
+    feat_sub.add_parser("list", help="Show every optional feature, its state and what it does.", description="Show every optional feature, its state and what it does.")
+    p_fe = feat_sub.add_parser("enable", help="Turn one feature on (writes the global config).", description="Turn one feature on (writes the global config).")
     p_fe.add_argument("name")
-    p_fd = feat_sub.add_parser("disable", help="Turn one feature off.")
+    p_fd = feat_sub.add_parser("disable", help="Turn one feature off.", description="Turn one feature off.")
     p_fd.add_argument("name")
 
-    p_cfg = sub.add_parser("config", help="View and change settings without editing TOML by hand.")
-    cfg_sub = p_cfg.add_subparsers(dest="config_cmd", required=True)
-    cfg_sub.add_parser("list", help="Show every setting and its current value.")
-    p_cg = cfg_sub.add_parser("get", help="Show one setting.")
+    p_cfg = sub.add_parser("config", help="View and change settings without editing TOML by hand.", description="View and change settings without editing TOML by hand.")
+    cfg_sub = p_cfg.add_subparsers(dest="config_cmd")  # no subcommand = list
+    cfg_sub.add_parser("list", help="Show every setting and its current value.", description="Show every setting and its current value.")
+    p_cg = cfg_sub.add_parser("get", help="Show one setting.", description="Show one setting.")
     p_cg.add_argument("key")
-    p_cs = cfg_sub.add_parser("set", help="Set KEY to VALUE (validated; saved to the global config).")
+    p_cs = cfg_sub.add_parser("set", help="Set KEY to VALUE (validated; saved to the global config).", description="Set KEY to VALUE (validated; saved to the global config).")
     p_cs.add_argument("key")
     p_cs.add_argument("value")
-    p_cu = cfg_sub.add_parser("unset", help="Remove KEY from the global config; the default applies.")
+    p_cu = cfg_sub.add_parser("unset", help="Remove KEY from the global config; the default applies.", description="Remove KEY from the global config; the default applies.")
     p_cu.add_argument("key")
 
-    p_setup = sub.add_parser("setup", help="Guided setup: pick a preset (minimal / balanced / strict) and set protected paths.")
+    p_setup = sub.add_parser("setup", help="Guided setup: pick a preset (minimal / balanced / strict) and set protected paths.", description="Guided setup: pick a preset (minimal / balanced / strict) and set protected paths.")
     p_setup.add_argument("--preset", choices=["minimal", "balanced", "strict"], default=None,
                          help="Apply a preset without the interactive prompts.")
 

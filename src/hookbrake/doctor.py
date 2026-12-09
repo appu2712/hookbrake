@@ -34,12 +34,29 @@ def run_doctor(home: Path, config: HookBrakeConfig) -> List[Dict[str, str]]:
             except UnicodeDecodeError:
                 status, note = "unknown", "unreadable: not valid UTF-8"
         rows.append({"check": f"{name} hook", "status": status, "detail": f"{path}: {note}"})
-    rows.append({"check": "codex cli hook", "status": "unknown", "detail": "no installer; use `hookbrake wrap` and check Codex's own settings"})
+    rows.append({"check": "codex cli hook", "status": "project-level", "detail": "written per project by `hookbrake install --codex` (.codex/hooks.json); run it in the project you want guarded"})
+    rows.append({"check": "antigravity hook", "status": "project-level", "detail": "written per project by `hookbrake install --antigravity` (.agents/hooks.json); run it in the project you want guarded"})
     rows.append({"check": "strict_policy", "status": "on" if config.strict_policy else "off", "detail": "extra deny rules and generic secret redaction"})
     for tool in ("claude sandbox", "gemini sandbox", "codex sandbox", "container or VM"):
         rows.append({"check": tool, "status": "unknown", "detail": "HookBrake cannot verify a tool's own sandbox or your container; a config flag does not prove enforcement"})
     return rows
 
 
+def next_step(rows: List[Dict[str, str]]) -> str:
+    """One plain-English line saying what to do next, based on what the report found."""
+    installed = [r for r in rows if r["check"].endswith(" hook") and r["status"] == "hook entry present"]
+    if installed:
+        return (
+            "Next: nothing to install. `hookbrake features list` shows the optional extras, "
+            "`hookbrake stats` shows what HookBrake has done so far."
+        )
+    return (
+        "Next: install a hook for your agent (`hookbrake install --claude`, or --gemini, --cursor, "
+        "--antigravity, --codex), or guard a single command with no install: `hookbrake wrap -- <command>`. "
+        "`hookbrake setup` picks sensible defaults for you."
+    )
+
+
 def format_report(rows: List[Dict[str, str]]) -> str:
-    return "\n".join(f"{r['check']:<18} {r['status']:<20} {r['detail']}" for r in rows)
+    body = "\n".join(f"{r['check']:<18} {r['status']:<20} {r['detail']}" for r in rows)
+    return body + "\n\n" + next_step(rows)

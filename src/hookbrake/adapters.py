@@ -151,6 +151,54 @@ def parse_hook_event(raw_json: str, harness_hint: str = "auto") -> HookEvent:
     )
 
 
+_ALLOW_HINT_BOOL = (
+    ("destructive", "block_destructive_commands"),
+    ("fork-bomb", "block_destructive_commands"),
+    ("disk-write", "block_destructive_commands"),
+    ("sensitive", "block_exfiltration"),
+    ("exfil", "block_exfiltration"),
+    ("secret-in-commit", "block_exfiltration"),
+)
+_ALLOW_HINT_LIMIT = (
+    ("loop-breaker", "max_identical_retries"),
+    ("read-thrash", "max_unchanged_rereads"),
+    ("ping-pong", "max_ping_pong_cycles"),
+)
+_ALLOW_HINT_OTHER = (
+    ("force-push-primary", "To allow it, push from your own terminal; HookBrake only blocks a force-push to the primary branch."),
+    ("protected-path", "If this path is a false alarm, take it out of protected_paths (`hookbrake config set protected_paths ...`)."),
+    ("self-protect", "HookBrake will not edit its own hook configuration; edit that file yourself if that is what you want."),
+    ("config-error", "Fix the file named in the message, then run `hookbrake doctor`."),
+)
+
+
+def deny_reason_with_allow_hint(reason: str) -> str:
+    """Add one plain-English line saying how to allow a command that a rule blocked.
+
+    Only reasons that carry a HookBrake rule tag are touched, and a reason that already explains its own way
+    out is left alone, so the model (and the user reading the transcript) sees what was blocked, why, and the
+    shortest legitimate way to do it anyway.
+    """
+    if not isinstance(reason, str) or not reason.startswith("[hookbrake:"):
+        return reason
+    if "To allow" in reason or "false alarm" in reason or "Fix the file named" in reason or "edit that file yourself" in reason:
+        return reason
+    end = reason.find("]")
+    rule = reason[len("[hookbrake:"):end] if end > 0 else ""
+    for prefix, switch in _ALLOW_HINT_BOOL:
+        if rule.startswith(prefix):
+            return reason + (f" To allow this command, run it yourself in a terminal, or set {switch} = false "
+                             f"(`hookbrake config set {switch} false`).")
+    for prefix, switch in _ALLOW_HINT_LIMIT:
+        if rule.startswith(prefix):
+            return reason + (f" To allow it, raise the limit (`hookbrake config set {switch} 10`) or run the "
+                             "command yourself.")
+    for prefix, text in _ALLOW_HINT_OTHER:
+        if rule.startswith(prefix):
+            return reason + " " + text
+    return reason + " To allow it, run the command yourself, or review the rules with `hookbrake config list`."
+
+
 def format_hook_decision(
     event: HookEvent,
     decision: str,
@@ -163,6 +211,8 @@ def format_hook_decision(
     Format a normalized decision ('allow', 'deny', 'warn') into the target harness JSON contract.
     Returns (process_exit_code, stdout_payload).
     """
+    if decision == "deny" and reason:
+        reason = deny_reason_with_allow_hint(reason)
     if event.phase == "pre_tool":
         if event.harness == HarnessType.CODEX:
             # Codex PreToolUse: exit 0 with hookSpecificOutput. A rewrite needs permissionDecision "allow" plus updatedInput.

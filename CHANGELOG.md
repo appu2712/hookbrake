@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.4.0 - release candidate (2026-12-09, not published)
+
+Built on branch `review/0.4-rc` from the reviewed work on `review/features`, `review/v4-stream`, `review/incorporation-agy` and `review/handle-v2`. Not merged to `main`, not tagged, not uploaded to PyPI: `pip install hookbrake` still gives 0.3.1. The per-feature entries below under "Unreleased" are all included in this candidate.
+
+### On by default (what changes after upgrading)
+- **Compaction stays size-gated.** An output is compacted only when it is longer than `compact_threshold_chars` (default 2,500) and a local token estimate says the replacement is smaller; otherwise the original passes through untouched (`compact_token_gate = true`). `compact_min_input_chars` (default 0 = off) adds a floor below which nothing is touched, and `HOOKBRAKE_COMPACT_THRESHOLD_CHARS` overrides the threshold for one run.
+- **Retrieve handle in every compaction footer.** Compacted output names `hookbrake retrieve hb-<hash>` next to the raw-log path, and `hookbrake retrieve` prints the saved original byte-for-byte. Pointer style is still `recovery_pointer = "path"`.
+- **Edit guard reaches the Antigravity CLI.** The warning-only notice now fires on `edit_file`/`write_file` as well as Codex `apply_patch`, and covers test-client shims and monkeypatches as well as test-file edits and warnings filters. It never denies, and it is capped at 3 notices per session.
+- **Antigravity CLI adapter.** `hookbrake install --antigravity` writes a project-level `.agents/hooks.json`, runs the firewall on `run_command`, `write_file` and `edit_file`, and rewrites `run_command` through `hookbrake wrap` (`HOOKBRAKE_NO_AUTOWRAP=1` turns the rewrite off).
+- **New commands:** `hookbrake retrieve`, `hookbrake ledger`.
+
+### Opt-in, off by default (default behaviour otherwise unchanged)
+- `compact_shapes`: JSON, diff and aligned-table compaction, each shape gated on the token estimate.
+- `recovery_pointer = "handle"` and the `HOOKBRAKE_RETRIEVE_BANNER=1` banner line.
+- `HOOKBRAKE_GUARD_BLOCK=1`: the edit guard denies test-faking shims and monkeypatches instead of warning.
+- The 15 optional features listed by `hookbrake features list`: session caps, package-existence check, `mcp-cost`, hook latency log, concise-output note (`style`), injection scan, `mcp-vet`, action log and its rotation, extended firewall rules, `reasoning`, `report --by project`, `secret-scan`, per-project token budgets, rate-limit warning, shapes. Each is fail-safe (an internal error skips it, the command still runs, one note goes to stderr) and switchable alone with `HOOKBRAKE_DISABLE`.
+
+### Friendlier first run
+- `hookbrake` with no arguments, and `--help` on every command, now say what the command is for; the top-level help ends with a five-line "Start here" quickstart.
+- A blocked command now says what was blocked, why, and how to allow it on purpose. A `destructive-rm` deny, for example, names `block_destructive_commands` and the `hookbrake config set` line that turns the rule off; a loop-breaker deny names the retry limit; a config error points at the file to fix.
+- `hookbrake doctor` reports the Antigravity and Codex hook files as project-level, and ends with one plain-English "Next:" line instead of leaving a new user to guess.
+- `hookbrake features` and `hookbrake config` with no subcommand list instead of printing an argparse error, which is what the setup message now tells people to type.
+- `hookbrake install` prints what to do next (restart the tool, run `hookbrake doctor`), and `--uninstall` says the user's own settings were left alone.
+- README rewritten for a first-time visitor: one-line pitch, what it does, a 30-second start with real command output, and token savings stated as "next stage, benchmarking" with no numbers.
+
+### Not claimed
+- No session-level token or cost saving is claimed for the shapes, the retrieve handle or the banner. They are unit-tested on synthetic JSON, diffs and tables; whether they lower a real session's cost is what the next counted batch tests.
+- Compaction's measured result is a per-command output-size reduction (83% to 99% on the synthetic logs and the demo runs recorded in README and `docs/real-task-demo.md`), not a whole-session saving.
+- The Antigravity adapter has been exercised with payload fixtures and a real bash run, not in a live Antigravity session, and the Windows PowerShell path of `wrap --cmd-file` is untested.
+
+### Evidence
+- Full suite: 1002 passed, 1 skipped, 5302 subtests (Python 3.10.12, Linux). Every pre-existing test still passes. The 13 new tests are `tests/test_version_consistency.py` (2) and `tests/test_ux_messages.py` (11).
+- Wheel and sdist build from this tree. The wheel installs into a clean venv with `--no-index`, `hookbrake --version` prints 0.4.0, and the first-run walkthrough (doctor, `setup --preset balanced`, `install --claude`, `wrap`, `--uninstall`) runs without a traceback.
+- Version strings now agree. Before this candidate `pyproject.toml` said 0.3.2 while `__version__` said 0.3.1; a test now pins them together.
+
 ## Unreleased (review/features)
 
 ### Added - token-reduction mechanisms from the Dec 8 comparison (P1-P4, P9)

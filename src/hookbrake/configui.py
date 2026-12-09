@@ -317,7 +317,7 @@ def run_setup(cfg: HookBrakeConfig, preset: Optional[str] = None, input_fn=input
             if raw:
                 set_value(cfg, "protected_paths", [x.strip() for x in raw.split(",") if x.strip()])
                 out(f"  protected_paths saved.")
-    out("\nRun `hookbrake features` to see the switches, `hookbrake config list` for every setting.")
+    out("\nRun `hookbrake features list` to see the switches, `hookbrake config list` for every setting.")
     return 0
 
 
