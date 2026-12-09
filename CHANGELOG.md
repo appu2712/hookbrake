@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.4.0 - release candidate (2026-12-09, not published)
+## 0.4.0 (2026-12-09, published)
 
-Built on branch `review/0.4-rc` from the reviewed work on `review/features`, `review/v4-stream`, `review/incorporation-agy` and `review/handle-v2`. Not merged to `main`, not tagged, not uploaded to PyPI: `pip install hookbrake` still gives 0.3.1. The per-feature entries below under "Unreleased" are all included in this candidate.
+Built on branch `review/0.4-rc` from the reviewed work on `review/features`, `review/v4-stream`, `review/incorporation-agy` and `review/handle-v2`. Merged to `main` (8833b6a), tagged `v0.4.0`, and published to PyPI on 2026-12-09: `pip install hookbrake` gives 0.4.0. The per-feature entries below under "Unreleased" are all included in this release.
 
 ### On by default (what changes after upgrading)
 - **Compaction stays size-gated.** An output is compacted only when it is longer than `compact_threshold_chars` (default 2,500) and a local token estimate says the replacement is smaller; otherwise the original passes through untouched (`compact_token_gate = true`). `compact_min_input_chars` (default 0 = off) adds a floor below which nothing is touched, and `HOOKBRAKE_COMPACT_THRESHOLD_CHARS` overrides the threshold for one run.
