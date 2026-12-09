@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1 (2026-12-09, published)
+
+Metadata-only release: no code change. The only differences from 0.4.0 are this entry, the README status line and the two version strings. PyPI freezes the long description at upload, so 0.4.0's page still said 0.4.0 was unpublished; 0.4.1 carries the corrected text. Behaviour, defaults, features and tests are identical to 0.4.0.
+
 ## 0.4.0 (2026-12-09, published)
 
 Built on branch `review/0.4-rc` from the reviewed work on `review/features`, `review/v4-stream`, `review/incorporation-agy` and `review/handle-v2`. Merged to `main` (8833b6a), tagged `v0.4.0`, and published to PyPI on 2026-12-09: `pip install hookbrake` gives 0.4.0. The per-feature entries below under "Unreleased" are all included in this release.
