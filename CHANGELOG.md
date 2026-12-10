@@ -1,3 +1,18 @@
+## Unreleased
+
+Two compaction changes, both aimed at one measured loss: on outputs under about 6k characters the digest hid the
+failure detail, the agent read the result as truncated and re-ran the work, and the task cost 1.33x bare.
+
+- **`digest_min_chars` (default 10,000) is a size floor in front of the digest.** Below it the output passes
+  through untouched. The floor comes from the counted runs, not the 6k headline: losses at 5,486 and 6,254
+  characters, wins from 13,483 up, so the floor sits in the gap. Configurable (`digest_min_chars`,
+  `HOOKBRAKE_DIGEST_MIN_CHARS`); 0 restores the old behaviour.
+- **The digest keeps the decisive lines verbatim.** Assertion lines, expected-vs-actual values and test ids are
+  re-attached after any fold, neighbouring lines together (an `Expected:` never appears without its `Received:`).
+  The block rides outside the documented size bound, the same way the complete id list does. It is not unbounded:
+  when the digest plus its decisive lines would reach 60% of the raw output, the whole output passes through
+  untouched instead, because at that point the saving does not pay for the extra lines.
+
 # Changelog
 
 ## 0.4.2 (2026-12-10, published)

@@ -36,9 +36,14 @@ GENERIC_ERROR = ("hookbrake: artifact not found or unreadable (id is the 12 lowe
                  "one that wrote the artifact)\n")
 MARKER_ID_RE = re.compile(r"\| recover: hookbrake artifact ([0-9a-f]{12})\]")
 
+# These tests exercise the digest and the artifact it writes, so they keep the digest working on
+# outputs smaller than the v3f size floor (default 10,000 chars); the floor itself is covered by
+# tests/test_digest_size_floor.py.
+DIGEST_FLOOR_OFF = {"HOOKBRAKE_DIGEST_MIN_CHARS": "0"}
+
 
 def _cli(home: Path, *argv: str, timeout: int = 60, text: bool = True) -> subprocess.CompletedProcess:
-    env = dict(os.environ, PYTHONPATH=SRC, HOOKBRAKE_HOME=str(home))
+    env = dict(os.environ, PYTHONPATH=SRC, HOOKBRAKE_HOME=str(home), **DIGEST_FLOOR_OFF)
     return subprocess.run([sys.executable, "-c", MAIN_SNIPPET, *argv],
                           capture_output=True, text=text, env=env, timeout=timeout)
 
@@ -284,7 +289,7 @@ class TestArtifactRetrieval(unittest.TestCase):
             target.parent.mkdir(parents=True)
             with open(target, "wb") as fh:
                 fh.truncate(50 * 1024 * 1024)  # sparse zeros, no LF anywhere
-            env = dict(os.environ, PYTHONPATH=SRC, HOOKBRAKE_HOME=str(home))
+            env = dict(os.environ, PYTHONPATH=SRC, HOOKBRAKE_HOME=str(home), **DIGEST_FLOOR_OFF)
             # tracemalloc peak covers only allocations made after start(), so the gate
             # is independent of interpreter baseline and cannot be hidden by a high
             # historical RSS peak: a line- or file-buffering implementation must
@@ -315,7 +320,7 @@ class TestArtifactRetrieval(unittest.TestCase):
             target.parent.mkdir(parents=True)
             with open(target, "wb") as fh:
                 fh.truncate(50 * 1024 * 1024)
-            env = dict(os.environ, PYTHONPATH=SRC, HOOKBRAKE_HOME=str(home))
+            env = dict(os.environ, PYTHONPATH=SRC, HOOKBRAKE_HOME=str(home), **DIGEST_FLOOR_OFF)
             probe = ("import sys, tracemalloc; from hookbrake.cli import main; "
                      "tracemalloc.start(); "
                      "rc = main(); "
@@ -338,7 +343,7 @@ class TestArtifactRetrieval(unittest.TestCase):
             target.parent.mkdir(parents=True)
             with open(target, "wb") as fh:
                 fh.truncate(50 * 1024 * 1024)
-            env = dict(os.environ, PYTHONPATH=SRC, HOOKBRAKE_HOME=str(home))
+            env = dict(os.environ, PYTHONPATH=SRC, HOOKBRAKE_HOME=str(home), **DIGEST_FLOOR_OFF)
             probe = ("import sys, tracemalloc; from hookbrake.cli import main; "
                      "tracemalloc.start(); "
                      "rc = main(); "
@@ -358,7 +363,7 @@ class TestArtifactRetrieval(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             home = Path(d) / "home"; home.mkdir()
             _plant(home, "8" * 12, raw)
-            env = dict(os.environ, PYTHONPATH=SRC, HOOKBRAKE_HOME=str(home))
+            env = dict(os.environ, PYTHONPATH=SRC, HOOKBRAKE_HOME=str(home), **DIGEST_FLOOR_OFF)
             # tracemalloc peak covers only allocations made after start(), so the gate
             # is independent of interpreter baseline and cannot be hidden by a high
             # historical RSS peak: a line- or file-buffering implementation must

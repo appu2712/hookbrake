@@ -105,7 +105,8 @@ class TestPassthroughBoundary(unittest.TestCase):
             p = _wrap(home, work, _exact_chars_code(4_001))
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertNotIn("hookbrake: compacted", p.stdout)
-            p = _wrap(home, work, _exact_chars_code(4_001) + "; print('=== 1 passed ===')")
+            p = _wrap(home, work, _exact_chars_code(4_001) + "; print('=== 1 passed ===')",
+                      config_body="digest_min_chars = 0\n")
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertIn("hookbrake: compacted", p.stdout)
 

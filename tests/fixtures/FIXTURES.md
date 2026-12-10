@@ -80,3 +80,14 @@ by design - the retrieve handle is a deliberate product change, not drift. The h
 best-effort: when the output is already at its documented size bound (body + footer + hint <=
 min(raw, 2 x threshold)), the plain pointer is printed instead, so the bound still holds
 (tests/test_failing_files_inventory.py covers this).
+
+## 2026-12-10 - v3f re-pin (manyfail goldens, decisive-line keeper)
+
+golden_compact_manyfail_pathmode.txt and golden_compact_manyfail_handlemode.txt were regenerated on
+purpose for the v3f decisive-line keeper: a fold no longer drops the assertion, the expected-vs-actual
+values or a test id. The keeper is paid for out of the room left under the documented bound, so the
+manyfail digest grows from 6,909 / 6,992 chars to 7,304 / 7,387 (still inside min(raw, 2 x threshold)
+= 8,000) and ends with the decisive lines it recovered plus, when not all of them fit, a count of how
+many were kept. The id-list line, the omitted-failures hint and the retrieve segment are unchanged.
+The other compact goldens (pytest, noise) and the wrap-stdout goldens are byte-identical: on those
+inputs the fold already kept every decisive line, so the keeper adds nothing.

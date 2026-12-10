@@ -23,7 +23,8 @@ def _wrap(env_extra, d):
     fixture = FIX / "noisy_pytest_1fail59pass.txt"
     cmdfile = Path(d) / "cmd.sh"
     cmdfile.write_text(f"cat '{fixture}'\n", encoding="utf-8")
-    env = dict(os.environ, PYTHONPATH=SRC, HOOKBRAKE_HOME=str(home), **env_extra)
+    env = dict(os.environ, PYTHONPATH=SRC, HOOKBRAKE_HOME=str(home),
+               HOOKBRAKE_DIGEST_MIN_CHARS="0", **env_extra)
     p = subprocess.run(
         [sys.executable, "-c", "import sys; from hookbrake.cli import main; sys.exit(main())", "wrap", "--cmd-file", str(cmdfile)],
         capture_output=True, text=True, env=env, timeout=60,

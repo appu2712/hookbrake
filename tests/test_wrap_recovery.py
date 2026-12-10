@@ -40,7 +40,7 @@ class TestWrapRecovery(unittest.TestCase):
             self.assertGreater(len(expected_raw), 4_000)  # compaction must fire
             cmdfile = Path(d) / "cmd.sh"
             cmdfile.write_text(f"cat '{fixture}'\necho 'export key={CANARY}'\n", encoding="utf-8")
-            env = dict(os.environ, PYTHONPATH=SRC, HOOKBRAKE_HOME=str(home))
+            env = dict(os.environ, PYTHONPATH=SRC, HOOKBRAKE_HOME=str(home), **{"HOOKBRAKE_DIGEST_MIN_CHARS": "0"})
             p = subprocess.run(
                 [sys.executable, "-c", "import sys; from hookbrake.cli import main; sys.exit(main())", "wrap", "--cmd-file", str(cmdfile)],
                 capture_output=True, text=True, env=env, timeout=60,
