@@ -734,7 +734,9 @@ def _check_rm_traversal(cmd: str):
             if t.startswith("-"):
                 continue
             norm = os.path.normpath(os.path.expanduser(t))
-            if norm == "/" or norm in _SYSTEM_ROOTS:
+            # Compare normalised forms on both sides: Windows turns "/etc" into "\\etc",
+            # so the POSIX literals in _SYSTEM_ROOTS never match there.
+            if norm == os.path.normpath("/") or norm in {os.path.normpath(r) for r in _SYSTEM_ROOTS}:
                 return t
     return None
 
@@ -751,7 +753,9 @@ def _protected_match(token: str, patterns):
                 return pat
         else:
             pn = os.path.normpath(pexp)
-            if t == pn or t.startswith(pn.rstrip("/") + "/"):
+            # Windows normalises "/data" to "\\data", so the child separator must be os.sep,
+            # not a literal "/", or a POSIX-style protected path never matches on Windows.
+            if t == pn or t.startswith(pn.rstrip("/\\") + os.sep) or t.startswith(pn.rstrip("/\\") + "/"):
                 return pat
     return None
 
