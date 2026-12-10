@@ -166,3 +166,30 @@ class CapsSwitchTests(unittest.TestCase):
         self.setUp()
         off = self.decisions("")
         self.assertEqual(off, on_no_limits)
+
+
+class FeatureTableWordingTests(unittest.TestCase):
+    """The table must not promise behaviour the defaults do not deliver."""
+
+    def test_budget_line_says_warn_only_because_that_is_the_default(self):
+        cfg = HookBrakeConfig()
+        self.assertTrue(cfg.project_budget_warn_only)
+        table = features_table(cfg)
+        line = next(l for l in table.splitlines() if l.strip().startswith("budget "))
+        self.assertIn("Warn at 80% and at 100%", line)
+        self.assertIn("blocking off", line)
+        self.assertNotIn("block at 100%", line)
+
+    def test_budget_line_says_block_when_blocking_is_enabled(self):
+        cfg = HookBrakeConfig(project_budget_warn_only=False)
+        table = features_table(cfg)
+        line = next(l for l in table.splitlines() if l.strip().startswith("budget "))
+        self.assertIn("block at 100%", line)
+        self.assertNotIn("blocking off", line)
+
+    def test_no_other_line_changes_with_that_setting(self):
+        on = features_table(HookBrakeConfig())
+        off = features_table(HookBrakeConfig(project_budget_warn_only=False))
+        diff = [(a, b) for a, b in zip(on.splitlines(), off.splitlines()) if a != b]
+        self.assertEqual(1, len(diff))
+        self.assertIn("budget", diff[0][0])
