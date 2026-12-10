@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/logo/hookbrake-mark-dark.png">
+  <img src="docs/logo/hookbrake-mark-light.png" width="96" alt="HookBrake">
+</picture>
+
 # HookBrake
 
 **Stops your AI coding agent from deleting your repo, leaking your API keys, or retrying the same failing command until your quota runs out. Local, offline, one pip install, no dependencies.**
@@ -35,18 +40,6 @@ Off by default. Turn one on with `hookbrake features enable <name>`; each is ski
 **Cost** - `mcp-cost`: what an MCP server's tool list costs in tokens. `reasoning`: hidden reasoning tokens per session. `report --by project`: token use per project. `latency`: how long each hook call takes.
 
 **Output** - `style`: ask once per session for shorter replies. `shapes`: shrink big JSON, diffs and tables, saying what was elided.
-
-## By the numbers
-
-Your agent re-reads the same big test log on every turn, and you pay for it each time. HookBrake hands it a shorter version that keeps every failing test and the exact error, with the full log one command away.
-
-**On tasks with large logs, that came up to 26% fewer tokens, 13% on average**, measured on Codex against the same agent without HookBrake.
-
-**At list prices, the same tasks came out 23% cheaper on average, up to 41%.**
-
-Where shortening would not save anything, your output is left exactly as it was.
-
-How we measured it, every run behind the numbers, and what they do not prove: [docs/measured-results.md](docs/measured-results.md)
 
 ## 30-second start
 
