@@ -63,6 +63,21 @@ Per-task geometric mean token ratio, Codex, digest build, largest output 13,000 
 Across those tasks the geometric mean is 0.867 (95% bootstrap interval 0.783-0.946). The
 interval is wide because there are five tasks; that width is part of the result, not a detail to hide.
 
+Priced at the same list rates, the per-task cost ratios on those five tasks, computed the same way:
+
+- gtf: 0.586 (41% cheaper)
+- ci8: 0.638 (36% cheaper)
+- dep7: 0.802 (20% cheaper)
+- flask-wtf: 0.939 (6% cheaper)
+- jsbf: 0.949 (5% cheaper)
+
+The geometric mean cost ratio is **0.768, i.e. 23% lower cost** (95% bootstrap interval over tasks
+0.646-0.914, or 9% to 35% lower). The best single task is gtf at 0.586 (41% lower), the same run that
+bounds the token best. Cost falls further than tokens because compaction removes fresh input, and fresh
+input is 61.6% of the cost at these rates while 89% of the tokens are cached re-reads; across the 18
+comparisons below 0.97 a 1% token cut became a 1.6% cost cut (median). These remain list-price
+equivalents, not bills: the runs used a subscription, where the real resource is quota.
+
 ## What these numbers do not establish
 
 - **No per-task guarantee.** Typical error on a prediction is 0.06-0.10 on the ratio, worst observed 0.36. Any
