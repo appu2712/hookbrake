@@ -230,7 +230,7 @@ _DECISIVE_LINE = re.compile(
 
 # The decisive block rides outside the documented size bound, up to this share of the raw output. Past it the
 # digest is no longer saving enough to justify the extra lines, and the whole output passes through untouched.
-_DECISIVE_MAX_RATIO = 0.6
+_DECISIVE_MAX_RATIO = 0.9
 _DECISIVE_HEAD = "... [hookbrake: decisive lines kept verbatim below"
 
 

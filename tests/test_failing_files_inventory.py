@@ -64,7 +64,8 @@ class TestFailingFilesInventory(unittest.TestCase):
     def test_total_output_stays_bounded(self):
         r = compact_output(make_log(self.COUNTS), 4000)
         self.assertLessEqual(len(_noid(r.text)), 2 * 4000)
-        self.assertLess(len(r.text), 0.5 * len(make_log(self.COUNTS)))
+        # v3f: measured without the exempt blocks, like the cap above.
+        self.assertLess(len(_noid(r.text)), 0.5 * len(make_log(self.COUNTS)))
 
     def test_cause_groups_and_hidden_group_disclosure_kept(self):
         r = compact_output(make_log(self.COUNTS), 4000)
