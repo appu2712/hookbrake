@@ -284,8 +284,9 @@ class HookBrakeConfig:
     protected_paths: List[str] = field(default_factory=list)
     protect_agent_config: bool = True  # v3: curated guard for AI-agent/MCP config files (warn; strict blocks).
     readonly_poll_commands: List[str] = field(default_factory=list)
-    # Session caps (0 = off). See caps.py.
-    session_caps_enabled: bool = True
+    # Session caps (0 = off). See caps.py. Off by default like every other optional feature; the
+    # limits below also default to 0, so turning the switch on without setting a limit still caps nothing.
+    session_caps_enabled: bool = False
     session_caps_warn_only: bool = False
     session_max_steps: int = 0
     session_max_minutes: int = 0
