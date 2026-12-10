@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 
-> **0.4.1 is published on PyPI (2026-12-09).** `pip install hookbrake` installs 0.4.1. It is a metadata-only release: no code change from 0.4.0, whose [changelog entry](CHANGELOG.md) lists exactly what is on by default and what stays opt-in. The [release notes](https://github.com/appu2712/hookbrake/releases/tag/v0.4.1) cover 0.4.1.
+> **0.4.2 is published on PyPI (2026-12-10).** `pip install hookbrake` installs 0.4.2. It fixes one Windows-only firewall gap: POSIX-style protected paths and system roots were never matched on Windows, so they are now blocked there as they already were on macOS and Linux. Nothing else changes. See the [changelog](CHANGELOG.md) for what is on by default and what stays opt-in, and the [release notes](https://github.com/appu2712/hookbrake/releases/tag/v0.4.2) for 0.4.2.
 
 ## What it does
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.2 (2026-12-10, published)
+
+One behaviour fix, Windows only; POSIX behaviour is unchanged.
+
+- **The firewall now matches POSIX-style protected paths and system roots on Windows.** `_protected_match` and `_check_rm_traversal` compared `/etc`, `/data` and the other POSIX-style literals in the config against a path that `os.path.normpath` had already turned into backslash form on Windows, so a configured protected path, and the system-root check in `rm` traversal, never matched there. Both comparisons now normalise the pattern side too and accept `os.sep` as the child separator. On Windows a delete or write against a protected path is blocked exactly as it already was on macOS and Linux; on macOS and Linux nothing changes.
+- The four tests that had been skipped on win32 for this reason now run on all three platforms. Test-only and CI-only changes since 0.4.1 (the pytest configuration fix and the firewall timing-budget tolerance for slow shared runners) are included here as well; neither changes package behaviour.
+
 ## 0.4.1 (2026-12-09, published)
 
 Metadata-only release: no code change. The only differences from 0.4.0 are this entry, the README status line and the two version strings. PyPI freezes the long description at upload, so 0.4.0's page still said 0.4.0 was unpublished; 0.4.1 carries the corrected text. Behaviour, defaults, features and tests are identical to 0.4.0.
