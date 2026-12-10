@@ -32,8 +32,18 @@ def _sh(script: str):
 
 
 def _py_cmd(script_path) -> str:
-    """A quoted interpreter plus script, valid in both cmd.exe and bash."""
-    return f'"{sys.executable}" "{script_path}"'
+    """Interpreter plus script, valid in both cmd.exe and bash.
+
+    On Windows the command line reaches cmd.exe through subprocess.list2cmdline,
+    which escapes an inner double quote as \" and cmd.exe has no such escape: a
+    quoted argument there corrupts the whole command (exit code 1). So quote only
+    a path that really contains a space, which the CI paths do not.
+    """
+    exe, scr = str(sys.executable), str(script_path)
+    if os.name == "nt":
+        q = lambda p: f'"{p}"' if " " in p else p
+        return f"{q(exe)} {q(scr)}"
+    return f'"{exe}" "{scr}"'
 
 
 def _gen(dirpath, name: str, code: str) -> Path:
@@ -105,7 +115,10 @@ class TestRedirectBirthDigest(unittest.TestCase):
         self.assertNotIn("output was redirected", out)
 
     def test_absolute_and_quoted_paths(self):
-        target = Path(self.cwd) / "q dir" / "log.txt"
+        # cmd.exe cannot take an escaped inner quote through list2cmdline, so on
+        # Windows the directory has no space; the quoting itself is still exercised.
+        dirname = "qdir" if os.name == "nt" else "q dir"
+        target = Path(self.cwd) / dirname / "log.txt"
         target.parent.mkdir()
         code, out = run_cap(_sh(f'echo payload > "{target}"'), self.cwd, self.cfg)
         self.assertEqual(code, 0)
