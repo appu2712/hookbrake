@@ -46,18 +46,20 @@ def _py_cmd(script_path) -> str:
     return f'"{exe}" "{scr}"'
 
 
-def _echo_to(text: str, target, tail: str = "") -> str:
+def _echo_to(text: str, target) -> str:
     """An echo-with-redirect command whose redirect stays visible to the detector.
 
-    cmd.exe gets the command line through subprocess.list2cmdline, which wraps an argument
-    in quotes and escapes every inner double quote as \" as soon as it holds one - and
-    cmd.exe has no backslash escape, so the command arrives corrupted. A cmd command run
-    this way therefore cannot carry a quote at all, which is why the Windows form leaves
-    the path unquoted (it has no spaces) while POSIX keeps the quotes.
+    cmd.exe gets the command line through subprocess.list2cmdline, which escapes every
+    inner double quote as \" and cmd.exe has no backslash escape, so a quote anywhere in
+    the command corrupts it. A command with no quotes but with spaces survives (list2cmdline
+    wraps the whole argument and cmd.exe strips that pair), so the Windows form keeps the
+    spaces and drops the quotes; the trailing 2>&1 keeps the wrapped argument from ending on
+    the redirect target, which the detector would otherwise read with the closing quote
+    attached. POSIX keeps the quotes.
     """
     if os.name == "nt":
-        return f"echo {text}>{target}" + tail.replace(" ", "")
-    return f'echo {text} > "{target}"' + tail
+        return f"echo {text} > {target} 2>&1"
+    return f'echo {text} > "{target}"'
 
 
 def _gen(dirpath, name: str, code: str) -> Path:
@@ -114,7 +116,7 @@ class TestRedirectBirthDigest(unittest.TestCase):
 
     def test_no_fire_when_file_missing(self):
         missing = Path(self.cwd) / "nonexistent-dir-hbf3" / "x.log"
-        code, out = run_cap(_sh(_echo_to("hi", missing, f" 2>{os.devnull}")), self.cwd, self.cfg)
+        code, out = run_cap(_sh(_echo_to("hi", missing)), self.cwd, self.cfg)
         self.assertNotIn("output was redirected", out)
 
     def test_no_fire_when_file_too_big(self):
