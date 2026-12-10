@@ -46,6 +46,19 @@ def _py_cmd(script_path) -> str:
     return f'"{exe}" "{scr}"'
 
 
+def _echo_to(text: str, quoted_target: str, tail: str = "") -> str:
+    """An echo-with-redirect command whose redirect stays visible to the detector.
+
+    cmd.exe receives the command line through subprocess.list2cmdline, which escapes an
+    inner double quote as \" and cmd.exe has no such escape. list2cmdline also quotes the
+    whole argument as soon as it contains any space, so on Windows the command must carry
+    no spaces outside its quotes.
+    """
+    if os.name == "nt":
+        return f"echo {text}>{quoted_target}" + tail.replace(" ", "")
+    return f"echo {text} > {quoted_target}{tail}"
+
+
 def _gen(dirpath, name: str, code: str) -> Path:
     """Write a generator script and return it (python3 is not on PATH on Windows)."""
     path = Path(dirpath) / name
@@ -100,7 +113,7 @@ class TestRedirectBirthDigest(unittest.TestCase):
 
     def test_no_fire_when_file_missing(self):
         missing = Path(self.cwd) / "nonexistent-dir-hbf3" / "x.log"
-        code, out = run_cap(_sh(f'echo hi > "{missing}" 2>{os.devnull}'), self.cwd, self.cfg)
+        code, out = run_cap(_sh(_echo_to("hi", f'"{missing}"', f" 2>{os.devnull}")), self.cwd, self.cfg)
         self.assertNotIn("output was redirected", out)
 
     def test_no_fire_when_file_too_big(self):
@@ -115,12 +128,13 @@ class TestRedirectBirthDigest(unittest.TestCase):
         self.assertNotIn("output was redirected", out)
 
     def test_absolute_and_quoted_paths(self):
-        # cmd.exe cannot take an escaped inner quote through list2cmdline, so on
-        # Windows the directory has no space; the quoting itself is still exercised.
+        # The quote around the path is exercised everywhere. A directory name with a space
+        # is POSIX-only: on Windows any space in the command makes list2cmdline quote the
+        # whole argument and escape the inner quotes, which cmd.exe cannot parse.
         dirname = "qdir" if os.name == "nt" else "q dir"
         target = Path(self.cwd) / dirname / "log.txt"
         target.parent.mkdir()
-        code, out = run_cap(_sh(f'echo payload > "{target}"'), self.cwd, self.cfg)
+        code, out = run_cap(_sh(_echo_to("payload", f'"{target}"')), self.cwd, self.cfg)
         self.assertEqual(code, 0)
         self.assertIn("output was redirected to", out)
         self.assertIn("digesting it here", out)  # v3c-r: no size floor
