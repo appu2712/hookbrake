@@ -59,7 +59,7 @@ class CapsTests(Base):
             self.assertFalse(_is_denied(code, out, err))
 
     def test_step_cap_warns_then_denies(self):
-        self.write_cfg("session_max_steps = 5\n")
+        self.write_cfg("session_caps_enabled = true\nsession_max_steps = 5\n")
         results = [_run_hook(self.home, _pre(f"echo {i}", cwd=str(self.cwd))) for i in range(7)]
         self.assertFalse(any(_is_denied(*r) for r in results[:5]))
         self.assertIn("step-cap-warn", results[3][1] + results[3][2])
@@ -67,7 +67,7 @@ class CapsTests(Base):
         self.assertIn("step-cap", results[5][1] + results[5][2])
 
     def test_warn_only_never_denies(self):
-        self.write_cfg("session_max_steps = 2\nsession_caps_warn_only = true\n")
+        self.write_cfg("session_caps_enabled = true\nsession_max_steps = 2\nsession_caps_warn_only = true\n")
         results = [_run_hook(self.home, _pre(f"echo {i}", cwd=str(self.cwd))) for i in range(5)]
         self.assertFalse(any(_is_denied(*r) for r in results))
         self.assertIn("step-cap", results[4][1] + results[4][2])
@@ -82,7 +82,7 @@ class CapsTests(Base):
             self.assertFalse(_is_denied(*r))
 
     def test_repeat_cap(self):
-        self.write_cfg("session_max_same_command = 2\n")
+        self.write_cfg("session_caps_enabled = true\nsession_max_same_command = 2\n")
         r = [_run_hook(self.home, _pre("echo same", cwd=str(self.cwd))) for _ in range(4)]
         self.assertFalse(_is_denied(*r[0]))
         self.assertFalse(_is_denied(*r[1]))
@@ -91,7 +91,7 @@ class CapsTests(Base):
         self.assertFalse(_is_denied(*_run_hook(self.home, _pre("echo other", cwd=str(self.cwd)))))
 
     def test_time_cap(self):
-        self.write_cfg("session_max_minutes = 10\n")
+        self.write_cfg("session_caps_enabled = true\nsession_max_minutes = 10\n")
         self.assertFalse(_is_denied(*_run_hook(self.home, _pre("echo a", cwd=str(self.cwd)))))
         real = __import__("time").time
         with mock.patch("hookbrake.caps.time.time", lambda: real() + 11 * 60):
@@ -100,13 +100,13 @@ class CapsTests(Base):
         self.assertIn("time-cap", r[1] + r[2])
 
     def test_sessions_are_independent(self):
-        self.write_cfg("session_max_steps = 2\n")
+        self.write_cfg("session_caps_enabled = true\nsession_max_steps = 2\n")
         for i in range(2):
             _run_hook(self.home, _pre(f"echo {i}", session="A", cwd=str(self.cwd)))
         self.assertFalse(_is_denied(*_run_hook(self.home, _pre("echo x", session="B", cwd=str(self.cwd)))))
 
     def test_repo_config_cannot_loosen_or_disable(self):
-        self.write_cfg("session_max_steps = 10\n")
+        self.write_cfg("session_caps_enabled = true\nsession_max_steps = 10\n")
         (self.cwd / "hookbrake.toml").write_text("session_max_steps = 0\nsession_caps_enabled = false\n")
         with mock.patch.dict(os.environ, {"HOOKBRAKE_HOME": str(self.home)}), redirect_stderr(io.StringIO()):
             cfg = load_config(self.cwd)
@@ -120,14 +120,14 @@ class CapsTests(Base):
         self.assertEqual(cfg.session_max_steps, 7)
 
     def test_feature_error_is_skipped_and_command_runs(self):
-        self.write_cfg("session_max_steps = 1\n")
+        self.write_cfg("session_caps_enabled = true\nsession_max_steps = 1\n")
         with mock.patch("hookbrake.cli.check_caps", side_effect=RuntimeError("boom")):
             code, out, err = _run_hook(self.home, _pre("echo ok", cwd=str(self.cwd)))
         self.assertFalse(_is_denied(code, out, err))
         self.assertIn("feature 'caps' skipped", err)
 
     def test_wrap_respects_caps(self):
-        self.write_cfg("session_max_steps = 1\n")
+        self.write_cfg("session_caps_enabled = true\nsession_max_steps = 1\n")
         with mock.patch.dict(os.environ, {"HOOKBRAKE_HOME": str(self.home), "HOOKBRAKE_DISABLE": ""}), \
                 redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             a = cli.main(["wrap", "--session", "w", "--", sys.executable, "-c", "print(1)"])
@@ -224,7 +224,7 @@ class InteractionTests(Base):
 
     def setUp(self):
         super().setUp()
-        self.write_cfg("session_max_steps = 50\nsession_max_same_command = 20\nsession_max_minutes = 120\npackage_check = true\n")
+        self.write_cfg("session_caps_enabled = true\nsession_max_steps = 50\nsession_max_same_command = 20\nsession_max_minutes = 120\npackage_check = true\n")
 
     def hook(self, ev, **kw):
         with mock.patch("hookbrake.packagecheck._fetch_exists", return_value=kw.get("exists", True)):
@@ -254,7 +254,7 @@ class InteractionTests(Base):
         self.assertTrue(denied)
 
     def test_warnings_combine_not_overwrite(self):
-        self.write_cfg("session_max_steps = 3\npackage_check = true\n")
+        self.write_cfg("session_caps_enabled = true\nsession_max_steps = 3\npackage_check = true\n")
         self.hook(_pre("echo 1", cwd=str(self.cwd)))
         r = self.hook(_pre("pip install fake-zz", cwd=str(self.cwd)), exists=False)
         r = self.hook(_pre("pip install fake-zz", cwd=str(self.cwd)), exists=False)
@@ -426,7 +426,7 @@ class StyleNoteTests(Base):
         self.assertIn("feature 'style' skipped", err)
 
     def test_combines_with_other_warnings_and_never_unblocks(self):
-        self.write_cfg("concise_output_note = true\nsession_max_steps = 3\npackage_check = true\n")
+        self.write_cfg("session_caps_enabled = true\nconcise_output_note = true\nsession_max_steps = 3\npackage_check = true\n")
         with mock.patch("hookbrake.packagecheck._fetch_exists", return_value=False):
             r = _run_hook(self.home, _pre("pip install fake-zz", cwd=str(self.cwd)))
         self.assertIn("package-not-found", r[1])
@@ -621,7 +621,7 @@ class ActionLogTests(Base):
         self.assertEqual(len(out.getvalue().strip().splitlines()), 3)
 
     def test_all_features_on_together_still_guard(self):
-        self.write_cfg("action_log = true\nsession_max_steps = 50\npackage_check = true\ninjection_scan = true\nconcise_output_note = true\n")
+        self.write_cfg("session_caps_enabled = true\naction_log = true\nsession_max_steps = 50\npackage_check = true\ninjection_scan = true\nconcise_output_note = true\n")
         with mock.patch("hookbrake.packagecheck._fetch_exists", return_value=False):
             r = _run_hook(self.home, _pre("pip install fake-zz && rm -rf /", cwd=str(self.cwd)))
         self.assertTrue(_is_denied(*r))
@@ -687,7 +687,7 @@ class ExtendedFirewallTests(Base):
         self.assertIn("firewall-ext", e.getvalue())
 
     def test_hook_end_to_end_with_all_features(self):
-        self.write_cfg("extended_firewall = true\naction_log = true\nsession_max_steps = 20\npackage_check = true\n")
+        self.write_cfg("session_caps_enabled = true\nextended_firewall = true\naction_log = true\nsession_max_steps = 20\npackage_check = true\n")
         r = _run_hook(self.home, _pre("kubectl delete pods --all -A", cwd=str(self.cwd)))
         self.assertTrue(_is_denied(*r))
         self.assertIn("ext-kubectl-bulk-delete", r[1] + r[2])
@@ -867,7 +867,7 @@ class SecretScanTests(Base):
         self.assertLess(time.time() - t0, 3)
 
 
-ALL_ON_CFG = ("action_log = true\nsession_max_steps = 500\nsession_max_same_command = 50\npackage_check = true\ninjection_scan = true\n"
+ALL_ON_CFG = ("session_caps_enabled = true\naction_log = true\nsession_max_steps = 500\nsession_max_same_command = 50\npackage_check = true\ninjection_scan = true\n"
               "secret_scan = true\nconcise_output_note = true\nextended_firewall = true\npackage_check_block = true\n")
 
 
