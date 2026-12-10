@@ -14,7 +14,7 @@
 
 **13% fewer tokens on average. Up to 26% on tasks with large logs. 23% cheaper at list prices, up to 41%.**
 
-These numbers come from the digest build that ships in the next release; today's 0.4.2 on PyPI does not include it yet. Measured on Codex against the same agent without HookBrake, on the five tasks whose largest output was 13,000 characters or more. [Every run behind the numbers, and what they do not prove.](docs/measured-results.md)
+Measured on Codex (the digest build, in 0.5.0 and later) against the same agent without HookBrake, on the five tasks whose largest output was 13,000 characters or more. [Every run behind the numbers, and what they do not prove.](docs/measured-results.md)
 
 ```bash
 pip install hookbrake && hookbrake setup
