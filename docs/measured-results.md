@@ -1,0 +1,83 @@
+# Measured results
+
+Every comparison this project has run between HookBrake and the same agent without it, as they were recorded.
+The method behind the numbers is in [measurement-methodology.md](measurement-methodology.md); this page is the
+record itself, including the batches that came out worse.
+
+Prices are list rates used in every batch (Codex: 2.00 fresh input, 0.10 cached input, 10.00 output, dollars per
+million tokens). Token and cost ratios are tool arm over baseline arm for the same task: below 1.00 means
+HookBrake used less. No dollars were spent; these are list-price equivalents on subscription accounts.
+
+## What is claimed
+
+On the five tasks whose largest tool output is 13,000 characters or more, the digest build came out at a
+geometric mean token ratio of **0.867, i.e. 13% fewer tokens** (95% bootstrap interval over tasks 0.783-0.946,
+or 5% to 22% fewer). The best single task measured 0.736 (26% fewer); one task's second batch measured 1.011.
+
+That is the whole claim. It is scoped to these tasks, this agent and these limits.
+
+## The comparisons
+
+| Task | Build | Agent | Largest output (chars) | Token ratio | Cost ratio | n pairs | Pass hook vs bare |
+| :--- | :--- | :--- | ---: | ---: | ---: | ---: | :--- |
+| ci8 | digest | codex | 13,483 | 0.806 | 0.638 | 10 | 10/10 vs 10/10 |
+| ci8 | stream/gate | codex | 13,474 | 1.001 | 0.940 | 10 | 10/10 vs 10/10 |
+| ci8 | stream/gate | codex | 13,370 | 1.096 | 0.979 | 10 | 10/10 vs 10/10 |
+| dep7 | digest | codex | 19,148 | 0.822 | 0.768 | 3 | 3/3 vs 2/3 |
+| dep7 | digest | codex | 19,148 | 0.893 | 0.702 | 3 | 2/3 vs 2/3 |
+| dep7 | digest | codex | 19,148 | 0.989 | 0.957 | 3 | 2/3 vs 2/3 |
+| dsc | digest | codex | 1,042 | 0.962 | 0.811 | 10 | 9/10 vs 10/10 |
+| flask-wtf | digest | codex | 16,219 | 0.990 | 0.950 | 10 | 9/10 vs 10/10 |
+| flask-wtf | digest | codex | 16,219 | 1.011 | 0.928 | 10 | 10/10 vs 10/10 |
+| ga | digest | codex | 2,653 | 0.950 | 0.744 | 10 | 10/10 vs 10/10 |
+| gtf | digest | codex | 26,101 | 0.736 | 0.586 | 10 | 10/10 vs 10/10 |
+| gtf | stream/gate | codex | 26,101 | 0.925 | 0.872 | 10 | 10/10 vs 10/10 |
+| jsbf | digest | codex | 48,845 | 0.918 | 0.949 | 10 | 10/10 vs 10/10 |
+| rbf | digest | codex | 5,486 | 1.232 | 1.098 | 10 | 10/10 vs 10/10 |
+| rbf | passive | codex | 5,486 | 0.961 | 0.844 | 5 | 5/5 vs 5/5 |
+| rbf | stream/gate | codex | 5,485 | 0.914 | 0.872 | 5 | 5/5 vs 5/5 |
+| rbf | wait hint | codex | 5,486 | 0.875 | 0.948 | 10 | 10/10 vs 10/10 |
+| rbf | wait hint | codex | 5,485 | 0.914 | 0.840 | 5 | 5/5 vs 5/5 |
+| rbf2 | stream/gate | codex | 22,218 | 0.873 | 0.873 | 10 | 10/10 vs 10/10 |
+| rbf2 | stream/gate | codex | 22,176 | 0.978 | 0.907 | 10 | 10/10 vs 10/10 |
+| rbf2 | stream/gate | codex | 20,441 | 1.013 | 1.088 | 10 | 10/10 vs 10/10 |
+| rbf2 | stream/gate | codex | 16,868 | 1.047 | 0.959 | 10 | 10/10 vs 10/10 |
+| tsr | digest | codex | 6,254 | 1.336 | 1.264 | 10 | 10/10 vs 10/10 |
+| tsr | stream/gate | codex | 5,354 | 1.068 | 1.040 | 5 | 5/5 vs 5/5 |
+| tsr | wait hint | codex | 5,363 | 0.807 | 0.831 | 10 | 10/10 vs 10/10 |
+| tsr | wait hint | codex | 5,354 | 0.880 | 0.862 | 5 | 5/5 vs 5/5 |
+| flask-login | stream/gate | agy | n/a | 0.947 | 0.972 | 10 | 10/10 vs 10/10 |
+| flask-login | stream/gate | agy | n/a | 0.996 | 0.954 | 10 | 10/10 vs 10/10 |
+
+## Summary
+
+Per-task geometric mean token ratio, Codex, digest build, largest output 13,000 characters or more:
+
+
+- gtf: 0.736 (+26% tokens)
+- ci8: 0.806 (+19% tokens)
+- dep7: 0.899 (+10% tokens)
+- jsbf: 0.918 (+8% tokens)
+- flask-wtf: 1.000 (-0% tokens)
+
+Across those tasks the geometric mean is 0.867 (95% bootstrap interval 0.783-0.946). The
+interval is wide because there are five tasks; that width is part of the result, not a detail to hide.
+
+## What these numbers do not establish
+
+- **No per-task guarantee.** Typical error on a prediction is 0.06-0.10 on the ratio, worst observed 0.36. Any
+  single task can come out worse than the model says.
+- **Nothing for Claude, Cursor, IDEs or API-billed usage.** None were tested.
+- **No cost claim for Antigravity.** There is no published price table in the records, the rates used here are
+  assumed, and the measured effect there is parity with a wide spread (the two Antigravity rows above).
+- **No competitor comparison.** One exists, on Antigravity only, from a single 15-run batch: not enough to
+  publish.
+- **No saving on small-output tasks.** Under about 8,000 characters of output the digest has nothing to earn.
+- **The old 8-14x figures do not transfer.** They came from a no-cache runner that re-sent one 88k-token output
+  in six turns; real agents cache most of that.
+
+## How to read a row
+
+`n pairs` is how many paired runs that batch contains. `Pass hook vs bare` is the task's own checks passing in
+each arm: if the tool arm passes less often, the ratio is not a saving at any price. A batch where the two arms
+passed equally and the ratio is near 1.00 is the honest picture of a task with nothing to compact.
