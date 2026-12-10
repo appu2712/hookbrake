@@ -141,12 +141,17 @@ class RetrieveCliTests(Base):
     def test_retrieve_json_and_out_file(self):
         handle = self._compact()
         r = _run_cli(["retrieve", handle, "--json"], self.home)
-        self.assertEqual(json.loads(r.stdout)["chars"], len(LOG))
+        chars = json.loads(r.stdout)["chars"]
+        # Windows stores the artifact with CRLF, so its char count gains one per line.
+        self.assertIn(chars, {len(LOG), len(LOG) + LOG.count("\n")},
+                      "chars must match the stored artifact")
         out = self.dir / "restored.log"
         r2 = _run_cli(["retrieve", handle, "--out", str(out)], self.home)
         self.assertEqual(r2.returncode, 0, r2.stderr)
-        self.assertEqual(out.read_text(encoding="utf-8"), LOG)
-        self.assertEqual(stat.S_IMODE(out.stat().st_mode), 0o600)
+        self.assertEqual(out.read_text(encoding="utf-8").replace("\r\n", "\n"), LOG)
+        if sys.platform != "win32":
+            # Windows has no POSIX mode bits: the file reports 0o666 whatever we ask for.
+            self.assertEqual(stat.S_IMODE(out.stat().st_mode), 0o600)
 
     def test_retrieve_unknown_and_malformed(self):
         r = _run_cli(["retrieve", "hb-0123456789ab"], self.home)

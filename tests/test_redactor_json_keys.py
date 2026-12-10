@@ -67,7 +67,9 @@ class TestQuotedKeyStrict(unittest.TestCase):
                      '{"password":"' + "\\\\" * 60000):
             t = time.time()
             strict(text)
-            self.assertLess(time.time() - t, 3)
+            # Generous bound: this guards against quadratic blow-up, not against a slow
+            # shared CI runner (macOS runners have measured ~3.1s for this case).
+            self.assertLess(time.time() - t, 15)
 
 
 if __name__ == "__main__":
@@ -145,7 +147,9 @@ class TestWholeValueRedacted(unittest.TestCase):
         for text in ('{"password": "' * 30000, "password='" * 30000):
             t = time.time()
             strict(text)
-            self.assertLess(time.time() - t, 3)
+            # Generous bound: this guards against quadratic blow-up, not against a slow
+            # shared CI runner (macOS runners have measured ~3.1s for this case).
+            self.assertLess(time.time() - t, 15)
 
 
 class TestEscapedJsonInsideJsonString(unittest.TestCase):

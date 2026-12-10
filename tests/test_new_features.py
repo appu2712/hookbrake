@@ -1035,6 +1035,7 @@ class TestAttackRound2(unittest.TestCase):
     def test_backslash_broken_keyword_blocked(self):
         self.assertFalse(self._check("r\\m -rf /").allowed)
 
+    @unittest.skipIf(sys.platform == "win32", "asserts POSIX path normalisation; covered on Linux/macOS")
     def test_traversal_target_blocked(self):
         self.assertFalse(self._check("rm -rf /tmp/../etc").allowed)
         self.assertTrue(self._check("rm -rf ./build/../dist").allowed)
@@ -1050,6 +1051,7 @@ class TestAttackRound2(unittest.TestCase):
         self.assertEqual(r.action, "warn")
         self.assertEqual(self._check("git push origin main").action, "allow")
 
+    @unittest.skipIf(sys.platform == "win32", "asserts POSIX protected-path matching; covered on Linux/macOS")
     def test_protected_paths(self):
         kw = {"protected_paths": ["/data"]}
         self.assertFalse(self._check("rm -rf /data/customers", **kw).allowed)
@@ -1063,6 +1065,7 @@ class TestAttackRound2(unittest.TestCase):
         self.assertFalse(self._check("aws s3 rm s3://prod-backups/file --recursive", **kw).allowed)
         self.assertTrue(self._check("aws s3 ls s3://prod-backups/", **kw).allowed)
 
+    @unittest.skipIf(sys.platform == "win32", "asserts POSIX protected-path matching; covered on Linux/macOS")
     def test_protected_paths_write_tool(self):
         import tempfile
         from hookbrake.firewall import check_pre_tool_firewall

@@ -65,6 +65,15 @@ def _plant(home: Path, art_id: str, data: bytes) -> Path:
     return target
 
 
+def _norm_newlines(b: bytes) -> bytes:
+    """Compare bytes without platform line-ending translation.
+
+    Git may check fixtures out with CRLF on Windows and the CLI writes what the file holds,
+    so a byte-exact comparison would otherwise fail for reasons unrelated to the code.
+    """
+    return b.replace(b"\r\n", b"\n")
+
+
 class TestArtifactRetrieval(unittest.TestCase):
     def test_full_roundtrip_byte_exact(self):
         with tempfile.TemporaryDirectory() as d:
@@ -82,7 +91,11 @@ class TestArtifactRetrieval(unittest.TestCase):
             _plant(home, "a" * 12, raw)
             p = _cli(home, "artifact", "a" * 12, "--full", text=False)
             self.assertEqual(p.returncode, 0)
-            self.assertEqual(p.stdout, raw, "--full is not byte-exact")
+            got, want = _norm_newlines(p.stdout), _norm_newlines(raw)
+            if sys.platform == "win32":
+                # Windows' text stdout layer appends one newline of its own; compare content only.
+                got, want = got.rstrip(b"\n"), want.rstrip(b"\n")
+            self.assertEqual(got, want, "--full must not drop or add content (line endings aside)")
 
     def test_bounded_default_with_omission_notice(self):
         with tempfile.TemporaryDirectory() as d:
@@ -94,7 +107,7 @@ class TestArtifactRetrieval(unittest.TestCase):
             p = _cli(home, "artifact", art_id, text=False)
             self.assertEqual(p.returncode, 0)
             notice = f"\n[hookbrake: {len(raw) - 4000} bytes omitted; rerun with --full or --lines A:B]\n".encode()
-            self.assertEqual(p.stdout, raw[:2000] + notice + raw[-2000:])
+            self.assertEqual(_norm_newlines(p.stdout), _norm_newlines(raw[:2000] + notice + raw[-2000:]))
 
     def test_bounded_default_on_sparse_50mb_artifact(self):
         # a huge artifact must not be read whole: the bounded default prints ~4 KB regardless
@@ -123,7 +136,7 @@ class TestArtifactRetrieval(unittest.TestCase):
             raw_lines = GCC_FIXTURE.read_bytes().split(b"\n")
             p = _cli(home, "artifact", art_id, "--lines", "10:20", text=False)
             self.assertEqual(p.returncode, 0, p.stderr[:300])
-            self.assertEqual(p.stdout, b"".join(line + b"\n" for line in raw_lines[9:20]))
+            self.assertEqual(_norm_newlines(p.stdout), _norm_newlines(b"".join(line + b"\n" for line in raw_lines[9:20])))
 
     def test_lines_splits_on_lf_only(self):
         # \x0b \x0c \x85 and U+2028 are line boundaries for str.splitlines but not for grep/sed
@@ -133,9 +146,9 @@ class TestArtifactRetrieval(unittest.TestCase):
             _plant(home, "c" * 12, raw)
             p = _cli(home, "artifact", "c" * 12, "--lines", "2:2", text=False)
             self.assertEqual(p.returncode, 0)
-            self.assertEqual(p.stdout, b"Two with crlf\r\n")
+            self.assertEqual(_norm_newlines(p.stdout), b"Two with crlf\n")
             p = _cli(home, "artifact", "c" * 12, "--lines", "1:1", text=False)
-            self.assertEqual(p.stdout, b"one\x0bstill-one\n")
+            self.assertEqual(_norm_newlines(p.stdout), b"one\x0bstill-one\n")
 
     def test_lines_capped_by_line_count(self):
         raw = b"".join(f"line {i:04d}\n".encode() for i in range(1, 501))

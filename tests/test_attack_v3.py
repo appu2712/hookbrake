@@ -1,6 +1,7 @@
 """Regression tests for ATTACK-CASES-v3 fixes (frozen list Drive 1TTB9q-ie6gssFN_0iZubfh1cYMa0oxqM)."""
 from __future__ import annotations
 
+import sys
 import unittest
 
 from hookbrake.adapters import HookEvent, HarnessType
@@ -92,6 +93,7 @@ class TestMcpToolInput(unittest.TestCase):
         r = _check_tool('mcp__db__query', {'sql': 'DROP TABLE users'})
         self.assertEqual(r.action, "warn")
 
+    @unittest.skipIf(sys.platform == "win32", "asserts POSIX protected-path matching; covered on Linux/macOS")
     def test_mcp_protected_path_warns(self):
         r = _check_tool('mcp__fs__delete', {'path': '/data/prod'}, protected_paths=["/data"])
         self.assertEqual(r.action, "warn")

@@ -25,6 +25,7 @@ class Sigs(unittest.TestCase):
         self.assertIn("new failures 1: z", rerun_delta.describe(a, {"x": "1", "y": "2", "z": "3"}))
         self.assertIn("changed message 1: x", rerun_delta.describe(a, {"x": "9", "y": "2"}))
 
+@unittest.skipIf(sys.platform == "win32", "drives bash and grep; covered on Linux/macOS")
 class WrapRerun(unittest.TestCase):
     def run_wrap(self, d, outfile, capsys_buf):
         script = f"cat {outfile}; grep -q 'short test summary' {outfile} && exit 1; exit 0"

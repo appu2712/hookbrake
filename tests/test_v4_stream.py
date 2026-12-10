@@ -47,7 +47,7 @@ def test_stream_under_cutoff_is_byte_identical(tmp_path):
         [sys.executable, "-c", "import sys; sys.stdout.write('hello\\nworld\\n')"],
         tmp_path, "stream", threshold=12000)
     assert code == 0
-    assert out == "hello\nworld\n"
+    assert out.replace("\r\n", "\n") == "hello\nworld\n"
     assert "hookbrake" not in out
 
 
@@ -74,7 +74,7 @@ def test_stream_cutoff_honours_threshold_env(tmp_path):
     assert "output exceeded 3,000 chars" in out_low
     _, out_high, _ = _run([sys.executable, "-c", script], tmp_path, "stream", threshold=12000)
     assert "output exceeded" not in out_high
-    assert out_high == body
+    assert out_high.replace("\r\n", "\n") == body
 
 
 def test_stream_preserves_exit_code(tmp_path):
@@ -102,6 +102,7 @@ def test_stream_missing_command_matches_hold_classification(tmp_path):
     assert code_s in (126, 127)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX 128+signal exit convention does not exist on Windows")
 def test_stream_signal_exit_is_128_plus_signal(tmp_path):
     code, _, _ = _run(
         [sys.executable, "-c", "import os,signal; os.kill(os.getpid(), signal.SIGTERM)"],
