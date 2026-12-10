@@ -18,6 +18,18 @@
 | **Retry loops** | The 3rd identical failing command with no file change in between is blocked, so the agent has to change approach instead of burning quota. |
 | **Noisy output** | A 25 KB test log arrives as about 1 KB, with every failing test and assertion kept and the full log one command away. |
 
+## By the numbers
+
+Your agent re-reads the same big test log on every turn, and you pay for it each time. HookBrake hands it a shorter version that keeps every failing test and the exact error, with the full log one command away.
+
+**On tasks with large logs, that came up to 26% fewer tokens, 13% on average**, measured on Codex against the same agent without HookBrake.
+
+**At list prices, the same tasks came out 23% cheaper on average, up to 41%.**
+
+Where shortening would not save anything, your output is left exactly as it was.
+
+How we measured it, every run behind the numbers, and what they do not prove: [docs/measured-results.md](docs/measured-results.md)
+
 ## 30-second start
 
 ```bash
