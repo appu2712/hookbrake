@@ -255,6 +255,13 @@ class HookBrakeConfig:
     # assertion failed, so the agent re-ran) and its wins at 13,483 and above (ci8 0.806, dep7 0.822,
     # gtf 0.736). 10,000 sits in that gap. 0 disables the floor.
     digest_min_chars: int = 10000
+    # Per-output profit gate (v4h): the cost model from the counted runs decides whether compacting this
+    # output is predicted to save or only to hide. Off by default; when on it replaces the fixed threshold
+    # rule, with the size floor, the decisive-line keeper and the ratio guard still underneath it.
+    profit_gate: bool = False
+    profit_gate_run_tokens: int = 120000   # estimate of the run's total tokens (the model's T)
+    profit_gate_calls_after: int = 1       # estimate of later calls that re-read the output (N_after)
+    profit_gate_min_saving_pct: int = 95   # predicted cost ratio a compaction has to reach to be worth it
     # Fail-closed gate: a replacement is used only when a local token estimate says it is smaller (tokens.py).
     compact_token_gate: bool = True
     # Content-type compaction for JSON, diffs and aligned tables, gated per shape (shapes.py).
@@ -346,6 +353,7 @@ _BOOL_FIELDS = (
     "extended_firewall", "protect_agent_config",
     "rate_limit_warning",
     "compact_token_gate",
+    "profit_gate",
     "compact_shapes",
     "command_aware_compaction",
 )
@@ -356,6 +364,9 @@ _INT_FIELDS = (
     "compact_threshold_chars",
     "compact_min_input_chars",
     "digest_min_chars",
+    "profit_gate_run_tokens",
+    "profit_gate_calls_after",
+    "profit_gate_min_saving_pct",
     "session_max_steps",
     "session_max_minutes",
     "session_max_same_command",
@@ -486,6 +497,20 @@ def load_config(cwd: str | Path | None = None) -> HookBrakeConfig:
     # small-output tasks where digesting costs more steps than it saves (suite: losses <=5.4k
     # re-billed chars, wins >=13.9k). Fail-safe: unset, unparsable, or <=0 keeps the configured
     # value (never raises, never disables policy fields).
+    if os.environ.get("HOOKBRAKE_PROFIT_GATE", "").strip().lower() in ("1", "true", "yes", "on"):
+        cfg.profit_gate = True
+    for _env_name, _attr in (("HOOKBRAKE_PROFIT_GATE_RUN_TOKENS", "profit_gate_run_tokens"),
+                             ("HOOKBRAKE_PROFIT_GATE_CALLS_AFTER", "profit_gate_calls_after"),
+                             ("HOOKBRAKE_PROFIT_GATE_MIN_SAVING_PCT", "profit_gate_min_saving_pct")):
+        _raw = os.environ.get(_env_name)
+        if _raw is None:
+            continue
+        try:
+            _v = int(str(_raw).strip())
+            if _v >= 0:
+                setattr(cfg, _attr, _v)
+        except (TypeError, ValueError):
+            pass
     env_floor = os.environ.get("HOOKBRAKE_DIGEST_MIN_CHARS")
     if env_floor is not None:
         try:
