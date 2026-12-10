@@ -214,6 +214,72 @@ def _dedup_repeated_lines(text: str) -> str:
 _MAX_LINE = 400
 _FAILURE_ID_LINE = re.compile(r"^\s*(?:FAILED|FAIL|ERROR|--- FAIL:|not ok)\b")
 
+# v3f decisive lines: the digest must never fold the lines that decide what to do next. A recorded run
+# (10 Dec 2026, free model) kept the pass/fail counts but dropped the assertion, the model read the
+# output as truncated and spent six turns re-reading files it had already read; the task cost 1.33x
+# bare. So the test id, the assertion line and the expected-vs-actual lines are kept verbatim at any
+# size, whatever budget the digest is working to.
+_DECISIVE_LINE = re.compile(
+    r"(?:^\s*(?:FAILED|FAIL|ERROR|--- FAIL:|not ok)\b"          # test ids
+    r"|^\s*>?\s*(?:E\s+)?assert\b"                            # assertion lines (pytest "E   assert", bare assert)
+    r"|^\s*E\s+\w+Error\b"                                    # the exception line under an assertion
+    r"|^\s*(?:Expected|Actual|Received)\b"                      # pytest/jest expected vs actual
+    r"|but got\b)"                                              # generic expected-vs-actual prose
+)
+
+
+# The decisive block rides outside the documented size bound, up to this share of the raw output. Past it the
+# digest is no longer saving enough to justify the extra lines, and the whole output passes through untouched.
+_DECISIVE_MAX_RATIO = 0.9
+_DECISIVE_HEAD = "... [hookbrake: decisive lines kept verbatim below"
+
+
+def _decisive_indexed(text: str) -> "List[tuple[int, str]]":
+    """(line number, line) for every decisive line, in log order (duplicates dropped)."""
+    out: "List[tuple[int, str]]" = []
+    seen = set()
+    for i, ln in enumerate(text.splitlines()):
+        if not _DECISIVE_LINE.search(ln):
+            continue
+        key = ln.strip()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        out.append((i, ln))
+    return out
+
+
+def _decisive_lines(text: str) -> List[str]:
+    """The lines that must survive any fold, verbatim and in log order (duplicates dropped)."""
+    return [ln for _, ln in _decisive_indexed(text)]
+
+
+def _decisive_plan(candidate: str, text: str) -> "Optional[str]":
+    """The block that puts every decisive line the candidate lost back, verbatim, or None when nothing was lost.
+
+    Neighbouring decisive lines stay together, so the block never shows half of an "Expected:"/"Received:" pair,
+    and the lines come back in log order. Like the complete id list, the block rides outside the documented size
+    bound (min(raw, 2 x threshold)): it is what the fold would otherwise hide. It is not unbounded, though - the
+    caller passes the whole output through untouched when the digest plus its decisive lines would reach
+    _DECISIVE_MAX_RATIO of the raw size, because at that point the saving does not pay for the extra lines.
+    """
+    present = {ln.strip() for ln in candidate.splitlines()}
+    missing = [(i, ln) for i, ln in _decisive_indexed(text) if ln.strip() not in present]
+    if not missing:
+        return None
+    groups: "List[List[tuple[int, str]]]" = []
+    for item in missing:
+        if groups and item[0] == groups[-1][-1][0] + 1:
+            groups[-1].append(item)
+        else:
+            groups.append([item])
+    kept: List[str] = []
+    for group in groups:
+        kept.extend(ln for _, ln in group)
+    head = (f"... [hookbrake: decisive lines kept verbatim below (test id, assertion, expected vs actual); "
+            f"the digest would have dropped {len(kept)} of them] ...")
+    return "\n".join([head] + kept)
+
 
 def _clip_line(line: str) -> str:
     """
@@ -898,11 +964,24 @@ _ID_LIST_BUDGET = 8000
 _ID_LIST_FILE_MAX = 12
 
 
+def _strip_decisive_block(text: str) -> str:
+    """Remove the v3f decisive-line block. Like the v3b id block it rides OUTSIDE the documented total cap: it is
+    the assertion, the expected-vs-actual values and the test ids the fold would otherwise hide. Cap accounting
+    therefore measures the bounded part only."""
+    i = text.find(_DECISIVE_HEAD)
+    if i == -1:
+        return text
+    j = text.find("\n[hookbrake: compacted", i)
+    return text[:i] if j == -1 else text[:i] + text[j:]
+
+
 def _strip_id_block(text: str) -> str:
     """Remove the v3b complete failed-test id block from an assembled output. The id block rides OUTSIDE the
     documented total cap (min(raw, 2 x threshold)): an id line costs tens of characters while the archive
     retrieval it prevents costs a whole agent turn (measured ~35-38k cached tokens on LV3-typ), so the list is
-    always inlined in full. Cap accounting therefore measures everything except this block."""
+    always inlined in full. Cap accounting therefore measures everything except this block, and except the v3f
+    decisive-line block (_strip_decisive_block), which rides outside the cap for the same reason."""
+    text = _strip_decisive_block(text)
     k = text.find("failed/errored tests, grouped by file")
     if k == -1:
         return text
@@ -1145,30 +1224,53 @@ def _compact_output_impl(
             _overhead += 1 + len(_fake_hint)
         else:
             _overhead += 1 + len("[hookbrake: no raw log saved; failures not shown cannot be recovered here, rerun to see them]")
-        _total_budget = 2 * threshold_chars - _overhead
-        digest = _pytest_failure_digest(candidate, _total_budget)
-        if digest is not None:
-            candidate = digest if len(digest) <= len(candidate) else candidate
-            strategy = "pytest_digest" if strategy == "none" else f"{strategy}+pytest_digest"
-        else:
-            candidate_full = candidate
-            candidate = _failure_preserving_trim(candidate_full, threshold_chars, inventory=_inventory)
+        _cap = min(orig_len, 2 * threshold_chars)
+        _body_src = candidate
+
+        def _body(budget: int) -> "tuple[str, str]":
+            """The digested body for a total budget, and the strategy suffix it used."""
+            digest = _pytest_failure_digest(_body_src, budget)
+            if digest is not None:
+                return (digest if len(digest) <= len(_body_src) else _body_src), "+pytest_digest"
+            body = _failure_preserving_trim(_body_src, threshold_chars, inventory=_inventory)
             # The failure-preserving trim can overshoot its budget (it keeps every failing statement whole), so a
             # footer that grew (the retrieve handle) could push the total past the documented min(raw, 2 x threshold)
             # bound. Re-trim the body with a smaller budget until the assembled total fits.
-            _cap = min(orig_len, 2 * threshold_chars)
             for _ in range(6):
-                if len(candidate) + _overhead <= _cap:
+                if len(body) + _overhead <= _cap:
                     break
-                _budget = max(200, len(candidate) - max(100, len(candidate) + _overhead - _cap))
-                if _budget >= len(candidate):
+                _budget = max(200, len(body) - max(100, len(body) + _overhead - _cap))
+                if _budget >= len(body):
                     break
-                candidate = _failure_preserving_trim(candidate_full, _budget, inventory=_inventory)
-            reps = _representative_digests(candidate_full, _total_budget - len(candidate) - 1)
-            strategy = "head_tail" if strategy == "none" else f"{strategy}+head_tail"
+                body = _failure_preserving_trim(_body_src, _budget, inventory=_inventory)
+            reps = _representative_digests(_body_src, budget - len(body) - 1)
+            suffix = "+head_tail"
             if reps:
-                candidate = candidate + "\n" + reps
-                strategy += "+failure_detail"
+                body = body + "\n" + reps
+                suffix += "+failure_detail"
+            return body, suffix
+
+        _base_strategy = strategy
+        _total_budget = 2 * threshold_chars - _overhead
+        candidate, _suffix = _body(_total_budget)
+        strategy = (_suffix.lstrip("+") if _base_strategy == "none" else _base_strategy + _suffix)
+
+        # v3f: the decisive lines the fold dropped come back verbatim, outside the size bound the way the
+        # complete id list already is. The guard is the ratio: when the digest plus its decisive lines reaches
+        # _DECISIVE_MAX_RATIO of the raw output, the saving no longer pays for the extra lines and the whole
+        # output passes through untouched instead of arriving as a mangled half-view.
+        _block = _decisive_plan(candidate, text)
+        if _block is not None:
+            if len(candidate) + 1 + len(_block) + _overhead > _DECISIVE_MAX_RATIO * orig_len:
+                return CompactionResult(
+                    text=text,
+                    was_compacted=False,
+                    original_chars=orig_len,
+                    final_chars=orig_len,
+                    strategy="decisive_ratio_passthrough",
+                )
+            candidate = candidate + "\n" + _block
+            strategy += "+decisive"
 
     if len(candidate) >= orig_len:
         return CompactionResult(

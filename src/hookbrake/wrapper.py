@@ -594,6 +594,13 @@ def run_wrapped_command(
         # threshold (v3e HOOKBRAKE_COMPACT_THRESHOLD_CHARS) small digestable logs pass through too.
         if cfg.compact_threshold_chars <= 2500 and 1500 <= len(combined) <= cfg.compact_threshold_chars and digestable_log(combined):
             eff_threshold = 1500
+        # v3f digest size floor: below the floor the digest hides more than it saves. The recorded
+        # runs lose at 5,486 and 6,254 chars (tsr 1.336 tokens / 1.264 cost, rbf 1.232 / 1.098: the
+        # agent re-ran because the digest hid the failing assertion) and win from 13,483 chars
+        # (ci8 0.806, dep7 0.822, gtf 0.736), so anything smaller passes through untouched.
+        # The redirected-file digest below is exempt: it inlines output the agent could not see.
+        if cfg.digest_min_chars > 0 and len(combined) < cfg.digest_min_chars:
+            eff_threshold = max(eff_threshold, len(combined) + 1)
         comp = compact_output(
             combined,
             threshold_chars=eff_threshold,

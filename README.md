@@ -283,6 +283,8 @@ max_unchanged_rereads = 3
 max_ping_pong_cycles = 4
 compact_threshold_chars = 4000
 compact_min_input_chars = 0   # opt-in: outputs up to this many characters pass through unchanged (0 = off)
+digest_min_chars = 10000      # below this, output passes through untouched: a digest there hides failure detail and
+                              # the agent re-runs, which costs more than the tokens saved (0 = off)
 compact_token_gate = true     # keep the original unless a local token estimate says the replacement is smaller
 compact_shapes = false        # opt-in: also compact large JSON, diffs and aligned tables (each shape gated)
 recovery_pointer = "path"     # or "handle": markers print 'recover: hookbrake artifact <id>' instead of the log path

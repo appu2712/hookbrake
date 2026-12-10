@@ -159,7 +159,7 @@ class TestRealWrapStdoutGoldens(unittest.TestCase):
         fixture = FIX / "noisy_pytest_1fail59pass.txt"
         cmdfile = work / "cmd.sh"
         cmdfile.write_text(f"cat '{fixture}'\n", encoding="utf-8")
-        env = dict(os.environ, PYTHONPATH=SRC, HOOKBRAKE_HOME=str(home))
+        env = dict(os.environ, PYTHONPATH=SRC, HOOKBRAKE_HOME=str(home), **{"HOOKBRAKE_DIGEST_MIN_CHARS": "0"})
         return subprocess.run(
             [sys.executable, "-c",
              "import sys; from hookbrake.cli import main; sys.exit(main())",

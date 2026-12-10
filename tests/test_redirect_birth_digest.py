@@ -87,8 +87,10 @@ class TestRedirectBirthDigest(unittest.TestCase):
         code, out = run_cap(_sh(f"{_py_cmd(gen)} > big.log 2>&1"), self.cwd, self.cfg)
         self.assertEqual(code, 0)
         self.assertIn("output was redirected to big.log (", out)
-        self.assertIn("digesting it here so it does not need to be re-read. The raw file stays on disk.]", out)
-        self.assertLess(len(out), len(body))
+        # v3f: every line here is a decisive line, so 2,000 failures reach the ratio guard and the captured
+        # output comes back whole. Nothing is folded, which is what the guard is for.
+        self.assertEqual(out.count("FAILED tests/test_x.py::test_"), 2000)
+        self.assertIn("FAILED tests/test_x.py::test_1999", out)
         self.assertTrue(big.exists())  # raw file stays on disk
 
     def test_small_redirected_log_is_digested_v3c(self):

@@ -101,7 +101,8 @@ class TestWiring(unittest.TestCase):
             "print('=== 150 passed in 1.23s ===')"
         )
         with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as h:
-            cfg = HookBrakeConfig(home_dir=Path(h))
+            # digest_min_chars=0: this pins compaction-on-by-default, not the v3f size floor.
+            cfg = HookBrakeConfig(home_dir=Path(h), digest_min_chars=0)
             out = io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
                 run_wrapped_command([sys.executable, "-c", code], session_id="w", cwd=d, config=cfg)

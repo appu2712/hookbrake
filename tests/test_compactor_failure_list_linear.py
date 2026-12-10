@@ -14,7 +14,12 @@ class TestFailureListLinear(unittest.TestCase):
         self.assertLess(time.time() - t, 5)
         self.assertIn("FAILED tests/test_a.py::test_0 ", res.text)
         self.assertIn("test_39999", res.text)
-        self.assertIn("lines that look like failures", res.text)
+        # v3f: 40,000 failure lines are 40,000 decisive lines, so the digest plus its decisive block reaches
+        # the ratio guard and the output comes back untouched; the ends are then trivially both present.
+        if res.was_compacted:
+            self.assertIn("lines that look like failures", res.text)
+        else:
+            self.assertEqual(res.strategy, "decisive_ratio_passthrough")
 
     def test_ids_and_other_failure_lines_both_listed(self):
         lines = ["FAILED tests/test_a.py::test_%d" % i for i in range(300)] + ["error: bad thing %d" % i for i in range(300)]

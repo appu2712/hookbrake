@@ -89,5 +89,147 @@ tests/test_many_fail.py:16: AssertionError
 ... [hookbrake: full detail for 4 of 40 failures; all 40 failed ids listed below; shown blocks need no lookup] ...
 ... [hookbrake: all 40 failed/errored tests, grouped by file; raw log only for source context] ...
 tests/test_many_fail.py: test_check_00, test_check_01, test_check_02, test_check_03, test_check_04, test_check_05, test_check_06, test_check_07, test_check_08, test_check_09, test_check_10, test_check_11, test_check_12, test_check_13, test_check_14, test_check_15, test_check_16, test_check_17, test_check_18, test_check_19, test_check_20, test_check_21, test_check_22, test_check_23, test_check_24, test_check_25, test_check_26, test_check_27, test_check_28, test_check_29, test_check_30, test_check_31, test_check_32, test_check_33, test_check_34, test_check_35, test_check_36, test_check_37, test_check_38, test_check_39
-[hookbrake: compacted 20,074 -> 6,992 chars (-65.2%) | retrieve full output: hookbrake retrieve hb-428edcf4d0ca | raw log: {ARTDIR}/428edcf4d0ca.log]
+... [hookbrake: decisive lines kept verbatim below (test id, assertion, expected vs actual); the digest would have dropped 141 of them] ...
+>       assert got == 4 * 2 + 1, 'mismatch in case 4: got %r' % got
+E       AssertionError: mismatch in case 4: got 8
+E       assert 8 == ((4 * 2) + 1)
+>       assert got == 5 * 2 + 1, 'mismatch in case 5: got %r' % got
+E       AssertionError: mismatch in case 5: got 10
+E       assert 10 == ((5 * 2) + 1)
+>       assert got == 6 * 2 + 1, 'mismatch in case 6: got %r' % got
+E       AssertionError: mismatch in case 6: got 12
+E       assert 12 == ((6 * 2) + 1)
+>       assert got == 7 * 2 + 1, 'mismatch in case 7: got %r' % got
+E       AssertionError: mismatch in case 7: got 14
+E       assert 14 == ((7 * 2) + 1)
+>       assert got == 8 * 2 + 1, 'mismatch in case 8: got %r' % got
+E       AssertionError: mismatch in case 8: got 16
+E       assert 16 == ((8 * 2) + 1)
+>       assert got == 9 * 2 + 1, 'mismatch in case 9: got %r' % got
+E       AssertionError: mismatch in case 9: got 18
+E       assert 18 == ((9 * 2) + 1)
+>       assert got == 10 * 2 + 1, 'mismatch in case 10: got %r' % got
+E       AssertionError: mismatch in case 10: got 20
+E       assert 20 == ((10 * 2) + 1)
+>       assert got == 11 * 2 + 1, 'mismatch in case 11: got %r' % got
+E       AssertionError: mismatch in case 11: got 22
+E       assert 22 == ((11 * 2) + 1)
+>       assert got == 12 * 2 + 1, 'mismatch in case 12: got %r' % got
+E       AssertionError: mismatch in case 12: got 24
+E       assert 24 == ((12 * 2) + 1)
+>       assert got == 13 * 2 + 1, 'mismatch in case 13: got %r' % got
+E       AssertionError: mismatch in case 13: got 26
+E       assert 26 == ((13 * 2) + 1)
+>       assert got == 14 * 2 + 1, 'mismatch in case 14: got %r' % got
+E       AssertionError: mismatch in case 14: got 28
+E       assert 28 == ((14 * 2) + 1)
+>       assert got == 15 * 2 + 1, 'mismatch in case 15: got %r' % got
+E       AssertionError: mismatch in case 15: got 30
+E       assert 30 == ((15 * 2) + 1)
+>       assert got == 16 * 2 + 1, 'mismatch in case 16: got %r' % got
+E       AssertionError: mismatch in case 16: got 32
+E       assert 32 == ((16 * 2) + 1)
+>       assert got == 17 * 2 + 1, 'mismatch in case 17: got %r' % got
+E       AssertionError: mismatch in case 17: got 34
+E       assert 34 == ((17 * 2) + 1)
+>       assert got == 18 * 2 + 1, 'mismatch in case 18: got %r' % got
+E       AssertionError: mismatch in case 18: got 36
+E       assert 36 == ((18 * 2) + 1)
+>       assert got == 19 * 2 + 1, 'mismatch in case 19: got %r' % got
+E       AssertionError: mismatch in case 19: got 38
+E       assert 38 == ((19 * 2) + 1)
+>       assert got == 20 * 2 + 1, 'mismatch in case 20: got %r' % got
+E       AssertionError: mismatch in case 20: got 40
+E       assert 40 == ((20 * 2) + 1)
+>       assert got == 21 * 2 + 1, 'mismatch in case 21: got %r' % got
+E       AssertionError: mismatch in case 21: got 42
+E       assert 42 == ((21 * 2) + 1)
+>       assert got == 22 * 2 + 1, 'mismatch in case 22: got %r' % got
+E       AssertionError: mismatch in case 22: got 44
+E       assert 44 == ((22 * 2) + 1)
+>       assert got == 23 * 2 + 1, 'mismatch in case 23: got %r' % got
+E       AssertionError: mismatch in case 23: got 46
+E       assert 46 == ((23 * 2) + 1)
+>       assert got == 24 * 2 + 1, 'mismatch in case 24: got %r' % got
+E       AssertionError: mismatch in case 24: got 48
+E       assert 48 == ((24 * 2) + 1)
+>       assert got == 25 * 2 + 1, 'mismatch in case 25: got %r' % got
+E       AssertionError: mismatch in case 25: got 50
+E       assert 50 == ((25 * 2) + 1)
+>       assert got == 26 * 2 + 1, 'mismatch in case 26: got %r' % got
+E       AssertionError: mismatch in case 26: got 52
+E       assert 52 == ((26 * 2) + 1)
+>       assert got == 27 * 2 + 1, 'mismatch in case 27: got %r' % got
+E       AssertionError: mismatch in case 27: got 54
+E       assert 54 == ((27 * 2) + 1)
+>       assert got == 28 * 2 + 1, 'mismatch in case 28: got %r' % got
+E       AssertionError: mismatch in case 28: got 56
+E       assert 56 == ((28 * 2) + 1)
+>       assert got == 29 * 2 + 1, 'mismatch in case 29: got %r' % got
+E       AssertionError: mismatch in case 29: got 58
+E       assert 58 == ((29 * 2) + 1)
+>       assert got == 30 * 2 + 1, 'mismatch in case 30: got %r' % got
+E       AssertionError: mismatch in case 30: got 60
+E       assert 60 == ((30 * 2) + 1)
+>       assert got == 31 * 2 + 1, 'mismatch in case 31: got %r' % got
+E       AssertionError: mismatch in case 31: got 62
+E       assert 62 == ((31 * 2) + 1)
+>       assert got == 32 * 2 + 1, 'mismatch in case 32: got %r' % got
+E       AssertionError: mismatch in case 32: got 64
+E       assert 64 == ((32 * 2) + 1)
+>       assert got == 33 * 2 + 1, 'mismatch in case 33: got %r' % got
+E       AssertionError: mismatch in case 33: got 66
+E       assert 66 == ((33 * 2) + 1)
+>       assert got == 34 * 2 + 1, 'mismatch in case 34: got %r' % got
+E       AssertionError: mismatch in case 34: got 68
+E       assert 68 == ((34 * 2) + 1)
+>       assert got == 35 * 2 + 1, 'mismatch in case 35: got %r' % got
+E       AssertionError: mismatch in case 35: got 70
+E       assert 70 == ((35 * 2) + 1)
+>       assert got == 36 * 2 + 1, 'mismatch in case 36: got %r' % got
+E       AssertionError: mismatch in case 36: got 72
+E       assert 72 == ((36 * 2) + 1)
+>       assert got == 37 * 2 + 1, 'mismatch in case 37: got %r' % got
+E       AssertionError: mismatch in case 37: got 74
+E       assert 74 == ((37 * 2) + 1)
+>       assert got == 38 * 2 + 1, 'mismatch in case 38: got %r' % got
+E       AssertionError: mismatch in case 38: got 76
+E       assert 76 == ((38 * 2) + 1)
+>       assert got == 39 * 2 + 1, 'mismatch in case 39: got %r' % got
+E       AssertionError: mismatch in case 39: got 78
+E       assert 78 == ((39 * 2) + 1)
+FAILED tests/test_many_fail.py::test_check_00 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_01 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_02 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_03 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_04 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_05 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_06 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_07 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_08 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_09 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_10 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_11 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_12 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_13 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_14 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_15 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_16 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_17 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_18 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_19 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_20 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_21 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_22 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_23 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_24 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_25 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_26 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_27 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_28 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_29 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_30 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_31 - AssertionError: mismatch in c...
+FAILED tests/test_many_fail.py::test_check_32 - AssertionError: mismatch in c...
+[hookbrake: compacted 20,074 -> 15,409 chars (-23.2%) | raw log: {ARTDIR}/428edcf4d0ca.log]
 [hookbrake: some failures are not shown here. to list the FAILED, ERROR and E lines: grep -E '^(FAILED|ERROR|E  )' {ARTDIR}/428edcf4d0ca.log (matching lines only, no surrounding context). Check the failures shown above first: this log is only needed for failures not shown or for source context. The size limit is the compact_threshold_chars setting.]

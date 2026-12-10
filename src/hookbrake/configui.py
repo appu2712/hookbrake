@@ -213,6 +213,7 @@ SETTING_INFO: Dict[str, str] = {
     "max_ping_pong_cycles": "Stop after this many back-and-forth cycles between two tools",
     "compact_threshold_chars": "Summarize tool outputs longer than this many characters",
     "compact_min_input_chars": "Never summarize outputs shorter than this many characters",
+    "digest_min_chars": "Never digest outputs shorter than this many characters (the digest hides detail it cannot earn back below this size; 0 = no floor)",
     "compact_token_gate": "Keep the original when the local token estimate says the replacement is not smaller",
     "compact_shapes": "Also shrink large JSON, diffs and aligned tables (each gated on the token estimate)",
     "command_aware_compaction": "Never elide file-read/review output; compact bulk and test output only",

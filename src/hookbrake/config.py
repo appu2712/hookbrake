@@ -249,6 +249,12 @@ class HookBrakeConfig:
     max_ping_pong_cycles: int = 4
     compact_threshold_chars: int = 2500
     compact_min_input_chars: int = 0  # 0 = off. Outputs up to this many chars pass through unchanged.
+    # Size floor for the digest (v3f): below this many characters of captured output the digest
+    # passes the output through untouched. The recorded runs put the digest's losses at 5,486 and
+    # 6,254 chars of output (tsr 1.336 tokens / 1.264 cost, rbf 1.232 / 1.098: the digest hid which
+    # assertion failed, so the agent re-ran) and its wins at 13,483 and above (ci8 0.806, dep7 0.822,
+    # gtf 0.736). 10,000 sits in that gap. 0 disables the floor.
+    digest_min_chars: int = 10000
     # Fail-closed gate: a replacement is used only when a local token estimate says it is smaller (tokens.py).
     compact_token_gate: bool = True
     # Content-type compaction for JSON, diffs and aligned tables, gated per shape (shapes.py).
@@ -349,6 +355,7 @@ _INT_FIELDS = (
     "max_ping_pong_cycles",
     "compact_threshold_chars",
     "compact_min_input_chars",
+    "digest_min_chars",
     "session_max_steps",
     "session_max_minutes",
     "session_max_same_command",
@@ -360,7 +367,7 @@ _INT_FIELDS = (
     "rate_limit_repeat_window_secs",
     "command_aware_hard_cap_chars",
 )
-_ZERO_OK_INTS = ("compact_min_input_chars", "session_max_steps", "session_max_minutes", "session_max_same_command", "project_token_budget", "action_log_max_bytes")
+_ZERO_OK_INTS = ("compact_min_input_chars", "digest_min_chars", "session_max_steps", "session_max_minutes", "session_max_same_command", "project_token_budget", "action_log_max_bytes")
 _LIST_FIELDS = ("custom_block_patterns", "readonly_poll_commands", "protected_paths")
 # Enum fields and their allowed values, ordered LEAST tightening first: a repo config may only
 # move a value towards the end of the tuple (see _restrict_repo).
@@ -479,6 +486,14 @@ def load_config(cwd: str | Path | None = None) -> HookBrakeConfig:
     # small-output tasks where digesting costs more steps than it saves (suite: losses <=5.4k
     # re-billed chars, wins >=13.9k). Fail-safe: unset, unparsable, or <=0 keeps the configured
     # value (never raises, never disables policy fields).
+    env_floor = os.environ.get("HOOKBRAKE_DIGEST_MIN_CHARS")
+    if env_floor is not None:
+        try:
+            fv = int(str(env_floor).strip())
+            if fv >= 0:
+                cfg.digest_min_chars = fv
+        except (TypeError, ValueError):
+            pass
     env_thr = os.environ.get("HOOKBRAKE_COMPACT_THRESHOLD_CHARS")
     if env_thr is not None:
         try:
