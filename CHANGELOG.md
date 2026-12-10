@@ -1,20 +1,32 @@
-## Unreleased
-
-Two compaction changes, both aimed at one measured loss: on outputs under about 6k characters the digest hid the
-failure detail, the agent read the result as truncated and re-ran the work, and the task cost 1.33x bare.
-
-- **`digest_min_chars` (default 10,000) is a size floor in front of the digest.** Below it the output passes
-  through untouched. The floor comes from the counted runs, not the 6k headline: losses at 5,486 and 6,254
-  characters, wins from 13,483 up, so the floor sits in the gap. Configurable (`digest_min_chars`,
-  `HOOKBRAKE_DIGEST_MIN_CHARS`); 0 restores the old behaviour.
-- **The digest keeps the decisive lines verbatim.** Assertion lines, expected-vs-actual values and test ids are
-  re-attached after any fold, neighbouring lines together (an `Expected:` never appears without its `Received:`).
-  The block rides outside the documented size bound, the same way the complete id list does. It is not unbounded:
-  when the digest plus its decisive lines would reach 90% of the raw output, the whole output passes through
-  untouched instead: that only happens when the decisive lines are nearly all of the log, where the saving does
-  not pay for the extra lines.
-
 # Changelog
+
+## 0.5.0 (not published)
+
+The measured release. The numbers on the front page come from this build: 13% fewer tokens on average and up to 26% on tasks with large logs, 23% cheaper at list prices and up to 41%, on the five tasks whose largest output was 13,000 characters or more. Every run, and what it does not prove, is in [docs/measured-results.md](docs/measured-results.md).
+
+### On by default (what changes after upgrading)
+- **A size floor in front of the digest.** Outputs under `digest_min_chars` (default 10,000 characters) pass through untouched. The floor comes from the counted runs, not a guess: the digest lost at 5,486 and 6,254 characters, where it hid which assertion failed and the agent re-ran the work, and won from 13,483 up. Set `digest_min_chars = 0` to restore the old behaviour.
+- **The digest keeps the decisive lines verbatim.** Assertion lines, expected-vs-actual values and test ids are re-attached after any fold, neighbours together, so an `Expected:` never appears without its `Received:`. The block rides outside the documented size bound the same way the complete id list does. It is not unbounded: when the digest plus its decisive lines would reach 90% of the raw output, the whole output passes through untouched instead.
+- **The digest footer names the retrieve handle** next to the raw-log path, so the full original is one command away.
+
+### Opt-in, off by default (unchanged behaviour)
+- **Profit gate (`profit_gate`).** Decides per output whether compacting it is predicted to save cost, using the model fitted on the counted runs. `profit_gate_run_tokens`, `profit_gate_calls_after` and `profit_gate_min_saving_pct` tune it. Off by default: it replaces the threshold rule with a prediction, and the prediction cannot see a behaviour change.
+- The sixteen optional features from 0.4.x are unchanged and still off, listed by `hookbrake features list`. Each stays fail-safe (an internal error skips it, the command still runs, one note to stderr) and switchable alone with `HOOKBRAKE_DISABLE`.
+
+### Session caps default
+`session_caps_enabled` now defaults to `false`, like every other optional feature, so `hookbrake features list` shows every feature as off. **At the default limits this is a no-op:** `session_max_steps`, `session_max_minutes` and `session_max_same_command` all default to 0, and a limit of 0 never fired before or after. The switch matters only once a limit is set, and then it has to be on: a config that sets a limit without `session_caps_enabled = true` no longer caps.
+
+### Also in this release
+- `hookbrake features list` no longer promises budget blocking that the defaults do not deliver: the budget line says it warns at 80% and at 100% while `project_budget_warn_only` is true, and says "block" only when blocking is on.
+- Two test files pin the rules this release leans on: every optional feature off by default, honouring `HOOKBRAKE_DISABLE` and skipped on error (`tests/test_feature_defaults.py`), and each feature on alone and all of them at once with the firewall, redaction and digest still working (`tests/test_feature_matrix.py`).
+- New docs: `docs/mcp-setup.md` (installing the MCP server in Claude Desktop, Claude Code, Codex, Gemini CLI and VS Code, with verification steps), `docs/measured-results.md` (every comparison row and the limits), and a README front page with the mark, the measured line and the feature list.
+
+### Not claimed
+- No per-task guarantee. Typical error on a prediction is 0.06-0.10 on the ratio, worst observed 0.36.
+- Nothing for Claude, Cursor, IDEs or API-billed usage; none were tested.
+- No cost claim for Antigravity; the price table there is assumed.
+- The cost figures are list-price equivalents on subscription accounts, not bills.
+- No saving claimed on outputs under about 8,000 characters.
 
 ## 0.4.2 (2026-12-10, published)
 
