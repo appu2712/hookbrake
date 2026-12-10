@@ -285,6 +285,11 @@ compact_threshold_chars = 4000
 compact_min_input_chars = 0   # opt-in: outputs up to this many characters pass through unchanged (0 = off)
 digest_min_chars = 10000      # below this, output passes through untouched: a digest there hides failure detail and
                               # the agent re-runs, which costs more than the tokens saved (0 = off)
+profit_gate = false           # opt-in: decide per output whether compacting it is predicted to save, from the
+                              # counted-run cost model, instead of the size threshold alone
+profit_gate_run_tokens = 120000   # the run's total tokens, for the model's share-of-run estimate
+profit_gate_calls_after = 1       # how many later calls re-read this output
+profit_gate_min_saving_pct = 95   # predicted cost ratio a compaction has to reach to be worth it
 compact_token_gate = true     # keep the original unless a local token estimate says the replacement is smaller
 compact_shapes = false        # opt-in: also compact large JSON, diffs and aligned tables (each shape gated)
 recovery_pointer = "path"     # or "handle": markers print 'recover: hookbrake artifact <id>' instead of the log path
