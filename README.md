@@ -80,9 +80,9 @@ FAILED test_big.py::test_total_rounds_up - assert (1.1 + 2.2) == 3.3
 
 `hookbrake retrieve hb-27a7e14b49fe` prints that full original, byte for byte. It is one command's output, not a whole session.
 
-## Token savings: next stage, benchmarking
+## Token savings
 
-Compaction shrinks a single tool output, as above. **No whole-session token or cost saving is claimed on this page, and no number is promised** until the counted benchmark finishes. The protocol is written down in [docs/measurement-methodology.md](docs/measurement-methodology.md) before any run, so the result can be checked rather than trusted.
+The measured result, every run behind it, and what it does not prove: [docs/measured-results.md](docs/measured-results.md). The protocol those runs followed: [docs/measurement-methodology.md](docs/measurement-methodology.md).
 
 ## Where it fits next to a sandbox
 
