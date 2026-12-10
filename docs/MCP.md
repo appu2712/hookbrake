@@ -15,6 +15,8 @@ Modern results for `server/discover` and `tools/list` carry `ttlMs` (60000) and 
 
 Tested with a scripted peer and a real stdio subprocess. An independent review (not part of this repo's tests) exercised the legacy 2025-11-25 handshake with the Python MCP SDK 2.3.0 and MCP Inspector 2.17.0 over stdio (list, call, errors). The modern 2026-07-28 path has only raw-protocol probes, no real client. No hosting app (Claude, Cursor, etc.) was tried.
 
+Per-platform setup (Claude Desktop, Claude Code, Codex, Gemini CLI, VS Code, Cursor), the exact command and how to verify a connection: [mcp-setup.md](mcp-setup.md).
+
 Example client config (verify the exact file and keys in your client's docs):
 
     { "command": "hookbrake", "args": ["mcp"] }
