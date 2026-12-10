@@ -16,6 +16,8 @@ or 5% to 22% fewer). The best single task measured 0.736 (26% fewer); one task's
 
 That is the whole claim. It is scoped to these tasks, this agent and these limits.
 
+**Which build.** The runs behind these numbers used the digest build that ships in the next release (0.5.0): the size floor, the decisive-line keeper and the ratio guard are part of it. The 0.4.2 on PyPI today predates them, so installing from PyPI now does not give you this build.
+
 ## The comparisons
 
 | Task | Build | Agent | Largest output (chars) | Token ratio | Cost ratio | n pairs | Pass hook vs bare |
