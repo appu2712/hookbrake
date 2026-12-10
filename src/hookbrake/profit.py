@@ -1,0 +1,83 @@
+"""Per-output profit gate: is compacting this output predicted to save, or only to hide?
+
+The counted runs give a model of what a digest saves on a run. From the 591-run cost model (30 same-batch
+comparisons, 28 Codex pairs, 10 Dec 2026):
+
+    X = ((S - s) / 4) * (N_after + 1) / T
+    token ratio = 0.978 * e ** (-0.64 * X)
+
+where S is the largest tool output in characters, s is what the compactor leaves of it, N_after is the number of
+tool calls after that output appears, T is the run's total tokens, and 4 characters is one token. The cost ratio
+follows the leverage measured in the same data: multiply the token change by about 1.6 when it is a compaction
+saving (about 0.4 when it is a call-count loss).
+
+Everything here is arithmetic on the output about to be compacted, so it costs no model quota. The gate answers
+one question: does this output's predicted cost ratio clear the bar for "a real saving"? If not, the output is
+left untouched, because a digest that saves little still costs the agent a turn to go and look.
+
+The model is honest about its limits: leave-one-task-out mean absolute error 0.088, worst 0.356, and its two
+largest misses were both cases where the digest changed what the agent did next, which nothing here can predict.
+So the gate is a floor on expected value, not a promise about any single run.
+"""
+import math
+from dataclasses import dataclass
+
+# List rates used in every counted batch, dollars per million tokens (Codex).
+FRESH_INPUT_USD_PER_M = 2.00
+CACHED_INPUT_USD_PER_M = 0.10
+OUTPUT_USD_PER_M = 10.00
+
+CHARS_PER_TOKEN = 4.0
+# Fit on the 28 Codex comparisons.
+TOKEN_RATIO_CEILING = 0.978
+TOKEN_RATIO_DECAY = 0.64
+# Measured leverage: a compaction saving moves cost about 1.6x the token change.
+COMPACTION_COST_LEVERAGE = 1.6
+
+
+def x_factor(chars_before: int, chars_after: int, calls_after: int, run_tokens: int) -> float:
+    """X, the modelled share of the run the saved characters would have been re-billed in."""
+    if run_tokens <= 0:
+        return 0.0
+    saved_tokens = max(0, chars_before - chars_after) / CHARS_PER_TOKEN
+    return saved_tokens * (max(0, calls_after) + 1) / float(run_tokens)
+
+
+def predict_token_ratio(x: float) -> float:
+    """Predicted token ratio for a compaction (1.0 = no change)."""
+    return TOKEN_RATIO_CEILING * math.exp(-TOKEN_RATIO_DECAY * max(0.0, x))
+
+
+def predict_cost_ratio(token_ratio: float) -> float:
+    """Predicted cost ratio. A token saving on compaction is worth more than its token share, because the
+    tokens it removes are the ones re-read fresh on every later call."""
+    return 1.0 - (1.0 - token_ratio) * COMPACTION_COST_LEVERAGE
+
+
+@dataclass(frozen=True)
+class GateDecision:
+    compact: bool
+    x: float
+    token_ratio: float
+    cost_ratio: float
+    reason: str
+
+
+def gate(chars_before: int, chars_after: int, calls_after: int, run_tokens: int,
+         min_saving_pct: int = 95) -> GateDecision:
+    """Decide whether compacting this output is predicted to be worth it.
+
+    `min_saving_pct` is the cost ratio a compaction has to beat to count as a real saving (95 means the
+    predicted cost has to come out at or below 0.95, which is where the model was right 8 times out of 10).
+    """
+    if chars_after >= chars_before:
+        return GateDecision(False, 0.0, 1.0, 1.0, "compaction would not shrink the output")
+    x = x_factor(chars_before, chars_after, calls_after, run_tokens)
+    token_ratio = predict_token_ratio(x)
+    cost_ratio = predict_cost_ratio(token_ratio)
+    threshold = min_saving_pct / 100.0
+    if cost_ratio > threshold:
+        return GateDecision(False, x, token_ratio, cost_ratio,
+                            f"predicted cost ratio {cost_ratio:.3f} is above {threshold:.2f}: not a real saving")
+    return GateDecision(True, x, token_ratio, cost_ratio,
+                        f"predicted cost ratio {cost_ratio:.3f} clears {threshold:.2f}")

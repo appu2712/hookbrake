@@ -13,6 +13,7 @@ from .adapters import HarnessType, HookEvent
 from .circuit_breaker import check_loop_breaker
 from .state import compute_git_state_hash
 import re as _re
+from .profit import gate as profit_gate
 from .compactor import CompactionResult, _pointer_display, compact_output, command_compaction_class, digestable_log
 
 _TESTLOG_RX = _re.compile(r"test session starts|\d+ (passed|failed)|ERROR collecting|=+ (FAILURES|ERRORS) =+|short test summary|Traceback \(most recent")
@@ -599,6 +600,25 @@ def run_wrapped_command(
         # agent re-ran because the digest hid the failing assertion) and win from 13,483 chars
         # (ci8 0.806, dep7 0.822, gtf 0.736), so anything smaller passes through untouched.
         # The redirected-file digest below is exempt: it inlines output the agent could not see.
+        # v4h per-output profit gate: the counted-run cost model decides whether compacting THIS output is
+        # predicted to save. The probe runs the compactor offline (no artifact, no quota) to learn what it
+        # would leave, then the gate compares the predicted cost ratio with the bar. Not a real saving means
+        # the output passes through untouched, which is what the model says is cheaper.
+        if cfg.profit_gate:
+            probe = compact_output(
+                combined,
+                threshold_chars=eff_threshold,
+                min_input_chars=cfg.compact_min_input_chars,
+                artifacts_dir=None,
+                token_gate=False,
+                shapes=cfg.compact_shapes,
+                pointer_mode=cfg.recovery_pointer,
+                banner=False,
+            )
+            decision = profit_gate(len(combined), len(probe.text), cfg.profit_gate_calls_after,
+                                   cfg.profit_gate_run_tokens, cfg.profit_gate_min_saving_pct)
+            if not decision.compact:
+                eff_threshold = max(eff_threshold, len(combined) + 1)
         if cfg.digest_min_chars > 0 and len(combined) < cfg.digest_min_chars:
             eff_threshold = max(eff_threshold, len(combined) + 1)
         comp = compact_output(
