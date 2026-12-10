@@ -1,13 +1,24 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/logo/hookbrake-mark-dark.png">
+  <img src="docs/logo/hookbrake-mark-light.png" width="96" alt="HookBrake">
+</picture>
+
 # HookBrake
 
-**Stops your AI coding agent from deleting your repo, leaking your API keys, or retrying the same failing command until your quota runs out.** Local, offline, one `pip install`, no dependencies.
+**Stops your AI coding agent from deleting your repo, leaking your API keys, or retrying the same failing command until your quota runs out. Local, offline, one pip install, no dependencies.**
 
 [![PyPI Version](https://img.shields.io/pypi/v/hookbrake.svg?color=blue)](https://pypi.org/project/hookbrake/)
 [![CI](https://github.com/appu2712/hookbrake/actions/workflows/ci.yml/badge.svg)](https://github.com/appu2712/hookbrake/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 
-> **0.4.2 is published on PyPI (2026-12-10).** `pip install hookbrake` installs 0.4.2. It fixes one Windows-only firewall gap: POSIX-style protected paths and system roots were never matched on Windows, so they are now blocked there as they already were on macOS and Linux. Nothing else changes. See the [changelog](CHANGELOG.md) for what is on by default and what stays opt-in, and the [release notes](https://github.com/appu2712/hookbrake/releases/tag/v0.4.2) for 0.4.2.
+**13% fewer tokens on average. Up to 26% on tasks with large logs. 23% cheaper at list prices, up to 41%.**
+
+Measured on Codex against the same agent without HookBrake, on the five tasks whose largest output was 13,000 characters or more. [Every run behind the numbers, and what they do not prove.](docs/measured-results.md)
+
+```bash
+pip install hookbrake && hookbrake setup
+```
 
 ## What it does
 
@@ -18,17 +29,17 @@
 | **Retry loops** | The 3rd identical failing command with no file change in between is blocked, so the agent has to change approach instead of burning quota. |
 | **Noisy output** | A 25 KB test log arrives as about 1 KB, with every failing test and assertion kept and the full log one command away. |
 
-## By the numbers
+## Optional features
 
-Your agent re-reads the same big test log on every turn, and you pay for it each time. HookBrake hands it a shorter version that keeps every failing test and the exact error, with the full log one command away.
+Off by default. Turn one on with `hookbrake features enable <name>`; each is skipped if it errors, and `HOOKBRAKE_DISABLE=<name>` turns one off for a single run. On by default are the command firewall, secret redaction, the loop breaker, the edit guard and output compaction.
 
-**On tasks with large logs, that came up to 26% fewer tokens, 13% on average**, measured on Codex against the same agent without HookBrake.
+**Budgets** - `budget`: warn at 80% and at 100% of a project's token budget. `caps`: stop a session past a step, time or repeat limit. `ratelimit`: warn when the API starts rate-limiting or a call repeats fast.
 
-**At list prices, the same tasks came out 23% cheaper on average, up to 41%.**
+**Safety** - `injection`: warn when tool output looks like instructions aimed at the model. `secret-scan`: warn on secrets with no known prefix. `package`: warn before installing a package that does not exist. `log`: tamper-evident record of what was blocked. `firewall-ext`: extra rules for Windows, cloud and databases. `protected-paths`: folders the agent may never delete or overwrite. `mcp-vet`: scan an MCP server's tool text for injection-style content.
 
-Where shortening would not save anything, your output is left exactly as it was.
+**Cost** - `mcp-cost`: what an MCP server's tool list costs in tokens. `reasoning`: hidden reasoning tokens per session. `report --by project`: token use per project. `latency`: how long each hook call takes.
 
-How we measured it, every run behind the numbers, and what they do not prove: [docs/measured-results.md](docs/measured-results.md)
+**Output** - `style`: ask once per session for shorter replies. `shapes`: shrink big JSON, diffs and tables, saying what was elided.
 
 ## 30-second start
 

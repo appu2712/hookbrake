@@ -146,6 +146,16 @@ def effective(cfg: HookBrakeConfig) -> Dict[str, Any]:
     return {k: getattr(cfg, k) for k in known_keys()}
 
 
+def _feature_summary(cfg: HookBrakeConfig, name: str, summary: str) -> str:
+    """The line as the effective settings make it, so the table cannot promise blocking that is off."""
+    if name == "budget":
+        if getattr(cfg, "project_budget_warn_only", True):
+            return ("Warn at 80% and at 100% of a project's token budget (blocking off: "
+                    "project_budget_warn_only = true)")
+        return "Warn at 80% and block at 100% of a project's token budget"
+    return summary
+
+
 def features_table(cfg: HookBrakeConfig) -> str:
     lines = ["Optional features and their current state (enable with `hookbrake features enable NAME`):", ""]
     for name, summary, switch in FEATURE_INFO:
@@ -153,7 +163,7 @@ def features_table(cfg: HookBrakeConfig) -> str:
             state = "command"
         else:
             state = "on " if getattr(cfg, switch, False) else "off"
-        lines.append(f"  {name:<15} {state:<7} {summary}")
+        lines.append(f"  {name:<15} {state:<7} {_feature_summary(cfg, name, summary)}")
     lines += [
         "",
         "  Change one feature without touching the rest: hookbrake features enable caps",
