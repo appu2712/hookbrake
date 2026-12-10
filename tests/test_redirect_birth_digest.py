@@ -26,7 +26,23 @@ def run_cap(cmd, cwd, cfg):
     return code, out.getvalue()
 
 
-@unittest.skipIf(sys.platform == "win32", "drives bash and POSIX redirection; covered on Linux/macOS")
+def _sh(script: str):
+    """Run a shell command string the way the harness would on this platform."""
+    return ["cmd", "/c", script] if os.name == "nt" else ["bash", "-c", script]
+
+
+def _py_cmd(script_path) -> str:
+    """A quoted interpreter plus script, valid in both cmd.exe and bash."""
+    return f'"{sys.executable}" "{script_path}"'
+
+
+def _gen(dirpath, name: str, code: str) -> Path:
+    """Write a generator script and return it (python3 is not on PATH on Windows)."""
+    path = Path(dirpath) / name
+    path.write_text(code, encoding="utf-8")
+    return path
+
+
 class TestRedirectBirthDigest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -38,10 +54,11 @@ class TestRedirectBirthDigest(unittest.TestCase):
         big = Path(self.cwd) / "big.log"
         # pytest-shaped so the digest engages; > 50k chars
         body = "".join(f"FAILED tests/test_x.py::test_{i} - assert {i} == {i+1}\n" for i in range(2000))
-        script = ("python3 -c \"import sys; sys.stdout.write(''.join("
-                  "f'FAILED tests/test_x.py::test_{i} - assert {i} == {i+1}\\n' "
-                  "for i in range(2000)))\" > big.log 2>&1")
-        code, out = run_cap(["bash", "-c", script], self.cwd, self.cfg)
+        gen = _gen(self.cwd, "gen_big.py",
+                   "import sys\n"
+                   "sys.stdout.write(''.join(f'FAILED tests/test_x.py::test_{i} - assert {i} == {i+1}\\n' "
+                   "for i in range(2000)))\n")
+        code, out = run_cap(_sh(f"{_py_cmd(gen)} > big.log 2>&1"), self.cwd, self.cfg)
         self.assertEqual(code, 0)
         self.assertIn("output was redirected to big.log (", out)
         self.assertIn("digesting it here so it does not need to be re-read. The raw file stays on disk.]", out)
@@ -50,10 +67,11 @@ class TestRedirectBirthDigest(unittest.TestCase):
 
     def test_small_redirected_log_is_digested_v3c(self):
         # v3c-r: no 50k floor - a small test-shaped redirected log is digested too.
-        script = ("python3 -c \"import sys; sys.stdout.write(''.join("
-                  "f'FAILED tests/test_s.py::test_{i} - assert {i} == {i+1}\\n' "
-                  "for i in range(40)))\" > small.log 2>&1")
-        code, out = run_cap(["bash", "-c", script], self.cwd, self.cfg)
+        gen = _gen(self.cwd, "gen_small.py",
+                   "import sys\n"
+                   "sys.stdout.write(''.join(f'FAILED tests/test_s.py::test_{i} - assert {i} == {i+1}\\n' "
+                   "for i in range(40)))\n")
+        code, out = run_cap(_sh(f"{_py_cmd(gen)} > small.log 2>&1"), self.cwd, self.cfg)
         self.assertEqual(code, 0)
         self.assertIn("output was redirected to small.log (", out)
         self.assertIn("digesting it here so it does not need to be re-read. The raw file stays on disk.]", out)
@@ -61,31 +79,35 @@ class TestRedirectBirthDigest(unittest.TestCase):
         self.assertTrue((Path(self.cwd) / "small.log").exists())
 
     def test_no_fire_when_captured_output_not_small(self):
-        script = "printf 'y%.0s' $(seq 2000); echo done > cap.log"
-        code, out = run_cap(["bash", "-c", script], self.cwd, self.cfg)
+        # a redirect is present, but the captured output is far past the small-output scope
+        gen = _gen(self.cwd, "gen_noisy.py",
+                   "import sys\n"
+                   "sys.stdout.write('y' * 2000)\n"
+                   "open('cap.log', 'w').write('done')\n")
+        code, out = run_cap(_sh(f"{_py_cmd(gen)} 2> cap.err"), self.cwd, self.cfg)
         self.assertEqual(code, 0)
         self.assertNotIn("output was redirected", out)
 
     def test_no_fire_when_file_missing(self):
-        code, out = run_cap(["bash", "-c", "echo hi > /tmp/nonexistent-dir-hbf3/x.log 2>/dev/null; true"], self.cwd, self.cfg)
+        missing = Path(self.cwd) / "nonexistent-dir-hbf3" / "x.log"
+        code, out = run_cap(_sh(f'echo hi > "{missing}" 2>{os.devnull}'), self.cwd, self.cfg)
         self.assertNotIn("output was redirected", out)
 
     def test_no_fire_when_file_too_big(self):
         big = Path(self.cwd) / "huge.log"
         big.write_text("z" * (2_000_001))
-        code, out = run_cap(["bash", "-c", "echo nothing > /dev/null; true"], self.cwd, self.cfg)
+        code, out = run_cap(_sh(f"echo nothing > {os.devnull}"), self.cwd, self.cfg)
         self.assertNotIn("output was redirected", out)
 
     def test_no_fire_without_redirect(self):
-        code, out = run_cap(["bash", "-c", "echo plain"], self.cwd, self.cfg)
+        code, out = run_cap(_sh("echo plain"), self.cwd, self.cfg)
         self.assertEqual(code, 0)
         self.assertNotIn("output was redirected", out)
 
     def test_absolute_and_quoted_paths(self):
         target = Path(self.cwd) / "q dir" / "log.txt"
         target.parent.mkdir()
-        script = f"echo payload > \"{target}\""
-        code, out = run_cap(["bash", "-c", script], self.cwd, self.cfg)
+        code, out = run_cap(_sh(f'echo payload > "{target}"'), self.cwd, self.cfg)
         self.assertEqual(code, 0)
         self.assertIn("output was redirected to", out)
         self.assertIn("digesting it here", out)  # v3c-r: no size floor
