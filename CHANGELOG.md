@@ -10,8 +10,9 @@ failure detail, the agent read the result as truncated and re-ran the work, and 
 - **The digest keeps the decisive lines verbatim.** Assertion lines, expected-vs-actual values and test ids are
   re-attached after any fold, neighbouring lines together (an `Expected:` never appears without its `Received:`).
   The block rides outside the documented size bound, the same way the complete id list does. It is not unbounded:
-  when the digest plus its decisive lines would reach 60% of the raw output, the whole output passes through
-  untouched instead, because at that point the saving does not pay for the extra lines.
+  when the digest plus its decisive lines would reach 90% of the raw output, the whole output passes through
+  untouched instead: that only happens when the decisive lines are nearly all of the log, where the saving does
+  not pay for the extra lines.
 
 # Changelog
 

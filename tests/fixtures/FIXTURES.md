@@ -85,9 +85,10 @@ min(raw, 2 x threshold)), the plain pointer is printed instead, so the bound sti
 
 golden_compact_manyfail_pathmode.txt and golden_compact_manyfail_handlemode.txt were regenerated on
 purpose for the v3f decisive-line keeper: a fold no longer drops the assertion, the expected-vs-actual
-values or a test id. The keeper is paid for out of the room left under the documented bound, so the
-manyfail digest grows from 6,909 / 6,992 chars to 7,304 / 7,387 (still inside min(raw, 2 x threshold)
-= 8,000) and ends with the decisive lines it recovered plus, when not all of them fit, a count of how
-many were kept. The id-list line, the omitted-failures hint and the retrieve segment are unchanged.
+values or a test id. The keeper's block rides outside the documented bound the way the complete id list does, so the
+manyfail digest grows from 6,909 / 6,992 chars to 15,409 / 15,326 (77% / 76% of the 20,074-char raw,
+under the 0.9 ratio guard that passes a log through untouched past that point) and ends with every
+decisive line the fold dropped, verbatim and in log order. The id-list line, the omitted-failures hint
+and the retrieve segment are unchanged.
 The other compact goldens (pytest, noise) and the wrap-stdout goldens are byte-identical: on those
 inputs the fold already kept every decisive line, so the keeper adds nothing.
