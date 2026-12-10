@@ -25,14 +25,28 @@ class Sigs(unittest.TestCase):
         self.assertIn("new failures 1: z", rerun_delta.describe(a, {"x": "1", "y": "2", "z": "3"}))
         self.assertIn("changed message 1: x", rerun_delta.describe(a, {"x": "9", "y": "2"}))
 
-@unittest.skipIf(sys.platform == "win32", "drives bash and grep; covered on Linux/macOS")
 class WrapRerun(unittest.TestCase):
+    """Drives the wrapper the way a harness would: a child that prints the log and exits
+    non-zero when it holds a pytest summary. The child is a python script, so this runs the
+    same on Windows and POSIX without bash, cat or grep."""
+
+    SHOW = (
+        "import sys\n"
+        "data = open(sys.argv[1], encoding='utf-8', errors='replace').read()\n"
+        "sys.stdout.write(data)\n"
+        "sys.exit(1 if 'short test summary' in data else 0)\n"
+    )
+
+    def _show_cmd(self, d, outfile):
+        helper = Path(d) / "_show_log.py"
+        helper.write_text(self.SHOW, encoding="utf-8")
+        return [sys.executable, str(helper), str(outfile)]
+
     def run_wrap(self, d, outfile, capsys_buf):
-        script = f"cat {outfile}; grep -q 'short test summary' {outfile} && exit 1; exit 0"
         import io, contextlib
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            wrapper.run_wrapped_command(["bash", "-c", script], session_id="s", cwd=str(d), config=self.cfg)
+            wrapper.run_wrapped_command(self._show_cmd(d, outfile), session_id="s", cwd=str(d), config=self.cfg)
         return buf.getvalue()
 
     def setUp(self):
@@ -92,7 +106,7 @@ class WrapRerun(unittest.TestCase):
         import io, contextlib
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            wrapper.run_wrapped_command(["bash", "-c", f"cat {outfile}; grep -q 'short test summary' {outfile} && exit 1; exit 0"], session_id="s", cwd=str(d), config=self.cfg)
+            wrapper.run_wrapped_command(self._show_cmd(d, outfile), session_id="s", cwd=str(d), config=self.cfg)
         return buf.getvalue()
 
     def test_session_and_cwd_isolation(self):
@@ -102,12 +116,12 @@ class WrapRerun(unittest.TestCase):
         import io, contextlib
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            wrapper.run_wrapped_command(["bash", "-c", f"cat {f}; grep -q 'short test summary' {f} && exit 1; exit 0"], session_id="other", cwd=str(self.d), config=self.cfg)
+            wrapper.run_wrapped_command(self._show_cmd(self.d, f), session_id="other", cwd=str(self.d), config=self.cfg)
         self.assertNotIn("Same", buf.getvalue())
         sub = self.d / "sub"; sub.mkdir()
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            wrapper.run_wrapped_command(["bash", "-c", f"cat {f}; grep -q 'short test summary' {f} && exit 1; exit 0"], session_id="s", cwd=str(sub), config=self.cfg)
+            wrapper.run_wrapped_command(self._show_cmd(sub, f), session_id="s", cwd=str(sub), config=self.cfg)
         self.assertNotIn("Same", buf.getvalue())
 
 if __name__ == "__main__":
