@@ -127,14 +127,33 @@ class SystemRedirect(Base):
 class SymlinkedProtectedPath(Base):
     """A symlink pointing into a protected folder was a way around protected_paths."""
 
+    def _link(self, name, target):
+        link = Path(self.tmp.name) / name
+        try:
+            link.symlink_to(target)
+        except (OSError, NotImplementedError) as exc:  # Windows needs a privilege for this
+            self.skipTest(f"cannot create a symlink here: {exc}")
+        return link
+
     def test_delete_and_write_through_a_symlink_are_denied(self):
-        link = Path(self.tmp.name) / "link"
-        link.symlink_to(self.protected)
+        link = self._link("link", self.protected)
         for cmd in ("rm -rf %s/x" % link, "echo x > %s/f" % link, "mv %s/f /tmp/f" % link):
             with self.subTest(cmd=cmd):
                 code, out, err = _run(self.home, _pre(cmd, str(self.cwd)))
                 self.assertTrue(_denied(code, out), f"{cmd} was allowed")
                 self.assertIn("protected-path", out)
+
+    def test_a_pattern_behind_a_symlink_still_matches(self):
+        """macOS: /var is a symlink to /private/var, so the protected entry and the command can name the same
+        folder through different real paths. Both sides are resolved."""
+        real = Path(self.tmp.name) / "real"
+        (real / "protected").mkdir(parents=True)
+        alias = self._link("alias", real)
+        link = self._link("deep", real / "protected")
+        (self.home / "config.toml").write_text(
+            'protected_paths = ["%s"]\n' % (alias / "protected"), encoding="utf-8")
+        code, out, err = _run(self.home, _pre("rm -rf %s/x" % link, str(self.cwd)))
+        self.assertTrue(_denied(code, out), out)
 
     def test_the_direct_path_is_still_denied(self):
         code, out, err = _run(self.home, _pre("rm -rf %s/x" % self.protected, str(self.cwd)))
@@ -143,8 +162,7 @@ class SymlinkedProtectedPath(Base):
     def test_an_unprotected_symlink_is_not_denied(self):
         other = Path(self.tmp.name) / "other"
         other.mkdir()
-        link = Path(self.tmp.name) / "oklink"
-        link.symlink_to(other)
+        link = self._link("oklink", other)
         code, out, err = _run(self.home, _pre("rm -rf %s/x" % link, str(self.cwd)))
         self.assertFalse(_denied(code, out), out)
 

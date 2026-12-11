@@ -842,13 +842,19 @@ def _protected_match(token: str, patterns):
                 return pat
         else:
             pn = os.path.normpath(pexp)
+            # The pattern may itself live behind a symlink (macOS /var -> /private/var), so resolve it too.
+            try:
+                pn_resolved = os.path.realpath(pexp) if pexp.startswith(("/", "~", ".")) else pn
+            except OSError:
+                pn_resolved = pn
             # Windows normalises "/data" to "\\data", so the child separator must be os.sep,
             # not a literal "/", or a POSIX-style protected path never matches on Windows.
             for cand in (t, resolved):
                 if cand is None:
                     continue
-                if cand == pn or cand.startswith(pn.rstrip("/\\") + os.sep) or cand.startswith(pn.rstrip("/\\") + "/"):
-                    return pat
+                for root in (pn, pn_resolved):
+                    if cand == root or cand.startswith(root.rstrip("/\\") + os.sep) or cand.startswith(root.rstrip("/\\") + "/"):
+                        return pat
     return None
 
 
