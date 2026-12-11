@@ -46,7 +46,7 @@ That runs all five tasks, both arms, one run each, and writes `bench-results.jso
 | `--base-url` | `https://openrouter.ai/api/v1` (or `$BENCH_BASE_URL`) | OpenAI-compatible base URL |
 | `--api-key-env` | `OPENROUTER_API_KEY` | which environment variable holds the key |
 | `--max-turns` | `12` | tool-call rounds before the run is stopped |
-| `--prices` | built-in table | JSON file of `{model: {prompt, completion}}` per-million prices |
+| `--prices` | OpenRouter's live pricing | JSON file of `{model: {prompt, completion}}` per-million prices, overriding the snapshot |
 | `--out` | `bench-results.json` | where the per-run rows are written (after every row, so a crash keeps the ones already done) |
 | `--transcripts` | `bench-transcripts` | one file per run: every turn, every command, and what came back |
 | `--keep` | off | keep the temp working copies for inspection |
@@ -56,9 +56,21 @@ That runs all five tasks, both arms, one run each, and writes `bench-results.jso
 Wall time depends on the model and the endpoint. A free model is slow and costs nothing; a paid model is faster
 and costs whatever the provider charges for the tokens in `bench-results.json`.
 
-The harness prints wall time per arm as it goes. Cost comes from the price table in `agent_bench.py`: if your
-model is not in it, the run prints `cost unknown` and `cost_usd` is `null` rather than a confident `0.00`. Add
-your model to the table (or pass `--prices`) when you want a number.
+The harness prints wall time per arm as it goes.
+
+Cost comes from real prices, not a table typed into the code. At run start it fetches
+`https://openrouter.ai/api/v1/models` (public, no key) and builds the price map from it. The snapshot is written
+to `benchmarks/pricing/openrouter-models-<date>.json` and committed, so a run is reproducible and works offline:
+if the fetch fails, the newest snapshot is used and the run prints which one. The run always prints the pricing
+line it used, for example:
+
+```
+pricing: OpenRouter live pricing snapshot 2026-12-11 (473 models), cached at openrouter-models-2026-12-11.json
+```
+
+Cost prints `unknown` with a reason, and `cost_usd` is `null`, in exactly two cases: the model is not in the
+snapshot, or `--base-url` is not OpenRouter (no price source is known for another endpoint). It never prints a
+confident `0.00` for a model it could not price. A free model legitimately costs `$0.0000`.
 
 Measured run: pending. This section gets the real wall time and cost from the first full run on a live model,
 and it will not carry an estimate.

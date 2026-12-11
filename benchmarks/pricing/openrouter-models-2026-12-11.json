@@ -1,0 +1,1898 @@
+{
+"fetched_at": "2026-12-11",
+"models": {
+"aion-labs/aion-2.0": {
+"completion": 1.5999999999999999,
+"prompt": 0.7999999999999999
+},
+"aion-labs/aion-3.0": {
+"completion": 6.0,
+"prompt": 3.0
+},
+"aion-labs/aion-3.0-mini": {
+"completion": 1.4,
+"prompt": 0.7
+},
+"aion-labs/aion-3.5": {
+"completion": 6.0,
+"prompt": 3.0
+},
+"aion-labs/aion-3.5-mini": {
+"completion": 1.4,
+"prompt": 0.7
+},
+"aion-labs/aion-rp-llama-3.1-8b": {
+"completion": 1.5999999999999999,
+"prompt": 0.7999999999999999
+},
+"amazon/ergo-1.0": {
+"completion": 3.0,
+"prompt": 1.0
+},
+"amazon/ergo-1.0:tee": {
+"completion": 2.3850000000000002,
+"prompt": 0.765
+},
+"amazon/nova-2-lite-v1": {
+"completion": 2.75,
+"prompt": 0.33
+},
+"amazon/nova-lite-v1": {
+"completion": 0.24,
+"prompt": 0.06
+},
+"amazon/nova-micro-v1": {
+"completion": 0.14,
+"prompt": 0.035
+},
+"amazon/nova-pro-v1": {
+"completion": 3.1999999999999997,
+"prompt": 0.7999999999999999
+},
+"anthropic/claude-fable-5": {
+"completion": 50.0,
+"prompt": 10.0
+},
+"anthropic/claude-fable-5.1": {
+"completion": 50.0,
+"prompt": 10.0
+},
+"anthropic/claude-fable-5.1:batch": {
+"completion": 25.0,
+"prompt": 5.0
+},
+"anthropic/claude-fable-5.2": {
+"completion": 40.0,
+"prompt": 8.0
+},
+"anthropic/claude-fable-5.2:batch": {
+"completion": 20.0,
+"prompt": 4.0
+},
+"anthropic/claude-fable-5:batch": {
+"completion": 25.0,
+"prompt": 5.0
+},
+"anthropic/claude-haiku-4.5": {
+"completion": 5.0,
+"prompt": 1.0
+},
+"anthropic/claude-haiku-4.5:batch": {
+"completion": 2.5,
+"prompt": 0.5
+},
+"anthropic/claude-haiku-5.5": {
+"completion": 0.5,
+"prompt": 0.09999999999999999
+},
+"anthropic/claude-haiku-5.5:batch": {
+"completion": 0.25,
+"prompt": 0.049999999999999996
+},
+"anthropic/claude-mythos-5": {
+"completion": 50.0,
+"prompt": 10.0
+},
+"anthropic/claude-mythos-5.1": {
+"completion": 50.0,
+"prompt": 10.0
+},
+"anthropic/claude-mythos-5.2": {
+"completion": 40.0,
+"prompt": 8.0
+},
+"anthropic/claude-opus-4.1": {
+"completion": 75.0,
+"prompt": 15.0
+},
+"anthropic/claude-opus-4.1:batch": {
+"completion": 37.5,
+"prompt": 7.5
+},
+"anthropic/claude-opus-4.5": {
+"completion": 25.0,
+"prompt": 5.0
+},
+"anthropic/claude-opus-4.5:batch": {
+"completion": 12.5,
+"prompt": 2.5
+},
+"anthropic/claude-opus-4.6": {
+"completion": 25.0,
+"prompt": 5.0
+},
+"anthropic/claude-opus-4.6:batch": {
+"completion": 12.5,
+"prompt": 2.5
+},
+"anthropic/claude-opus-4.7": {
+"completion": 25.0,
+"prompt": 5.0
+},
+"anthropic/claude-opus-4.7:batch": {
+"completion": 12.5,
+"prompt": 2.5
+},
+"anthropic/claude-opus-4.8": {
+"completion": 25.0,
+"prompt": 5.0
+},
+"anthropic/claude-opus-4.8:batch": {
+"completion": 12.5,
+"prompt": 2.5
+},
+"anthropic/claude-opus-5": {
+"completion": 25.0,
+"prompt": 5.0
+},
+"anthropic/claude-opus-5.5": {
+"completion": 20.0,
+"prompt": 4.0
+},
+"anthropic/claude-opus-5.5:batch": {
+"completion": 10.0,
+"prompt": 2.0
+},
+"anthropic/claude-opus-5:batch": {
+"completion": 12.5,
+"prompt": 2.5
+},
+"anthropic/claude-sonnet-4.5": {
+"completion": 15.0,
+"prompt": 3.0
+},
+"anthropic/claude-sonnet-4.6": {
+"completion": 15.0,
+"prompt": 3.0
+},
+"anthropic/claude-sonnet-4.6:batch": {
+"completion": 7.5,
+"prompt": 1.5
+},
+"anthropic/claude-sonnet-5": {
+"completion": 10.0,
+"prompt": 2.0
+},
+"anthropic/claude-sonnet-5.5": {
+"completion": 10.0,
+"prompt": 2.0
+},
+"anthropic/claude-sonnet-5.5:batch": {
+"completion": 5.0,
+"prompt": 1.0
+},
+"anthropic/claude-sonnet-5:batch": {
+"completion": 5.0,
+"prompt": 1.0
+},
+"baidu/ernie-5.5-flash-preview": {
+"completion": 1.13,
+"prompt": 0.28
+},
+"baidu/ernie-light-dt-1.0-intl": {
+"completion": 3.9400000000000004,
+"prompt": 1.13
+},
+"bytedance-seed/seed-2-1-turbo": {
+"completion": 2.5,
+"prompt": 0.5
+},
+"bytedance-seed/seed-2.0-lite": {
+"completion": 2.0,
+"prompt": 0.25
+},
+"bytedance-seed/seed-2.0-mini": {
+"completion": 0.39999999999999997,
+"prompt": 0.09999999999999999
+},
+"bytedance/ui-tars-1.5-7b": {
+"completion": 0.19999999999999998,
+"prompt": 0.09999999999999999
+},
+"cognitivecomputations/dolphin-mistral-24b-venice-edition": {
+"completion": 0.8999999999999999,
+"prompt": 0.19999999999999998
+},
+"cohere/command-a": {
+"completion": 10.0,
+"prompt": 2.5
+},
+"cohere/command-a-plus": {
+"completion": 1.5,
+"prompt": 0.3
+},
+"cohere/command-r-08-2024": {
+"completion": 0.6,
+"prompt": 0.15
+},
+"cohere/command-r-plus-08-2024": {
+"completion": 10.0,
+"prompt": 2.5
+},
+"cohere/command-r7b-12-2024": {
+"completion": 0.15,
+"prompt": 0.0375
+},
+"deepseek/deepseek-chat": {
+"completion": 0.8899999999999999,
+"prompt": 0.32
+},
+"deepseek/deepseek-chat-v3-0324": {
+"completion": 1.0,
+"prompt": 0.25
+},
+"deepseek/deepseek-chat-v3.1": {
+"completion": 0.95,
+"prompt": 0.25
+},
+"deepseek/deepseek-r1-0528": {
+"completion": 2.1500000000000004,
+"prompt": 0.5
+},
+"deepseek/deepseek-v3.1-terminus": {
+"completion": 1.0,
+"prompt": 0.27
+},
+"deepseek/deepseek-v3.2": {
+"completion": 0.42,
+"prompt": 0.28
+},
+"deepseek/deepseek-v3.2-exp": {
+"completion": 0.41,
+"prompt": 0.27
+},
+"deepseek/deepseek-v4-flash": {
+"completion": 0.18,
+"prompt": 0.09
+},
+"deepseek/deepseek-v4-flash-0731": {
+"completion": 0.18,
+"prompt": 0.06
+},
+"deepseek/deepseek-v4-flash-0731:batch": {
+"completion": 0.144,
+"prompt": 0.048
+},
+"deepseek/deepseek-v4-flash-vision-exp": {
+"completion": 0.6468,
+"prompt": 0.21559999999999999
+},
+"deepseek/deepseek-v4-pro": {
+"completion": 1.5581,
+"prompt": 0.81641
+},
+"deepseek/deepseek-v4-pro-0813": {
+"completion": 2.0,
+"prompt": 0.55
+},
+"deepseek/deepseek-v4.1-flash": {
+"completion": 0.48,
+"prompt": 0.12
+},
+"deepseek/deepseek-v4.1-flash-1017": {
+"completion": 0.25,
+"prompt": 0.045
+},
+"deepseek/deepseek-v4.1-flash-1017:batch": {
+"completion": 0.149,
+"prompt": 0.035
+},
+"deepseek/deepseek-v4.1-flash-1017:tee": {
+"completion": 1.2,
+"prompt": 0.3
+},
+"deepseek/deepseek-v4.1-flash:batch": {
+"completion": 0.15,
+"prompt": 0.049999999999999996
+},
+"elorian/glimpse": {
+"completion": 3.0,
+"prompt": 0.6
+},
+"fireworks/ember-1": {
+"completion": 15.0,
+"prompt": 3.0
+},
+"google/gemini-2.5-flash-image": {
+"completion": 2.5,
+"prompt": 0.3
+},
+"google/gemini-2.5-flash-lite": {
+"completion": 0.39999999999999997,
+"prompt": 0.09999999999999999
+},
+"google/gemini-2.5-pro-preview": {
+"completion": 10.0,
+"prompt": 1.25
+},
+"google/gemini-3-flash-preview": {
+"completion": 3.0,
+"prompt": 0.5
+},
+"google/gemini-3-flash-preview:batch": {
+"completion": 1.5,
+"prompt": 0.25
+},
+"google/gemini-3-pro-image": {
+"completion": 12.0,
+"prompt": 2.0
+},
+"google/gemini-3-pro-image-preview": {
+"completion": 12.0,
+"prompt": 2.0
+},
+"google/gemini-3.1-flash-image": {
+"completion": 3.0,
+"prompt": 0.5
+},
+"google/gemini-3.1-flash-image-preview": {
+"completion": 3.0,
+"prompt": 0.5
+},
+"google/gemini-3.1-flash-lite": {
+"completion": 1.5,
+"prompt": 0.25
+},
+"google/gemini-3.1-flash-lite-image": {
+"completion": 1.5,
+"prompt": 0.25
+},
+"google/gemini-3.1-flash-lite-image:batch": {
+"completion": 0.75,
+"prompt": 0.125
+},
+"google/gemini-3.1-flash-lite-preview": {
+"completion": 1.5,
+"prompt": 0.25
+},
+"google/gemini-3.1-flash-lite:batch": {
+"completion": 0.75,
+"prompt": 0.125
+},
+"google/gemini-3.1-pro-preview": {
+"completion": 12.0,
+"prompt": 2.0
+},
+"google/gemini-3.1-pro-preview-customtools": {
+"completion": 12.0,
+"prompt": 2.0
+},
+"google/gemini-3.1-pro-preview:batch": {
+"completion": 6.0,
+"prompt": 1.0
+},
+"google/gemini-3.5-flash": {
+"completion": 9.0,
+"prompt": 1.5
+},
+"google/gemini-3.5-flash-lite": {
+"completion": 2.5,
+"prompt": 0.3
+},
+"google/gemini-3.5-flash-lite:batch": {
+"completion": 1.25,
+"prompt": 0.15
+},
+"google/gemini-3.5-flash:batch": {
+"completion": 4.5,
+"prompt": 0.75
+},
+"google/gemini-3.6-flash": {
+"completion": 3.75,
+"prompt": 0.75
+},
+"google/gemini-3.6-flash:batch": {
+"completion": 1.875,
+"prompt": 0.375
+},
+"google/gemini-3.7-flash": {
+"completion": 3.75,
+"prompt": 0.75
+},
+"google/gemini-3.7-flash:batch": {
+"completion": 1.875,
+"prompt": 0.375
+},
+"google/gemini-3.8-flash": {
+"completion": 4.125,
+"prompt": 0.8250000000000001
+},
+"google/gemini-3.8-flash:batch": {
+"completion": 1.875,
+"prompt": 0.375
+},
+"google/gemini-4-argon": {
+"completion": 20.0,
+"prompt": 4.0
+},
+"google/gemini-4-argon:batch": {
+"completion": 10.0,
+"prompt": 2.0
+},
+"google/gemini-4-carbon": {
+"completion": 20.0,
+"prompt": 4.0
+},
+"google/gemini-4-carbon:batch": {
+"completion": 10.0,
+"prompt": 2.0
+},
+"google/gemini-4-hydrogen": {
+"completion": 7.5,
+"prompt": 1.5
+},
+"google/gemini-4-hydrogen:batch": {
+"completion": 3.75,
+"prompt": 0.75
+},
+"google/gemini-4-neon": {
+"completion": 15.0,
+"prompt": 3.0
+},
+"google/gemini-4-neon:batch": {
+"completion": 7.5,
+"prompt": 1.5
+},
+"google/gemini-nano-banana-2.1": {
+"completion": 7.5,
+"prompt": 1.5
+},
+"google/gemini-nano-banana-2.1:batch": {
+"completion": 3.75,
+"prompt": 0.75
+},
+"google/gemini-nano-banana-3": {
+"completion": 7.5,
+"prompt": 1.5
+},
+"google/gemini-omni-1.1-flash": {
+"completion": 9.0,
+"prompt": 1.5
+},
+"google/gemini-omni-1.2-flash": {
+"completion": 9.0,
+"prompt": 1.5
+},
+"google/gemma-2-27b-it": {
+"completion": 0.65,
+"prompt": 0.65
+},
+"google/gemma-3-12b-it": {
+"completion": 0.15,
+"prompt": 0.049999999999999996
+},
+"google/gemma-3-27b-it": {
+"completion": 0.16,
+"prompt": 0.08
+},
+"google/gemma-3-4b-it": {
+"completion": 0.09999999999999999,
+"prompt": 0.049999999999999996
+},
+"google/gemma-4-26b-a4b-it": {
+"completion": 0.12055300000000001,
+"prompt": 0.032878
+},
+"google/gemma-4-26b-a4b-it:free": {
+"completion": 0.0,
+"prompt": 0.0
+},
+"google/gemma-4-26b-a4b-it:tee": {
+"completion": 0.159,
+"prompt": 0.0433
+},
+"google/gemma-4-31b-it": {
+"completion": 0.39999999999999997,
+"prompt": 0.19999999999999998
+},
+"google/gemma-4-31b-it:free": {
+"completion": 0.0,
+"prompt": 0.0
+},
+"google/gemma-4-31b-it:tee": {
+"completion": 0.296,
+"prompt": 0.096
+},
+"google/lyria-3-clip-preview": {
+"completion": 0.0,
+"prompt": 0.0
+},
+"google/lyria-3-pro-preview": {
+"completion": 0.0,
+"prompt": 0.0
+},
+"gryphe/mythomax-l2-13b": {
+"completion": 0.11,
+"prompt": 0.08
+},
+"ibm-granite/granite-4.2-8b": {
+"completion": 0.15,
+"prompt": 0.06
+},
+"inclusionai/ling-3.0-flash": {
+"completion": 0.063,
+"prompt": 0.020999999999999998
+},
+"inclusionai/ling-3.0-flash-vl": {
+"completion": 0.18,
+"prompt": 0.06
+},
+"inclusionai/ling-3.1-flash": {
+"completion": 0.8999999999999999,
+"prompt": 0.3
+},
+"inclusionai/ling-3.2-air": {
+"completion": 1.0,
+"prompt": 0.5
+},
+"inclusionai/ling-3.2-flash": {
+"completion": 0.8999999999999999,
+"prompt": 0.3
+},
+"inclusionai/lingsante-3.1-air-vl": {
+"completion": 0.36,
+"prompt": 0.12
+},
+"inference-net/schematron-v2-small": {
+"completion": 0.22999999999999998,
+"prompt": 0.049999999999999996
+},
+"inference-net/schematron-v2-turbo": {
+"completion": 0.15,
+"prompt": 0.03
+},
+"kt/midm-k-3.0-pro": {
+"completion": 0.7999999999999999,
+"prompt": 0.19999999999999998
+},
+"liquid/lfm-2.5-24b-a2b": {
+"completion": 0.7,
+"prompt": 0.049999999999999996
+},
+"liquid/lfm-3-1.7b": {
+"completion": 0.19999999999999998,
+"prompt": 0.08
+},
+"liquid/lfm-3-1.7b:free": {
+"completion": 0.0,
+"prompt": 0.0
+},
+"meta-llama/llama-3.1-70b-instruct": {
+"completion": 0.72,
+"prompt": 0.72
+},
+"meta-llama/llama-3.1-8b-instruct": {
+"completion": 0.08,
+"prompt": 0.049999999999999996
+},
+"meta-llama/llama-3.2-3b-instruct": {
+"completion": 0.33,
+"prompt": 0.049999999999999996
+},
+"meta-llama/llama-3.3-70b-instruct": {
+"completion": 0.7899999999999999,
+"prompt": 0.59
+},
+"meta-llama/llama-4-maverick": {
+"completion": 1.0,
+"prompt": 0.35
+},
+"meta-llama/llama-4-scout": {
+"completion": 0.3,
+"prompt": 0.09999999999999999
+},
+"meta-llama/llama-guard-4-12b": {
+"completion": 0.18,
+"prompt": 0.18
+},
+"meta/muse-ember": {
+"completion": 0.5,
+"prompt": 0.09999999999999999
+},
+"meta/muse-ember-1.1:free": {
+"completion": 0.0,
+"prompt": 0.0
+},
+"meta/muse-glimmer-30b": {
+"completion": 1.2,
+"prompt": 0.3
+},
+"meta/muse-glimmer-30b:batch": {
+"completion": 0.96,
+"prompt": 0.24
+},
+"meta/muse-spark-1.1": {
+"completion": 4.25,
+"prompt": 1.25
+},
+"meta/muse-spark-1.2": {
+"completion": 4.25,
+"prompt": 1.25
+},
+"meta/muse-spark-1.2-contributor": {
+"completion": 0.19999999999999998,
+"prompt": 0.09999999999999999
+},
+"meta/muse-spark-1.3": {
+"completion": 4.25,
+"prompt": 1.25
+},
+"meta/muse-spark-1.3-contributor": {
+"completion": 0.19999999999999998,
+"prompt": 0.09999999999999999
+},
+"meta/muse-spark-open": {
+"completion": 4.25,
+"prompt": 1.25
+},
+"meta/muse-wonder": {
+"completion": 20.0,
+"prompt": 4.0
+},
+"microsoft/phi-4": {
+"completion": 0.14,
+"prompt": 0.07
+},
+"minimax/minimax-m2.5": {
+"completion": 1.2,
+"prompt": 0.3
+},
+"minimax/minimax-m2.7": {
+"completion": 1.7999999999999998,
+"prompt": 0.6
+},
+"minimax/minimax-m3": {
+"completion": 1.2,
+"prompt": 0.3
+},
+"minimax/minimax-m3.1-flash": {
+"completion": 0.6,
+"prompt": 0.15
+},
+"minimax/minimax-m3:batch": {
+"completion": 0.88,
+"prompt": 0.224
+},
+"minimax/minimax-m4": {
+"completion": 3.1,
+"prompt": 0.7999999999999999
+},
+"mistralai/codestral-2508": {
+"completion": 0.8999999999999999,
+"prompt": 0.3
+},
+"mistralai/codestral-2508:batch": {
+"completion": 0.44999999999999996,
+"prompt": 0.15
+},
+"mistralai/ministral-14b-2512": {
+"completion": 0.19999999999999998,
+"prompt": 0.19999999999999998
+},
+"mistralai/ministral-3b-2512": {
+"completion": 0.09999999999999999,
+"prompt": 0.09999999999999999
+},
+"mistralai/ministral-8b-2512": {
+"completion": 0.15,
+"prompt": 0.15
+},
+"mistralai/ministral-8b-2512:batch": {
+"completion": 0.075,
+"prompt": 0.075
+},
+"mistralai/mistral-large-2512": {
+"completion": 1.5,
+"prompt": 0.5
+},
+"mistralai/mistral-large-2512:batch": {
+"completion": 0.75,
+"prompt": 0.25
+},
+"mistralai/mistral-large-4-0": {
+"completion": 2.0999999999999996,
+"prompt": 0.7
+},
+"mistralai/mistral-medium-3-5": {
+"completion": 7.5,
+"prompt": 1.5
+},
+"mistralai/mistral-medium-3-5:batch": {
+"completion": 3.75,
+"prompt": 0.75
+},
+"mistralai/mistral-nemo": {
+"completion": 0.03,
+"prompt": 0.029
+},
+"mistralai/mistral-small-24b-instruct-2501": {
+"completion": 0.08,
+"prompt": 0.049999999999999996
+},
+"mistralai/mistral-small-2603": {
+"completion": 0.6,
+"prompt": 0.15
+},
+"mistralai/mistral-small-2603:batch": {
+"completion": 0.3,
+"prompt": 0.075
+},
+"mistralai/mistral-small-3.1-24b-instruct": {
+"completion": 0.5549999999999999,
+"prompt": 0.351
+},
+"mistralai/mistral-small-3.2-24b-instruct": {
+"completion": 0.19999999999999998,
+"prompt": 0.075
+},
+"mistralai/pixtral-large-2502": {
+"completion": 6.0,
+"prompt": 2.0
+},
+"mistralai/voxtral-small-24b-2507": {
+"completion": 0.3,
+"prompt": 0.09999999999999999
+},
+"moonshotai/kimi-k2.5": {
+"completion": 2.5,
+"prompt": 0.5
+},
+"moonshotai/kimi-k2.6": {
+"completion": 4.0,
+"prompt": 0.95
+},
+"moonshotai/kimi-k2.7-code": {
+"completion": 3.5,
+"prompt": 0.63
+},
+"moonshotai/kimi-k3": {
+"completion": 15.9,
+"prompt": 0.192
+},
+"moonshotai/kimi-k3.1-pro": {
+"completion": 8.1,
+"prompt": 0.253
+},
+"moonshotai/kimi-k3.1-pro:batch": {
+"completion": 5.582999999999999,
+"prompt": 0.372
+},
+"moonshotai/kimi-k3:batch": {
+"completion": 11.399999999999999,
+"prompt": 2.2800000000000002
+},
+"morph/morph-v3-fast": {
+"completion": 1.2,
+"prompt": 0.7999999999999999
+},
+"morph/morph-v3-fast:batch": {
+"completion": 0.6,
+"prompt": 0.39999999999999997
+},
+"morph/morph-v3-large": {
+"completion": 1.9,
+"prompt": 0.8999999999999999
+},
+"morph/morph-v3-large:batch": {
+"completion": 0.95,
+"prompt": 0.44999999999999996
+},
+"motif-technologies/motif-3": {
+"completion": 1.2,
+"prompt": 0.3
+},
+"nousresearch/hermes-4-405b": {
+"completion": 3.0,
+"prompt": 1.0
+},
+"nvidia/nemotron-3-nano-30b-a3b": {
+"completion": 0.24,
+"prompt": 0.06
+},
+"nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free": {
+"completion": 0.0,
+"prompt": 0.0
+},
+"nvidia/nemotron-3-super-120b-a12b": {
+"completion": 0.39999999999999997,
+"prompt": 0.075
+},
+"nvidia/nemotron-3-ultra-550b-a55b": {
+"completion": 1.2,
+"prompt": 0.3
+},
+"nvidia/nemotron-3-ultra-550b-a55b:free": {
+"completion": 0.0,
+"prompt": 0.0
+},
+"nvidia/nemotron-3.5-lightning": {
+"completion": 0.09999999999999999,
+"prompt": 0.024999999999999998
+},
+"nvidia/nemotron-3.5-lightning:free": {
+"completion": 0.0,
+"prompt": 0.0
+},
+"nvidia/nemotron-3.5-super-vl": {
+"completion": 0.47,
+"prompt": 0.15
+},
+"nvidia/nemotron-3.5-super-vl:free": {
+"completion": 0.0,
+"prompt": 0.0
+},
+"nvidia/switchyard": {
+"completion": -1000000.0,
+"prompt": -1000000.0
+},
+"openai/gpt-4.1": {
+"completion": 8.0,
+"prompt": 2.0
+},
+"openai/gpt-4.1-mini": {
+"completion": 1.5999999999999999,
+"prompt": 0.39999999999999997
+},
+"openai/gpt-4.1-mini:batch": {
+"completion": 0.7999999999999999,
+"prompt": 0.19999999999999998
+},
+"openai/gpt-4.1-nano": {
+"completion": 0.39999999999999997,
+"prompt": 0.09999999999999999
+},
+"openai/gpt-4.1:batch": {
+"completion": 4.0,
+"prompt": 1.0
+},
+"openai/gpt-4o": {
+"completion": 10.0,
+"prompt": 2.5
+},
+"openai/gpt-4o-2024-05-13": {
+"completion": 15.0,
+"prompt": 5.0
+},
+"openai/gpt-4o-2024-08-06": {
+"completion": 10.0,
+"prompt": 2.5
+},
+"openai/gpt-4o-2024-11-20": {
+"completion": 10.0,
+"prompt": 2.5
+},
+"openai/gpt-4o-mini": {
+"completion": 0.6,
+"prompt": 0.15
+},
+"openai/gpt-4o-mini-2024-07-18": {
+"completion": 0.6,
+"prompt": 0.15
+},
+"openai/gpt-4o-mini:batch": {
+"completion": 0.3,
+"prompt": 0.075
+},
+"openai/gpt-4o:batch": {
+"completion": 5.0,
+"prompt": 1.25
+},
+"openai/gpt-5": {
+"completion": 10.0,
+"prompt": 1.25
+},
+"openai/gpt-5-image": {
+"completion": 10.0,
+"prompt": 10.0
+},
+"openai/gpt-5-mini": {
+"completion": 2.0,
+"prompt": 0.25
+},
+"openai/gpt-5-mini:batch": {
+"completion": 1.0,
+"prompt": 0.125
+},
+"openai/gpt-5-nano": {
+"completion": 0.39999999999999997,
+"prompt": 0.049999999999999996
+},
+"openai/gpt-5-nano:batch": {
+"completion": 0.19999999999999998,
+"prompt": 0.024999999999999998
+},
+"openai/gpt-5-pro": {
+"completion": 120.0,
+"prompt": 15.0
+},
+"openai/gpt-5-pro:batch": {
+"completion": 60.0,
+"prompt": 7.5
+},
+"openai/gpt-5.1": {
+"completion": 10.0,
+"prompt": 1.25
+},
+"openai/gpt-5.1-codex": {
+"completion": 10.0,
+"prompt": 1.25
+},
+"openai/gpt-5.1-codex-max": {
+"completion": 10.0,
+"prompt": 1.25
+},
+"openai/gpt-5.1-codex-mini": {
+"completion": 2.0,
+"prompt": 0.25
+},
+"openai/gpt-5.1:batch": {
+"completion": 5.0,
+"prompt": 0.625
+},
+"openai/gpt-5.2": {
+"completion": 14.0,
+"prompt": 1.75
+},
+"openai/gpt-5.2-chat": {
+"completion": 14.0,
+"prompt": 1.75
+},
+"openai/gpt-5.2-codex": {
+"completion": 14.0,
+"prompt": 1.75
+},
+"openai/gpt-5.2-pro": {
+"completion": 168.0,
+"prompt": 21.0
+},
+"openai/gpt-5.2-pro:batch": {
+"completion": 84.0,
+"prompt": 10.5
+},
+"openai/gpt-5.2:batch": {
+"completion": 7.0,
+"prompt": 0.875
+},
+"openai/gpt-5.3-codex": {
+"completion": 14.0,
+"prompt": 1.75
+},
+"openai/gpt-5.4": {
+"completion": 15.0,
+"prompt": 2.5
+},
+"openai/gpt-5.4-image-2": {
+"completion": 15.0,
+"prompt": 8.0
+},
+"openai/gpt-5.4-mini": {
+"completion": 4.5,
+"prompt": 0.75
+},
+"openai/gpt-5.4-mini:batch": {
+"completion": 2.25,
+"prompt": 0.375
+},
+"openai/gpt-5.4-nano": {
+"completion": 1.25,
+"prompt": 0.19999999999999998
+},
+"openai/gpt-5.4-nano:batch": {
+"completion": 0.625,
+"prompt": 0.09999999999999999
+},
+"openai/gpt-5.4-pro": {
+"completion": 180.0,
+"prompt": 30.0
+},
+"openai/gpt-5.4-pro:batch": {
+"completion": 90.0,
+"prompt": 15.0
+},
+"openai/gpt-5.4:batch": {
+"completion": 7.5,
+"prompt": 1.25
+},
+"openai/gpt-5.5": {
+"completion": 30.0,
+"prompt": 5.0
+},
+"openai/gpt-5.5-pro": {
+"completion": 180.0,
+"prompt": 30.0
+},
+"openai/gpt-5.5-pro:batch": {
+"completion": 90.0,
+"prompt": 15.0
+},
+"openai/gpt-5.5:batch": {
+"completion": 15.0,
+"prompt": 2.5
+},
+"openai/gpt-5.6-cyber": {
+"completion": 75.0,
+"prompt": 12.5
+},
+"openai/gpt-5.6-luna": {
+"completion": 1.2,
+"prompt": 0.19999999999999998
+},
+"openai/gpt-5.6-luna-pro": {
+"completion": 1.2,
+"prompt": 0.19999999999999998
+},
+"openai/gpt-5.6-luna-pro:batch": {
+"completion": 0.6,
+"prompt": 0.09999999999999999
+},
+"openai/gpt-5.6-luna:batch": {
+"completion": 0.6,
+"prompt": 0.09999999999999999
+},
+"openai/gpt-5.6-sol": {
+"completion": 33.0,
+"prompt": 5.5
+},
+"openai/gpt-5.6-sol-pro": {
+"completion": 30.0,
+"prompt": 5.0
+},
+"openai/gpt-5.6-sol-pro:batch": {
+"completion": 15.0,
+"prompt": 2.5
+},
+"openai/gpt-5.6-sol:batch": {
+"completion": 15.0,
+"prompt": 2.5
+},
+"openai/gpt-5.6-terra": {
+"completion": 12.0,
+"prompt": 2.0
+},
+"openai/gpt-5.6-terra-pro": {
+"completion": 12.0,
+"prompt": 2.0
+},
+"openai/gpt-5.6-terra-pro:batch": {
+"completion": 6.0,
+"prompt": 1.0
+},
+"openai/gpt-5.6-terra:batch": {
+"completion": 6.0,
+"prompt": 1.0
+},
+"openai/gpt-5:batch": {
+"completion": 5.0,
+"prompt": 0.625
+},
+"openai/gpt-6-astra": {
+"completion": 50.0,
+"prompt": 10.0
+},
+"openai/gpt-6-astra-pro": {
+"completion": 50.0,
+"prompt": 10.0
+},
+"openai/gpt-6-astra-pro:batch": {
+"completion": 25.0,
+"prompt": 5.0
+},
+"openai/gpt-6-astra:batch": {
+"completion": 25.0,
+"prompt": 5.0
+},
+"openai/gpt-6-luna": {
+"completion": 0.5,
+"prompt": 0.09999999999999999
+},
+"openai/gpt-6-luna-pro": {
+"completion": 0.5,
+"prompt": 0.09999999999999999
+},
+"openai/gpt-6-luna-pro:batch": {
+"completion": 0.25,
+"prompt": 0.049999999999999996
+},
+"openai/gpt-6-luna:batch": {
+"completion": 0.25,
+"prompt": 0.049999999999999996
+},
+"openai/gpt-6-sol": {
+"completion": 10.0,
+"prompt": 2.0
+},
+"openai/gpt-6-sol-pro": {
+"completion": 10.0,
+"prompt": 2.0
+},
+"openai/gpt-6-sol-pro:batch": {
+"completion": 5.0,
+"prompt": 1.0
+},
+"openai/gpt-6-sol:batch": {
+"completion": 5.0,
+"prompt": 1.0
+},
+"openai/gpt-6.1-sol": {
+"completion": 10.0,
+"prompt": 2.0
+},
+"openai/gpt-6.1-sol-pro": {
+"completion": 10.0,
+"prompt": 2.0
+},
+"openai/gpt-6.1-sol-pro:batch": {
+"completion": 5.0,
+"prompt": 1.0
+},
+"openai/gpt-6.1-sol:batch": {
+"completion": 5.0,
+"prompt": 1.0
+},
+"openai/gpt-6.1-terra": {
+"completion": 5.0,
+"prompt": 1.0
+},
+"openai/gpt-6.1-terra-pro": {
+"completion": 5.0,
+"prompt": 1.0
+},
+"openai/gpt-6.1-terra-pro:batch": {
+"completion": 2.5,
+"prompt": 0.5
+},
+"openai/gpt-6.1-terra:batch": {
+"completion": 2.5,
+"prompt": 0.5
+},
+"openai/gpt-6.2-astra": {
+"completion": 40.0,
+"prompt": 8.0
+},
+"openai/gpt-6.2-astra-pro": {
+"completion": 40.0,
+"prompt": 8.0
+},
+"openai/gpt-6.2-astra-pro:batch": {
+"completion": 20.0,
+"prompt": 4.0
+},
+"openai/gpt-6.2-astra:batch": {
+"completion": 20.0,
+"prompt": 4.0
+},
+"openai/gpt-6.2-sol": {
+"completion": 10.0,
+"prompt": 2.0
+},
+"openai/gpt-6.2-sol-pro": {
+"completion": 10.0,
+"prompt": 2.0
+},
+"openai/gpt-6.2-sol-pro:batch": {
+"completion": 5.0,
+"prompt": 1.0
+},
+"openai/gpt-6.2-sol:batch": {
+"completion": 5.0,
+"prompt": 1.0
+},
+"openai/gpt-audio": {
+"completion": 10.0,
+"prompt": 2.5
+},
+"openai/gpt-audio-mini": {
+"completion": 2.4,
+"prompt": 0.6
+},
+"openai/gpt-chat-latest": {
+"completion": 30.0,
+"prompt": 5.0
+},
+"openai/gpt-oss-120b": {
+"completion": 0.36,
+"prompt": 0.09
+},
+"openai/gpt-oss-120b:batch": {
+"completion": 0.136,
+"prompt": 0.0296
+},
+"openai/gpt-oss-20b": {
+"completion": 0.13,
+"prompt": 0.03
+},
+"openai/gpt-oss-20b:batch": {
+"completion": 0.112,
+"prompt": 0.024
+},
+"openai/gpt-oss-safeguard-20b": {
+"completion": 0.36,
+"prompt": 0.16999999999999998
+},
+"openai/o3": {
+"completion": 8.0,
+"prompt": 2.0
+},
+"openai/o3-pro": {
+"completion": 80.0,
+"prompt": 20.0
+},
+"openai/o3:batch": {
+"completion": 4.0,
+"prompt": 1.0
+},
+"openrouter/auto": {
+"completion": -1000000.0,
+"prompt": -1000000.0
+},
+"openrouter/auto-beta": {
+"completion": -1000000.0,
+"prompt": -1000000.0
+},
+"openrouter/auto-code": {
+"completion": -1000000.0,
+"prompt": -1000000.0
+},
+"openrouter/bodybuilder": {
+"completion": -1000000.0,
+"prompt": -1000000.0
+},
+"openrouter/free": {
+"completion": 0.0,
+"prompt": 0.0
+},
+"openrouter/fusion": {
+"completion": -1000000.0,
+"prompt": -1000000.0
+},
+"openrouter/pareto-code": {
+"completion": -1000000.0,
+"prompt": -1000000.0
+},
+"particle-ai/particle-1": {
+"completion": 0.5,
+"prompt": 0.07
+},
+"perceptron/perceptron-mk1": {
+"completion": 1.5,
+"prompt": 0.15
+},
+"perceptron/perceptron-mk1.5": {
+"completion": 1.5,
+"prompt": 0.15
+},
+"perplexity/sonar": {
+"completion": 1.0,
+"prompt": 1.0
+},
+"perplexity/sonar-deep-research": {
+"completion": 8.0,
+"prompt": 2.0
+},
+"perplexity/sonar-pro": {
+"completion": 15.0,
+"prompt": 3.0
+},
+"perplexity/sonar-pro-search": {
+"completion": 15.0,
+"prompt": 3.0
+},
+"perplexity/sonar-reasoning-pro": {
+"completion": 8.0,
+"prompt": 2.0
+},
+"prism-ml/ternary-bonsai-2-27b": {
+"completion": 0.5,
+"prompt": 0.075
+},
+"prism-ml/ternary-bonsai-2-9b": {
+"completion": 0.13,
+"prompt": 0.08
+},
+"qwen/qwen-2.5-72b-instruct": {
+"completion": 0.39999999999999997,
+"prompt": 0.36
+},
+"qwen/qwen-2.5-coder-32b-instruct": {
+"completion": 1.0,
+"prompt": 0.66
+},
+"qwen/qwen-plus": {
+"completion": 0.78,
+"prompt": 0.26
+},
+"qwen/qwen2.5-vl-72b-instruct": {
+"completion": 1.0,
+"prompt": 0.7999999999999999
+},
+"qwen/qwen3-14b": {
+"completion": 0.24,
+"prompt": 0.12
+},
+"qwen/qwen3-235b-a22b-2507": {
+"completion": 0.55,
+"prompt": 0.09
+},
+"qwen/qwen3-30b-a3b": {
+"completion": 0.5,
+"prompt": 0.12
+},
+"qwen/qwen3-30b-a3b-instruct-2507": {
+"completion": 0.3,
+"prompt": 0.09999999999999999
+},
+"qwen/qwen3-32b": {
+"completion": 0.28,
+"prompt": 0.08
+},
+"qwen/qwen3-coder": {
+"completion": 1.0,
+"prompt": 0.3
+},
+"qwen/qwen3-coder-30b-a3b-instruct": {
+"completion": 0.6,
+"prompt": 0.15
+},
+"qwen/qwen3-coder-flash": {
+"completion": 0.975,
+"prompt": 0.195
+},
+"qwen/qwen3-coder-next": {
+"completion": 0.7999999999999999,
+"prompt": 0.12
+},
+"qwen/qwen3-next-80b-a3b-instruct": {
+"completion": 1.1,
+"prompt": 0.09
+},
+"qwen/qwen3-vl-235b-a22b-instruct": {
+"completion": 1.9,
+"prompt": 0.21
+},
+"qwen/qwen3-vl-30b-a3b-instruct": {
+"completion": 0.6,
+"prompt": 0.15
+},
+"qwen/qwen3-vl-8b-instruct": {
+"completion": 0.75,
+"prompt": 0.25
+},
+"qwen/qwen3.5-122b-a10b": {
+"completion": 2.08,
+"prompt": 0.26
+},
+"qwen/qwen3.5-27b": {
+"completion": 2.6,
+"prompt": 0.26
+},
+"qwen/qwen3.5-27b:tee": {
+"completion": 1.5,
+"prompt": 0.18
+},
+"qwen/qwen3.5-35b-a3b": {
+"completion": 1.0,
+"prompt": 0.14
+},
+"qwen/qwen3.5-397b-a17b": {
+"completion": 3.0,
+"prompt": 0.44999999999999996
+},
+"qwen/qwen3.5-9b": {
+"completion": 0.125,
+"prompt": 0.08499999999999999
+},
+"qwen/qwen3.5-flash-02-23": {
+"completion": 0.26,
+"prompt": 0.065
+},
+"qwen/qwen3.5-plus-02-15": {
+"completion": 1.56,
+"prompt": 0.26
+},
+"qwen/qwen3.5-plus-20260420": {
+"completion": 1.7999999999999998,
+"prompt": 0.3
+},
+"qwen/qwen3.6-27b": {
+"completion": 2.43,
+"prompt": 0.24900000000000003
+},
+"qwen/qwen3.6-27b:tee": {
+"completion": 2.43,
+"prompt": 0.24900000000000003
+},
+"qwen/qwen3.6-35b-a3b": {
+"completion": 0.848,
+"prompt": 0.113
+},
+"qwen/qwen3.6-flash": {
+"completion": 1.125,
+"prompt": 0.1875
+},
+"qwen/qwen3.6-plus": {
+"completion": 1.95,
+"prompt": 0.325
+},
+"qwen/qwen3.7-flash": {
+"completion": 0.13,
+"prompt": 0.03
+},
+"qwen/qwen3.7-max": {
+"completion": 4.425,
+"prompt": 1.475
+},
+"qwen/qwen3.7-plus": {
+"completion": 0.8808,
+"prompt": 0.2208
+},
+"qwen/qwen3.7-plus:batch": {
+"completion": 0.9199999999999999,
+"prompt": 0.22999999999999998
+},
+"qwen/qwen3.8-2.4t-a95b": {
+"completion": 6.0,
+"prompt": 2.0
+},
+"qwen/qwen3.8-27b": {
+"completion": 1.96,
+"prompt": 0.06
+},
+"qwen/qwen3.8-27b:batch": {
+"completion": 2.0,
+"prompt": 0.16
+},
+"qwen/qwen3.8-27b:tee": {
+"completion": 1.25,
+"prompt": 0.034
+},
+"qwen/qwen3.8-flash": {
+"completion": 0.382,
+"prompt": 0.113
+},
+"qwen/qwen3.8-max-0902": {
+"completion": 6.0,
+"prompt": 2.0
+},
+"qwen/qwen3.8-max-0902:batch": {
+"completion": 3.45,
+"prompt": 1.15
+},
+"qwen/qwen3.8-max-prime": {
+"completion": 12.0,
+"prompt": 4.0
+},
+"qwen/qwen3.8-omni-flash": {
+"completion": 0.47,
+"prompt": 0.15
+},
+"qwen/qwen4-35b-a3b": {
+"completion": 0.144,
+"prompt": 0.024
+},
+"qwen/qwen4-35b-a3b:tee": {
+"completion": 0.29,
+"prompt": 0.039
+},
+"qwen/qwen4-max": {
+"completion": 4.2749999999999995,
+"prompt": 1.4249999999999998
+},
+"radixark/daisyrose-27b": {
+"completion": 1.875,
+"prompt": 0.15
+},
+"recursive/flint-v1.1:free": {
+"completion": 0.0,
+"prompt": 0.0
+},
+"reflection/beam-1.0-501b-a23b": {
+"completion": 1.0,
+"prompt": 0.3
+},
+"rekaai/reka-edge": {
+"completion": 0.09999999999999999,
+"prompt": 0.09999999999999999
+},
+"rekaai/reka-flash-3": {
+"completion": 0.19999999999999998,
+"prompt": 0.09999999999999999
+},
+"relace/relace-apply-3": {
+"completion": 1.25,
+"prompt": 0.85
+},
+"relace/relace-search": {
+"completion": 3.0,
+"prompt": 1.0
+},
+"ricursiveai/ripple-65b-preview": {
+"completion": 0.6,
+"prompt": 0.19999999999999998
+},
+"sakana/fugu-max": {
+"completion": 6.0,
+"prompt": 2.0
+},
+"sakana/fugu-ultra": {
+"completion": 30.0,
+"prompt": 5.0
+},
+"sakana/fugu-ultra-v2": {
+"completion": 30.0,
+"prompt": 5.0
+},
+"sakana/sakana-namazu": {
+"completion": 6.0,
+"prompt": 1.9
+},
+"sao10k/l3-lunaris-8b": {
+"completion": 0.049999999999999996,
+"prompt": 0.04
+},
+"scaledown/extract": {
+"completion": 0.0,
+"prompt": 0.04
+},
+"scaledown/summarize": {
+"completion": 0.0,
+"prompt": 0.04
+},
+"scaledown/toolcall:free": {
+"completion": 0.0,
+"prompt": 0.0
+},
+"stepfun/step-3.7-flash": {
+"completion": 1.15,
+"prompt": 0.19999999999999998
+},
+"stepfun/step-5": {
+"completion": 2.7,
+"prompt": 1.0
+},
+"tencent/hy-mt2-1.8b": {
+"completion": 0.17700000000000002,
+"prompt": 0.044
+},
+"tencent/hy-mt2-30b-a3b": {
+"completion": 0.295,
+"prompt": 0.074
+},
+"tencent/hy-mt2-7b": {
+"completion": 0.295,
+"prompt": 0.074
+},
+"tencent/hy4": {
+"completion": 1.2505,
+"prompt": 0.417
+},
+"tencent/hy4-flash": {
+"completion": 0.28099999999999997,
+"prompt": 0.07
+},
+"thedrummer/cydonia-24b-v4.1": {
+"completion": 0.5,
+"prompt": 0.3
+},
+"thedrummer/skyfall-36b-v2": {
+"completion": 0.7999999999999999,
+"prompt": 0.55
+},
+"thedrummer/unslopnemo-12b": {
+"completion": 0.39999999999999997,
+"prompt": 0.39999999999999997
+},
+"thinkingmachines/inkling": {
+"completion": 5.0625,
+"prompt": 1.25
+},
+"thinkingmachines/inkling-2-mini": {
+"completion": 0.24,
+"prompt": 0.06
+},
+"thinkingmachines/inkling-2-mini:tee": {
+"completion": 0.0965,
+"prompt": 0.0241
+},
+"thinkingmachines/inkling-2-small": {
+"completion": 0.5,
+"prompt": 0.15
+},
+"thinkingmachines/inkling-small": {
+"completion": 1.2,
+"prompt": 0.44999999999999996
+},
+"thinkingmachines/inkling-small:batch": {
+"completion": 0.96,
+"prompt": 0.36
+},
+"tngtech/deepseek-r1t2-chimera": {
+"completion": 2.625,
+"prompt": 1.0
+},
+"typesafe/jev-router": {
+"completion": -1000000.0,
+"prompt": -1000000.0
+},
+"upstage/solar-mini-4-5": {
+"completion": 0.04,
+"prompt": 0.01
+},
+"upstage/solar-pro-4-contributor": {
+"completion": 0.36,
+"prompt": 0.09
+},
+"upstage/solar-pro4": {
+"completion": 0.6,
+"prompt": 0.15
+},
+"writer/palmyra-x5": {
+"completion": 6.0,
+"prompt": 0.6
+},
+"x-ai/grok-4.20": {
+"completion": 2.5,
+"prompt": 1.25
+},
+"x-ai/grok-4.20-multi-agent": {
+"completion": 2.5,
+"prompt": 1.25
+},
+"x-ai/grok-4.3": {
+"completion": 2.5,
+"prompt": 1.25
+},
+"x-ai/grok-4.3:batch": {
+"completion": 2.0,
+"prompt": 1.0
+},
+"x-ai/grok-4.5": {
+"completion": 6.0,
+"prompt": 2.0
+},
+"x-ai/grok-4.6": {
+"completion": 6.0,
+"prompt": 2.0
+},
+"x-ai/grok-4.6:batch": {
+"completion": 4.8,
+"prompt": 1.5999999999999999
+},
+"x-ai/grok-4.7": {
+"completion": 6.0,
+"prompt": 2.0
+},
+"x-ai/grok-4.7:batch": {
+"completion": 4.8,
+"prompt": 1.5999999999999999
+},
+"xiaomi/mimo-v2.6-flash": {
+"completion": 0.28,
+"prompt": 0.14
+},
+"xiaomi/mimo-v2.6-flash-mopd": {
+"completion": 1.0,
+"prompt": 0.5
+},
+"xiaomi/mimo-v2.6-pro": {
+"completion": 0.87,
+"prompt": 0.435
+},
+"xiaomi/mimo-v2.6-pro-ultraspeed": {
+"completion": 8.7,
+"prompt": 4.35
+},
+"z-ai/glm-4.5": {
+"completion": 2.2,
+"prompt": 0.6
+},
+"z-ai/glm-4.5-air": {
+"completion": 1.1,
+"prompt": 0.19999999999999998
+},
+"z-ai/glm-4.5v": {
+"completion": 1.7999999999999998,
+"prompt": 0.6
+},
+"z-ai/glm-4.6": {
+"completion": 2.0,
+"prompt": 0.5
+},
+"z-ai/glm-4.6v": {
+"completion": 0.8999999999999999,
+"prompt": 0.3
+},
+"z-ai/glm-4.7": {
+"completion": 1.75,
+"prompt": 0.39999999999999997
+},
+"z-ai/glm-4.7-flash": {
+"completion": 0.39999999999999997,
+"prompt": 0.060500000000000005
+},
+"z-ai/glm-5": {
+"completion": 3.1999999999999997,
+"prompt": 1.0
+},
+"z-ai/glm-5-turbo": {
+"completion": 4.0,
+"prompt": 1.2
+},
+"z-ai/glm-5.1": {
+"completion": 2.9524,
+"prompt": 0.9393999999999999
+},
+"z-ai/glm-5.1:tee": {
+"completion": 2.95,
+"prompt": 0.94
+},
+"z-ai/glm-5.2": {
+"completion": 5.800000000000001,
+"prompt": 0.007
+},
+"z-ai/glm-5.3": {
+"completion": 1.4,
+"prompt": 0.0697
+},
+"z-ai/glm-5.3-flash": {
+"completion": 0.33999999999999997,
+"prompt": 0.105
+},
+"z-ai/glm-5.3-flash:batch": {
+"completion": 0.068,
+"prompt": 0.023
+},
+"z-ai/glm-5.3-flash:tee": {
+"completion": 0.5,
+"prompt": 0.08
+},
+"z-ai/glm-5.3-flashx": {
+"completion": 1.25,
+"prompt": 0.37
+},
+"z-ai/glm-5.3-flashx-legal": {
+"completion": 1.25,
+"prompt": 0.37
+},
+"z-ai/glm-5.3-prime": {
+"completion": 5.28,
+"prompt": 1.68
+},
+"z-ai/glm-5.3:batch": {
+"completion": 1.249,
+"prompt": 0.28
+},
+"z-ai/glm-5.4": {
+"completion": 4.4,
+"prompt": 1.4
+},
+"z-ai/glm-5v-turbo": {
+"completion": 4.0,
+"prompt": 1.2
+},
+"~anthropic/claude-fable-latest": {
+"completion": 40.0,
+"prompt": 8.0
+},
+"~anthropic/claude-haiku-latest": {
+"completion": 0.5,
+"prompt": 0.09999999999999999
+},
+"~anthropic/claude-opus-latest": {
+"completion": 20.0,
+"prompt": 4.0
+},
+"~anthropic/claude-sonnet-latest": {
+"completion": 10.0,
+"prompt": 2.0
+},
+"~deepseek/deepseek-flash-latest": {
+"completion": 0.26,
+"prompt": 0.026000000000000002
+},
+"~deepseek/deepseek-flash-latest:tee": {
+"completion": 1.2,
+"prompt": 0.3
+},
+"~deepseek/deepseek-pro-latest": {
+"completion": 1.6473600000000002,
+"prompt": 0.5491199999999999
+},
+"~deepseek/deepseek-v4-flash-latest": {
+"completion": 0.27,
+"prompt": 0.0458
+},
+"~google/gemini-carbon-latest": {
+"completion": 20.0,
+"prompt": 4.0
+},
+"~google/gemini-flash-latest": {
+"completion": 7.5,
+"prompt": 1.5
+},
+"~google/gemini-hydrogen-latest": {
+"completion": 7.5,
+"prompt": 1.5
+},
+"~google/gemini-neon-latest": {
+"completion": 15.0,
+"prompt": 3.0
+},
+"~google/gemini-pro-latest": {
+"completion": 20.0,
+"prompt": 4.0
+},
+"~moonshotai/kimi-latest": {
+"completion": 15.9,
+"prompt": 0.192
+},
+"~moonshotai/kimi-pro-latest": {
+"completion": 8.1523,
+"prompt": 0.2403
+},
+"~openai/gpt-astra-latest": {
+"completion": 40.0,
+"prompt": 8.0
+},
+"~openai/gpt-luna-latest": {
+"completion": 0.5,
+"prompt": 0.09999999999999999
+},
+"~openai/gpt-mini-latest": {
+"completion": 4.5,
+"prompt": 0.75
+},
+"~openai/gpt-sol-latest": {
+"completion": 10.0,
+"prompt": 2.0
+},
+"~openai/gpt-terra-latest": {
+"completion": 5.0,
+"prompt": 1.0
+},
+"~recursive/flint-latest:free": {
+"completion": 0.0,
+"prompt": 0.0
+},
+"~unbiased/pareto-latest": {
+"completion": -1000000.0,
+"prompt": -1000000.0
+},
+"~x-ai/grok-latest": {
+"completion": 6.0,
+"prompt": 2.0
+},
+"~z-ai/glm-flash-latest": {
+"completion": 0.0784,
+"prompt": 0.0356
+},
+"~z-ai/glm-flash-latest:tee": {
+"completion": 0.5,
+"prompt": 0.08
+},
+"~z-ai/glm-latest": {
+"completion": 4.0,
+"prompt": 1.2
+}
+},
+"source": "https://openrouter.ai/api/v1/models"
+}

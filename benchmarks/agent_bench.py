@@ -38,14 +38,66 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 TASKS_DIR = HERE / "tasks"
 
-# USD per million tokens, list prices. Override with --prices (a JSON file of the same shape).
-PRICES = {
-    "default": {"prompt": 0.0, "completion": 0.0},
-    "openai/gpt-4o-mini": {"prompt": 0.15, "completion": 0.60},
-    "openai/gpt-4.1-mini": {"prompt": 0.40, "completion": 1.60},
-    "anthropic/claude-3.5-haiku": {"prompt": 0.80, "completion": 4.00},
-    "google/gemini-2.0-flash-001": {"prompt": 0.10, "completion": 0.40},
-}
+# Pricing. OpenRouter publishes prompt and completion prices per model at its public models endpoint, no key
+# needed, so the harness reads them at run start instead of carrying a table that goes stale. The fetched
+# snapshot is written under benchmarks/pricing/ and committed, so a run is reproducible and works offline;
+# when the fetch fails the newest committed snapshot is used and the run says which one.
+PRICING_DIR = HERE / "pricing"
+OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
+
+
+class PriceBook:
+    """Cost per model from a pricing snapshot, or an honest 'unknown' with the reason."""
+
+    def __init__(self, models: dict[str, dict], note: str):
+        self.models = models
+        self.note = note
+
+    @classmethod
+    def load(cls, base_url: str, timeout: int = 20, override: Path | None = None) -> "PriceBook":
+        if override is not None:
+            data = json.loads(override.read_text())
+            models = {k: {"prompt": float(v["prompt"]), "completion": float(v["completion"])} for k, v in data.items()}
+            return cls(models, f"local price file {override}")
+        if "openrouter.ai" not in base_url:
+            return cls({}, f"unknown: {base_url} is not OpenRouter, so no price source is known for it")
+        try:
+            with urllib.request.urlopen(OPENROUTER_MODELS_URL, timeout=timeout) as resp:
+                payload = json.loads(resp.read())
+            models = {}
+            for entry in payload.get("data", []):
+                pricing = entry.get("pricing") or {}
+                try:
+                    models[entry["id"]] = {
+                        "prompt": float(pricing.get("prompt", 0)) * 1e6,
+                        "completion": float(pricing.get("completion", 0)) * 1e6,
+                    }
+                except (TypeError, ValueError):
+                    continue
+            stamp = time.strftime("%Y-%m-%d", time.gmtime())
+            PRICING_DIR.mkdir(parents=True, exist_ok=True)
+            cache = PRICING_DIR / f"openrouter-models-{stamp}.json"
+            cache.write_text(json.dumps({"fetched_at": stamp, "source": OPENROUTER_MODELS_URL, "models": models},
+                                        indent=0, sort_keys=True))
+            return cls(models, f"OpenRouter live pricing snapshot {stamp} ({len(models)} models), cached at {cache.name}")
+        except Exception as exc:  # offline, rate limited, endpoint moved: fall back to the newest snapshot
+            caches = sorted(PRICING_DIR.glob("openrouter-models-*.json")) if PRICING_DIR.is_dir() else []
+            if not caches:
+                return cls({}, f"unknown: no price snapshot available and the live fetch failed ({exc})")
+            data = json.loads(caches[-1].read_text())
+            return cls(data.get("models", {}),
+                       f"OpenRouter pricing cache {data.get('fetched_at', '?')} from {caches[-1].name} "
+                       f"(live fetch failed: {exc})")
+
+    def cost(self, model: str, prompt_tokens: int, completion_tokens: int) -> tuple[float | None, str]:
+        if not self.models:
+            return None, self.note  # the note already says why there is no price source
+        prices = self.models.get(model)
+        if prices is None:
+            return None, f"unknown: {model} is not in {self.note}"
+        return (prompt_tokens / 1e6 * prices["prompt"] + completion_tokens / 1e6 * prices["completion"],
+                f"list-price equivalent from {self.note}")
+
 
 TOOLS = [
     {
@@ -200,7 +252,7 @@ def call_tool(name: str, args: dict, dest: Path, wrap: bool) -> str:
 
 
 def run_arm(task: dict, arm: str, client: Client, max_turns: int, workdir: Path,
-            transcript_dir: Path | None = None) -> dict:
+            transcript_dir: Path | None = None, prices: "PriceBook | None" = None) -> dict:
     dest = prepare(task, workdir, arm)
     transcript_path = None
     if transcript_dir is not None:
@@ -254,11 +306,10 @@ def run_arm(task: dict, arm: str, client: Client, max_turns: int, workdir: Path,
     passed = check(task, dest)
     transcript.write(f"finished: turns={turns} passed={passed} elapsed={elapsed:.1f}s\n")
     transcript.close()
-    prices = PRICES.get(client.model)
     if prices is None:
-        cost = None  # not in the price table: say unknown rather than print a confident 0.00
+        cost, cost_note = None, "unknown: no price source was loaded"
     else:
-        cost = prompt_tokens / 1e6 * prices["prompt"] + completion_tokens / 1e6 * prices["completion"]
+        cost, cost_note = prices.cost(client.model, prompt_tokens, completion_tokens)
     return {
         "task": task["name"],
         "arm": arm,
@@ -271,7 +322,7 @@ def run_arm(task: dict, arm: str, client: Client, max_turns: int, workdir: Path,
         "tool_output_chars": tool_chars,
         "seconds": round(elapsed, 1),
         "cost_usd": None if cost is None else round(cost, 6),
-        "cost_note": "unknown: model not in the price table" if cost is None else "list-price equivalent",
+        "cost_note": cost_note,
         "request_attempts": attempts_total,
         "transcript": str(transcript_path) if transcript_path else None,
     }
@@ -294,8 +345,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--keep", action="store_true", help="keep the temp working directories")
     args = ap.parse_args(argv)
 
-    if args.prices:
-        PRICES.update(json.loads(Path(args.prices).read_text()))
+    price_book = PriceBook.load(args.base_url, override=Path(args.prices) if args.prices else None)
+    print(f"pricing: {price_book.note}", flush=True)
 
     key = os.environ.get(args.api_key_env, "")
     if not key:
@@ -321,7 +372,7 @@ def main(argv: list[str] | None = None) -> int:
         for task in tasks:
             for arm in arms:
                 print(f"running {task['name']} [{arm}] ...", flush=True)
-                row = run_arm(task, arm, client, args.max_turns, workdir, transcripts)
+                row = run_arm(task, arm, client, args.max_turns, workdir, transcripts, price_book)
                 results.append(row)
                 flush()
                 cost = "unknown" if row["cost_usd"] is None else f"${row['cost_usd']:.4f}"
