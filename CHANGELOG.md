@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 (not published)
+## 0.5.0 (published 2026-12-10)
 
 The measured release. The numbers on the front page come from this build: 13% fewer tokens on average and up to 26% on tasks with large logs, 23% cheaper at list prices and up to 41%, on the five tasks whose largest output was 13,000 characters or more. Every run, and what it does not prove, is in [docs/measured-results.md](docs/measured-results.md).
 
