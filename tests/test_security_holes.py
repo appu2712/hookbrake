@@ -169,7 +169,9 @@ class SymlinkedProtectedPath(Base):
         other = Path(self.tmp.name) / "other"
         other.mkdir()
         link = self._link("oklink", other)
-        code, out, err = _run(self.home, _pre("rm -rf %s/x" % link, str(self.cwd)))
+        # A write, not a recursive delete: Windows denies any recursive delete under a temp path by its own
+        # drive-root rule, which would hide what this case is testing.
+        code, out, err = _run(self.home, _pre("echo x > %s/f" % link, str(self.cwd)))
         self.assertFalse(_denied(code, out), out)
 
 
