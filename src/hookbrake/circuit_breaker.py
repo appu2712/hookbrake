@@ -7,7 +7,7 @@ import json
 import re
 import shlex
 from dataclasses import dataclass
-from typing import Tuple
+from typing import List, Tuple
 
 from .adapters import HookEvent
 from .config import HookBrakeConfig
@@ -223,14 +223,19 @@ def evaluate_pre_tool_loop(
     # means a command's own outputs (logs, caches) are not counted as progress; only changes made between calls are.
     consec_same = 0
     unproven_run = 0  # trailing identical calls without a verified success
+    failing_outputs: List[str] = []
     run_open = True
     next_pre = resolved_git
     for rec in reversed(recent):
         settled = rec.post_git_hash or rec.git_hash
         if rec.tool_name.lower() == tool_lower and rec.args_hash == args_hash and settled == next_pre:
             consec_same += 1
-            if run_open and rec.outcome != "success":
+            # A call counts as a proven success when the wrapper saw exit 0, or when the post phase saw the tool's
+            # result and it reported no error (the hook path). A call whose post phase never ran stays unproven.
+            proven_success = rec.outcome == "success" or (bool(rec.post_git_hash) and not rec.is_error)
+            if run_open and not proven_success:
                 unproven_run += 1
+                failing_outputs.append(rec.output_hash or "")
             else:
                 run_open = False
             next_pre = rec.git_hash
@@ -240,7 +245,10 @@ def evaluate_pre_tool_loop(
     retry_limit = max(1, config.max_identical_retries - 1)
     if _is_readonly_poll(event, config):
         retry_limit = max(retry_limit, READONLY_POLL_LIMIT - 1)
-    if unproven_run >= retry_limit or consec_same >= max(SUCCESS_REPEAT_LIMIT, config.max_identical_retries) - 1:
+    # A genuine loop repeats the SAME failure. If any attempt in the trailing run ended with different output, the
+    # command was making progress (a different error, a shorter traceback) and is not blocked on this rule.
+    same_failure = len({h for h in failing_outputs if h}) <= 1
+    if (unproven_run >= retry_limit and same_failure) or consec_same >= max(SUCCESS_REPEAT_LIMIT, config.max_identical_retries) - 1:
         return (
             LoopDecision(
                 allowed=False,

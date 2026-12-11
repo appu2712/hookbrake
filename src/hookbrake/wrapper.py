@@ -11,7 +11,7 @@ from typing import List, Optional
 
 from .adapters import HarnessType, HookEvent
 from .circuit_breaker import check_loop_breaker
-from .state import compute_git_state_hash
+from .state import compute_git_state_hash, stable_output_hash
 import re as _re
 from .profit import gate as profit_gate
 from .compactor import CompactionResult, _pointer_display, compact_output, command_compaction_class, digestable_log
@@ -399,7 +399,7 @@ def _run_stream(
     store.attach_post_result(
         session_id=session_id,
         tool_name="Bash",
-        output_hash=str(hash(combined)),
+        output_hash=stable_output_hash(combined),
         is_error=(rc != 0),
         git_hash=compute_git_state_hash(resolved_cwd),
         outcome="success" if rc == 0 else "failure",
@@ -679,7 +679,7 @@ def run_wrapped_command(
     store.attach_post_result(
         session_id=session_id,
         tool_name="Bash",
-        output_hash=str(hash(combined)),
+        output_hash=stable_output_hash(combined),
         is_error=(proc.returncode != 0),
         git_hash=compute_git_state_hash(resolved_cwd),
         outcome="success" if proc.returncode == 0 else "failure",

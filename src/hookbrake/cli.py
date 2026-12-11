@@ -20,7 +20,7 @@ from .caps import check_caps
 from .features import feature_disabled, run_feature
 from .config import ConfigError, HookBrakeConfig, _default_home, load_config
 from .firewall import check_pre_tool_firewall
-from .state import StateStore, compute_git_state_hash
+from .state import StateStore, compute_git_state_hash, stable_output_hash
 from .ledger import build_ledger, format_ledger
 from .retrieval import HandleError, read as read_handle, search_dirs as retrieval_dirs
 
@@ -422,7 +422,7 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
             store.attach_post_result(
                 session_id=event.session_id,
                 tool_name=event.tool_name,
-                output_hash=str(hash(text or "")),
+                output_hash=stable_output_hash(text or ""),
                 is_error=event.is_error,
                 args_hash=_hash_args(event.tool_name, event.tool_input) if event.tool_input else None,
                 git_hash=compute_git_state_hash(event.cwd),
@@ -495,7 +495,7 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
             store.attach_post_result(
                 session_id=event.session_id,
                 tool_name=event.tool_name,
-                output_hash=str(hash(text)),
+                output_hash=stable_output_hash(text),
                 is_error=event.is_error,
                 args_hash=_hash_args(event.tool_name, event.tool_input) if event.tool_input else None,
                 output_chars=len(text),
