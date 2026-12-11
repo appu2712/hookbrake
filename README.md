@@ -5,7 +5,7 @@
 
 # HookBrake
 
-**Stops your AI coding agent from deleting your repo, leaking your API keys, or retrying the same failing command until your quota runs out. Local, offline, one pip install, no dependencies.**
+**Stops your AI coding agent from deleting your repo, leaking your API keys, or retrying the same failing command until your quota runs out. Local, and offline by default. One pip install, no dependencies.**
 
 [![PyPI Version](https://img.shields.io/pypi/v/hookbrake.svg?color=blue)](https://pypi.org/project/hookbrake/)
 [![CI](https://github.com/appu2712/hookbrake/actions/workflows/ci.yml/badge.svg)](https://github.com/appu2712/hookbrake/actions/workflows/ci.yml)
@@ -28,6 +28,7 @@ pip install hookbrake && hookbrake setup
 | **Secrets in output** | Known token shapes (OpenAI, Anthropic, AWS, GitHub, PyPI, Stripe, Slack, Google, PEM private keys) become `<REDACTED:TYPE:sha6>` before the model sees them. |
 | **Retry loops** | The 3rd identical command that failed with the same output, with no file change in between, is blocked, so the agent has to change approach instead of burning quota. A command that passed, or failed differently, is not blocked. |
 | **Noisy output** | A 25 KB test log arrives as about 1 KB, with every failing test and assertion kept and the full log one command away. |
+| **Hallucinated packages** (opt-in) | With the package check on, an install command naming a package that does not exist on PyPI or npm is flagged, or blocked, so the agent does not pull a typo-squat. It is the only feature that makes a network request: a `HEAD` to pypi.org or registry.npmjs.org carrying the package name, and the answer is cached. Off by default; the `strict` preset turns it on. |
 
 ## Optional features
 
@@ -86,7 +87,7 @@ The measured result, every run behind it, and what it does not prove: [docs/meas
 
 ## Where it fits next to a sandbox
 
-A sandbox is the stronger wall, and HookBrake is not a replacement for one. It covers what a sandbox leaves open: the agent can still delete files inside the workspace, print a secret, retry a failing command, and flood the context window with output. Hooks are not a security boundary either; the Limits section below says what is and is not covered.
+A sandbox is a stronger wall than a hook, and the two stack. HookBrake covers what a sandbox leaves open: the agent can still delete files inside the workspace, print a secret, retry a failing command, and flood the context window with output. Hooks are not a security boundary either; the Limits section below says what is and is not covered.
 
 ---
 
@@ -214,6 +215,30 @@ Gemini CLI note: Google ended "Login with Google" for consumer Gemini CLI accoun
 
 The adapters follow each tool's documented hook format. Which ones have been run in a live session, and what that did and did not cover, is in [docs/support-matrix.md](https://github.com/appu2712/hookbrake/blob/main/docs/support-matrix.md).
 
+## What the install writes
+
+`hookbrake install` touches one settings file per client, and every file it changes gets a `.hookbrake.bak` backup first.
+
+| Client | File it writes |
+| :--- | :--- |
+| Claude Code | `~/.claude/settings.json` |
+| Gemini CLI | `~/.gemini/settings.json` |
+| Cursor | `~/.cursor/hooks.json` |
+| Antigravity CLI | `.agents/hooks.json` in the project you run it in |
+| Codex CLI | `.codex/hooks.json` in the project you run it in |
+
+Runtime state lives in `~/.hookbrake/` (or wherever `HOOKBRAKE_HOME` points):
+
+| Path | What it holds |
+| :--- | :--- |
+| `config.toml` | your settings, written by `hookbrake setup` and `config set` |
+| `state.db` (plus `-wal` and `-shm`) | the loop-breaker call history and the counters behind `stats` and `ledger`, owner-only |
+| `artifacts/*.log` | the full text of compacted outputs, mode 0600, named after their content hash, never pruned automatically |
+| `actions.log` | the hash-chained action log, only when the `log` feature is on |
+| `cmds/` | the rewritten command files Antigravity runs, only when its adapter is installed |
+
+Removing it: `hookbrake install <client> --uninstall` for each client you set up (that removes only HookBrake's own entries), delete the project hook file if you used Antigravity or Codex, then delete `~/.hookbrake` to drop the state, artifacts and config.
+
 
 ---
 
@@ -226,7 +251,7 @@ The adapters follow each tool's documented hook format. Which ones have been run
 * **Test-integrity check**: Warns (or hard-blocks with `--strict-tests`) if an agent writes `@pytest.mark.skip`, `it.skip`, `assert True`, or `except Exception: pass` into test files.
 
 ### `PostToolUse` — Secret Vault & Lossless-Pointer Diet
-* **Secret Redactor**: Scrubs OpenAI, Anthropic, AWS, GitHub PAT, PyPI, Stripe, Slack, Google API keys, Bearer tokens, and PEM private keys into deterministic `<REDACTED:TYPE:sha6>` markers *before* tool output enters LLM context. A PEM private key is redacted only when both its BEGIN and END markers are present; a BEGIN marker with no END marker is left as is. This is pattern matching, not complete secret detection. Redaction only applies to tool output that actually routes through the PostToolUse hook path; the hook adapters follow each tool's documented hook format but were not confirmed in live sessions, so a secret-file read the PreToolUse rules miss is not guaranteed to be scrubbed. It is a layer, not a guarantee.
+* **Secret Redactor**: Scrubs OpenAI, Anthropic, AWS, GitHub PAT, PyPI, Stripe, Slack, Google API keys, Bearer tokens, and PEM private keys into deterministic `<REDACTED:TYPE:sha6>` markers *before* tool output enters LLM context. A PEM private key is redacted only when both its BEGIN and END markers are present; a BEGIN marker with no END marker is left as is. This is pattern matching, not complete secret detection. Redaction only applies to tool output that actually routes through the PostToolUse hook path; the hook adapters follow each tool's documented hook format but were not confirmed in live sessions, so the PreToolUse read rules cover the direct cases (`cat .env`, SSH keys) and this covers what the agent prints at runtime. Limits lists what neither covers.
 * **Structured Output Compactor**:
   * Collapses lockfile hunks (`package-lock.json`, `poetry.lock`, `uv.lock`, `Cargo.lock`) inside `git diff` while leaving source code diffs untouched.
   * Strips verbose passing test dots/lines from `pytest`, `unittest`, `jest`, `cargo test`, and `go test` while preserving failing assertions and tracebacks.
@@ -246,10 +271,12 @@ hookbrake wrap -- <command> [args...]   # Guard any CLI/agent command without na
 hookbrake compact <file|-> [--threshold 4000] [--save-artifacts] [--json]
 hookbrake retrieve <handle> [--out FILE] [--json]
 hookbrake ledger [--days 7] [--price-per-mtok 3.0] [--json]
-hookbrake redact <file|-> [--json]
 hookbrake artifact <id> [--full] [--lines A:B]   # Read a saved raw log by its recovery id
 hookbrake redact <file|-> [--json] [--strict]   # --strict also redacts generic NAME=value secrets; without it, redact honors strict_policy from your config
-hookbrake install [--claude] [--gemini] [--cursor] [--antigravity] [--uninstall]
+hookbrake setup [--preset minimal|balanced|strict]   # guided setup: presets, protected paths
+hookbrake features list | enable <name> | disable <name>   # every optional feature, on or off
+hookbrake config list | get <key> | set <key> <value> | unset <key>
+hookbrake install [--claude] [--gemini] [--cursor] [--antigravity] [--codex] [--uninstall]
 hookbrake doctor                        # read-only setup report
 hookbrake stats [--json]
 hookbrake mcp-cost | mcp-vet | latency | reasoning | report --by project | log verify|export | style-note   # optional features, see below
@@ -347,7 +374,7 @@ Passwords in `scheme://user:password@host` URLs are redacted for any scheme (cas
 
 ## Reproducible Benchmarks
 
-These numbers are character reductions on synthetic logs. They do not measure agent accuracy or total token savings, and they have not been measured on real agent sessions. Compaction is lossy and bounded: output over the threshold is cut to about 4,000 characters, so it cannot keep unlimited detail. For pytest logs with failed assertions the output can be larger: the total (body, detail, footer and hint) is capped at the smaller of the raw log and twice the threshold, verified from a threshold of 1,200 up on four test logs with artifacts paths up to about 200 characters (between 1,000 and 1,200 it can be exceeded: observed overruns of up to about 150 characters with a long artifacts path in path mode, about 22 characters with a short path, and 3 characters in handle mode; below 1,000 the 200-character body floor, footer and hint can exceed it). It keeps the first 3 and last 8 lines and lines that look like failures or warnings (a fixed list of markers such as `error`, `FAILED`, `panic`, `Exception`, `npm ERR!`). When many tests fail it lists every failing test id in log order (shortened to the bare id if needed), and when even that does not fit it lists as many as fit from both ends and prints "N lines that look like failures; listing X, the rest are only in the raw log". Measured at the default 4,000-character threshold: with short pytest ids every failing test id and the "N failed" line are kept up to about 90 failures; with long ids (about 110 characters, with the assertion message) about 30; Go, unittest and jest ids were all kept up to 100 in the reviewer's sweep. Above that, ids are shortened to the bare test id and then listed as many as fit, with a count of how many are only in the raw log. A single very long line keeps its start plus windows around its first, middle and last marker (or start, middle and end if it has no marker), so a cause that sits between those windows can still be lost. Lockfile diffs are collapsed by exact file name (`package-lock.json`, `yarn.lock`, ...). A second, weaker set of phrases (`no such file`, `unauthorized`, `forbidden`, `connection reset`, `certificate problem`, `quota exceeded`, `unhandled`, `oomkilled`, `out of memory`) is kept only when room is left after the failure lines, their context and the warnings, so these phrases can fill spare space but cannot push out a failure or a warning; checked on synthetic logs only (including floods of harmless lines containing those phrases), not on real logs. Anything else that matches no marker is dropped from the middle. When run by the hooks, `hookbrake wrap` or `compact --save-artifacts`, HookBrake saves the full raw log to `~/.hookbrake/artifacts/`.
+These are one command's output before and after, on synthetic logs. It is a log-size result, not a session-token saving; the session-token and cost result is the measured line at the top of this page. Compaction is bounded: output over the threshold is cut to about 4,000 characters, so it cannot keep unlimited detail. For pytest logs with failed assertions the output can be larger: the total (body, detail, footer and hint) is capped at the smaller of the raw log and twice the threshold, verified from a threshold of 1,200 up on four test logs with artifacts paths up to about 200 characters (between 1,000 and 1,200 it can be exceeded: observed overruns of up to about 150 characters with a long artifacts path in path mode, about 22 characters with a short path, and 3 characters in handle mode; below 1,000 the 200-character body floor, footer and hint can exceed it). It keeps the first 3 and last 8 lines and lines that look like failures or warnings (a fixed list of markers such as `error`, `FAILED`, `panic`, `Exception`, `npm ERR!`). When many tests fail it lists every failing test id in log order (shortened to the bare id if needed), and when even that does not fit it lists as many as fit from both ends and prints "N lines that look like failures; listing X, the rest are only in the raw log". Measured at the default 4,000-character threshold: with short pytest ids every failing test id and the "N failed" line are kept up to about 90 failures; with long ids (about 110 characters, with the assertion message) about 30; Go, unittest and jest ids were all kept up to 100 in the reviewer's sweep. Above that, ids are shortened to the bare test id and then listed as many as fit, with a count of how many are only in the raw log. A single very long line keeps its start plus windows around its first, middle and last marker (or start, middle and end if it has no marker), so a cause that sits between those windows can still be lost. Lockfile diffs are collapsed by exact file name (`package-lock.json`, `yarn.lock`, ...). A second, weaker set of phrases (`no such file`, `unauthorized`, `forbidden`, `connection reset`, `certificate problem`, `quota exceeded`, `unhandled`, `oomkilled`, `out of memory`) is kept only when room is left after the failure lines, their context and the warnings, so these phrases can fill spare space but cannot push out a failure or a warning; checked on synthetic logs only (including floods of harmless lines containing those phrases), not on real logs. Anything else that matches no marker is dropped from the middle. When run by the hooks, `hookbrake wrap` or `compact --save-artifacts`, HookBrake saves the full raw log to `~/.hookbrake/artifacts/`.
 
 Run `python benchmarks/run_benchmarks.py` from the repository root to reproduce these measurements on synthetic logs (first recorded by the author on `Python 3.14.7`, Windows; re-run on Linux with Python 3.10.12 with the same compaction ratios, 19/19, 0/5, 8/8, 4/4 and 500/500 results, but different latencies):
 
@@ -387,7 +414,7 @@ What is established and what is not, in 0.5.1:
 * **The token gate is a heuristic, not a tokenizer.** It estimates tokens as the larger of characters / 4 and the number of word and punctuation runs. It is used only to compare a replacement against its own original, so a wrong absolute count does not change a decision; a replacement that is genuinely smaller but estimated as larger would be skipped (the original is kept, nothing is claimed). It does not measure what a provider bills.
 * **Shape compaction is lossy and says how much.** A large JSON document keeps every key and the first 24 and last 4 items of a long list; a long diff keeps every changed line and the first and last 2 lines of each context run; a table keeps its first 12 and last 6 rows. Anything in between is replaced by a count, and the handle in the footer is the way back. A table block whose middle rows mention trouble is left alone, but a payload that hides its only important row inside an otherwise quiet table can still be cut, exactly as with the log path.
 * **Output compaction is a bounded heuristic.** It cuts tool-output characters a lot on synthetic and one real-project log. It does not keep every line. See Limits.
-* **The token and cost results are scoped to large outputs, on Codex.** The 13% fewer tokens and 23% cheaper on average, up to 26% and 41%, come from the five tasks whose largest tool output was 13,000 characters or more, paired against the same agent without HookBrake; every run behind them, and the intervals around the averages, are in [measured-results](https://github.com/appu2712/hookbrake/blob/main/docs/measured-results.md). On small outputs there is nothing to compact: with the size floor, output under 10,000 characters passes through untouched, so there is no saving and no penalty. No claim is made that HookBrake gives a better agent outcome. The character reductions in the demos above are log-size results, not session-token savings.
+* **The token and cost results are scoped to large outputs, on Codex.** The 13% fewer tokens and 23% cheaper on average, up to 26% and 41%, come from the five tasks whose largest tool output was 13,000 characters or more, paired against the same agent without HookBrake; every run behind them, and the intervals around the averages, are in [measured-results](https://github.com/appu2712/hookbrake/blob/main/docs/measured-results.md). On small outputs there is nothing to compact: the size floor passes output under 10,000 characters through untouched. Two batches under that size did lose before the floor existed, at token ratios 1.232 and 1.336 (23% and 34% more tokens); both rows stay in measured-results.md and neither ran with the floor. Agent outcomes sit outside this claim: the runs recorded pass rates for both arms, and they are in the table.
 * **A real agent session's tokens are mostly not tool output.** Each model call re-reads the whole conversation so far, and agent hosts truncate large tool outputs themselves, so output compaction alone can only move a small share of a session's tokens. Before claiming or testing session savings on a given workload, run `hookbrake ceiling` on a real session transcript: it replays the log, shows where the tokens actually went (fixed prompt and tool schemas, history re-reads, tool outputs, model replies), and computes the most output compression could have saved there, weighted by re-reads across later calls. `hookbrake stats` labels its compaction counter as an upper bound for the same reason, and separately reports an estimate of what blocked retry loops avoided.
 
 
@@ -411,14 +438,18 @@ What is established and what is not, in 0.5.1:
 * Exit status and the loop breaker: only `hookbrake wrap` sees a command's exit status. A run that exits 0 ends the failure streak, so re-running a passing test, or polling a service, is not blocked at the 3rd call, and any identical streak in an unchanged tree stops at the 20th call (or at `max_identical_retries` when you set it higher). Native hooks do not provide a verified exit status, so a native-hook session keeps the 3-call limit for every command. The breaker trusts exit 0: a command that prints an error but exits 0 (`pytest || true`, a script that swallows a failure) counts as a success, and a command that exits 0 while changing something outside the working tree (a deploy, an API call, a database write) can repeat up to the 20-call cap. Outcomes are matched to the exact recorded call, so overlapping runs of the same command do not mix up results.
 * Polling: identical read-only git inspection commands and a short list of read-only status commands (`gh run|pr|issue view|list|checks|status`, `kubectl get|describe`, `docker ps|images|compose ps`, with only listed flags) are blocked on the 20th identical call in a row. Add your own with `readonly_poll_commands` in the global config (ignored in repo config). Not measured on real sessions.
 * The advisory MCP server (`hookbrake mcp`) only answers check and redact requests; it does not enforce anything. **It does not compact tool output and does not stop retry loops.** Those need `hookbrake wrap` (the path exercised in the pilot runs) or a hook adapter; a hook adapter can replace tool output only where the host tool's hook interface supports that, which is not confirmed in live sessions. An agent that has only the MCP server attached gets none of the output compaction or retry-block behaviour, so do not use it to measure token savings.
-* The retry-loop, compaction and redaction behaviour described above is design intent covered by the unit tests and a synthetic behaviour matrix in `tests/`, not a measured result on real sessions. It has been exercised only in offline tests and small toy fixtures, including a single toy Codex run, not across all clients or real projects, and no savings figure from those runs applies generally.
-* The hook adapters follow each tool's documented hook format but have not been run in live Claude Code or Gemini CLI sessions by the maintainers, and the Cursor hook adapter did not fire in the one toy cursor-agent CLI 2026.11.22 test (see the table), and `hookbrake wrap` was run in only one toy Codex CLI session (retry block and a fix after it behaved as designed; the MCP check there was prompt-constrained), and hook behaviour can differ between tool versions (for example, hooks may not fire for subagent tool calls in some Claude Code versions).
+* Behaviour is pinned by the test suite and a synthetic behaviour matrix in `tests/`. The measured result on real tasks is the five-task comparison at the top of this page; the other runs behind it are offline fixtures and toy sessions, and no savings figure from those applies generally.
+* The adapters follow each tool's documented hook format. Which ones have been run in a live session, and what that covered, is in [docs/support-matrix.md](https://github.com/appu2712/hookbrake/blob/main/docs/support-matrix.md). Hook behaviour can differ between tool versions (for example, hooks may not fire for subagent tool calls in some Claude Code versions).
 * Failure detail in compaction is a heuristic. For pytest failures it keeps each failing source statement whole, the expected value, and the first and last lines of the nested actual report, within the size cap above. With 5 or more competing failures part of the nested actual output can still be cut (the output says so); with 4 or more distinct first error lines, failures that differ only in the failing statement can be hidden; grouping by first error line does not prove a shared root cause. The failing-file inventory reads only pytest-style `FAILED path::test` lines and counts distinct test ids per file; other formats get no inventory, and it never lists every id. Each failing call prints roughly twice as many tokens as the earlier, tighter version (about 1,650 against about 750 on one 9,489-character artifact), and whether the extra detail changes task results is not shown.
 * Under `strict_policy` the generic secret rule also covers quoted key/value pairs such as `{"api_key": "..."}` or `{'password': '...'}` when the key name contains password, secret, token, api key, private key or access key and the value is 8 or more characters (a quoted value is redacted whole, including spaces, other punctuation, escaped quotes and real line breaks, when its closing quote is within 20,000 characters; if the closing quote is missing or farther away, everything after the opening quote to the end of the output is replaced, so a legitimate rest of the output can be lost; an unquoted value is redacted up to the next space, quote, comma, semicolon or closing bracket). A raw apostrophe inside a single-quoted value that is not escaped (`'abc'def'`) ends the value there, and the text after it is not redacted. One level of JSON escaped inside a JSON string (`{\"password\": \"...\"}`) is covered; two or more levels are not. It does not cover values in arrays, keys whose name has no such word, secrets split across tokens, or short values (under 8 characters), and it can redact a bare number under such a key. Default mode still redacts only the listed provider formats. This is pattern matching, not complete secret detection.
 * Strict-mode assignment redaction runs in time linear in the text, and its cost depends on the text. In synthetic tests on one Linux development machine (200,000 characters, about 5 s per MB at worst, no promise for other hardware), text with a keyword (password, secret, token, ...) after long dotted or dashed name prefixes dropped from about 2.9 s to 0.14 s, while keyword-dense text such as repeated `PASSWORD ` ran about 2 to 5 times slower than before (0.16 s to 0.41 s) and pytest-like names were unchanged. This is a workload-dependent change, not a universal speedup. Matches were compared with the plain substitution on random and adversarial inputs and were identical.
 * Secrets already in logs, prompts or git history are not removed.
 
 ---
+
+## Project
+
+Security policy: [SECURITY.md](https://github.com/appu2712/hookbrake/blob/main/SECURITY.md). Contributing: [CONTRIBUTING.md](https://github.com/appu2712/hookbrake/blob/main/CONTRIBUTING.md). MCP setup: [docs/mcp-setup.md](https://github.com/appu2712/hookbrake/blob/main/docs/mcp-setup.md).
 
 ## License
 
