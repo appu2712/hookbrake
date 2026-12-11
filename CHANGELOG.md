@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.5.2 (2026-12-11)
+
+Two things: the command-length cap can be raised now, and the page was corrected wherever it disagreed with the code. No default behaviour changes.
+
+### The command-length cap can be raised
+The cap stays, because the checks scan the whole command and that scan is what costs. It is no longer a fixed number nobody can move.
+- Default unchanged at 32,768 characters, and a longer command is still denied with `command-too-long` rather than skipped.
+- New `max_checked_command_chars` in `~/.hookbrake/config.toml` raises it, up to 131,072. It cannot be lowered below 32,768, and a repo `hookbrake.toml` cannot change it (ignored with a warning, like the other repo-supplied policy).
+- The deny message now names the limit, the config key and the ceiling instead of only the limit.
+- Seven tests in `tests/test_command_length_limit.py`: a 30,000-character benign command is allowed; a 30,000-character prefix followed by `rm -rf /`, a `.env` read or a force-push is still caught; over the default cap is denied with the limit, key and ceiling in the message; a raised cap lets 40,000 characters through and still denies 70,000; 32,767 and 131,073 are config errors; a repo config setting it is ignored.
+
+### The page said 5,000 characters; the code has said 32,768 since 0.4.0
+Two README lines still carried the old 5,000 figure, and one of them said the limit was not configurable. Both now state the real cap, the knob, the ceiling, and the measured scan cost (about 0.9 ms per 1,000 characters with the default config: 0.4 ms at 200 characters, 4.1 ms at 5,000, 17.7 ms at 20,000, and about 4 ms to deny a command over the cap), so the number is not arbitrary.
+
+### The advisory MCP server has three tools, not two
+`hookbrake_retrieve` was added on 2026-12-09 and the MCP pages never caught up.
+- `docs/MCP.md` and `docs/mcp-setup.md` both said "two tools"; the setup page's verification steps listed two. Both now list all three, including what the retrieve tool takes and returns, and the setup page gains a fifth verification step for it.
+- The README's Limits bullet said the server "only answers check and redact requests". It now says check, redact and retrieve, and records what the server cannot do: it has no session history, so it can never predict a retry-loop block.
+- `hookbrake mcp --help` and the subcommand list named two; they now name all three.
+
+### Smaller corrections
+- The CLI list in the README now shows `hookbrake log rotate`, which existed but was missing from that list.
+
 ## 0.5.1 (2026-12-11)
 
 Documentation, metadata and repository housekeeping, plus one behaviour fix in the retry guard.

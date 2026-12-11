@@ -1271,7 +1271,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_doc = sub.add_parser("doctor", help="Read-only setup report. Reports unknown for anything it cannot verify.", description="Read-only setup report. Reports unknown for anything it cannot verify.")
     p_doc.add_argument("--json", action="store_true")
 
-    sub.add_parser("mcp", help="Run the advisory MCP server over stdio (check a command, redact text). Not enforcement.", description="Run the advisory MCP server over stdio (check a command, redact text). Not enforcement.")
+    sub.add_parser("mcp", help="Run the advisory MCP server over stdio (check a command, redact text, read a retrieve handle). Not enforcement.", description="Run the advisory MCP server over stdio (check a command, redact text, read a retrieve handle). Not enforcement.")
 
     p_stats = sub.add_parser("stats", help="Display cumulative tokens saved, secrets redacted, and loops blocked.", description="Display cumulative tokens saved, secrets redacted, and loops blocked.")
     p_stats.add_argument("--json", action="store_true")
