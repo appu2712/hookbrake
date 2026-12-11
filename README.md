@@ -1,6 +1,6 @@
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/logo/hookbrake-mark-dark.png">
-  <img src="docs/logo/hookbrake-mark-light.png" width="96" alt="HookBrake">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/appu2712/hookbrake/main/docs/logo/hookbrake-mark-dark.png">
+  <img src="https://raw.githubusercontent.com/appu2712/hookbrake/main/docs/logo/hookbrake-mark-light.png" width="96" alt="HookBrake">
 </picture>
 
 # HookBrake
@@ -12,9 +12,9 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 
-**13% fewer tokens on average. Up to 26% on tasks with large logs. 23% cheaper at list prices, up to 41%.**
+**13% fewer tokens on average, up to 26%. 23% cheaper at list prices, up to 41%.**
 
-Measured on Codex (the digest build, in 0.5.0 and later) against the same agent without HookBrake, on the five tasks whose largest output was 13,000 characters or more. [Every run behind the numbers, and what they do not prove.](docs/measured-results.md)
+Measured on Codex (the digest build, in 0.5.0 and later) against the same agent without HookBrake, on the five tasks whose largest output was 13,000 characters or more. [Every run behind the numbers, and what they do not prove.](https://github.com/appu2712/hookbrake/blob/main/docs/measured-results.md)
 
 ```bash
 pip install hookbrake && hookbrake setup
@@ -26,7 +26,7 @@ pip install hookbrake && hookbrake setup
 | :--- | :--- |
 | **Destructive commands** | `rm -rf /`, piping a downloaded script straight into a shell, a force-push to `main`, a read of `.env` or an SSH key: denied before they run, with a plain-English reason and the shortest way to allow it on purpose. |
 | **Secrets in output** | Known token shapes (OpenAI, Anthropic, AWS, GitHub, PyPI, Stripe, Slack, Google, PEM private keys) become `<REDACTED:TYPE:sha6>` before the model sees them. |
-| **Retry loops** | The 3rd identical failing command with no file change in between is blocked, so the agent has to change approach instead of burning quota. |
+| **Retry loops** | The 3rd identical command that failed with the same output, with no file change in between, is blocked, so the agent has to change approach instead of burning quota. A command that passed, or failed differently, is not blocked. |
 | **Noisy output** | A 25 KB test log arrives as about 1 KB, with every failing test and assertion kept and the full log one command away. |
 
 ## Optional features
@@ -82,7 +82,7 @@ FAILED test_big.py::test_total_rounds_up - assert (1.1 + 2.2) == 3.3
 
 ## Token savings
 
-The measured result, every run behind it, and what it does not prove: [docs/measured-results.md](docs/measured-results.md). The protocol those runs followed: [docs/measurement-methodology.md](docs/measurement-methodology.md).
+The measured result, every run behind it, and what it does not prove: [docs/measured-results.md](https://github.com/appu2712/hookbrake/blob/main/docs/measured-results.md). The protocol those runs followed: [docs/measurement-methodology.md](https://github.com/appu2712/hookbrake/blob/main/docs/measurement-methodology.md).
 
 ## Where it fits next to a sandbox
 
@@ -109,8 +109,9 @@ You never need to edit TOML by hand. See every optional feature in plain languag
 ```
 hookbrake features list            # all features, on/off state, what each one does
 hookbrake features enable caps     # turn one on (writes your config for you)
-#   15 features: caps, package, mcp-cost, latency, style, injection, mcp-vet, log,
-#   firewall-ext, reasoning, project-report, secret-scan, budget, ratelimit, shapes
+#   16 features: caps, package, mcp-cost, latency, style, injection, mcp-vet, log,
+#   firewall-ext, reasoning, project-report, secret-scan, budget, ratelimit, shapes,
+#   protected-paths
 hookbrake features disable budget  # turn one off
 ```
 
@@ -208,7 +209,7 @@ Gemini CLI note: Google ended "Login with Google" for consumer Gemini CLI accoun
 | Claude Code | Native hooks: `hookbrake install --claude` | No |
 | Gemini CLI | Native hooks: `hookbrake install --gemini`. Google ended "Login with Google" for consumer accounts on 2026-06-18 and points them to Antigravity CLI; Standard and Enterprise follow a separate schedule ([notice](https://developers.google.com/gemini-code-assist/resources/privacy-notice-gemini-code-assist-individuals), [announcement](https://developers.googleblog.com/en/an-important-update-transitioning-gemini-cli-to-antigravity-cli/)) | No |
 | Cursor | Native hooks: `hookbrake install --cursor` (follows Cursor's documented hook format). In one toy test with cursor-agent CLI 2026.11.22 the installed hooks showed no activity and a 3rd identical failing command was not blocked, so native hooks are not confirmed for that CLI version; `hookbrake wrap` and the advisory MCP server (`hookbrake mcp`) worked in the same toy test. Not tested in the Cursor IDE | Only `wrap` and MCP, in one toy CLI test; native hooks not confirmed |
-| Codex CLI | No hook adapter. Use `hookbrake wrap` around commands; `hookbrake audit --agent codex` reads past sessions | Only wrap and MCP, in one toy Codex session (wrap, MCP and retry-block checks passed; the MCP non-execution was constrained by the prompt, so it is advisory, not enforcement proof) |
+| Codex CLI | Project-level hooks: `hookbrake install --codex` writes `.codex/hooks.json` in the project you run it in (Codex loads that file for trusted projects only), with a pre-tool check on `Bash`. `HOOKBRAKE_CODEX_MODE=full` before installing adds a check on `apply_patch` edits too (`=guard` writes only that one). `hookbrake wrap` still guards a single command, and `hookbrake audit --agent codex` reads past sessions | Only `wrap` and MCP, in one toy Codex session (wrap, MCP and retry-block checks passed; the MCP non-execution was constrained by the prompt, so it is advisory, not enforcement proof). The project-level hook file is covered by tests, not a live session |
 | Antigravity CLI | Project-level hooks: `hookbrake install --antigravity` writes `.agents/hooks.json`, runs the firewall on `run_command`, `write_file` and `edit_file`, and rewrites `run_command` through `hookbrake wrap`. The advisory MCP server (`hookbrake mcp`, stdio) can also be added through Antigravity's [documented MCP config](https://antigravity.google/docs/mcp/). Tested with payload fixtures and a real bash run; the Windows PowerShell path of `wrap --cmd-file` is untested, and no live Antigravity session has been run | No |
 
 "Live-tested: No" means the adapters follow each tool's documented hook format but have not been run in live sessions by the maintainers. The Cursor row records the one live toy test that was run; it is not evidence for other versions or for the IDE.
@@ -358,19 +359,19 @@ Run `python benchmarks/run_benchmarks.py` from the repository root to reproduce 
 
 ### Real project run: python-attrs test suite
 
-One run of a public project's own tests, `python -m pytest -v -p no:cacheprovider tests` on python-attrs/attrs at commit af29c2a (Linux, Python 3.10.12, tiktoken `o200k_base`). The suite failed 3 tests in that environment for a real reason (the version string "dev1" breaks `int()` in `src/attr/_version_info.py`), nothing was injected. The failures depend on the checkout: a fresh full clone with tags on the same commit passed all tests (1416 passed, 15 skipped, 1 xfailed) and gave 38,390 tokens raw and 679 wrapped in one run. Both runs are in [docs/real-task-demo.md](docs/real-task-demo.md).
+One run of a public project's own tests, `python -m pytest -v -p no:cacheprovider tests` on python-attrs/attrs at commit af29c2a (Linux, Python 3.10.12, tiktoken `o200k_base`). The suite failed 3 tests in that environment for a real reason (the version string "dev1" breaks `int()` in `src/attr/_version_info.py`), nothing was injected. The failures depend on the checkout: a fresh full clone with tags on the same commit passed all tests (1416 passed, 15 skipped, 1 xfailed) and gave 38,390 tokens raw and 679 wrapped in one run. Both runs are in [docs/real-task-demo.md](https://github.com/appu2712/hookbrake/blob/main/docs/real-task-demo.md).
 
 | | Chars | Lines | Tokens |
 | :--- | ---: | ---: | ---: |
 | Raw output | 138,559 | 1,582 | 39,651 |
 | Through `hookbrake wrap` | 3,793 | 58 | 1,036 |
 
-That is 97.4% fewer tool-output tokens for this command. It is not a saving on a whole AI session. All 3 failing test ids, all 3 `E ValueError ...` lines and the summary line (3 failed, 1413 passed) were kept, checked by exact line match against the raw log. 1,420 passing-test lines and the middle of each traceback's code context were cut (the output says how many lines were omitted), and the full raw log is saved on disk with its path printed in the footer. The loop breaker was also run on a command that always fails (a one-line Python script, not a test), with one session id: calls 1 and 2 ran, calls 3 and 4 were blocked, and the next call after a new file was added ran. The loop breaker shown there is included in HookBrake 0.3.1 and later. Steps to reproduce: [docs/real-task-demo.md](docs/real-task-demo.md). One project, one machine, one run, one tokenizer. That run used no AI agent. Separately, one Codex CLI pair on an artificial one-bug project fixed the bug in both runs (12,731 tokens plain, 4,603 with `hookbrake wrap`, "Tokens used" as printed by the CLI, one run each; the plain run already trimmed the noise itself), so it says nothing about quality or typical savings; details in the same document.
+That is 97.4% fewer tool-output tokens for this command. It is not a saving on a whole AI session. All 3 failing test ids, all 3 `E ValueError ...` lines and the summary line (3 failed, 1413 passed) were kept, checked by exact line match against the raw log. 1,420 passing-test lines and the middle of each traceback's code context were cut (the output says how many lines were omitted), and the full raw log is saved on disk with its path printed in the footer. The loop breaker was also run on a command that always fails (a one-line Python script, not a test), with one session id: calls 1 and 2 ran, calls 3 and 4 were blocked, and the next call after a new file was added ran. The loop breaker shown there is included in HookBrake 0.3.1 and later. Steps to reproduce: [docs/real-task-demo.md](https://github.com/appu2712/hookbrake/blob/main/docs/real-task-demo.md). One project, one machine, one run, one tokenizer. That run used no AI agent. Separately, one Codex CLI pair on an artificial one-bug project fixed the bug in both runs (12,731 tokens plain, 4,603 with `hookbrake wrap`, "Tokens used" as printed by the CLI, one run each; the plain run already trimmed the noise itself), so it says nothing about quality or typical savings; details in the same document.
 
 
 ### Fact check through a web AI (one pair)
 
-A synthetic pytest log (148 passed, 2 failed; 8,023 chars) was shortened to **1,367 chars (-83.0%)** at the default threshold. Exact-match check: the shortened output kept both failing test ids, both expected/actual value pairs, and both root-cause lines. Pasted into fresh web chats (ChatGPT free tier, Temporary chat, 2026-11-29), the model named both failing tests with the correct expected and actual values from the raw log and from the shortened output alike. One pair, fact extraction only: the model was not asked to fix code, and no AI coding session or total session tokens were measured. In a separate three-task paired pilot ([docs/real-task-demo.md](docs/real-task-demo.md)), agents fixed their bugs with and without HookBrake while wrapped runs used more CLI-reported tokens in all three pairs; output shortening is a log-size result, not a proven session-token saving.
+A synthetic pytest log (148 passed, 2 failed; 8,023 chars) was shortened to **1,367 chars (-83.0%)** at the default threshold. Exact-match check: the shortened output kept both failing test ids, both expected/actual value pairs, and both root-cause lines. Pasted into fresh web chats (ChatGPT free tier, Temporary chat, 2026-11-29), the model named both failing tests with the correct expected and actual values from the raw log and from the shortened output alike. One pair, fact extraction only: the model was not asked to fix code, and no AI coding session or total session tokens were measured. In a separate three-task paired pilot ([docs/real-task-demo.md](https://github.com/appu2712/hookbrake/blob/main/docs/real-task-demo.md)), agents fixed their bugs with and without HookBrake while wrapped runs used more CLI-reported tokens in all three pairs; output shortening is a log-size result, not a proven session-token saving.
 
 * **Secret Redactor**: In the project's own test cases it caught **19/19** listed secret formats (AWS AKIA/ASIA/Secret, OpenAI, Anthropic, GitHub PAT, Slack webhook, SendGrid, npm, Docker PAT, Vercel, Supabase, Google OAuth, Stripe webhook, HuggingFace, JWT, DB URL passwords with `@`, Basic/Bearer auth) with **0/5** false positives on the sample prose and identifiers. Unlisted or unprefixed secret formats are not detected.
 * **Firewall**: In the project's own test cases it blocked **8/8** bypass attempts (`bash -c "rm -rf /"`, PowerShell `Remove-Item`, flag-after-branch force-push, `+main`, `python -c open('.env')`, `<.env`, Windows backslash exfil) while allowing **4/4** safe commands (e.g. `--force-with-lease`, `feature/main-fix`, `.env.example`). These are example cases, not a guarantee against all bypasses.
@@ -378,21 +379,21 @@ A synthetic pytest log (148 passed, 2 failed; 8,023 chars) was shortened to **1,
 
 ## Status, evidence and methodology
 
-What is established and what is not, as of this branch:
+What is established and what is not, in 0.5.1:
 
 * **Retry control, secret redaction and the command firewall** are covered by unit tests and small offline fixtures. Under the default setting, retry control blocks a 3rd identical call when the 2 earlier runs failed or had an unknown result and the working tree did not change. None of this is measured on real agent sessions.
 * **The retrieve store is local and unpruned.** Saved originals live in `~/.hookbrake/artifacts/` (mode 0600, named after the content hash) and nothing deletes them, so the directory grows with use; delete old files when you need the space, and any handle pointing at a deleted file stops working (`hookbrake retrieve` says so and exits 1). Handles resolve only inside that directory and never through a symbolic link. The saved text is what HookBrake received after redaction, not the original bytes of the tool's output.
 * **The token gate is a heuristic, not a tokenizer.** It estimates tokens as the larger of characters / 4 and the number of word and punctuation runs. It is used only to compare a replacement against its own original, so a wrong absolute count does not change a decision; a replacement that is genuinely smaller but estimated as larger would be skipped (the original is kept, nothing is claimed). It does not measure what a provider bills.
 * **Shape compaction is lossy and says how much.** A large JSON document keeps every key and the first 24 and last 4 items of a long list; a long diff keeps every changed line and the first and last 2 lines of each context run; a table keeps its first 12 and last 6 rows. Anything in between is replaced by a count, and the handle in the footer is the way back. A table block whose middle rows mention trouble is left alone, but a payload that hides its only important row inside an otherwise quiet table can still be cut, exactly as with the log path.
 * **Output compaction is a bounded heuristic.** It cuts tool-output characters a lot on synthetic and one real-project log. It does not keep every line. See Limits.
-* **No benefit to agent outcomes or total tokens is demonstrated.** In paired and repeated Codex CLI runs on small tasks (details and every failed or invalid run in [docs/real-task-demo.md](docs/real-task-demo.md)), the wrapped arm used more CLI-reported tokens than plain in all three first pairs, and in the later repeated bug-fix arms no wrapped arm beat the plain median. The latest arm on the build in this branch fixed the task in 0 of 3 launched runs, with environment and time-cap deviations. Sample sizes are far too small to rank the arms. Do not read the character reductions above as session savings.
+* **The token and cost results are scoped to large outputs, on Codex.** The 13% fewer tokens and 23% cheaper on average, up to 26% and 41%, come from the five tasks whose largest tool output was 13,000 characters or more, paired against the same agent without HookBrake; every run behind them, and the intervals around the averages, are in [measured-results](https://github.com/appu2712/hookbrake/blob/main/docs/measured-results.md). On small outputs there is nothing to compact: with the size floor, output under 10,000 characters passes through untouched, so there is no saving and no penalty. No claim is made that HookBrake gives a better agent outcome. The character reductions in the demos above are log-size results, not session-token savings.
 * **A real agent session's tokens are mostly not tool output.** Each model call re-reads the whole conversation so far, and agent hosts truncate large tool outputs themselves, so output compaction alone can only move a small share of a session's tokens. Before claiming or testing session savings on a given workload, run `hookbrake ceiling` on a real session transcript: it replays the log, shows where the tokens actually went (fixed prompt and tool schemas, history re-reads, tool outputs, model replies), and computes the most output compression could have saved there, weighted by re-reads across later calls. `hookbrake stats` labels its compaction counter as an upper bound for the same reason, and separately reports an estimate of what blocked retry loops avoided.
 
 
 ### Methodology
 
 * Synthetic benchmark logs were recorded by the author (Python 3.14.7, Windows) and re-run on Linux with Python 3.10.12 with the same compaction ratios and 19/19, 0/5, 8/8, 4/4 and 500/500 results, but different latencies.
-* The python-attrs run pins the project at commit af29c2a and counts tokens with tiktoken `o200k_base`; retention is checked by exact line match against the raw log, and the full raw log is saved on disk. Both environments (3 failures; all pass) are documented in [docs/real-task-demo.md](docs/real-task-demo.md).
+* The python-attrs run pins the project at commit af29c2a and counts tokens with tiktoken `o200k_base`; retention is checked by exact line match against the raw log, and the full raw log is saved on disk. Both environments (3 failures; all pass) are documented in [docs/real-task-demo.md](https://github.com/appu2712/hookbrake/blob/main/docs/real-task-demo.md).
 * The web fact-check pair used fresh Temporary chats on the ChatGPT free tier on 2026-11-29, one pair, fact extraction only.
 * The paired-pilot negative control is the reference for agent-level outcomes: character reductions above are log-size results, not session-token savings.
 
@@ -420,4 +421,4 @@ What is established and what is not, as of this branch:
 
 ## License
 
-[MIT](LICENSE)
+[MIT](https://github.com/appu2712/hookbrake/blob/main/LICENSE)

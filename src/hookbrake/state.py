@@ -31,6 +31,15 @@ class CallRecord:
     outcome: str = "unknown"  # "success" or "failure" only when the exit status was actually observed; else "unknown"
 
 
+def stable_output_hash(text: str) -> str:
+    """Content hash for a tool result, comparable across processes.
+
+    Python's built-in hash() is salted per process, so two hook invocations never agree on it; the retry
+    check compares one call's result with the next, so this has to be a real digest.
+    """
+    return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:16]
+
+
 def _find_git_root(start: Path) -> Path | None:
     cur = start.resolve()
     for candidate in (cur, *cur.parents):

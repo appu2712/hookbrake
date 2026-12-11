@@ -73,9 +73,16 @@ class TestWrapCmdFileEndToEnd(unittest.TestCase):
 
             buf, err = io.StringIO(), io.StringIO()
             cfg = HookBrakeConfig(home_dir=Path(d) / "hb-home")
-            with mock.patch("hookbrake.cli.load_config", return_value=cfg), \
-                 mock.patch("sys.stdout", buf), mock.patch("sys.stderr", err):
-                rc = main(["wrap", "--cmd-file", str(f)])
+            # run from the temp dir: the script's `> out.txt` redirect must not land in the
+            # repository working tree (it used to, and left an untracked out.txt behind)
+            cwd0 = os.getcwd()
+            os.chdir(d)
+            try:
+                with mock.patch("hookbrake.cli.load_config", return_value=cfg), \
+                     mock.patch("sys.stdout", buf), mock.patch("sys.stderr", err):
+                    rc = main(["wrap", "--cmd-file", str(f)])
+            finally:
+                os.chdir(cwd0)
             self.assertEqual(rc, direct.returncode)
             # v3c-r redirect-aware birth digest: the script's `> out.txt` redirect is
             # inlined (marker + content) after the captured stdout, so the byte-identity

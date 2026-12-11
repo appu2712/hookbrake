@@ -1,5 +1,5 @@
 # Opt-in artifact-handle recovery mode (implemented)
-# Companion to PRIVACY-HANDLE-ASSESSMENT.md. Default behavior is byte-identical
+# Companion to docs/PRIVACY-HANDLE-ASSESSMENT.md. Default behavior is byte-identical
 # to before (golden-pinned).
 
 ## Goal

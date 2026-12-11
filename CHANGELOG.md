@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.5.1 (2026-12-11)
+
+Documentation, metadata and repository housekeeping, plus one behaviour fix in the retry guard.
+
+### The PyPI page
+- The logo and the links to the docs use absolute URLs, so they resolve on the PyPI page as well as on GitHub. PyPI strips the dark-mode `<source>` and shows the light mark; GitHub still switches with the theme.
+- The package description is plain words now, instead of build vocabulary.
+- The "ships in the next release" sentence is gone from the description: 0.5.0 shipped that build.
+
+### README corrections
+- The Codex CLI row says what 0.5.0 does: `hookbrake install --codex` writes a project-level `.codex/hooks.json` with a pre-tool check on `Bash`, and `HOOKBRAKE_CODEX_MODE` adds an `apply_patch` check (`full` keeps both). `wrap` and `audit --agent codex` still work as before.
+- The example output lists sixteen features, including `protected-paths`, and matches `hookbrake features list`.
+- "as of this branch" is gone from the status section.
+
+### One scoped token claim
+The status section used to say no total-token benefit was demonstrated while the top of the page showed 13%. Both places now state the same scope: 13% fewer tokens and 23% cheaper on average, up to 26% and 41%, on the five large-output tasks, on Codex; small outputs pass through untouched under the size floor, so no saving and no penalty; no better agent outcome is claimed.
+
+### The retry guard only stops real loops
+The guard was on by default, but the hook path never recorded that a call succeeded, so every repeat counted as unproven and the 3rd identical call was blocked even when the first two passed. PostToolUse now records the tool's own result (`is_error`), so a call that reported no error is a success and ends the failing run. A block also now needs the same failing output: if the output changed between attempts, the agent is making progress and the call is allowed. Defaults are unchanged (`max_identical_retries = 3`): the 3rd identical call is blocked only after two failures with the same output in an unchanged tree. Tests cover a genuine failing loop (blocked), three consecutive passing runs (allowed), fail then fix then pass (allowed), and a command failing differently each time (allowed).
+
+### Housekeeping
+- Removed `out.txt` (a stray probe output) and `suite-v4.log` (empty).
+- Moved the two design memos under `docs/`: `docs/ARTIFACT-RETRIEVAL-DESIGN.md` and `docs/PRIVACY-HANDLE-ASSESSMENT.md`.
+- Added `SECURITY.md`, a bug-report issue form and a pull request template.
+
 ## 0.5.0 (published 2026-12-10)
 
 The measured release. The numbers on the front page come from this build: 13% fewer tokens on average and up to 26% on tasks with large logs, 23% cheaper at list prices and up to 41%, on the five tasks whose largest output was 13,000 characters or more. Every run, and what it does not prove, is in [docs/measured-results.md](docs/measured-results.md).

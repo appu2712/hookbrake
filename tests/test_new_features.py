@@ -30,9 +30,12 @@ def _pre(cmd, session="s1", cwd="."):
     return {"hook_event_name": "PreToolUse", "session_id": session, "tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": cwd}
 
 
-def _post(cmd, output, session="s1", cwd="."):
+def _post(cmd, output, session="s1", cwd=".", exit_code=None):
+    resp = {"stdout": output}
+    if exit_code is not None:
+        resp["exitCode"] = exit_code
     return {"hook_event_name": "PostToolUse", "session_id": session, "tool_name": "Bash", "tool_input": {"command": cmd},
-            "tool_response": {"stdout": output}, "cwd": cwd}
+            "tool_response": resp, "cwd": cwd}
 
 
 def _is_denied(code, out, err):
@@ -249,7 +252,7 @@ class InteractionTests(Base):
         denied = False
         for _ in range(8):
             r = self.hook(_pre("pytest tests/x.py", cwd=str(self.cwd)))
-            self.hook(_post("pytest tests/x.py", "FAILED test_a - assert 1 == 2", cwd=str(self.cwd)))
+            self.hook(_post("pytest tests/x.py", "FAILED test_a - assert 1 == 2", cwd=str(self.cwd), exit_code=1))
             denied = denied or _is_denied(*r)
         self.assertTrue(denied)
 

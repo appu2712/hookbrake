@@ -64,7 +64,7 @@ class TestArtifactWriter(unittest.TestCase):
     def test_hardlink_unsupported_fails_safe(self):
         # filesystems without hard-link support (some network/FAT mounts): os.link raises
         # OSError (EPERM/ENOTSUP) and the write must fail safe - no final file, no raise,
-        # no partial content advertised. Documented in ARTIFACT-RETRIEVAL-DESIGN.md.
+        # no partial content advertised. Documented in docs/ARTIFACT-RETRIEVAL-DESIGN.md.
         with tempfile.TemporaryDirectory() as d:
             art = Path(d) / "artifacts"
             with mock.patch("hookbrake.compactor.os.link",

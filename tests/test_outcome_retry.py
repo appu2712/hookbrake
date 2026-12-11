@@ -38,6 +38,8 @@ class OutcomeSemantics(unittest.TestCase):
             if not dec.allowed:
                 return i
             self.store.record_call("o", "Bash", ah, gh, target_key=tk)
+            if outcome is None:
+                continue  # no post phase: the outcome stays unknown
             self.store.attach_post_result("o", "Bash", "x", is_error=(outcome == "failure"), git_hash="g", outcome=outcome)
         return None
 
@@ -47,8 +49,18 @@ class OutcomeSemantics(unittest.TestCase):
     def test_unknown_outcome_keeps_limit_of_three(self):
         self.assertEqual(self.run_calls(6, None), 3)
 
-    def test_is_error_false_alone_is_not_success(self):
-        # A hook payload that only says is_error=False carries no verified exit status.
+    def test_hook_result_with_no_error_counts_as_success(self):
+        # The hook path has no exit status, but PostToolUse does report whether the tool errored. A call whose post
+        # result reported no error is a success, so running the same passing command again is not a retry loop.
+        ev = _ev()
+        for _ in range(4):
+            dec, ah, gh, tk = evaluate_pre_tool_loop(ev, self.store, self.cfg, git_hash="g")
+            self.assertTrue(dec.allowed)
+            self.store.record_call("o", "Bash", ah, gh, target_key=tk)
+            self.store.attach_post_result("o", "Bash", "x", is_error=False, git_hash="g")
+
+    def test_a_call_without_a_post_result_stays_unknown(self):
+        # No post phase at all: nothing was observed, so repeats still count against the limit of three.
         self.assertEqual(self.run_calls(6, None), 3)
 
     def test_known_success_repeats_get_higher_limit(self):
@@ -66,8 +78,23 @@ class OutcomeSemantics(unittest.TestCase):
             if not dec.allowed:
                 break
             cid = self.store.record_call("o", "Bash", ah, gh, target_key=tk)
+            if outcome is None:
+                continue  # no post phase: the outcome stays unknown
             self.store.attach_post_result("o", "Bash", "x", outcome == "failure", git_hash="g", outcome=outcome, call_id=cid)
         return allowed
+
+    def test_a_different_failure_output_is_progress_not_a_loop(self):
+        # Same command, same failure count, but the output keeps changing: the agent is learning something.
+        ev = _ev()
+        allowed = []
+        for out in ("x", "y", "z", "w"):
+            dec, ah, gh, tk = evaluate_pre_tool_loop(ev, self.store, self.cfg, git_hash="g")
+            allowed.append(dec.allowed)
+            if not dec.allowed:
+                break
+            cid = self.store.record_call("o", "Bash", ah, gh, target_key=tk)
+            self.store.attach_post_result("o", "Bash", out, True, git_hash="g", outcome="failure", call_id=cid)
+        self.assertEqual(allowed, [True, True, True, True])
 
     def test_trailing_success_ends_failure_run(self):
         F, P = "failure", "success"
