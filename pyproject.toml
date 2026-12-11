@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hookbrake"
-version = "0.5.0"
+version = "0.5.1"
 authors = [
   { name = "Aprameya Acharya" }
 ]
-description = "Runtime circuit-breaker, PostToolUse secret vault, output compactor, and session waste auditor for AI coding agents."
+description = "Stops an AI coding agent from deleting your files, leaking API keys, retrying a failing command, or flooding its context with output."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
