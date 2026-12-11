@@ -134,8 +134,9 @@ class SymlinkedProtectedPath(Base):
     def _link(self, name, target):
         link = Path(self.tmp.name) / name
         try:
-            link.symlink_to(target)
-        except (OSError, NotImplementedError) as exc:  # Windows needs a privilege for this
+            # Windows needs target_is_directory for a directory link, and a privilege for either.
+            link.symlink_to(target, target_is_directory=Path(target).is_dir())
+        except (OSError, NotImplementedError) as exc:
             self.skipTest(f"cannot create a symlink here: {exc}")
         return link
 
