@@ -1,0 +1,98 @@
+# Agent benchmark: bare vs HookBrake on five large-output tasks
+
+A paired run of the same coding tasks, once with plain shell commands and once with every command wrapped in
+`hookbrake wrap`. It prints what each arm cost in tokens, at list prices, and whether the task passed.
+
+This is the harness behind the five-task comparison. It is packaging, not new evidence: the published numbers
+stay in [docs/measured-results.md](../docs/measured-results.md), and nothing here recomputes or replaces them.
+
+## What it measures
+
+- **Model tokens** the provider billed, per arm (prompt + completion, from the API's own `usage`).
+- **Tool output** the model was given, in characters, per arm.
+- **Whether the task passed**, using each fixture's own check command.
+- **Wall time** per arm.
+- **Cost**, as a list-price equivalent from the price table in `agent_bench.py` (override with `--prices`).
+
+The two arms differ in one place only: the hookbrake arm runs each shell command as `hookbrake wrap -- bash -lc "<cmd>"`,
+so the model sees what HookBrake would have shown it. Nothing else in the loop changes.
+
+## What you need
+
+- Python 3.10+, `git`, and `node` (the `jsbf` fixture is a Node project).
+- HookBrake installed and on `PATH`: `pip install -e .` from the repository root.
+- An API key for any OpenAI-compatible endpoint. The default base URL is OpenRouter; OpenAI or any compatible
+  endpoint works by changing `--base-url` and `--model`.
+
+## One command
+
+```bash
+export OPENROUTER_API_KEY=...          # your own key; nothing is sent anywhere else
+python benchmarks/agent_bench.py --task all --arm both
+```
+
+That runs all five tasks, both arms, one run each, and writes `bench-results.json` plus a summary table.
+
+## Flags
+
+| flag | default | what it does |
+| :--- | :--- | :--- |
+| `--task` | `all` | one fixture name, or all five |
+| `--arm` | `both` | `bare`, `hookbrake`, or `both` |
+| `--model` | `meta-llama/llama-3.3-70b-instruct:free` (or `$BENCH_MODEL`) | model id sent to the endpoint |
+| `--base-url` | `https://openrouter.ai/api/v1` (or `$BENCH_BASE_URL`) | OpenAI-compatible base URL |
+| `--api-key-env` | `OPENROUTER_API_KEY` | which environment variable holds the key |
+| `--max-turns` | `12` | tool-call rounds before the run is stopped |
+| `--prices` | built-in table | JSON file of `{model: {prompt, completion}}` per-million prices |
+| `--out` | `bench-results.json` | where the per-run rows are written |
+| `--keep` | off | keep the temp working copies for inspection |
+
+## How long, and what it costs
+
+Wall time depends on the model and the endpoint. A free model is slow but costs nothing; a paid model is
+faster and the cost is whatever the provider charges for the tokens in `bench-results.json`.
+
+Fill this in from your own run — the harness prints the total at the end. A single run of all five tasks, both
+arms, is:
+
+- wall time: `python benchmarks/agent_bench.py` prints it per arm, and the last line of the run is the total
+- cost: sum of `cost_usd` in `bench-results.json` (list-price equivalent, not a bill)
+
+## How to read the output
+
+```
+task          bare tok  hook tok   ratio   bare s   hook s  passed
+ci8               41203     35611   0.864    142.0    131.5  True/True
+```
+
+- `bare tok` / `hook tok`: prompt + completion tokens the provider billed for that arm.
+- `ratio`: hook over bare. Below 1.000 means the hookbrake arm used fewer tokens.
+- `passed`: the fixture's own check before the run failed and after it passed, per arm. If the bare arm passed
+  and the hookbrake arm did not, the ratio is not a saving at any price.
+- A single run per arm is a data point, not a result. For anything you intend to publish, run each pair several
+  times (`--arm both` repeatedly) and compare medians; the published numbers used 3-10 pairs per task.
+
+## The five tasks
+
+Each fixture is a self-contained project under `benchmarks/tasks/<name>/` with a `task.json`:
+
+| fixture | what the agent has to do | check |
+| :--- | :--- | :--- |
+| `ci8` | read a CI log, fix two bugs in a pricing module | `python -m unittest discover -s tests -t . -q` |
+| `dep7` | fix callers after a dependency upgrade removed a keyword argument | `python -m unittest discover -s tests -t . -q` |
+| `gtf` | find the commit that introduced a regression in a 40-commit history | `python check.py` |
+| `jsbf` | fix a Node build with two unresolved imports | `npm run build` |
+| `flask-wtf` | fix a form-validation comparison bug | `python -m unittest discover -s tests -t . -q` |
+
+Every fixture is checked twice by the harness: it must fail its own check before the run (otherwise the fixture
+is broken and the harness stops) and pass after a correct fix. `ci.log`, `upgrade.log`, `build.log` and
+`test.log` are the recorded outputs the task hands the agent, so the run reproduces a large-output situation
+without needing a specific CI provider.
+
+## What it does not tell you
+
+- One run per arm, by default, on one model. Sample size and model choice dominate the result; see the limits
+  in [docs/measured-results.md](../docs/measured-results.md).
+- Costs are list-price equivalents computed from a price table, not bills from a provider.
+- The agent loop here is deliberately small (four tools, a turn budget). A real agent harness has more context,
+  more retries and its own compaction, so absolute numbers will differ; the paired difference is what it shows.

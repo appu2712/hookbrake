@@ -1,0 +1,207 @@
+2026-12-11T09:00:00.000Z runner[0] step=setup
+2026-12-11T09:00:01.001Z runner[1] step=setup
+2026-12-11T09:00:02.002Z runner[2] step=setup
+2026-12-11T09:00:03.003Z runner[3] step=setup
+2026-12-11T09:00:04.004Z runner[4] step=setup
+2026-12-11T09:00:05.005Z runner[5] step=setup
+2026-12-11T09:00:06.006Z runner[6] step=setup
+2026-12-11T09:00:07.007Z runner[7] step=setup
+2026-12-11T09:00:08.008Z runner[8] step=setup
+2026-12-11T09:00:09.009Z runner[9] step=setup
+2026-12-11T09:00:10.010Z runner[10] step=setup
+2026-12-11T09:00:11.011Z runner[11] step=setup
+2026-12-11T09:00:12.012Z runner[12] step=setup
+2026-12-11T09:00:13.013Z runner[13] step=setup
+2026-12-11T09:00:14.014Z runner[14] step=setup
+2026-12-11T09:00:15.015Z runner[15] step=setup
+2026-12-11T09:00:16.016Z runner[16] step=setup
+2026-12-11T09:00:17.017Z runner[17] step=setup
+2026-12-11T09:00:18.018Z runner[18] step=setup
+2026-12-11T09:00:19.019Z runner[19] step=setup
+2026-12-11T09:00:20.020Z runner[20] step=setup
+2026-12-11T09:00:21.021Z runner[21] step=setup
+2026-12-11T09:00:22.022Z runner[22] step=setup
+2026-12-11T09:00:23.023Z runner[23] step=setup
+2026-12-11T09:00:24.024Z runner[24] step=setup
+2026-12-11T09:00:25.025Z runner[25] step=setup
+2026-12-11T09:00:26.026Z runner[26] step=setup
+2026-12-11T09:00:27.027Z runner[27] step=setup
+2026-12-11T09:00:28.028Z runner[28] step=setup
+2026-12-11T09:00:29.029Z runner[29] step=setup
+2026-12-11T09:00:30.030Z runner[30] step=setup
+2026-12-11T09:00:31.031Z runner[31] step=setup
+2026-12-11T09:00:32.032Z runner[32] step=setup
+2026-12-11T09:00:33.033Z runner[33] step=setup
+2026-12-11T09:00:34.034Z runner[34] step=setup
+2026-12-11T09:00:35.035Z runner[35] step=setup
+2026-12-11T09:00:36.036Z runner[36] step=setup
+2026-12-11T09:00:37.037Z runner[37] step=setup
+2026-12-11T09:00:38.038Z runner[38] step=setup
+2026-12-11T09:00:39.039Z runner[39] step=setup
+2026-12-11T09:00:40.040Z runner[40] step=pytest
+2026-12-11T09:00:41.041Z runner[41] step=pytest
+2026-12-11T09:00:42.042Z runner[42] step=pytest
+2026-12-11T09:00:43.043Z runner[43] step=pytest
+2026-12-11T09:00:44.044Z runner[44] step=pytest
+2026-12-11T09:00:45.045Z runner[45] step=pytest
+2026-12-11T09:00:46.046Z runner[46] step=pytest
+2026-12-11T09:00:47.047Z runner[47] step=pytest
+2026-12-11T09:00:48.048Z runner[48] step=pytest
+2026-12-11T09:00:49.049Z runner[49] step=pytest
+2026-12-11T09:00:50.050Z runner[50] step=pytest
+2026-12-11T09:00:51.051Z runner[51] step=pytest
+2026-12-11T09:00:52.052Z runner[52] step=pytest
+2026-12-11T09:00:53.053Z runner[53] step=pytest
+2026-12-11T09:00:54.054Z runner[54] step=pytest
+2026-12-11T09:00:55.055Z runner[55] step=pytest
+2026-12-11T09:00:56.056Z runner[56] step=pytest
+2026-12-11T09:00:57.057Z runner[57] step=pytest
+2026-12-11T09:00:58.058Z runner[58] step=pytest
+2026-12-11T09:00:59.059Z runner[59] step=pytest
+2026-12-11T09:01:00.060Z runner[60] step=pytest
+2026-12-11T09:01:01.061Z runner[61] step=pytest
+2026-12-11T09:01:02.062Z runner[62] step=pytest
+2026-12-11T09:01:03.063Z runner[63] step=pytest
+2026-12-11T09:01:04.064Z runner[64] step=pytest
+2026-12-11T09:01:05.065Z runner[65] step=pytest
+2026-12-11T09:01:06.066Z runner[66] step=pytest
+2026-12-11T09:01:07.067Z runner[67] step=pytest
+2026-12-11T09:01:08.068Z runner[68] step=pytest
+2026-12-11T09:01:09.069Z runner[69] step=pytest
+2026-12-11T09:01:10.070Z runner[70] step=pytest
+2026-12-11T09:01:11.071Z runner[71] step=pytest
+2026-12-11T09:01:12.072Z runner[72] step=pytest
+2026-12-11T09:01:13.073Z runner[73] step=pytest
+2026-12-11T09:01:14.074Z runner[74] step=pytest
+2026-12-11T09:01:15.075Z runner[75] step=pytest
+2026-12-11T09:01:16.076Z runner[76] step=pytest
+2026-12-11T09:01:17.077Z runner[77] step=pytest
+2026-12-11T09:01:18.078Z runner[78] step=pytest
+2026-12-11T09:01:19.079Z runner[79] step=pytest
+2026-12-11T09:01:20.080Z runner[80] step=pytest
+2026-12-11T09:01:21.081Z runner[81] step=pytest
+2026-12-11T09:01:22.082Z runner[82] step=pytest
+2026-12-11T09:01:23.083Z runner[83] step=pytest
+2026-12-11T09:01:24.084Z runner[84] step=pytest
+2026-12-11T09:01:25.085Z runner[85] step=pytest
+2026-12-11T09:01:26.086Z runner[86] step=pytest
+2026-12-11T09:01:27.087Z runner[87] step=pytest
+2026-12-11T09:01:28.088Z runner[88] step=pytest
+2026-12-11T09:01:29.089Z runner[89] step=pytest
+2026-12-11T09:01:30.090Z runner[90] step=pytest
+2026-12-11T09:01:31.091Z runner[91] step=pytest
+2026-12-11T09:01:32.092Z runner[92] step=pytest
+2026-12-11T09:01:33.093Z runner[93] step=pytest
+2026-12-11T09:01:34.094Z runner[94] step=pytest
+2026-12-11T09:01:35.095Z runner[95] step=pytest
+2026-12-11T09:01:36.096Z runner[96] step=pytest
+2026-12-11T09:01:37.097Z runner[97] step=pytest
+2026-12-11T09:01:38.098Z runner[98] step=pytest
+2026-12-11T09:01:39.099Z runner[99] step=pytest
+2026-12-11T09:01:40.100Z runner[100] step=pytest
+2026-12-11T09:01:41.101Z runner[101] step=pytest
+2026-12-11T09:01:42.102Z runner[102] step=pytest
+2026-12-11T09:01:43.103Z runner[103] step=pytest
+2026-12-11T09:01:44.104Z runner[104] step=pytest
+2026-12-11T09:01:45.105Z runner[105] step=pytest
+2026-12-11T09:01:46.106Z runner[106] step=pytest
+2026-12-11T09:01:47.107Z runner[107] step=pytest
+2026-12-11T09:01:48.108Z runner[108] step=pytest
+2026-12-11T09:01:49.109Z runner[109] step=pytest
+2026-12-11T09:01:50.110Z runner[110] step=pytest
+2026-12-11T09:01:51.111Z runner[111] step=pytest
+2026-12-11T09:01:52.112Z runner[112] step=pytest
+2026-12-11T09:01:53.113Z runner[113] step=pytest
+2026-12-11T09:01:54.114Z runner[114] step=pytest
+2026-12-11T09:01:55.115Z runner[115] step=pytest
+2026-12-11T09:01:56.116Z runner[116] step=pytest
+2026-12-11T09:01:57.117Z runner[117] step=pytest
+2026-12-11T09:01:58.118Z runner[118] step=pytest
+2026-12-11T09:01:59.119Z runner[119] step=pytest
+2026-12-11T09:02:00.120Z runner[120] step=pytest
+2026-12-11T09:02:01.121Z runner[121] step=pytest
+2026-12-11T09:02:02.122Z runner[122] step=pytest
+2026-12-11T09:02:03.123Z runner[123] step=pytest
+2026-12-11T09:02:04.124Z runner[124] step=pytest
+2026-12-11T09:02:05.125Z runner[125] step=pytest
+2026-12-11T09:02:06.126Z runner[126] step=pytest
+2026-12-11T09:02:07.127Z runner[127] step=pytest
+2026-12-11T09:02:08.128Z runner[128] step=pytest
+2026-12-11T09:02:09.129Z runner[129] step=pytest
+2026-12-11T09:02:10.130Z runner[130] step=pytest
+2026-12-11T09:02:11.131Z runner[131] step=pytest
+2026-12-11T09:02:12.132Z runner[132] step=pytest
+2026-12-11T09:02:13.133Z runner[133] step=pytest
+2026-12-11T09:02:14.134Z runner[134] step=pytest
+2026-12-11T09:02:15.135Z runner[135] step=pytest
+2026-12-11T09:02:16.136Z runner[136] step=pytest
+2026-12-11T09:02:17.137Z runner[137] step=pytest
+2026-12-11T09:02:18.138Z runner[138] step=pytest
+2026-12-11T09:02:19.139Z runner[139] step=pytest
+2026-12-11T09:02:20.140Z runner[140] step=pytest
+2026-12-11T09:02:21.141Z runner[141] step=pytest
+2026-12-11T09:02:22.142Z runner[142] step=pytest
+2026-12-11T09:02:23.143Z runner[143] step=pytest
+2026-12-11T09:02:24.144Z runner[144] step=pytest
+2026-12-11T09:02:25.145Z runner[145] step=pytest
+2026-12-11T09:02:26.146Z runner[146] step=pytest
+2026-12-11T09:02:27.147Z runner[147] step=pytest
+2026-12-11T09:02:28.148Z runner[148] step=pytest
+2026-12-11T09:02:29.149Z runner[149] step=pytest
+2026-12-11T09:02:30.150Z runner[150] step=pytest
+2026-12-11T09:02:31.151Z runner[151] step=pytest
+2026-12-11T09:02:32.152Z runner[152] step=pytest
+2026-12-11T09:02:33.153Z runner[153] step=pytest
+2026-12-11T09:02:34.154Z runner[154] step=pytest
+2026-12-11T09:02:35.155Z runner[155] step=pytest
+2026-12-11T09:02:36.156Z runner[156] step=pytest
+2026-12-11T09:02:37.157Z runner[157] step=pytest
+2026-12-11T09:02:38.158Z runner[158] step=pytest
+2026-12-11T09:02:39.159Z runner[159] step=pytest
+2026-12-11T09:02:40.160Z runner[160] step=pytest
+2026-12-11T09:02:41.161Z runner[161] step=pytest
+2026-12-11T09:02:42.162Z runner[162] step=pytest
+2026-12-11T09:02:43.163Z runner[163] step=pytest
+2026-12-11T09:02:44.164Z runner[164] step=pytest
+2026-12-11T09:02:45.165Z runner[165] step=pytest
+2026-12-11T09:02:46.166Z runner[166] step=pytest
+2026-12-11T09:02:47.167Z runner[167] step=pytest
+2026-12-11T09:02:48.168Z runner[168] step=pytest
+2026-12-11T09:02:49.169Z runner[169] step=pytest
+2026-12-11T09:02:50.170Z runner[170] step=pytest
+2026-12-11T09:02:51.171Z runner[171] step=pytest
+2026-12-11T09:02:52.172Z runner[172] step=pytest
+2026-12-11T09:02:53.173Z runner[173] step=pytest
+2026-12-11T09:02:54.174Z runner[174] step=pytest
+2026-12-11T09:02:55.175Z runner[175] step=pytest
+2026-12-11T09:02:56.176Z runner[176] step=pytest
+2026-12-11T09:02:57.177Z runner[177] step=pytest
+2026-12-11T09:02:58.178Z runner[178] step=pytest
+2026-12-11T09:02:59.179Z runner[179] step=pytest
+
+============================= test session starts =============================
+platform linux -- Python 3.12.3, pytest-8.3.4, pluggy-1.5.0
+rootdir: /workspace
+collected 11 items
+
+tests/test_pricing.py::test_line_total[1-9.99] PASSED                    [  9%]
+tests/test_pricing.py::test_line_total[2-4.5] PASSED                     [ 18%]
+tests/test_pricing.py::test_order_total_single[1-9.99] PASSED            [ 27%]
+tests/test_pricing.py::test_discount[10] FAILED                          [ 36%]
+tests/test_pricing.py::test_discount[15] FAILED                          [ 45%]
+tests/test_pricing.py::test_discount[25] FAILED                          [ 54%]
+tests/test_pricing.py::test_discount[33] FAILED                          [ 63%]
+tests/test_pricing.py::test_discount[50] FAILED                          [ 72%]
+
+================================== FAILURES ===================================
+_______________________________ test_discount[10] _____________________________
+
+pct = 10
+    def test_discount(pct):
+>       assert apply_discount(19.99, pct) == round(19.99 * (1 - pct / 100), 2)
+E       assert 19.99 == 17.99
+E        +  where 19.99 = apply_discount(19.99, 10)
+tests/test_pricing.py:14: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_pricing.py::test_discount[10] - assert 19.99 == 17.99
+5 failed, 6 passed in 0.31s

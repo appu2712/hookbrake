@@ -1,0 +1,12 @@
+{
+  "prompt": "You are in a git repository. A regression slipped in: rates.py now uses a base rate of 0.07, and it used to be 0.05. Find the commit that changed it and write only its short sha (7 characters) into answer.txt. Use git log, git show and git blame to narrow it down.",
+  "check": "python check.py",
+  "setup": [
+    "git init -q",
+    "printf 'BASE_RATE = 0.05\\n\\ndef quote(amount):\\n    return round(amount * (1 + BASE_RATE), 2)\\n' > rates.py",
+    "git add -A && git -c user.email=t@e -c user.name=t commit -qm 'initial rates'",
+    "for i in $(seq 1 24); do echo \"# touch $i\" >> notes.md; git add -A; git -c user.email=t@e -c user.name=t commit -qm \"notes $i\"; done",
+    "sed -i 's/BASE_RATE = 0.05/BASE_RATE = 0.07/' rates.py && git add -A && git -c user.email=t@e -c user.name=t commit -qm 'tune rates'",
+    "for i in $(seq 25 40); do echo \"# touch $i\" >> notes.md; git add -A; git -c user.email=t@e -c user.name=t commit -qm \"notes $i\"; done"
+  ]
+}

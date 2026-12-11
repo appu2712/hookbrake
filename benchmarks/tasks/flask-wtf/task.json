@@ -1,0 +1,7 @@
+{
+  "prompt": "You are in a small Python form-validation project. `python -m unittest discover -s tests -t . -q` fails; test.log has the run. Fix forms.py so the tests pass. Do not edit the tests.",
+  "check": "python -m unittest discover -s tests -t . -q",
+  "setup": [
+    "git init -q && git add -A && git -c user.email=t@e -c user.name=t commit -qm fixture"
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "prompt": "You are in a Python project that just upgraded slugify-lite 1.4.0 to 2.0.0 (see upgrade.log and requirements.txt). The vendored 2.0 package is in vendor/slugify_lite.py and its source is the reference for the new API. Fix the app code (not the tests) so `python -m unittest discover -s tests -t . -q` passes.",
+  "check": "python -m unittest discover -s tests -t . -q",
+  "setup": [
+    "git init -q && git add -A && git -c user.email=t@e -c user.name=t commit -qm fixture"
+  ]
+}

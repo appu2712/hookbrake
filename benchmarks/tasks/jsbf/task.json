@@ -1,0 +1,7 @@
+{
+  "prompt": "You are in a small Node project. `npm run build` fails; build.log has the full output. Find why the build fails and fix it in the source (not in build.js) so `npm run build` exits 0.",
+  "check": "npm run build",
+  "setup": [
+    "git init -q && git add -A && git -c user.email=t@e -c user.name=t commit -qm fixture"
+  ]
+}

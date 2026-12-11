@@ -1,0 +1,7 @@
+{
+  "prompt": "You are in a Python project. CI failed; the full log is in ci.log. Read the log, find the real cause in src/pricing.py, and fix it so `python -m unittest discover -s tests -t . -q` passes. Do not edit the tests.",
+  "check": "python -m unittest discover -s tests -t . -q",
+  "setup": [
+    "git init -q && git add -A && git -c user.email=t@e -c user.name=t commit -qm fixture"
+  ]
+}
