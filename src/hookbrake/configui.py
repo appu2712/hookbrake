@@ -218,6 +218,7 @@ SETTING_INFO: Dict[str, str] = {
     "action_log": "Keep a tamper-evident hash-chained log of pre-tool decisions",
     "extended_firewall": "Extra destructive-command rules (Windows, cloud CLIs, databases)",
     "rate_limit_warning": "Warn when a tool output shows API rate limiting or one call repeats fast",
+    "max_checked_command_chars": "Longest command the firewall inspects; above it the call is denied (32768 to 131072)",
     "max_identical_retries": "Stop after this many identical calls with no state change",
     "max_unchanged_rereads": "Stop after this many re-reads of unchanged data",
     "max_ping_pong_cycles": "Stop after this many back-and-forth cycles between two tools",
