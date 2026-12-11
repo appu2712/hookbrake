@@ -23,6 +23,9 @@ so the model sees what HookBrake would have shown it. Nothing else in the loop c
 - HookBrake installed and on `PATH`: `pip install -e .` from the repository root.
 - An API key for any OpenAI-compatible endpoint. The default base URL is OpenRouter; OpenAI or any compatible
   endpoint works by changing `--base-url` and `--model`.
+- A model id that exists today. **Model ids move**: free ones are added and retired every few weeks, so if the
+  default is gone the first request fails with a 404 from the provider. List what is available right now with
+  `curl -s https://openrouter.ai/api/v1/models | jq -r '.data[].id' | grep free` and pass one with `--model`.
 
 ## One command
 
@@ -39,24 +42,26 @@ That runs all five tasks, both arms, one run each, and writes `bench-results.jso
 | :--- | :--- | :--- |
 | `--task` | `all` | one fixture name, or all five |
 | `--arm` | `both` | `bare`, `hookbrake`, or `both` |
-| `--model` | `meta-llama/llama-3.3-70b-instruct:free` (or `$BENCH_MODEL`) | model id sent to the endpoint |
+| `--model` | `nvidia/nemotron-3-ultra-550b-a55b:free` (or `$BENCH_MODEL`) | model id sent to the endpoint; see the note on moving ids above |
 | `--base-url` | `https://openrouter.ai/api/v1` (or `$BENCH_BASE_URL`) | OpenAI-compatible base URL |
 | `--api-key-env` | `OPENROUTER_API_KEY` | which environment variable holds the key |
 | `--max-turns` | `12` | tool-call rounds before the run is stopped |
 | `--prices` | built-in table | JSON file of `{model: {prompt, completion}}` per-million prices |
-| `--out` | `bench-results.json` | where the per-run rows are written |
+| `--out` | `bench-results.json` | where the per-run rows are written (after every row, so a crash keeps the ones already done) |
+| `--transcripts` | `bench-transcripts` | one file per run: every turn, every command, and what came back |
 | `--keep` | off | keep the temp working copies for inspection |
 
 ## How long, and what it costs
 
-Wall time depends on the model and the endpoint. A free model is slow but costs nothing; a paid model is
-faster and the cost is whatever the provider charges for the tokens in `bench-results.json`.
+Wall time depends on the model and the endpoint. A free model is slow and costs nothing; a paid model is faster
+and costs whatever the provider charges for the tokens in `bench-results.json`.
 
-Fill this in from your own run — the harness prints the total at the end. A single run of all five tasks, both
-arms, is:
+The harness prints wall time per arm as it goes. Cost comes from the price table in `agent_bench.py`: if your
+model is not in it, the run prints `cost unknown` and `cost_usd` is `null` rather than a confident `0.00`. Add
+your model to the table (or pass `--prices`) when you want a number.
 
-- wall time: `python benchmarks/agent_bench.py` prints it per arm, and the last line of the run is the total
-- cost: sum of `cost_usd` in `bench-results.json` (list-price equivalent, not a bill)
+Measured run: pending. This section gets the real wall time and cost from the first full run on a live model,
+and it will not carry an estimate.
 
 ## How to read the output
 
@@ -67,6 +72,7 @@ ci8               41203     35611   0.864    142.0    131.5  True/True
 
 - `bare tok` / `hook tok`: prompt + completion tokens the provider billed for that arm.
 - `ratio`: hook over bare. Below 1.000 means the hookbrake arm used fewer tokens.
+- `cost`: from the price table, or `unknown` when the model is not listed.
 - `passed`: the fixture's own check before the run failed and after it passed, per arm. If the bare arm passed
   and the hookbrake arm did not, the ratio is not a saving at any price.
 - A single run per arm is a data point, not a result. For anything you intend to publish, run each pair several
@@ -91,6 +97,9 @@ without needing a specific CI provider.
 
 ## What it does not tell you
 
+- **It reproduces the method, not our published figures.** The table in `docs/measured-results.md` is Codex on
+  five specific tasks at recorded dates; this harness runs whatever model and endpoint you give it, so your
+  numbers will differ from ours and that is expected. A critic should not have to discover that.
 - One run per arm, by default, on one model. Sample size and model choice dominate the result; see the limits
   in [docs/measured-results.md](../docs/measured-results.md).
 - Costs are list-price equivalents computed from a price table, not bills from a provider.
