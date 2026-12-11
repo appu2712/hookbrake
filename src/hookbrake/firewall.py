@@ -822,15 +822,27 @@ def _check_rm_traversal(cmd: str):
     return None
 
 
+_WIN_ABS = re.compile(r"^(?:[A-Za-z]:[\\/]|\\\\)")
+
+
+def _looks_like_path(token: str) -> bool:
+    """A filesystem path, POSIX or Windows: /x, ~/x, ./x, C:\\x, \\\\server\\share.
+
+    Windows drive paths matter: without this the symlink resolution was skipped there entirely, so a link into
+    a protected folder was not resolved and the check passed it."""
+    return bool(token) and (token.startswith(("/", "~", ".")) or bool(_WIN_ABS.match(token)))
+
+
 def _protected_match(token: str, patterns):
     """The protected_paths entry that covers token (filesystem prefix, ~ ok; or a glob/URI pattern), else None."""
     if not token:
         return None
-    t = os.path.normpath(os.path.expanduser(token)) if token.startswith(("/", "~", ".")) else token
+    fs_token = _looks_like_path(token)
+    t = os.path.normpath(os.path.expanduser(token)) if fs_token else token
     # A symlink into a protected folder is the same delete or overwrite as the folder itself, so the resolved
     # path is matched too. Only for filesystem-looking tokens; globs and URIs are matched as text.
     resolved = None
-    if token.startswith(("/", "~", ".")):
+    if fs_token:
         try:
             resolved = os.path.realpath(os.path.expanduser(token))
         except OSError:
@@ -844,7 +856,7 @@ def _protected_match(token: str, patterns):
             pn = os.path.normpath(pexp)
             # The pattern may itself live behind a symlink (macOS /var -> /private/var), so resolve it too.
             try:
-                pn_resolved = os.path.realpath(pexp) if pexp.startswith(("/", "~", ".")) else pn
+                pn_resolved = os.path.realpath(pexp) if _looks_like_path(pexp) else pn
             except OSError:
                 pn_resolved = pn
             # Windows normalises "/data" to "\\data", so the child separator must be os.sep,

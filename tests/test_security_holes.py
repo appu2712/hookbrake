@@ -128,6 +128,20 @@ class SystemRedirect(Base):
                 self.assertFalse(_denied(code, out), f"{cmd} was denied")
 
 
+class WindowsPathsArePaths(unittest.TestCase):
+    """A drive-letter path has to count as a filesystem path, or symlink resolution is skipped on Windows."""
+
+    def test_drive_and_unc_paths_are_recognised(self):
+        from hookbrake.firewall import _looks_like_path
+        for tok in ("C:\\Users\\x\\link\\f", "c:/x", "\\\\server\\share\\f",
+                    "/etc/passwd", "~/x", "./x"):
+            with self.subTest(tok=tok):
+                self.assertTrue(_looks_like_path(tok), tok)
+        for tok in ("pytest", "s3://bucket/*", "--recursive", ""):
+            with self.subTest(tok=tok):
+                self.assertFalse(_looks_like_path(tok), tok)
+
+
 class SymlinkedProtectedPath(Base):
     """A symlink pointing into a protected folder was a way around protected_paths."""
 
