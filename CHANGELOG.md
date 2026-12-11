@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.5.3 (2026-12-11)
+
+A behaviour fix, a feature switch that finally matches its documentation, and the page corrected against a full audit. Read the first section before upgrading: it changes what the hooks do with small outputs.
+
+### The 10,000-character size floor now applies on every path
+`digest_min_chars` (default 10,000) passes an output through untouched when it is shorter than that, because a digest that small hides the failure detail the agent then has to re-read. 0.5.2 applied it only in `hookbrake wrap`. The hook path (`PostToolUse`) and `hookbrake compact` ignored it, so a 4,752-character pytest log sent through the hook came back as a 386-character digest while the same log through `wrap` came back whole. Both paths now apply the same floor: a 4,240-character log comes back untouched from the hook and from `compact`, and a 14,040-character one still compacts. `digest_min_chars = 0` restores the old behaviour on all three paths. New tests in `tests/test_digest_floor_paths.py` cover the hook, `compact` and `wrap`, plus the zero case.
+
+### `latency` is a real switch now, off by default
+It was listed under "Everything here is off by default" while every hook call appended to `~/.hookbrake/latency.log`, and `features enable latency` refused with "is a command, not a switch". There is now a `latency_log` setting, default `false` like every other optional feature. Turn it on with `hookbrake features enable latency` or `latency_log = true`; `hookbrake latency` says so when the log is empty. The runtime-state table now lists `latency.log`, including that it is trimmed to the last 2,000 lines once it passes 512 KB.
+
+### The page, corrected
+- The compaction threshold default is 2,500, as the code and the 0.4.0 notes say. The page said 4,000 in three places (the config block, the CLI example and the benchmark section); the benchmark numbers were measured at `--threshold 4000`, which the page now says instead of calling it the default.
+- The package check is turned on by the `balanced` preset as well as `strict`, and the preset list says what balanced actually sets.
+- One feature count, used everywhere: sixteen, of which eleven are switches (`caps`, `package`, `latency`, `style`, `injection`, `log`, `firewall-ext`, `secret-scan`, `budget`, `ratelimit`, `shapes`), four are commands with no switch (`mcp-cost`, `mcp-vet`, `reasoning`, `project-report`), and one is a config key (`protected-paths`). The optional-feature table now has a row for every one of the sixteen.
+- `recovery_pointer` is a real setting again: `hookbrake config set recovery_pointer handle` works and `config list` shows it. It was rejected as an unknown setting because the config UI did not know the enum fields.
+- The extended-firewall evidence line said 25 allowed command lines; the tests carry 26.
+- The real-output example showed a `~` path in the footer; the footer prints an absolute path, and the example now does too.
+- The status section says 0.5.3 instead of 0.5.1.
+- The CLI list now includes `hookbrake hook` and `hookbrake mcp` and names the flags it left out.
+- `hookbrake artifact --help` says the id comes from the footer's file name in the default path mode, and from the `recover:` marker only when `recovery_pointer = "handle"`.
+- `docs/testing-environment.md` had 497 tests, 4,604 subtests and `unittest discover` as the CI command. It now states the measured counts (1,072 collected, 1,062 passed, 2 skipped, 5,327 subtests) and the command CI actually runs (`python -m pytest -q`).
+
+### Evidence
+Full suite: 1,072 passed, 2 skipped, 5,327 subtests. Each corrected claim was checked by running it, not by reading the code: the floor through the hook, `compact` and `wrap`; `features list` and `features enable`; `config set recovery_pointer`; `hookbrake latency` with the switch off and on.
+
 ## 0.5.2 (2026-12-11)
 
 Two things: the command-length cap can be raised now, and the page was corrected wherever it disagreed with the code. No default behaviour changes.

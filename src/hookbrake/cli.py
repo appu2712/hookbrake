@@ -192,7 +192,7 @@ def _handle_hook(args: argparse.Namespace) -> int:
             from .features import feature_disabled
             from . import latency
 
-            if raw.strip() and not feature_disabled("latency"):
+            if raw.strip() and _LAST_PHASE.get("latency_log") and not feature_disabled("latency"):
                 latency.record(_default_home(), _LAST_PHASE.get("phase", "unknown"), started)
         except Exception:
             pass
@@ -210,6 +210,7 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
 
     try:
         config = load_config(event.cwd)
+        _LAST_PHASE["latency_log"] = bool(getattr(config, "latency_log", False))
     except ConfigError as exc:
         # Do not silently run without the user's policy: deny tool calls until the config is fixed.
         msg = f"[hookbrake:config-error] {exc}"
@@ -478,7 +479,9 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
         comp = compact_output(
             text,
             threshold_chars=config.compact_threshold_chars,
-            min_input_chars=config.compact_min_input_chars,
+            # The digest floor is the same rule on every path: below digest_min_chars an output passes
+            # through untouched, because a digest that small hides the detail it cannot earn back.
+            min_input_chars=max(config.compact_min_input_chars, config.digest_min_chars),
             artifacts_dir=config.artifacts_dir,
             token_gate=config.compact_token_gate,
             shapes=config.compact_shapes and not feature_disabled("shapes"),
@@ -648,6 +651,7 @@ def _handle_compact(args: argparse.Namespace) -> int:
     res = compact_output(
         raw,
         threshold_chars=args.threshold if args.threshold is not None else cfg.compact_threshold_chars,
+        min_input_chars=max(cfg.compact_min_input_chars, cfg.digest_min_chars),
         artifacts_dir=artifacts,
         token_gate=cfg.compact_token_gate,
         shapes=cfg.compact_shapes and not feature_disabled("shapes"),
@@ -1149,7 +1153,8 @@ def _handle_latency(args: argparse.Namespace) -> int:
         print(json.dumps(rep, indent=2))
         return 0
     if not rep:
-        print("No hook calls logged yet.")
+        print("No hook calls logged yet. Latency logging is off by default: turn it on with")
+        print("`hookbrake features enable latency` (or latency_log = true in ~/.hookbrake/config.toml).")
         return 0
     print("\n=== HookBrake hook latency (inside the process; excludes Python start-up and imports) ===")
     for ph, r in sorted(rep.items()):
@@ -1240,7 +1245,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_compact.add_argument("--json", action="store_true")
 
     p_art = sub.add_parser("artifact", help="Print a saved raw-log artifact by its recovery id (bounded by default; no paths shown).", description="Print a saved raw-log artifact by its recovery id (bounded by default; no paths shown).")
-    p_art.add_argument("id", help="The 12 lowercase hex characters from a 'recover:' marker.")
+    p_art.add_argument("id", help="The 12 lowercase hex characters from a compacted output's footer: the file name in the default `raw log: <path>` marker, or the id in the `recover:` marker when recovery_pointer = \"handle\".")
     p_art.add_argument("--full", action="store_true", help="Print the whole artifact byte-exactly.")
     p_art.add_argument("--lines", metavar="A:B", default=None, help="Print only lines A through B (1-based, inclusive).")
 

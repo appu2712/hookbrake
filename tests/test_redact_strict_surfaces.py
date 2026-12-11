@@ -120,7 +120,7 @@ class CompactArtifactStrict(unittest.TestCase):
         return proc.stdout, artifacts[0].read_text()
 
     def test_compact_artifact_strict_config_redacts(self):
-        home = _make_home("strict_policy = true\n")
+        home = _make_home("strict_policy = true\ndigest_min_chars = 0\n")
         out, artifact = self._run_compact(home)
         self.assertNotIn(GENERIC_SECRET, artifact)
         self.assertNotIn(GENERIC_SECRET, out)
@@ -144,7 +144,7 @@ class AuditSecretScanStrict(unittest.TestCase):
                                     config=config.load_config())
 
     def test_audit_strict_config_counts_generic_secret(self):
-        home = _make_home("strict_policy = true\n")
+        home = _make_home("strict_policy = true\ndigest_min_chars = 0\n")
         session = home / "s.jsonl"
         _codex_session(session, GENERIC)
         report = self._audit(home, session)
