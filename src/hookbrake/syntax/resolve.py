@@ -1,0 +1,187 @@
+"""Where a word points.
+
+A word is resolved to a canonical path before any rule looks at it, so `link/x` where link points
+into a protected folder, `/etc//passwd`, `/etc/./passwd` and a macOS `/var/...` alias all compare
+equal to the path they name. Both sides are resolved: the operand and the pattern it is checked
+against.
+
+Path identity is decided by the shape of the string, not by the machine the hook runs on: a Windows
+drive path (`C:\\x`, `C:/x`), a UNC path (`\\\\server\\share`) and a device path (`\\\\.\\`, `\\\\?\\`)
+are paths everywhere.
+
+Nothing here touches the filesystem except `os.path.realpath` and the passwd lookup for `~user`.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import os
+import posixpath
+import re
+from dataclasses import dataclass, field
+from typing import Dict, Iterable, List, Optional, Sequence
+
+from .lexer import Word
+
+_DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
+_UNC = re.compile(r"^\\\\[^\\/]+[\\/]")
+_DEVICE = re.compile(r"^\\\\[.?]\\")
+_TILDE_USER = re.compile(r"^~([A-Za-z0-9._-]+)(/|$)")
+
+
+@dataclass
+class ResolvedWord:
+    raw: str
+    value: Optional[str]                 # literal value, or None when it depends on runtime state
+    kind: str                            # "literal" | "dynamic" | "glob"
+    path: Optional[str] = None           # canonical path when the word names a file
+    glob_base: Optional[str] = None      # for a glob: the directory part before the first glob char
+    is_path: bool = False
+    windows: bool = False                # a drive, UNC or device path
+    resolved_from: str = ""              # the value the path was built from, before resolution
+
+    @property
+    def unresolved(self) -> bool:
+        return self.kind == "dynamic"
+
+
+def is_windows_path(text: str) -> bool:
+    return bool(_DRIVE.match(text) or _UNC.match(text) or _DEVICE.match(text))
+
+
+def looks_like_path(text: str) -> bool:
+    """A word names a file when it has a separator, a leading dot or tilde, or a drive prefix."""
+    if not text:
+        return False
+    if is_windows_path(text):
+        return True
+    if text in (".", ".."):
+        return True
+    if text.startswith(("/", "./", "../", "~")):
+        return True
+    if "/" in text or "\\" in text:
+        return True
+    if re.match(r"^\.[A-Za-z0-9_.-]+$", text):   # .env, .gitignore
+        return True
+    return False
+
+
+def expand_tilde(text: str) -> str:
+    """Expand ~ and ~user from the passwd database, not from $HOME, so a hostile HOME cannot move it."""
+    if not text.startswith("~"):
+        return text
+    if text == "~" or text.startswith("~/"):
+        try:
+            import pwd
+            home = pwd.getpwuid(os.getuid()).pw_dir
+        except Exception:  # no passwd entry (some containers, Windows)
+            home = os.path.expanduser("~")
+        return home + text[1:]
+    m = _TILDE_USER.match(text)
+    if m:
+        try:
+            import pwd
+            home = pwd.getpwnam(m.group(1)).pw_dir
+        except Exception:
+            return text
+        return home + text[m.end(1):]
+    return text
+
+
+def canonical(path: str, cwd: str, resolve_links: bool = True) -> str:
+    """Absolute, normalised, and with symlinks resolved on both sides."""
+    text = expand_tilde(path)
+    if is_windows_path(text):
+        # A Windows path is compared as written: the hook may run anywhere, and normcase + normpath
+        # is the whole identity rule on that platform.
+        return os.path.normcase(os.path.normpath(text))
+    if not os.path.isabs(text):
+        text = os.path.join(cwd or os.getcwd(), text)
+    text = posixpath.normpath(text)
+    if resolve_links:
+        try:
+            text = os.path.realpath(text)
+        except OSError:
+            pass
+    return text
+
+
+def resolve_word(word: Word, cwd: str, variables: Optional[Dict[str, str]] = None) -> ResolvedWord:
+    """Resolve one word. A word built from an unknown variable stays unresolved, never guessed."""
+    value = word.value
+    if value is None and variables:
+        value = _substitute_known(word, variables)
+    if value is None:
+        return ResolvedWord(word.raw, None, "dynamic", is_path=True)
+
+    if word.glob:
+        base = _glob_base(value)
+        return ResolvedWord(word.raw, value, "glob", glob_base=canonical(base, cwd) if base else canonical(".", cwd),
+                            is_path=True)
+
+    if not looks_like_path(value):
+        return ResolvedWord(word.raw, value, "literal", is_path=False)
+
+    return ResolvedWord(word.raw, value, "literal", path=canonical(value, cwd),
+                        is_path=True, windows=is_windows_path(value), resolved_from=value)
+
+
+def _glob_base(value: str) -> str:
+    for i, ch in enumerate(value):
+        if ch in "*?[":
+            head = value[:i]
+            return head.rsplit("/", 1)[0] if "/" in head else "."
+    return ""
+
+
+def _substitute_known(word: Word, variables: Dict[str, str]) -> Optional[str]:
+    """Replace parameters that were assigned earlier in the same command, if every one is known."""
+    out: List[str] = []
+    for part in word.parts:
+        if part.kind in ("lit", "sq"):
+            out.append(part.text)
+        elif part.kind == "esc":
+            out.append(part.text[-1:])
+        elif part.kind == "param":
+            name = part.name or ""
+            if name not in variables:
+                return None
+            out.append(variables[name])
+        elif part.kind == "dq":
+            inner: List[str] = []
+            for q in part.parts:
+                if q.kind in ("lit", "sq"):
+                    inner.append(q.text)
+                elif q.kind == "param":
+                    name = q.name or ""
+                    if name not in variables:
+                        return None
+                    inner.append(variables[name])
+                else:
+                    return None
+            out.append("".join(inner))
+        else:
+            return None
+    return "".join(out)
+
+
+def is_protected(path: str, patterns: Sequence[str], cwd: str = "") -> Optional[str]:
+    """True when `path` is inside one of the protected patterns. Both sides are resolved first."""
+    if not path:
+        return None
+    target = canonical(path, cwd, resolve_links=False)
+    for pattern in patterns:
+        raw = str(pattern).strip()
+        if not raw:
+            continue
+        expanded = expand_tilde(raw)
+        if any(ch in expanded for ch in "*?["):
+            base = canonical(_glob_base(expanded) or ".", cwd, resolve_links=False)
+            if fnmatch.fnmatch(target, canonical(expanded, cwd, resolve_links=False)) or target == base \
+                    or target.startswith(base.rstrip("/") + "/"):
+                return raw
+            continue
+        root = canonical(expanded, cwd, resolve_links=False)
+        if target == root or target.startswith(root.rstrip("/") + "/"):
+            return raw
+    return None

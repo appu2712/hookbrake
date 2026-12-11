@@ -14,6 +14,7 @@ from typing import List, Tuple
 from .adapters import HookEvent
 from .config import HookBrakeConfig
 from .syntax.parse import ParseError, parse_posix
+from .syntax.rules import evaluate as _evaluate_tree, worst as _worst_finding
 from .features import feature_disabled
 
 
@@ -1008,7 +1009,7 @@ def _parse_gate(event: HookEvent, config: HookBrakeConfig):
     if len(raw) > limit:
         return None  # the length cap has its own denial and its own message
     try:
-        parse_posix(raw)
+        tree = parse_posix(raw)
     except ParseError as exc:
         return FirewallResult(False, "deny",
                               f"HookBrake: the command could not be read as a shell command "
@@ -1016,6 +1017,16 @@ def _parse_gate(event: HookEvent, config: HookBrakeConfig):
                               f"Rewrite it, or set parser_posix = false to go back to text matching. "
                               f"[hookbrake:parse-error]",
                               "parse-error")
+
+    protected = getattr(config, "protected_paths", ()) or ()
+    cwd = str(getattr(event, "cwd", "") or "")
+    finding = _worst_finding(_evaluate_tree(tree, cwd, protected))
+    if finding is not None and finding.verdict == "deny":
+        return FirewallResult(False, "deny",
+                              f"HookBrake: {finding.message}. "
+                              f"Set parser_posix = false to go back to text matching. "
+                              f"[hookbrake:{finding.rule}]",
+                              finding.rule)
     return None
 
 
