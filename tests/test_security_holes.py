@@ -50,8 +50,12 @@ class Base(unittest.TestCase):
         self.cwd.mkdir()
         self.protected = Path(self.tmp.name) / "protected"
         self.protected.mkdir()
+        self._write_protected(self.protected)
+
+    def _write_protected(self, path):
+        """TOML literal string: on Windows the path has backslashes, which a basic string would escape."""
         (self.home / "config.toml").write_text(
-            'protected_paths = ["%s"]\n' % self.protected, encoding="utf-8")
+            "protected_paths = ['%s']\n" % str(path).replace("'", ""), encoding="utf-8")
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -150,8 +154,7 @@ class SymlinkedProtectedPath(Base):
         (real / "protected").mkdir(parents=True)
         alias = self._link("alias", real)
         link = self._link("deep", real / "protected")
-        (self.home / "config.toml").write_text(
-            'protected_paths = ["%s"]\n' % (alias / "protected"), encoding="utf-8")
+        self._write_protected(alias / "protected")
         code, out, err = _run(self.home, _pre("rm -rf %s/x" % link, str(self.cwd)))
         self.assertTrue(_denied(code, out), out)
 
