@@ -174,6 +174,38 @@ def _handle_setup(args: argparse.Namespace) -> int:
         return 1
 
 
+def _fail_closed(args: argparse.Namespace, raw: str, exc: BaseException) -> int:
+    """A crash inside the guard is a deny, not a silent pass.
+
+    The config-error path already denies; this is the same rule for an internal error in the firewall,
+    the redactor or the compactor. A PreToolUse call is denied with a plain reason and exit 2. A PostToolUse
+    call cannot block anything, so it exits 0 with a note on stderr rather than a decision the host may
+    misread. Nothing about the command text is echoed, and no traceback is printed.
+    """
+    phase = _LAST_PHASE.get("phase") or ("pre_tool" if "PreToolUse" in raw else "")
+    name = exc.__class__.__name__
+    if phase == "pre_tool":
+        reason = (f"[hookbrake:internal-error] HookBrake hit an internal error ({name}) while checking this call, "
+                  "so the call is denied rather than run unchecked. Fix the cause or set "
+                  "HOOKBRAKE_DISABLE=<feature> to skip that feature for a run; `hookbrake doctor` reports setup.")
+        try:
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                                     "permissionDecision": "deny",
+                                                     "permissionDecisionReason": reason}}))
+        except Exception:
+            pass
+        try:
+            sys.stderr.write(reason + "\n")
+        except Exception:
+            pass
+        return 2
+    try:
+        sys.stderr.write(f"[hookbrake] internal error ({name}) on a non-blocking hook call; output passed through.\n")
+    except Exception:
+        pass
+    return 0
+
+
 def _handle_hook(args: argparse.Namespace) -> int:
     import time as _time
 
@@ -181,8 +213,11 @@ def _handle_hook(args: argparse.Namespace) -> int:
     raw = _read_stdin_safe()
     _LAST_PHASE.clear()
     try:
-        code = _handle_hook_inner(args, raw)
-        return code
+        try:
+            code = _handle_hook_inner(args, raw)
+            return code
+        except Exception as exc:  # noqa: BLE001 - a guard bug must never run a command unchecked
+            return _fail_closed(args, raw, exc)
     finally:
         try:
             _log_action(raw, args)
