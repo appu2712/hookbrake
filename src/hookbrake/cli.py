@@ -20,7 +20,7 @@ from .caps import check_caps
 from .features import feature_disabled, run_feature
 from .config import ConfigError, HookBrakeConfig, _default_home, load_config
 from .firewall import check_pre_tool_firewall
-from .state import StateStore, compute_git_state_hash, stable_output_hash
+from .state import StateStore, TolerantStore, compute_git_state_hash, stable_output_hash
 from .ledger import build_ledger, format_ledger
 from .retrieval import HandleError, read as read_handle, search_dirs as retrieval_dirs
 
@@ -263,7 +263,7 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
     # Firewall decisions must not depend on state storage: open the store lazily and
     # tolerate failures (unwritable home, locked or corrupt db) instead of failing open.
     try:
-        store = StateStore(config.db_path)
+        store = TolerantStore(StateStore(config.db_path))
     except Exception as exc:
         store = None
         sys.stderr.write(f"[hookbrake] Warning: state store unavailable ({exc}); loop breaker disabled.\n")

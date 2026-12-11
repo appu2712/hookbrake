@@ -7,6 +7,7 @@ import uuid
 import random
 import os
 import sqlite3
+import sys
 import subprocess
 import time
 from contextlib import contextmanager
@@ -208,6 +209,11 @@ def _add_column(conn: sqlite3.Connection, sql: str) -> None:
             raise
 
 
+# A hook call must never wait long on a contended database: the record is worth less than the wait.
+STATE_BUSY_TIMEOUT_MS = 250
+STATE_RETRY_ATTEMPTS = 3
+
+
 class StateStore:
     """Lightweight WAL-mode SQLite persistence with lock-retry backoff for concurrent agents."""
 
@@ -239,23 +245,29 @@ class StateStore:
             pass
 
     def _run_with_retry(self, fn: Callable[[], T]) -> T:
+        """Bounded: a lock may cost a few hundred milliseconds, never a stalled hook.
+
+        The hook runs on every tool call, so waiting on a lock is the wrong answer to contention -
+        dropping the record and carrying on is the right one. Callers that care about the record
+        (the CLI) catch the error, note it, and let the command proceed.
+        """
         last_err: Exception | None = None
-        for attempt in range(8):
+        for attempt in range(STATE_RETRY_ATTEMPTS):
             try:
                 return fn()
             except sqlite3.OperationalError as exc:
                 if "locked" not in str(exc).lower() and "busy" not in str(exc).lower():
                     raise
                 last_err = exc
-                time.sleep(min(0.05 * (1.5**attempt) + random.uniform(0.0, 0.015), 0.35))
+                time.sleep(min(0.02 * (2 ** attempt) + random.uniform(0.0, 0.01), 0.1))
         assert last_err is not None
         raise last_err
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(str(self.db_path), timeout=5.0)
+        conn = sqlite3.connect(str(self.db_path), timeout=STATE_BUSY_TIMEOUT_MS / 1000.0)
         try:
-            conn.execute("PRAGMA busy_timeout=5000")
+            conn.execute(f"PRAGMA busy_timeout={STATE_BUSY_TIMEOUT_MS}")
             with conn:
                 yield conn
         finally:
@@ -590,3 +602,55 @@ class StateStore:
             }
 
         return self._run_with_retry(_op)
+
+
+class TolerantStore:
+    """A store that cannot fail the caller.
+
+    The hook runs on every tool call, so a locked, corrupt or unwritable database must not decide
+    anything. Every method is proxied; on a database or filesystem error the call returns the
+    harmless default for that method (no history, no count, no record) and one line is written to
+    stderr. A read that fails returns "no history", which can only make a soft feature quieter -
+    never a denial.
+    """
+
+    # method -> the value that means "nothing known"
+    DEFAULTS: Dict[str, Any] = {
+        "recent_calls": list,
+        "session_usage": dict,
+        "metrics_by_day": list,
+        "metrics_by_session": list,
+        "get_lifetime_stats": dict,
+        "last_output_chars": int,
+        "has_metric": bool,
+        "record_call": int,
+        "attach_post_result": None,
+        "record_metric": None,
+        "close": None,
+    }
+
+    def __init__(self, store: Any, note: Optional[Callable[[str], None]] = None):
+        self._store = store
+        self._note = note or (lambda message: sys.stderr.write(f"[hookbrake] {message}\n"))
+        self.errors = 0
+
+    def __getattr__(self, name: str):
+        target = getattr(self._store, name)
+        if not callable(target):
+            return target
+        default_factory = self.DEFAULTS.get(name, lambda: None)
+
+        def call(*args, **kwargs):
+            try:
+                return target(*args, **kwargs)
+            except (sqlite3.Error, OSError) as exc:
+                self.errors += 1
+                if self.errors == 1:      # one line per process, not one per call
+                    try:
+                        self._note(f"state store unavailable ({exc.__class__.__name__}: {exc}); "
+                                   f"continuing without it")
+                    except Exception:
+                        pass
+                return default_factory() if callable(default_factory) else default_factory
+
+        return call
