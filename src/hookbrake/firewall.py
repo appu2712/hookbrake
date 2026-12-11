@@ -897,12 +897,14 @@ def check_pre_tool_firewall(event: HookEvent, config: HookBrakeConfig) -> Firewa
         # kept as the first variant because Windows-style paths legitimately contain backslashes.
         _deesc = _deescape_shell(cmd)
         _variants = (cmd,) if _deesc == cmd else (cmd, _deesc)
-        if len(cmd) > MAX_CHECKED_COMMAND_CHARS and (config.block_destructive_commands or config.block_exfiltration):
+        limit = getattr(config, "max_checked_command_chars", MAX_CHECKED_COMMAND_CHARS)
+        if len(cmd) > limit and (config.block_destructive_commands or config.block_exfiltration):
             return FirewallResult(
                 False,
                 "deny",
-                f"[hookbrake:command-too-long] Command is {len(cmd)} characters; HookBrake only checks commands up to "
-                f"{MAX_CHECKED_COMMAND_CHARS}. Split it, or write large files with the editor tool.",
+                f"[hookbrake:command-too-long] Command is {len(cmd)} characters; HookBrake checks commands up to {limit}. "
+                "Split it, write large files with the editor tool, or raise max_checked_command_chars in "
+                "~/.hookbrake/config.toml (default 32768, ceiling 131072).",
                 "command-too-long",
             )
         if config.block_destructive_commands:
