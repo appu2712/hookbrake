@@ -1,0 +1,63 @@
+name: Bug report
+description: "Something HookBrake did wrong: a wrong block, a miss, a crash, or broken output"
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you ran, what HookBrake did, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: The smallest command or hook payload that shows it. Fake secrets only.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: HookBrake version
+      description: Output of `hookbrake --version`.
+      placeholder: "0.5.1"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: OS and Python
+      placeholder: "Ubuntu 24.04, Python 3.12.3"
+    validations:
+      required: true
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Which agent
+      options:
+        - Claude Code
+        - Codex CLI
+        - Gemini CLI
+        - Cursor
+        - Antigravity CLI
+        - hookbrake wrap only
+        - Not an agent, the CLI on its own
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: "`hookbrake doctor` output"
+      description: Optional. Read it before pasting; it names local paths.
+      render: shell
+    validations:
+      required: false
+  - type: textarea
+    id: config
+    attributes:
+      label: Config that matters
+      description: Optional. The settings you changed, not secrets.
+    validations:
+      required: false

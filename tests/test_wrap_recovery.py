@@ -10,7 +10,7 @@ Permissions/path limits documented by these assertions:
   (readable by the local user only);
 - the pointer in model-visible text is the ABSOLUTE PATH (it exposes local
   filesystem layout; that is the current recovery mechanism, see
-  PRIVACY-HANDLE-ASSESSMENT.md for the opt-in alternative);
+  docs/PRIVACY-HANDLE-ASSESSMENT.md for the opt-in alternative);
 - the artifact is POST-REDACTION: redacted values are not recoverable, by
   design; everything else must round-trip byte-exactly;
 - recovery requires local read access to the pointer path.

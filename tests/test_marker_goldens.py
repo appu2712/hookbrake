@@ -235,7 +235,7 @@ class TestRepoTrustForPointerMode(unittest.TestCase):
             self.assertEqual(cfg.recovery_pointer, "handle",
                              "repo config loosened recovery_pointer back to path")
             self.assertIn("repo may only tighten", err.getvalue())
-            # KNOWN CAVEAT (documented in ARTIFACT-RETRIEVAL-DESIGN.md): the rejection warning
+            # KNOWN CAVEAT (documented in docs/ARTIFACT-RETRIEVAL-DESIGN.md): the rejection warning
             # names the repo config path on stderr. In handle mode with a repo config present,
             # that stderr can reach the model. Accepted: it is config diagnostics, not
             # artifact-related, and pre-dates this feature for the other restricted fields.

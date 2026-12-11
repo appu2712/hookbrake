@@ -1,6 +1,6 @@
 """`hookbrake artifact <id>`: local opt-in retrieval of saved raw-log artifacts.
 
-Covers the retrieval surface pinned by ARTIFACT-RETRIEVAL-DESIGN.md:
+Covers the retrieval surface pinned by docs/ARTIFACT-RETRIEVAL-DESIGN.md:
 - --full streams the artifact byte-exactly (invalid UTF-8 and CRLF survive);
 - bounded default reads and prints only the first/last 2,000 bytes plus an
   omission notice (verified against a sparse 50 MB artifact);
