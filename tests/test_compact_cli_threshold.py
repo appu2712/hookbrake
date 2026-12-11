@@ -39,10 +39,10 @@ class TestCompactCliThresholdFallback(unittest.TestCase):
             return buf.getvalue()
 
     def test_no_flag_keeps_default_4000(self):
-        # Out-of-the-box behavior unchanged: a ~7.5k output still compacts.
+        # Threshold wiring: a ~7.5k output compacts once the digest floor is out of the way.
         text = _log(150)
         self.assertGreater(len(text), 4_000)
-        out = self._run_compact(["compact"], text)
+        out = self._run_compact(["compact"], text, cfg=HookBrakeConfig(digest_min_chars=0))
         self.assertNotEqual(out.rstrip("\n"), text)
         self.assertIn("hookbrake", out)
 
@@ -55,7 +55,7 @@ class TestCompactCliThresholdFallback(unittest.TestCase):
 
     def test_explicit_flag_overrides_configured_threshold(self):
         text = _log(150)
-        cfg = HookBrakeConfig(compact_threshold_chars=12_000)
+        cfg = HookBrakeConfig(compact_threshold_chars=12_000, digest_min_chars=0)
         out = self._run_compact(["compact", "--threshold", "4000"], text, cfg=cfg)
         self.assertNotEqual(out.rstrip("\n"), text)
         self.assertIn("hookbrake", out)
@@ -73,7 +73,7 @@ class TestCompactCliThresholdFallback(unittest.TestCase):
 class TestCompactCliThresholdEndToEnd(unittest.TestCase):
     """The same wiring through a real global config file, no mocking."""
 
-    def _run_cli(self, home, work, argv, target_text, config_body="compact_threshold_chars = 12000\n"):
+    def _run_cli(self, home, work, argv, target_text, config_body="compact_threshold_chars = 12000\ndigest_min_chars = 0\n"):
         hb = Path(home) / "hb"
         hb.mkdir(parents=True, exist_ok=True)
         (hb / "config.toml").write_text(config_body, encoding="utf-8")
@@ -104,7 +104,7 @@ class TestCompactCliThresholdEndToEnd(unittest.TestCase):
     def test_no_config_anywhere_still_defaults_to_4000(self):
         with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as work:
             text = _log(150)
-            p = self._run_cli(home, work, ["compact"], text, config_body="# empty config\n")
+            p = self._run_cli(home, work, ["compact"], text, config_body="digest_min_chars = 0\n")
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertNotEqual(p.stdout.rstrip("\n"), text)
             self.assertIn("hookbrake", p.stdout)

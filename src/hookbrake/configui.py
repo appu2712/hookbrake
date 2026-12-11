@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .config import (
     _BOOL_FIELDS,
+    _ENUM_FIELDS,
     _INT_FIELDS,
     _LIST_FIELDS,
     _ZERO_OK_INTS,
@@ -26,7 +27,7 @@ FEATURE_INFO: List[Tuple[str, str, Optional[str]]] = [
     ("caps", "Stop or warn when a session passes a step, time or repeat limit", "session_caps_enabled"),
     ("package", "Warn (or block) when an install command names a package that does not exist", "package_check"),
     ("mcp-cost", "Estimate the token cost of an MCP server's tool list (command: hookbrake mcp-cost)", None),
-    ("latency", "Report how long hook calls take (command: hookbrake latency)", None),
+    ("latency", "Log how long each hook call takes, read with `hookbrake latency`", "latency_log"),
     ("style", "Add a short keep-replies-brief note once per session", "concise_output_note"),
     ("injection", "Warn when tool output looks like instructions aimed at the model", "injection_scan"),
     ("mcp-vet", "Scan MCP tool text for injection-style content (command: hookbrake mcp-vet)", None),
@@ -50,7 +51,7 @@ class ConfigUIError(Exception):
 
 
 def known_keys() -> Tuple[str, ...]:
-    return _BOOL_FIELDS + _INT_FIELDS + _LIST_FIELDS
+    return _BOOL_FIELDS + _INT_FIELDS + _LIST_FIELDS + tuple(_ENUM_FIELDS)
 
 
 def config_path(cfg: HookBrakeConfig) -> Path:
@@ -87,6 +88,11 @@ def parse_value(key: str, raw: str) -> Any:
         if not items:
             raise ConfigUIError(f"'{key}' needs at least one value. Separate several with commas.")
         return items
+    if key in _ENUM_FIELDS:
+        v = raw.strip().lower()
+        if v not in _ENUM_FIELDS[key]:
+            raise ConfigUIError(f"'{key}' must be one of: {', '.join(_ENUM_FIELDS[key])}. Got '{raw}'.")
+        return v
     raise ConfigUIError(f"'{key}' is not a known setting.")
 
 
@@ -160,7 +166,8 @@ def features_table(cfg: HookBrakeConfig) -> str:
     lines = ["Optional features and their current state (enable with `hookbrake features enable NAME`):", ""]
     for name, summary, switch in FEATURE_INFO:
         if switch is None:
-            state = "command"
+            # No switch: either a command you run, or (protected-paths) a setting you fill in.
+            state = "config" if name == "protected-paths" else "command"
         else:
             state = "on " if getattr(cfg, switch, False) else "off"
         lines.append(f"  {name:<15} {state:<7} {_feature_summary(cfg, name, summary)}")
@@ -186,6 +193,9 @@ def enable_feature(cfg: HookBrakeConfig, name: str, on: bool) -> str:
     for fname, summary, switch in FEATURE_INFO:
         if fname == name:
             if switch is None:
+                if name == "protected-paths":
+                    raise ConfigUIError("'protected-paths' is a setting, not a switch: set it with "
+                                        "`hookbrake config set protected_paths /data,/backups`.")
                 raise ConfigUIError(f"'{name}' is a command, not a switch: run it directly ({summary}).")
             set_value(cfg, switch, on)
             extra = ""
@@ -233,6 +243,7 @@ SETTING_INFO: Dict[str, str] = {
     "compact_shapes": "Also shrink large JSON, diffs and aligned tables (each gated on the token estimate)",
     "command_aware_compaction": "Never elide file-read/review output; compact bulk and test output only",
     "command_aware_hard_cap_chars": "Even never-elide output is head+tail capped above this many characters",
+    "latency_log": "Log how long each hook call takes to ~/.hookbrake/latency.log (read with `hookbrake latency`); off by default",
     "recovery_pointer": "How compacted output points back to the original: 'path' prints the raw-log path, 'handle' prints the retrieve command",
     "session_max_steps": "Session cap: maximum tool calls (0 = no cap)",
     "session_max_minutes": "Session cap: maximum minutes (0 = no cap)",

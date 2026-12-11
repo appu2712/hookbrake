@@ -25,12 +25,22 @@ def rand_cmd(rng):
 
 
 class LinearEquivalence(unittest.TestCase):
+    def setUp(self):
+        self.pipe = _LinearPipeToShell()
+
     def check(self, cmd):
         pairs = [(LEGACY_POWERSHELL_RM, _LinearPowerShellRm()), (LEGACY_SECRET_READ, _LinearSecretRead()),
                  (LEGACY_SECRET_EXFIL, _LinearSecretExfil()),
-                 (LEGACY_INLINE_INTERP, _LinearInlineInterpreter()), (LEGACY_PIPE_TO_SHELL, _LinearPipeToShell()),
+                 (LEGACY_INLINE_INTERP, _LinearInlineInterpreter()), (LEGACY_PIPE_TO_SHELL, self.pipe),
                  (LEGACY_CLOUD_DESTROY, _LinearCloudDestroy()), (LEGACY_ENV_DUMP_SCRIPT, _ENV_SCRIPT), (LEGACY_NETWORK_UPLOAD, _LinearNetworkUpload())]
         for old, new in pairs:
+            if new is self.pipe:
+                # The pipe rule is deliberately stricter than the legacy regex now: it also looks through
+                # wrapper commands (`| sudo bash`, `| env bash`, `| tee f | bash`) and quotes. It must still
+                # match everything the old pattern matched, never less.
+                if old.search(cmd):
+                    self.assertTrue(new.search(cmd), ("pipe rule lost a match", cmd))
+                continue
             self.assertEqual(bool(old.search(cmd)), bool(new.search(cmd)), (old.pattern[:40], cmd))
         # the npmrc exemption: same result as the original substitution for tokens within the size limit
         pass

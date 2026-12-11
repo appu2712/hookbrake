@@ -307,6 +307,7 @@ class HookBrakeConfig:
     # Ask the model once per session to keep replies short. Off by default, unproven. See stylenote.py.
     concise_output_note: bool = False
     # Warn when tool output looks like instructions aimed at the model. Warn-only. See injectscan.py.
+    latency_log: bool = False  # append one timing line per hook call to latency.log; read with `hookbrake latency`
     injection_scan: bool = False
     secret_scan: bool = False
     # Hash-chained log of pre-tool decisions (stores redacted, truncated commands). See actionlog.py.
@@ -339,6 +340,7 @@ class HookBrakeConfig:
 #  - enum fields (recovery_pointer) may only move towards tighter values ("path" -> "handle").
 _BOOL_FIELDS = (
     "compact_shapes",
+    "latency_log",
     "redact_secrets",
     "block_destructive_commands",
     "block_exfiltration",
