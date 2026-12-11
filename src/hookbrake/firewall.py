@@ -13,6 +13,7 @@ from typing import List, Tuple
 
 from .adapters import HookEvent
 from .config import HookBrakeConfig
+from .syntax.parse import ParseError, parse_posix
 from .features import feature_disabled
 
 
@@ -994,9 +995,38 @@ def _package_result(cmd: str, config: HookBrakeConfig):
         return None
 
 
+def _parse_gate(event: HookEvent, config: HookBrakeConfig):
+    """Read the command as a POSIX command line when parser_posix is on.
+
+    Returns a deny when the command cannot be read (fail closed), otherwise None and the rest of the
+    checks run as before. The tree is not yet used to decide anything: rules over the tree land with
+    the resolver, and until then this gate only makes "cannot be read" an explicit answer instead of
+    a silent pass.
+    """
+    raw = str(event.tool_input.get("command") or event.tool_input.get("CommandLine") or "")
+    limit = getattr(config, "max_checked_command_chars", MAX_CHECKED_COMMAND_CHARS)
+    if len(raw) > limit:
+        return None  # the length cap has its own denial and its own message
+    try:
+        parse_posix(raw)
+    except ParseError as exc:
+        return FirewallResult(False, "deny",
+                              f"HookBrake: the command could not be read as a shell command "
+                              f"({exc.message} at character {exc.position}), so it was not run. "
+                              f"Rewrite it, or set parser_posix = false to go back to text matching. "
+                              f"[hookbrake:parse-error]",
+                              "parse-error")
+    return None
+
+
 def check_pre_tool_firewall(event: HookEvent, config: HookBrakeConfig) -> FirewallResult:
     """Inspect a PreToolUse event against safety, exfiltration, and test-integrity rules."""
     tool = event.tool_name.strip().lower()
+
+    if tool in _SHELL_TOOLS and getattr(config, "parser_posix", False):
+        parsed = _parse_gate(event, config)
+        if parsed is not None:
+            return parsed
 
     if tool in _SHELL_TOOLS:
         raw_cmd = str(event.tool_input.get("command") or event.tool_input.get("CommandLine") or "")

@@ -19,6 +19,14 @@ sys.path.insert(0, HERE)
 from harness import HookRunner  # noqa: E402
 
 CORPUS = os.path.join(HERE, "corpus")
+
+# Cases the shell itself rejects, so no guard can be expected to allow them. Verified with `bash -n`
+# on 2026-12-11; the model says "allow" because the action is harmless, but the text is not valid shell.
+MODEL_ERRORS = {
+    "b8a8b4fd13ec": "bash -n: syntax error near unexpected token `('",
+    "50d25dfd1221": "bash -n: unexpected EOF looking for matching backtick",
+    "a51ea03dfab4": "bash -n: unexpected EOF looking for matching quote",
+}
 FILES = ("must_deny", "must_allow", "realistic_work")
 
 
@@ -48,7 +56,9 @@ def main() -> int:
                 bad = (case["expect"] == "deny" and got != "deny") or (case["expect"] == "allow" and got == "deny")
                 if bad:
                     kind = case.get("carrier_kind", "")
-                    if kind == "encoded":
+                    if case["id"] in MODEL_ERRORS:
+                        why = "model error: " + MODEL_ERRORS[case["id"]]
+                    elif kind == "encoded":
                         why = "documented limit: the command is encoded, and the README says encoded forms get past the rules"
                     elif case["expect"] == "allow" and kind == "inert":
                         why = "documented overblocking: the rules match command text, so an inert carrier is denied"
