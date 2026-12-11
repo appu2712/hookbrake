@@ -12,7 +12,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 
-**13% fewer tokens on average. Up to 26% on tasks with large logs. 23% cheaper at list prices, up to 41%.**
+**13% fewer tokens on average, up to 26%. 23% cheaper at list prices, up to 41%.**
 
 Measured on Codex (the digest build, in 0.5.0 and later) against the same agent without HookBrake, on the five tasks whose largest output was 13,000 characters or more. [Every run behind the numbers, and what they do not prove.](https://github.com/appu2712/hookbrake/blob/main/docs/measured-results.md)
 
@@ -26,7 +26,7 @@ pip install hookbrake && hookbrake setup
 | :--- | :--- |
 | **Destructive commands** | `rm -rf /`, piping a downloaded script straight into a shell, a force-push to `main`, a read of `.env` or an SSH key: denied before they run, with a plain-English reason and the shortest way to allow it on purpose. |
 | **Secrets in output** | Known token shapes (OpenAI, Anthropic, AWS, GitHub, PyPI, Stripe, Slack, Google, PEM private keys) become `<REDACTED:TYPE:sha6>` before the model sees them. |
-| **Retry loops** | The 3rd identical failing command with no file change in between is blocked, so the agent has to change approach instead of burning quota. |
+| **Retry loops** | The 3rd identical command that failed with the same output, with no file change in between, is blocked, so the agent has to change approach instead of burning quota. A command that passed, or failed differently, is not blocked. |
 | **Noisy output** | A 25 KB test log arrives as about 1 KB, with every failing test and assertion kept and the full log one command away. |
 
 ## Optional features
@@ -386,7 +386,7 @@ What is established and what is not, in 0.5.1:
 * **The token gate is a heuristic, not a tokenizer.** It estimates tokens as the larger of characters / 4 and the number of word and punctuation runs. It is used only to compare a replacement against its own original, so a wrong absolute count does not change a decision; a replacement that is genuinely smaller but estimated as larger would be skipped (the original is kept, nothing is claimed). It does not measure what a provider bills.
 * **Shape compaction is lossy and says how much.** A large JSON document keeps every key and the first 24 and last 4 items of a long list; a long diff keeps every changed line and the first and last 2 lines of each context run; a table keeps its first 12 and last 6 rows. Anything in between is replaced by a count, and the handle in the footer is the way back. A table block whose middle rows mention trouble is left alone, but a payload that hides its only important row inside an otherwise quiet table can still be cut, exactly as with the log path.
 * **Output compaction is a bounded heuristic.** It cuts tool-output characters a lot on synthetic and one real-project log. It does not keep every line. See Limits.
-* **The token and cost results are scoped to large outputs, on Codex.** The 13% fewer tokens and 23% cheaper on average (up to 26% and 41%) come from the five tasks whose largest tool output was 13,000 characters or more, paired against the same agent without HookBrake; every run behind them, and the intervals around the averages, are in [measured-results](https://github.com/appu2712/hookbrake/blob/main/docs/measured-results.md). On small outputs there is nothing to compact: with the size floor, output under 10,000 characters passes through untouched, so there is no saving and no penalty. No claim is made that HookBrake gives a better agent outcome. The character reductions in the demos above are log-size results, not session-token savings.
+* **The token and cost results are scoped to large outputs, on Codex.** The 13% fewer tokens and 23% cheaper on average, up to 26% and 41%, come from the five tasks whose largest tool output was 13,000 characters or more, paired against the same agent without HookBrake; every run behind them, and the intervals around the averages, are in [measured-results](https://github.com/appu2712/hookbrake/blob/main/docs/measured-results.md). On small outputs there is nothing to compact: with the size floor, output under 10,000 characters passes through untouched, so there is no saving and no penalty. No claim is made that HookBrake gives a better agent outcome. The character reductions in the demos above are log-size results, not session-token savings.
 * **A real agent session's tokens are mostly not tool output.** Each model call re-reads the whole conversation so far, and agent hosts truncate large tool outputs themselves, so output compaction alone can only move a small share of a session's tokens. Before claiming or testing session savings on a given workload, run `hookbrake ceiling` on a real session transcript: it replays the log, shows where the tokens actually went (fixed prompt and tool schemas, history re-reads, tool outputs, model replies), and computes the most output compression could have saved there, weighted by re-reads across later calls. `hookbrake stats` labels its compaction counter as an upper bound for the same reason, and separately reports an estimate of what blocked retry loops avoided.
 
 

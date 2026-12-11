@@ -2,7 +2,7 @@
 
 ## 0.5.1 (2026-12-11)
 
-Documentation, metadata and repository housekeeping. No code change: behaviour, defaults, features and tests are identical to 0.5.0.
+Documentation, metadata and repository housekeeping, plus one behaviour fix in the retry guard.
 
 ### The PyPI page
 - The logo and the links to the docs use absolute URLs, so they resolve on the PyPI page as well as on GitHub. PyPI strips the dark-mode `<source>` and shows the light mark; GitHub still switches with the theme.
@@ -15,7 +15,10 @@ Documentation, metadata and repository housekeeping. No code change: behaviour, 
 - "as of this branch" is gone from the status section.
 
 ### One scoped token claim
-The status section used to say no total-token benefit was demonstrated while the top of the page showed 13%. It now states the same scope in both places: 13% fewer tokens and 23% cheaper on average (up to 26% and 41%) on the five large-output tasks, on Codex; small outputs pass through untouched under the size floor, so no saving and no penalty; no better agent outcome is claimed.
+The status section used to say no total-token benefit was demonstrated while the top of the page showed 13%. Both places now state the same scope: 13% fewer tokens and 23% cheaper on average, up to 26% and 41%, on the five large-output tasks, on Codex; small outputs pass through untouched under the size floor, so no saving and no penalty; no better agent outcome is claimed.
+
+### The retry guard only stops real loops
+The guard was on by default, but the hook path never recorded that a call succeeded, so every repeat counted as unproven and the 3rd identical call was blocked even when the first two passed. PostToolUse now records the tool's own result (`is_error`), so a call that reported no error is a success and ends the failing run. A block also now needs the same failing output: if the output changed between attempts, the agent is making progress and the call is allowed. Defaults are unchanged (`max_identical_retries = 3`): the 3rd identical call is blocked only after two failures with the same output in an unchanged tree. Tests cover a genuine failing loop (blocked), three consecutive passing runs (allowed), fail then fix then pass (allowed), and a command failing differently each time (allowed).
 
 ### Housekeeping
 - Removed `out.txt` (a stray probe output) and `suite-v4.log` (empty).
