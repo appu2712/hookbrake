@@ -317,6 +317,8 @@ class HookBrakeConfig:
     # Read POSIX shell commands as a syntax tree instead of matching their text (see syntax/). Off by default;
     # a command the parser cannot read is denied, because a command it cannot read is one it cannot judge.
     parser_posix: bool = False
+    # Read PowerShell commands as a syntax tree (syntax/ps.py). Off by default, same rules as parser_posix.
+    parser_powershell: bool = False
     # Warn once per session when a tool output shows a rate-limit signal, or one call repeats fast. See ratelimit.py.
     rate_limit_warning: bool = False
     rate_limit_repeat_count: int = 3
@@ -361,7 +363,7 @@ _BOOL_FIELDS = (
     "secret_scan",
     "action_log",
     "extended_firewall", "protect_agent_config",
-    "parser_posix",
+    "parser_posix", "parser_powershell",
     "rate_limit_warning",
     "compact_token_gate",
     "profit_gate",

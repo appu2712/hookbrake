@@ -182,7 +182,7 @@ def known_variables(cwd: str) -> Dict[str, str]:
     return {"HOME": home, "PWD": cwd or home}
 
 
-def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = ()) -> List[Finding]:
+def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = (), dialect: str = "posix") -> List[Finding]:
     """Run every rule over every node of the tree."""
     findings: List[Finding] = []
     variables: Dict[str, str] = known_variables(cwd)
@@ -192,7 +192,7 @@ def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = ()) -> List[F
                 value = assignment.value.value
                 if value is not None:
                     variables[assignment.name] = value
-            call = parse_call(node)
+            call = parse_call(node, dialect)
             if call.canonical == "delete":
                 finding = _check_delete(call, cwd, variables, protected_paths)
                 if finding:

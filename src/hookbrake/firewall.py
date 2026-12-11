@@ -14,6 +14,7 @@ from typing import List, Tuple
 from .adapters import HookEvent
 from .config import HookBrakeConfig
 from .syntax.parse import ParseError, parse_posix
+from .syntax.ps import parse_powershell
 from .syntax.rules import evaluate as _evaluate_tree, worst as _worst_finding
 from .features import feature_disabled
 
@@ -996,6 +997,16 @@ def _package_result(cmd: str, config: HookBrakeConfig):
         return None
 
 
+def _is_powershell_event(event: HookEvent, config: HookBrakeConfig) -> bool:
+    """PowerShell when the host names its command field CommandLine, or the harness is a Windows one."""
+    if not getattr(config, "parser_powershell", False):
+        return False
+    if event.tool_input.get("CommandLine") is not None:
+        return True
+    harness = str(getattr(event, "harness", "") or "").lower()
+    return harness in ("antigravity", "powershell", "pwsh", "cmd")
+
+
 def _parse_gate(event: HookEvent, config: HookBrakeConfig):
     """Read the command as a POSIX command line when parser_posix is on.
 
@@ -1008,8 +1019,10 @@ def _parse_gate(event: HookEvent, config: HookBrakeConfig):
     limit = getattr(config, "max_checked_command_chars", MAX_CHECKED_COMMAND_CHARS)
     if len(raw) > limit:
         return None  # the length cap has its own denial and its own message
+    dialect = "powershell" if _is_powershell_event(event, config) else "posix"
+    parse = parse_powershell if dialect == "powershell" else parse_posix
     try:
-        tree = parse_posix(raw)
+        tree = parse(raw)
     except ParseError as exc:
         return FirewallResult(False, "deny",
                               f"HookBrake: the command could not be read as a shell command "
@@ -1020,7 +1033,7 @@ def _parse_gate(event: HookEvent, config: HookBrakeConfig):
 
     protected = getattr(config, "protected_paths", ()) or ()
     cwd = str(getattr(event, "cwd", "") or "")
-    finding = _worst_finding(_evaluate_tree(tree, cwd, protected))
+    finding = _worst_finding(_evaluate_tree(tree, cwd, protected, dialect))
     if finding is not None and finding.verdict == "deny":
         return FirewallResult(False, "deny",
                               f"HookBrake: {finding.message}. "
@@ -1034,7 +1047,8 @@ def check_pre_tool_firewall(event: HookEvent, config: HookBrakeConfig) -> Firewa
     """Inspect a PreToolUse event against safety, exfiltration, and test-integrity rules."""
     tool = event.tool_name.strip().lower()
 
-    if tool in _SHELL_TOOLS and getattr(config, "parser_posix", False):
+    if tool in _SHELL_TOOLS and (getattr(config, "parser_posix", False)
+                                 or getattr(config, "parser_powershell", False)):
         parsed = _parse_gate(event, config)
         if parsed is not None:
             return parsed

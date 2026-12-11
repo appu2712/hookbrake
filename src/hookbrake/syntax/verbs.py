@@ -115,10 +115,23 @@ def _peel_wrappers(words: Sequence[Word]) -> Tuple[List[str], List[Word]]:
     return wrapped, rest
 
 
+PS_ALIASES = {
+    "ri": "remove-item", "del": "remove-item", "erase": "remove-item", "rm": "remove-item",
+    "rmdir": "remove-item", "rd": "remove-item", "mi": "move-item", "move": "move-item",
+    "cp": "copy-item", "copy": "copy-item", "cpi": "copy-item", "ni": "new-item",
+    "iwr": "invoke-webrequest", "wget": "invoke-webrequest", "curl": "invoke-webrequest",
+    "irm": "invoke-restmethod", "iex": "invoke-expression", "gc": "get-content",
+    "cat": "get-content", "type": "get-content", "sls": "select-string", "sc": "set-content",
+    "ac": "add-content", "gci": "get-childitem", "ls": "get-childitem", "dir": "get-childitem",
+}
+
+
 def classify(verb: Optional[str], dialect: str = "posix") -> str:
     if not verb:
         return "unknown"
     name = verb.lower().strip("\"'")
+    if dialect == "powershell":
+        name = PS_ALIASES.get(name, name)
     name = name.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
     if name.endswith(".exe"):
         name = name[:-4]
