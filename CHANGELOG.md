@@ -20,10 +20,10 @@ It was listed under "Everything here is off by default" while every hook call ap
 - The status section says 0.5.3 instead of 0.5.1.
 - The CLI list now includes `hookbrake hook` and `hookbrake mcp` and names the flags it left out.
 - `hookbrake artifact --help` says the id comes from the footer's file name in the default path mode, and from the `recover:` marker only when `recovery_pointer = "handle"`.
-- `docs/testing-environment.md` had 497 tests, 4,604 subtests and `unittest discover` as the CI command. It now states the measured counts (1,072 collected, 1,062 passed, 2 skipped, 5,327 subtests) and the command CI actually runs (`python -m pytest -q`).
+- `docs/testing-environment.md` had 497 tests, 4,604 subtests and `unittest discover` as the CI command. It now states the measured counts (1,086 collected, 1,084 passed, 2 skipped, 5,357 subtests) and the command CI actually runs (`python -m pytest -q`).
 
 ### Evidence
-Full suite: 1,072 passed, 2 skipped, 5,327 subtests. Each corrected claim was checked by running it, not by reading the code: the floor through the hook, `compact` and `wrap`; `features list` and `features enable`; `config set recovery_pointer`; `hookbrake latency` with the switch off and on.
+Full suite: 1,084 passed, 2 skipped, 5,357 subtests, at 8faac96. Each corrected claim was checked by running it, not by reading the code: the floor through the hook, `compact` and `wrap`; `features list` and `features enable`; `config set recovery_pointer`; `hookbrake latency` with the switch off and on.
 
 ## 0.5.2 (2026-12-11)
 

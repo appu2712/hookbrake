@@ -8,15 +8,17 @@ Only the newest release on PyPI gets fixes. If you are on an older version, upgr
 
 Nothing, unless you turn on the package check.
 
-- Off by default, and the only code that makes a network request: `package_check` (or `--preset strict`, which enables it) sends a
-  `HEAD` request to `https://pypi.org/pypi/<name>/json` or `https://registry.npmjs.org/<name>` for each package name it finds in a
+- Off by default, and the only code that makes a network request: `package_check` (the `strict` and `balanced` presets turn it on,
+  `minimal` leaves it off) sends a `HEAD` request to `https://pypi.org/pypi/<name>/json` or `https://registry.npmjs.org/<name>` for each package name it finds in a
   `pip`, `uv pip`, `pipx`, `npm` or `pnpm` install command, with the user agent `hookbrake-package-check`. It sends the package name and
   nothing else, and it caches the answers.
 - Everything else reads local files only: `audit`, `stats`, `ledger`, `ceiling`, `report`, `reasoning`, `retrieve` and `artifact` never
   open a socket.
-- Hook invocations make no network calls at all, so the guard path works on a machine with no route out.
+- Hook invocations make no network calls while `package_check` is off, so the guard path works on a machine with no route out.
+  With it on, a PreToolUse call for a matching install command makes the same `HEAD` request described above, from inside the hook.
 
-If you need a hard no-egress guarantee, leave `package_check` off and do not use the `strict` preset; every other setting is local.
+If you need a hard no-egress guarantee, check that `package_check` is off (`hookbrake config get package_check`); the `strict` and
+`balanced` presets both turn it on and `minimal` leaves it off. Every other setting is local.
 
 ## Reporting a vulnerability
 

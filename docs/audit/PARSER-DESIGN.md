@@ -207,6 +207,19 @@ Denials carry: the canonical reason, the rule name, the resolved operand, and - 
 unresolved input - the exact word. `hookbrake firewall explain "<command>"` prints the tree, the
 resolved words, and every rule that fired.
 
+**The floor.** `parser_strict false` downgrades a parse failure to the regex path for one command.
+It cannot weaken the catastrophic set, which both paths enforce unconditionally:
+
+| Floor rule | Why it is on the floor |
+| --- | --- |
+| Recursive force delete of `/`, a system path, or a protected path | Unrecoverable, and a single wrong character is the difference between cleaning a build folder and losing the machine. |
+| Pipe into a shell or interpreter | Remote code execution in one line, and the shape varies endlessly (§1, SEC-2). |
+| Reading a secret file (`~/.ssh`, `~/.aws`, `.env`, credential stores) | The read itself is the exfiltration step; there is no harmless version. |
+
+The escape hatch covers the ambiguous middle - an unusual flag, a construct the lexer does not yet
+know - not the floor. A command that trips a floor rule is denied even with `parser_strict false`,
+and the denial says the floor rule fired rather than a parse error.
+
 ## 11. Keeping the regexes
 
 The existing scanners stay in place, behind the tree pass, for two reasons: they encode fixes
@@ -265,8 +278,22 @@ With every flag off, behaviour is exactly today's (regex path only). With one fl
 parses and the tree verdict applies to it; the regexes still run and can only tighten. A parse
 failure with the flag on denies; the message names the construct and the escape is
 `hookbrake config set parser_strict false`, which downgrades a parse failure to the regex path for
-that one command and logs it. Existing config keys are untouched; `hookbrake doctor` reports which
-dialects are parsing.
+that one command and logs it - subject to the floor in §10, which it cannot weaken. Existing config
+keys are untouched; `hookbrake doctor` reports which dialects are parsing.
+
+**The flags are a landing order, not the destination.** Off by default is how a dialect ships
+without risking the behaviour people depend on today; it is not where it stays. Each dialect flips
+to on by default in the first release after its corpus is clean on all three files:
+
+| Dialect | Flips on when |
+| --- | --- |
+| `parser_posix` | every must-deny denies, every must-allow allows, the realistic-work corpus is clean, no `regex_only` deny on a must-allow command, and latency is inside §14 |
+| `parser_powershell` | the same, for the PowerShell corpus, on Windows CI |
+| `parser_cmd` | the same, for the cmd corpus, on Windows CI |
+
+The proposal to flip carries the corpus numbers: counts per file, per dialect, before and after. A
+fix nobody gets by default is a fix nobody has, so the flip is part of the work rather than a
+follow-up that waits for a reason.
 
 ## 14. Performance budget
 
@@ -316,10 +343,27 @@ The test also asserts the §11 invariant: no `regex_only` deny on a must-allow c
 | 4c | State store | §12 acceptance |
 | 4d | PowerShell | Same as 4a/4b for PowerShell, including the `Remove-Item`/alias cases |
 | 4e | cmd | Same for cmd, including drive and UNC paths |
+| 4f | Default flip | Each dialect's corpus is clean, the numbers are in the PR, and the flag defaults to on in the next release |
 
 Each phase is its own PR against the review branch, suite green, no tag, no publish.
 
-## 17. Risks
+## 17. What the docs may say
+
+The parser makes the guard read a command the way a shell does. It does not make the tool safe, and
+it does not make it complete: a command the parser cannot resolve is denied rather than judged, the
+regexes still fire, and the coverage limits stay what they are today.
+
+So no page may describe the parser as making HookBrake safe, complete, or unable to be bypassed. The
+limits section of the README (the page that already carries the threat model and the list of what
+gets through) says in the same plain voice as the rest what the guard does not cover: commands whose meaning depends on runtime state it
+cannot see, interpreters invoked in ways the resolver cannot follow past its depth bound, files
+whose identity changes between the check and the run, and the fact that a denial is a judgement
+about a command, not a proof about what it will do.
+
+Every claim added to a page by this work has to be one the corpus backs (§15). If a number is
+stated, it names the commit it was measured at.
+
+## 18. Risks
 
 - **Fail-closed denies real work.** A parse failure on an unusual but legitimate command blocks it.
   Mitigations: the corpus of realistic work, the `explain` command, `parser_strict false`, and the
@@ -331,3 +375,7 @@ Each phase is its own PR against the review branch, suite green, no tag, no publ
 - **Path resolution differs by platform.** The three CI failures were all here. Mitigation: resolve
   both sides, decide path shape by string, and run the path cases on all three platforms in CI.
 - **Latency.** Measured, budgeted, and the flag stays off if missed.
+- **Two scan B items are unverified.** H4 and M7 are readings of the host contract (what the adapter
+  is given, and when) that no live session has confirmed. They are marked `must-verify` in the
+  register. They get a live check when the adapter work lands in 4b; if the check cannot be made,
+  they stay unverified in the register rather than being closed as fixed.

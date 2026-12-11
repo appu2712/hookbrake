@@ -173,11 +173,11 @@ Status values: `fixed` (in PR #35), `open`, `must-verify` (a host-contract claim
 
 | ID | What | Where | Severity | Status |
 | --- | --- | --- | --- | --- |
-| DOC-1 | "Hook invocations make no network calls at all, so the guard path works on a machine with no route out." False with the package check on: a PreToolUse hook call for pip install hookbrake-... | SECURITY.md:17-18 | high | open |
-| DOC-2 | "package_check (or --preset strict, which enables it)" and "do not use the strict preset" for a no-egress guarantee. --preset balanced also sets package_check = true (configui.py:265-268;... | SECURITY.md:11 | high | open |
-| DOC-3 | "1,072 tests collected, 1,062 passed and 2 skipped". The run behind it was 1,074 collected, 1,072 passed, 2 skipped: 1,072 is the passed count labelled as collected, and "1,062" appears i... | docs/testing-environment.md:19-20 | unrated | open |
-| DOC-4 | "Full suite: 1,072 passed, 2 skipped, 5,327 subtests". Correct at 953ad68, stale at the head it ships with: a8f2ef4 measures 1,083 passed, 2 skipped, 5,347 subtests (ran pytest tests -q, ... | CHANGELOG.md:26 (0.5.3 Evidence) | unrated | open |
-| DOC-5 | "the ones measured at the 0.5.3 tag". There is no v0.5.3 tag; git tag ends at v0.5.2, and the numbers came from the branch head. | docs/testing-environment.md:21 | unrated | open |
+| DOC-1 | "Hook invocations make no network calls at all, so the guard path works on a machine with no route out." False with the package check on: a PreToolUse hook call for pip install hookbrake-... | SECURITY.md:17-18 | high | fixed (this branch) |
+| DOC-2 | "package_check (or --preset strict, which enables it)" and "do not use the strict preset" for a no-egress guarantee. --preset balanced also sets package_check = true (configui.py:265-268;... | SECURITY.md:11 | high | fixed (this branch) |
+| DOC-3 | "1,072 tests collected, 1,062 passed and 2 skipped". The run behind it was 1,074 collected, 1,072 passed, 2 skipped: 1,072 is the passed count labelled as collected, and "1,062" appears i... | docs/testing-environment.md:19-20 | unrated | fixed (this branch) |
+| DOC-4 | "Full suite: 1,072 passed, 2 skipped, 5,327 subtests". Correct at 953ad68, stale at the head it ships with: a8f2ef4 measures 1,083 passed, 2 skipped, 5,347 subtests (ran pytest tests -q, ... | CHANGELOG.md:26 (0.5.3 Evidence) | unrated | fixed (this branch) |
+| DOC-5 | "the ones measured at the 0.5.3 tag". There is no v0.5.3 tag; git tag ends at v0.5.2, and the numbers came from the branch head. | docs/testing-environment.md:21 | unrated | fixed (this branch) |
 | DOC-6 | "The runs behind these numbers used the digest build, which is published as 0.5.0 ... the size floor ... are part of it", while the table labels the rbf row (5,486 chars, ratio 1.232) and... | docs/measured-results.md:19 | unrated | open |
 | DOC-7 | "across the 18 comparisons below 0.97 a 1% token cut became a 1.6% cost cut (median)". The table has 28 rows and 16 with a token ratio below 0.97; on those 16 the median cost-cut over tok... | docs/measured-results.md:81-82 | unrated | open |
 | DOC-8 | "Under about 8,000 characters of output the digest has nothing to earn". The shipped floor is 10,000 (config.py:261, README:431). Two cut-offs for the same boundary on two pages. | docs/measured-results.md:94 | unrated | open |
