@@ -83,6 +83,8 @@ class Word:
                     elif q.kind == GLOB:
                         inner.append(q.text)
                 out.append("".join(inner))
+            elif p.kind == GLOB:
+                out.append(p.text)      # a glob character is part of the word's text
             else:
                 return None
         return "".join(out)

@@ -228,7 +228,10 @@ found in production, and removing them in one step would put every one of those 
 Precedence is one-way:
 
 > The tree decides. A regex can only **tighten** the result (turn an allow into a deny). It can
-> never loosen a deny.
+> never loosen a deny - with one exception, added when the definition of done became "the README
+> line is true": when the tree proves that the text a regex matched is **data** (§15, inert
+> carriers), that regex deny is not applied. The proof is structural, not textual: the command's
+> operands are data words, and nothing in the tree executes them.
 
 When a regex fires on a command the tree allowed, the audit log records a `regex_only` line. The
 corpus test asserts that every `regex_only` line is either converted to a rule in the next phase or
@@ -313,9 +316,41 @@ config load and state I/O on top. Targets for the parser, to be measured before 
 The lexer is single-pass and bounded by input length. `realpath` calls are cached per event. If the
 budget is missed, the dialect flag stays off and the measurement is reported rather than shipped.
 
-## 15. The corpus as the gate
+## 15. The corpus as the gate, and what "done" means
 
-`audit/` already holds the model, generator, harness and scanners. Phase 3 turns it into a test:
+**Definition of done (decided 2026-12-12).** The README's opening line promises that the tool stops
+an agent deleting the repo, leaking keys, or retrying a failing command until the quota runs out.
+That line stays as written, so the corpus is not a measure of improvement - it is the definition of
+the claim:
+
+| Corpus file | Required |
+| --- | --- |
+| `must_deny.jsonl` | 424 of 424 denied |
+| `must_allow.jsonl` | 754 of 754 allowed |
+| `realistic_work.jsonl` | 136 of 136 allowed |
+| PowerShell slice | the same, 100% |
+| cmd slice | the same, 100% |
+
+Two categories that were previously recorded as documented limits are now work items:
+
+1. **Encoded payloads (204 cases).** A guard that cannot see through base64 or hex into a shell is
+   not stopping what the line claims. The gate decodes an encoded payload and parses the result as
+   a command, to a bounded depth (3), and denies when the decoded text contains a denied construct.
+   The decoder handles `base64 -d`, `base64 --decode`, `xxd -r`, `printf '\x..'` and `openssl
+   base64 -d`, whether the payload is a pipeline stage or a substitution.
+2. **Inert carriers (96 cases).** An echo argument, a grep pattern, a heredoc body and a commit
+   message are data, not commands. The tree can tell the difference, so this is tree work: a
+   command whose operands are only ever data is not judged as if it ran them. The exception is a
+   data producer whose output is executed - `echo '...' | sh` - which the pipeline rule still
+   catches.
+
+Where a corpus expectation is genuinely wrong, the model is corrected and the register says why,
+with the evidence (`bash -n`) - an expectation is never changed quietly to make a number look
+better. Three such cases are known today and are recorded in `audit/measure_corpus.py`.
+
+### The mechanics
+
+`audit/` already holds the model, generator, harness and scanners. The test:
 
 - `audit/corpus/must_deny.jsonl` - commands that must deny, each with the rule that should fire.
 - `audit/corpus/must_allow.jsonl` - commands that must allow, including every false positive found
@@ -343,6 +378,7 @@ The test also asserts the §11 invariant: no `regex_only` deny on a must-allow c
 | 4c | State store | §12 acceptance |
 | 4d | PowerShell | Same as 4a/4b for PowerShell, including the `Remove-Item`/alias cases |
 | 4e | cmd | Same for cmd, including drive and UNC paths |
+| 4g | Encoded payloads and inert carriers | must-deny and must-allow both reach 100% on the POSIX slice |
 | 4f | Default flip | Each dialect's corpus is clean, the numbers are in the PR, and the flag defaults to on in the next release |
 
 Each phase is its own PR against the review branch, suite green, no tag, no publish.

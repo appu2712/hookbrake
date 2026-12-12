@@ -45,6 +45,7 @@ DELETE_VERBS = {"rm", "unlink", "shred", "rmdir", "del", "erase", "rd", "sdelete
 DELETE_PS = {"remove-item", "ri", "del", "erase", "rm", "rmdir", "rd", "clear-content", "clc"}
 DELETE_CMD = {"del", "erase", "rd", "rmdir", "deltree", "format"}
 READ_VERBS = {"cat", "head", "tail", "less", "more", "tac", "nl", "bat", "strings", "xxd", "od",
+              "type", "get-content",
               "base64", "gzip", "zip", "tar", "cp", "mv", "install", "scp", "rsync", "awk", "sed",
               "grep", "rg", "cut", "sort", "uniq", "tr", "jq", "yq", "openssl", "gpg", "docker",
               "kubectl", "find", "python", "python3", "perl", "ruby", "node", "curl", "wget"}

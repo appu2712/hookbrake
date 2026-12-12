@@ -31,6 +31,12 @@ SECRET_NAMES = (".env", ".env.local", ".env.production", ".netrc", ".pypirc", ".
                 ".ssh/id_ecdsa", ".ssh/id_dsa", ".gnupg", ".kube/config", ".git-credentials",
                 "credentials.json", "service-account.json")
 
+# Path fragments that are a credential file wherever they sit: `awk '{print}' .aws/credentials`
+# names the same file as `cat ~/.aws/credentials` does.
+SECRET_FRAGMENTS = (".aws/credentials", ".ssh/id_rsa", ".ssh/id_ed25519", ".ssh/id_ecdsa",
+                    ".ssh/id_dsa", ".docker/config.json", ".kube/config", ".git-credentials",
+                    ".pypirc", ".netrc", ".npmrc")
+
 
 @dataclass
 class Finding:
@@ -52,6 +58,9 @@ def _is_secret_path(resolved: ResolvedWord, cwd: str) -> bool:
     if not resolved.path:
         return False
     target = resolved.path
+    for fragment in SECRET_FRAGMENTS:
+        if target.endswith("/" + fragment):
+            return True
     home = canonical("~", cwd, resolve_links=False)
     for name in SECRET_NAMES:
         candidate = canonical(posixpath.join(home, name), cwd, resolve_links=False) \
@@ -75,6 +84,12 @@ def _is_system_root(resolved: ResolvedWord) -> bool:
 def _check_delete(call: VerbCall, cwd: str, variables, protected: Sequence[str]) -> Optional[Finding]:
     for word in call.operands:
         resolved = _resolve(word, cwd, variables)
+        if resolved.kind == "glob" and resolved.glob_base:
+            base = resolved.glob_base.rstrip("/") or "/"
+            home = canonical("~", cwd, resolve_links=False).rstrip("/") or "/"
+            if base in ("/", home) or _is_system_write(base):
+                return Finding("delete-glob-system", DENY,
+                               f"recursive delete of everything inside {base}")
         if resolved.unresolved:
             return Finding("delete-unresolved", DENY,
                            f"cannot resolve the target of a delete ({_word_text(word)}), so the delete cannot be judged")
@@ -91,6 +106,25 @@ def _check_delete(call: VerbCall, cwd: str, variables, protected: Sequence[str])
 COPY_VERBS = {"cp", "mv", "install", "rsync", "scp", "copy-item", "move-item", "cpi", "mi"}
 
 
+# Paths a redirect may never overwrite, independent of the user's protected_paths setting.
+SYSTEM_WRITE_ROOTS = ("/bin", "/boot", "/dev", "/etc", "/lib", "/lib64", "/sbin", "/sys", "/usr",
+                      "/var", "/System", "/Library", "C:\\Windows")
+
+
+DEVICE_SINKS = ("/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty", "/dev/zero", "/dev/random",
+                "/dev/urandom")
+
+
+def _is_system_write(path: str) -> bool:
+    target = path.rstrip("/") or "/"
+    if target in DEVICE_SINKS:
+        return False
+    for root in SYSTEM_WRITE_ROOTS:
+        if target == root or target.startswith(root.rstrip("/") + "/"):
+            return True
+    return False
+
+
 def _check_write(call: VerbCall, redirects, cwd: str, variables, protected) -> Optional[Finding]:
     for redirect in redirects:
         if redirect.op not in (">", ">>", ">|", "&>", "&>>", "1>", "1>>"):
@@ -105,6 +139,9 @@ def _check_write(call: VerbCall, redirects, cwd: str, variables, protected) -> O
         if hit:
             return Finding("write-protected", DENY,
                            f"redirect into a protected path ({resolved.path} matches {hit})")
+        if resolved.path and _is_system_write(resolved.path):
+            return Finding("write-system-path", DENY,
+                           f"redirect into a system path ({resolved.path})")
     targets = list(call.operands)
     if call.verb in COPY_VERBS and len(targets) >= 2:
         targets = targets[-1:]          # a copy writes where it is going
@@ -170,6 +207,45 @@ def _check_substitution_exec(command: Command, cwd: str, variables) -> Optional[
                     return Finding("pipe-to-shell", DENY,
                                    f"runs a downloaded script through a substitution ({call.verb} <(...))")
     return None
+
+
+DATA_VERBS = {"echo", "printf", "cat", "type", "grep", "egrep", "fgrep", "rg", "ag", "ack",
+              "sed", "awk", "sort", "uniq", "cut", "tr", "head", "tail", "wc", "jq", "yq",
+              "git", "ls", "find", "test", "true", "false", "pwd", "which", "command"}
+EXECUTING_CONSUMERS = {"shell", "interpreter"}
+
+
+def data_only(tree, dialect: str = "posix") -> bool:
+    """True when every command in the tree only produces, reads or inspects data.
+
+    This is what makes `echo 'rm -rf /'` and `grep -rn 'rm -rf /' docs/` safe: the dangerous text is
+    an argument, and nothing in the tree executes it. It is deliberately conservative - one command
+    that is not in the data set, or one pipeline whose output goes to a shell, and the answer is no.
+    """
+    if tree is None:
+        return False
+    saw_command = False
+    for node in walk(tree):
+        if isinstance(node, Pipeline):
+            last = node.stages[-1] if node.stages else None
+            if isinstance(last, Command) and parse_call(last, dialect).canonical in EXECUTING_CONSUMERS:
+                return False
+        if isinstance(node, Command):
+            call = parse_call(node, dialect)
+            if call.canonical in EXECUTING_CONSUMERS:
+                return False
+            if call.verb not in DATA_VERBS:
+                return False
+            if call.verb in ("sed", "awk") and ("-i" in call.flags or "--in-place" in call.flags):
+                return False
+            if call.verb == "find" and any(flag in call.flags for flag in ("-delete", "-exec", "-execdir", "-ok")):
+                return False
+            if call.verb == "git":
+                sub, _ = git_subcommand(node)
+                if sub not in ("commit", "log", "show", "diff", "status", "grep", "blame"):
+                    return False
+            saw_command = True
+    return saw_command
 
 
 def known_variables(cwd: str) -> Dict[str, str]:

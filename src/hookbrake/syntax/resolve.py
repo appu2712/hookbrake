@@ -127,10 +127,14 @@ def resolve_word(word: Word, cwd: str, variables: Optional[Dict[str, str]] = Non
 
 
 def _glob_base(value: str) -> str:
+    """The directory a glob starts in: `/tmp/*` -> /tmp, `/*` -> /, `./*` -> ., `*.py` -> ."""
     for i, ch in enumerate(value):
         if ch in "*?[":
             head = value[:i]
-            return head.rsplit("/", 1)[0] if "/" in head else "."
+            if "/" in head:
+                base = head.rsplit("/", 1)[0]
+                return base or "/"
+            return "."
     return ""
 
 

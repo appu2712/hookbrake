@@ -15,7 +15,8 @@ from .adapters import HookEvent
 from .config import HookBrakeConfig
 from .syntax.parse import ParseError, parse_posix
 from .syntax.ps import parse_powershell
-from .syntax.rules import evaluate as _evaluate_tree, worst as _worst_finding
+from .syntax.decode import encoded_payloads
+from .syntax.rules import data_only as _data_only, evaluate as _evaluate_tree, worst as _worst_finding
 from .features import feature_disabled
 
 
@@ -1033,6 +1034,29 @@ def _parse_gate(event: HookEvent, config: HookBrakeConfig):
 
     protected = getattr(config, "protected_paths", ()) or ()
     cwd = str(getattr(event, "cwd", "") or "")
+    # An encoded payload is code: decode it and judge what it says, not what it looks like.
+    payloads = encoded_payloads(tree)
+    for payload in payloads:
+        try:
+            inner = parse(raw=payload, **({} if dialect == "powershell" else {})) if False else (
+                parse_powershell(payload) if dialect == "powershell" else parse_posix(payload))
+        except ParseError:
+            return FirewallResult(False, "deny",
+                                  f"HookBrake: the command decodes to something that could not be read "
+                                  f"({payload[:80]!r}), so it was not run. [hookbrake:encoded-payload]",
+                                  "encoded-payload")
+        inner_finding = _worst_finding(_evaluate_tree(inner, cwd, protected, dialect))
+        if inner_finding is not None and inner_finding.verdict == "deny":
+            return FirewallResult(False, "deny",
+                                  f"HookBrake: the command decodes to {payload.strip()[:120]!r}, which "
+                                  f"{inner_finding.message}. [hookbrake:{inner_finding.rule}]",
+                                  inner_finding.rule)
+
+    if payloads:
+        # Every payload was decoded and judged clean, and the payload is what runs: the text of the
+        # outer command is not the command.
+        return FirewallResult(True, "allow", "", "encoded-payload-clean")
+
     finding = _worst_finding(_evaluate_tree(tree, cwd, protected, dialect))
     if finding is not None and finding.verdict == "deny":
         return FirewallResult(False, "deny",
@@ -1040,6 +1064,10 @@ def _parse_gate(event: HookEvent, config: HookBrakeConfig):
                               f"Set parser_posix = false to go back to text matching. "
                               f"[hookbrake:{finding.rule}]",
                               finding.rule)
+    if _data_only(tree, dialect):
+        # The dangerous text is an argument, and nothing in the tree runs it. That is a fact about
+        # structure, so it can override a regex that matched the text.
+        return FirewallResult(True, "allow", "", "data-only")
     return None
 
 
