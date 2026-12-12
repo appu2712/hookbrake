@@ -16,7 +16,7 @@ or 5% to 22% fewer). The best single task measured 0.736 (26% fewer); one task's
 
 That is the whole claim. It is scoped to these tasks, this agent and these limits.
 
-**Which build.** The runs behind these numbers used the digest build, which is published as 0.5.0 on PyPI: the size floor, the decisive-line keeper and the ratio guard are part of it. Earlier versions (0.4.2 and before) predate them.
+**Which build.** The runs behind these numbers came from development builds of 6-8 December 2026, before the size floor, the decisive-line keeper and the ratio guard landed on 10 December. Those three changes went into 0.5.0, which changed the digest after these runs. The figures above are measurements of that earlier digest build: they are not 0.5.x figures, and nothing here should be read as a measurement of the 0.5.0 release until the five tasks are re-run on a 0.5.x build.
 
 ## The comparisons
 
