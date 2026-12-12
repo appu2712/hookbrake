@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -42,7 +43,8 @@ TASKS_DIR = HERE / "tasks"
 # needed, so the harness reads them at run start instead of carrying a table that goes stale. The fetched
 # snapshot is written under benchmarks/pricing/ and committed, so a run is reproducible and works offline;
 # when the fetch fails the newest committed snapshot is used and the run says which one.
-PRICING_DIR = HERE / "pricing"
+PRICING_DIR = HERE / "pricing"  # committed snapshots: the offline fallback, never written to at run time
+CACHE_DIR = Path(os.environ.get("HB_BENCH_CACHE", Path.home() / ".cache" / "hookbrake-bench"))
 OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
 
 
@@ -75,11 +77,11 @@ class PriceBook:
                 except (TypeError, ValueError):
                     continue
             stamp = time.strftime("%Y-%m-%d", time.gmtime())
-            PRICING_DIR.mkdir(parents=True, exist_ok=True)
-            cache = PRICING_DIR / f"openrouter-models-{stamp}.json"
+            CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            cache = CACHE_DIR / f"openrouter-models-{stamp}.json"
             cache.write_text(json.dumps({"fetched_at": stamp, "source": OPENROUTER_MODELS_URL, "models": models},
                                         indent=0, sort_keys=True))
-            return cls(models, f"OpenRouter live pricing snapshot {stamp} ({len(models)} models), cached at {cache.name}")
+            return cls(models, f"OpenRouter live pricing snapshot {stamp} ({len(models)} models), cached at {cache}")
         except Exception as exc:  # offline, rate limited, endpoint moved: fall back to the newest snapshot
             caches = sorted(PRICING_DIR.glob("openrouter-models-*.json")) if PRICING_DIR.is_dir() else []
             if not caches:
@@ -168,6 +170,17 @@ def available_tasks() -> list[str]:
     return sorted(p.name for p in TASKS_DIR.iterdir() if (p / "task.json").is_file())
 
 
+def hookbrake_command(command: str) -> str:
+    """The command as the hookbrake arm runs it.
+
+    The command is passed to one more shell (`bash -lc`) than the bare arm, so it has to survive
+    that layer: shlex.quote, never json.dumps. json.dumps escapes a newline as backslash-n, which
+    reaches the inner bash as a literal backslash-n and corrupts every multi-line command
+    ("pwd\n" ran as "pwdn"). See tests/test_command_passthrough.py.
+    """
+    return "hookbrake wrap -- bash -lc " + shlex.quote(command)
+
+
 def run_command(command: str, cwd: Path, timeout: int = 300) -> tuple[int, str]:
     # errors="replace": a command that prints non-UTF-8 bytes must not kill the run (flask-wtf died on this)
     proc = subprocess.run(["bash", "-lc", command], cwd=cwd, capture_output=True, text=True,
@@ -229,7 +242,7 @@ def call_tool(name: str, args: dict, dest: Path, wrap: bool) -> str:
         if not command.strip():
             return "error: empty command"
         if wrap:
-            command = "hookbrake wrap -- bash -lc " + json.dumps(command)
+            command = hookbrake_command(command)
         try:
             code, out = run_command(command, dest)
         except subprocess.TimeoutExpired:

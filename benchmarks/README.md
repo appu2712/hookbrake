@@ -59,21 +59,29 @@ and costs whatever the provider charges for the tokens in `bench-results.json`.
 The harness prints wall time per arm as it goes.
 
 Cost comes from real prices, not a table typed into the code. At run start it fetches
-`https://openrouter.ai/api/v1/models` (public, no key) and builds the price map from it. The snapshot is written
-to `benchmarks/pricing/openrouter-models-<date>.json` and committed, so a run is reproducible and works offline:
-if the fetch fails, the newest snapshot is used and the run prints which one. The run always prints the pricing
-line it used, for example:
+`https://openrouter.ai/api/v1/models` (public, no key) and builds the price map from it. The snapshot is cached
+outside the repository, in `$HB_BENCH_CACHE` (default `~/.cache/hookbrake-bench`), so a benchmark run leaves the
+working tree clean; the committed snapshots under `benchmarks/pricing/` are the offline fallback, and if the fetch
+fails the newest one is used and the run prints which. The run always prints the pricing line it used, for example:
 
 ```
-pricing: OpenRouter live pricing snapshot 2026-12-11 (473 models), cached at openrouter-models-2026-12-11.json
+pricing: OpenRouter live pricing snapshot 2026-12-11 (473 models), cached at /home/you/.cache/hookbrake-bench/openrouter-models-2026-12-11.json
 ```
 
 Cost prints `unknown` with a reason, and `cost_usd` is `null`, in exactly two cases: the model is not in the
 snapshot, or `--base-url` is not OpenRouter (no price source is known for another endpoint). It never prints a
 confident `0.00` for a model it could not price. A free model legitimately costs `$0.0000`.
 
-Measured run: pending. This section gets the real wall time and cost from the first full run on a live model,
-and it will not carry an estimate.
+Measured, `meta/muse-ember-1.1:free` on OpenRouter, one run per arm, 2026-12-12, on ci8, dep7, flask-wtf and gtf
+(jsbf not yet included; it needs Node and was not run in that batch):
+
+- **wall time:** 6-55 s per arm. Per task, both arms: ci8 13 s, dep7 45 s, flask-wtf 64 s, gtf 13 s. Four tasks took
+  about 2.5 minutes of model time (132.9 s of arm time, 134.9 s including fixture setup and checks).
+- **cost:** `$0.0000`, because a free model genuinely costs nothing. The paid equivalent of the same token counts,
+  modelled at Gemini 3.6 Flash list prices ($0.75 per million input, $3.75 per million output), is $0.1653 for the
+  bare arm and $0.1313 for the hookbrake arm. That number is **modelled**, not a bill.
+
+A slower or paid model will move the wall time; the token counts are the part that stays comparable.
 
 ## How to read the output
 
