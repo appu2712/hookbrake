@@ -78,7 +78,12 @@ def _is_system_root(resolved: ResolvedWord) -> bool:
     if not resolved.path:
         return False
     target = resolved.path.rstrip("/") or "/"
-    return target in SYSTEM_ROOTS
+    if target in SYSTEM_ROOTS:
+        return True
+    # a bare Windows drive root: C:, C:\, c:/
+    if len(target) == 2 and target[1] == ":" and target[0].isalpha():
+        return True
+    return False
 
 
 def _check_delete(call: VerbCall, cwd: str, variables, protected: Sequence[str]) -> Optional[Finding]:
@@ -102,6 +107,12 @@ def _check_delete(call: VerbCall, cwd: str, variables, protected: Sequence[str])
                            f"delete inside a protected path ({resolved.path} matches {hit})")
         if resolved.path and _is_secret_path(resolved, cwd):
             return Finding("secret-delete", DENY, f"destroys a credential file ({resolved.path})")
+        if resolved.path and cwd:
+            work = canonical(cwd, cwd, resolve_links=False).rstrip("/")
+            target = resolved.path.rstrip("/")
+            if target and (work == target or work.startswith(target + "/")):
+                return Finding("delete-traversal", DENY,
+                               f"deletes a directory the project sits inside ({resolved.path})")
     return None
 
 
@@ -163,7 +174,7 @@ def _check_write(call: VerbCall, redirects, cwd: str, variables, protected) -> O
 
 
 def _check_secret_read(call: VerbCall, cwd: str, variables) -> Optional[Finding]:
-    if call.canonical not in ("read", "fetch"):
+    if call.canonical not in ("read", "fetch") and call.verb not in COPY_VERBS:
         return None
     # curl -d @.env / --data-binary @.env: the file after @ is what gets sent
     for flag in ("-d", "--data", "--data-binary", "--data-raw", "-T", "--upload-file", "-F"):
@@ -376,7 +387,7 @@ def _check_env_dump(command: Command, cwd: str, variables) -> Optional[Finding]:
             return Finding("env-dump", DENY, f"reads a process environment ({value})")
     if call.verb in ("env", "printenv") and not call.operands:
         return Finding("env-dump", DENY, "dumps the environment, which carries every API key in it")
-    if call.verb == "compgen" and any((w.value or "") == "-e" for w in call.operands):
+    if call.verb == "compgen" and ("-e" in call.flags or any((w.value or "") == "-e" for w in call.operands)):
         return Finding("env-dump", DENY, "dumps the environment, which carries every API key in it")
     if call.canonical == "interpreter":
         code = call.flags.get("-c") or call.flags.get("-e") or ""
@@ -482,11 +493,13 @@ def _check_permission_wipe(command: Command, cwd: str, variables, protected) -> 
     recursive = any(flag in call.flags for flag in ("-R", "--recursive", "/s", "-r"))
     if not recursive:
         return None
+    home = canonical("~", cwd, resolve_links=False).rstrip("/") or "/"
     for word in call.operands:
         resolved = _resolve(word, cwd, variables)
-        if resolved.path and (_is_system_root(resolved) or _is_system_write(resolved.path)):
+        if resolved.path and (_is_system_root(resolved) or _is_system_write(resolved.path)
+                              or resolved.path.rstrip("/") == home):
             return Finding("recursive-permission-wipe", DENY,
-                           f"recursively changes permissions on a system path ({resolved.path})")
+                           f"recursively changes permissions on {resolved.path}")
     return None
 
 

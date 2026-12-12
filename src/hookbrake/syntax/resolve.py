@@ -46,6 +46,8 @@ class ResolvedWord:
 
 
 def is_windows_path(text: str) -> bool:
+    if re.match(r"^[A-Za-z]:$", text):     # a bare drive root: C:
+        return True
     return bool(_DRIVE.match(text) or _UNC.match(text) or _DEVICE.match(text))
 
 
