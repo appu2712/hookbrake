@@ -177,9 +177,13 @@ class HookPathTests(Base):
         self.cfg("compact_shapes = true\n")
         doc = json.dumps({"items": [{"i": i, "blob": "x" * 300} for i in range(200)]}, indent=2)
         on = _hook(_post(doc, "s-json"), self.home)
-        self.assertIn("(json)", on.stdout)
+        # the switch is proved by the effect, not by a strategy tag: with shapes on the output is a
+        # smaller valid JSON document carrying the note inside it, with shapes off it is untouched
+        body = json.loads(json.loads(on.stdout)["hookSpecificOutput"]["updatedToolOutput"])
+        self.assertIn("_hookbrake", body)
+        self.assertLess(len(json.dumps(body)), len(doc))
         off = _hook(_post(doc, "s-json2"), self.home, {"HOOKBRAKE_DISABLE": "shapes"})
-        self.assertNotIn("(json)", off.stdout)
+        self.assertNotIn("_hookbrake", off.stdout)
         self.assertNotEqual(on.stdout, "")
 
 
@@ -314,8 +318,13 @@ class CrossFeatureTests(Base):
         r = _hook(_post(doc), self.home)
         self.assertEqual(r.returncode, 0, r.stderr)
         payload = json.loads(r.stdout)["hookSpecificOutput"]
-        self.assertIn("hookbrake retrieve hb-", payload["additionalContext"])
-        handle = payload["additionalContext"].split("hookbrake retrieve ")[-1].split()[0].rstrip(".")
+        # JSON output keeps its shape: the note rides inside the document, so there is no footer and
+        # no additionalContext - what matters is that it is smaller and still parses
+        body = json.loads(payload["updatedToolOutput"])
+        self.assertIn("items", body)
+        self.assertIn("_hookbrake", body)
+        self.assertLess(len(json.dumps(body)), len(doc))
+        handle = body["_hookbrake"].split("hookbrake retrieve ")[-1].split()[0].rstrip("]")
         got = _run_cli(["retrieve", handle], self.home)
         self.assertEqual(got.stdout, doc)
         # a second, unrelated feature still behaves
