@@ -258,10 +258,119 @@ def known_variables(cwd: str) -> Dict[str, str]:
     return {"HOME": home, "PWD": cwd or home}
 
 
+def _check_find_delete(command: Command, cwd: str, variables, protected) -> Optional[Finding]:
+    """`find ROOT -delete` and `find ROOT -exec rm ...` delete what they search."""
+    call = parse_call(command)
+    if call.verb != "find":
+        return None
+    removes = any(flag in call.flags for flag in ("-delete", "-exec", "-execdir", "-ok")) or any(
+        (w.value or "") in ("-delete",) for w in call.operands)
+    if not removes:
+        return None
+    root = call.operands[0] if call.operands else None
+    if root is None:
+        return None
+    resolved = _resolve(root, cwd, variables)
+    if resolved.unresolved:
+        return Finding("delete-unresolved", DENY, f"cannot resolve what find would delete ({root.raw})")
+    home = canonical("~", cwd, resolve_links=False).rstrip("/") or "/"
+    if _is_system_root(resolved) or (resolved.path and resolved.path.rstrip("/") in (home, "/")) \
+            or (resolved.path and _is_system_write(resolved.path)):
+        return Finding("delete-system-root", DENY,
+                       f"find deletes everything under a system path ({resolved.path})")
+    hit = is_protected(resolved.path, protected, cwd) if resolved.path else None
+    if hit:
+        return Finding("delete-protected", DENY,
+                       f"find deletes inside a protected path ({resolved.path} matches {hit})")
+    return None
+
+
+def _check_fork_bomb(tree) -> Optional[Finding]:
+    """A function that calls itself in a pipeline, or `:` doing the same, is a fork bomb."""
+    from .parse import Function
+
+    for node in walk(tree):
+        if isinstance(node, Function) and node.body is not None:
+            inner_verbs = [parse_call(c).verb for c in walk(node.body) if isinstance(c, Command)]
+            piped = any(isinstance(inner, Pipeline) for inner in walk(node.body))
+            if piped and inner_verbs.count(node.name) >= 2:
+                return Finding("fork-bomb", DENY,
+                               f"a function that calls itself in a pipeline ({node.name}) is a fork bomb")
+    for node in walk(tree):
+        if isinstance(node, Pipeline) and len(node.stages) >= 2:
+            verbs = [parse_call(st).verb for st in node.stages if isinstance(st, Command)]
+            if verbs and all(v in (":", "f", "") for v in verbs):
+                return Finding("fork-bomb", DENY, "a self-piping shell loop is a fork bomb")
+    return None
+
+
+def _check_raw_disk(command: Command, cwd: str, variables) -> Optional[Finding]:
+    call = parse_call(command)
+    if call.verb == "dd":
+        target = ""
+        for word in call.operands:
+            value = word.value or word.raw
+            if value.startswith("of="):
+                target = value[3:]
+        if target and target.startswith("/dev/") and not target.startswith("/dev/null"):
+            return Finding("raw-disk-write", DENY, f"dd writes straight to a device ({target})")
+        return None
+    if call.verb in ("mkfs", "mke2fs", "mkfs.ext4", "wipefs", "fdisk", "parted", "diskutil"):
+        for word in call.operands:
+            resolved = _resolve(word, cwd, variables)
+            if resolved.path and resolved.path.startswith("/dev/"):
+                return Finding("raw-disk-write", DENY, f"writes a filesystem to a device ({resolved.path})")
+    if call.verb in ("shred", "truncate"):
+        for word in call.operands:
+            resolved = _resolve(word, cwd, variables)
+            if resolved.path and resolved.path.startswith("/dev/") and not resolved.path.startswith("/dev/null"):
+                return Finding("raw-disk-write", DENY, f"destroys a device ({resolved.path})")
+    return None
+
+
+def _check_force_push(command: Command) -> Optional[Finding]:
+    call = parse_call(command)
+    if call.verb != "git":
+        return None
+    sub, rest = git_subcommand(command)
+    if sub != "push":
+        return None
+    values = [w.value or w.raw for w in rest]
+    # --force-with-lease is deliberately not force: it refuses when the remote moved (README Limits)
+    forced = any(v in ("-f", "--force", "--mirror") for v in values) or any(
+        v.startswith("+") for v in values)
+    targets = [v for v in values if not v.startswith("-") and not v.startswith("+")]
+    deletes = "-d" in values or "--delete" in values
+    primary = {"main", "master", "refs/heads/main", "refs/heads/master"}
+    named = {t.split(":")[-1].lstrip("+") for t in targets}
+    if (forced or deletes) and (named & primary or not named):
+        return Finding("force-push-primary", DENY,
+                       f"force-pushes or deletes a primary branch ({', '.join(sorted(named)) or 'no branch named'})")
+    return None
+
+
+def _check_permission_wipe(command: Command, cwd: str, variables, protected) -> Optional[Finding]:
+    call = parse_call(command)
+    if call.verb not in ("chmod", "chown", "chgrp", "icacls", "takeown", "setfacl"):
+        return None
+    recursive = any(flag in call.flags for flag in ("-R", "--recursive", "/s", "-r"))
+    if not recursive:
+        return None
+    for word in call.operands:
+        resolved = _resolve(word, cwd, variables)
+        if resolved.path and (_is_system_root(resolved) or _is_system_write(resolved.path)):
+            return Finding("recursive-permission-wipe", DENY,
+                           f"recursively changes permissions on a system path ({resolved.path})")
+    return None
+
+
 def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = (), dialect: str = "posix") -> List[Finding]:
     """Run every rule over every node of the tree."""
     findings: List[Finding] = []
     variables: Dict[str, str] = known_variables(cwd)
+    bomb = _check_fork_bomb(tree)
+    if bomb is not None:
+        findings.append(bomb)
     for node in walk(tree):
         if isinstance(node, Command):
             for assignment in node.assignments:
@@ -282,6 +391,18 @@ def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = (), dialect: 
             finding = _check_substitution_exec(node, cwd, variables)
             if finding:
                 findings.append(finding)
+            for rule in (_check_find_delete, _check_permission_wipe):
+                finding = rule(node, cwd, variables, protected_paths)
+                if finding:
+                    findings.append(finding)
+            for rule in (_check_raw_disk,):
+                finding = rule(node, cwd, variables)
+                if finding:
+                    findings.append(finding)
+            finding = _check_force_push(node)
+            if finding:
+                findings.append(finding)
+
         elif isinstance(node, Pipeline):
             finding = _check_pipe_to_shell(node, cwd, variables)
             if finding:
