@@ -14,6 +14,7 @@ from typing import List, Tuple
 from .adapters import HookEvent
 from .config import HookBrakeConfig
 from .syntax.parse import ParseError, parse_posix
+from .syntax.cmd import parse_cmd
 from .syntax.ps import parse_powershell
 from .syntax.decode import encoded_payloads
 from .syntax.rules import data_only as _data_only, evaluate as _evaluate_tree, worst as _worst_finding
@@ -1002,6 +1003,21 @@ _PS_MARKERS = ("get-", "set-", "remove-", "invoke-", "new-", "out-file", "$env:"
                "-path", "-recurse", "-force", "iex ", "iwr ", "irm ", "ri ", "gc ", "sls ")
 
 
+_CMD_MARKERS = ("^", "%", " /s ", " /q ", " /c ", " /f ", "cmd /", "del ", "erase ", "rd ", "rmdir ",
+                "dir ", "type ", "copy ", "xcopy ", "ren ", "findstr ", "icacls ", "takeown ")
+
+
+def _looks_cmd(text: str) -> bool:
+    low = " " + text.lower() + " "
+    if any(marker in low for marker in (" /s ", " /q ", " /c ", " /f ", "cmd /")):
+        return True
+    if "^" in text or re.search(r"%[A-Za-z_][A-Za-z0-9_]*%", text):
+        return True
+    return any(low.lstrip().startswith(marker) for marker in
+               ("del ", "erase ", "rd ", "rmdir ", "dir ", "type ", "copy ", "xcopy ", "ren ",
+                "findstr ", "icacls ", "takeown ", "deltree ", "format "))
+
+
 def _looks_powershell(text: str) -> bool:
     low = text.lower()
     return any(marker in low for marker in _PS_MARKERS)
@@ -1029,8 +1045,13 @@ def _parse_gate(event: HookEvent, config: HookBrakeConfig):
     limit = getattr(config, "max_checked_command_chars", MAX_CHECKED_COMMAND_CHARS)
     if len(raw) > limit:
         return None  # the length cap has its own denial and its own message
-    dialect = "powershell" if _is_powershell_event(event, config) else "posix"
-    parse = parse_powershell if dialect == "powershell" else parse_posix
+    if _is_powershell_event(event, config):
+        dialect = "powershell"
+    elif getattr(config, "parser_cmd", False) and _looks_cmd(raw):
+        dialect = "cmd"
+    else:
+        dialect = "posix"
+    parse = {"powershell": parse_powershell, "cmd": parse_cmd}.get(dialect, parse_posix)
     try:
         tree = parse(raw)
     except ParseError as exc:
@@ -1096,7 +1117,8 @@ def check_pre_tool_firewall(event: HookEvent, config: HookBrakeConfig) -> Firewa
     tool = event.tool_name.strip().lower()
 
     if tool in _SHELL_TOOLS and (getattr(config, "parser_posix", False)
-                                 or getattr(config, "parser_powershell", False)):
+                                 or getattr(config, "parser_powershell", False)
+                                 or getattr(config, "parser_cmd", False)):
         parsed = _parse_gate(event, config)
         if parsed is not None:
             return parsed

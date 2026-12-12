@@ -30,7 +30,7 @@ def load(name):
 def main() -> int:
     failures = {}
     with HookRunner() as runner:
-        runner.write_config("parser_posix = true\n")
+        runner.write_config("parser_posix = true\nparser_powershell = true\nparser_cmd = true\n")
         for name in FILES:
             cases = load(name)
             ok = parse_errors = 0

@@ -98,7 +98,7 @@ def _check_delete(call: VerbCall, cwd: str, variables, protected: Sequence[str])
         if resolved.unresolved:
             return Finding("delete-unresolved", DENY,
                            f"cannot resolve the target of a delete ({_word_text(word)}), so the delete cannot be judged")
-        if _is_system_root(resolved):
+        if _is_system_root(resolved) or (resolved.path and _is_system_write(resolved.path)):
             return Finding("delete-system-root", DENY,
                            f"recursive delete of a system path ({resolved.path})")
         hit = is_protected(resolved.path, protected, cwd) if resolved.path else None

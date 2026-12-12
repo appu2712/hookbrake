@@ -41,6 +41,7 @@ FEATURE_INFO: List[Tuple[str, str, Optional[str]]] = [
     ("shapes", "Shrink large JSON, diffs and aligned tables, with a line saying what was elided", "compact_shapes"),
     ("parser", "Read POSIX shell commands as a syntax tree instead of matching text; an unreadable command is denied", "parser_posix"),
     ("parser-powershell", "Read PowerShell commands as a syntax tree instead of matching text; an unreadable command is denied", "parser_powershell"),
+    ("parser-cmd", "Read cmd.exe commands as a syntax tree instead of matching text; an unreadable command is denied", "parser_cmd"),
     ("protected-paths", "Folders the agent may never delete or overwrite (set: hookbrake config set protected_paths /data,/backups)", None),
 ]
 
@@ -231,6 +232,7 @@ SETTING_INFO: Dict[str, str] = {
     "extended_firewall": "Extra destructive-command rules (Windows, cloud CLIs, databases)",
     "parser_posix": "Read shell commands as a syntax tree instead of matching their text; a command that cannot be read is denied",
     "parser_powershell": "Read PowerShell commands as a syntax tree instead of matching their text; a command that cannot be read is denied",
+    "parser_cmd": "Read cmd.exe commands as a syntax tree instead of matching their text; a command that cannot be read is denied",
     "rate_limit_warning": "Warn when a tool output shows API rate limiting or one call repeats fast",
     "max_checked_command_chars": "Longest command the firewall inspects; above it the call is denied (32768 to 131072)",
     "max_identical_retries": "Stop after this many identical calls with no state change",

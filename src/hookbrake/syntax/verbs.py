@@ -160,8 +160,13 @@ def classify(verb: Optional[str], dialect: str = "posix") -> str:
             return "interpreter"
         if name in NET_FETCH:
             return "fetch"
-    if dialect == "cmd" and name in DELETE_CMD:
-        return "delete"
+    if dialect == "cmd":
+        if name in DELETE_CMD:
+            return "delete"
+        if name in ("type", "findstr", "more", "sort", "certutil"):
+            return "read"
+        if name in ("copy", "xcopy", "move", "ren", "attrib", "icacls", "takeown", "robocopy"):
+            return "write"
     if name in DELETE_VERBS:
         return "delete"
     if name in NET_FETCH:
