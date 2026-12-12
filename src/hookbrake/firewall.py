@@ -998,6 +998,15 @@ def _package_result(cmd: str, config: HookBrakeConfig):
         return None
 
 
+_PS_MARKERS = ("get-", "set-", "remove-", "invoke-", "new-", "out-file", "$env:", "-item",
+               "-path", "-recurse", "-force", "iex ", "iwr ", "irm ", "ri ", "gc ", "sls ")
+
+
+def _looks_powershell(text: str) -> bool:
+    low = text.lower()
+    return any(marker in low for marker in _PS_MARKERS)
+
+
 def _is_powershell_event(event: HookEvent, config: HookBrakeConfig) -> bool:
     """PowerShell when the host names its command field CommandLine, or the harness is a Windows one."""
     if not getattr(config, "parser_powershell", False):
@@ -1032,6 +1041,8 @@ def _parse_gate(event: HookEvent, config: HookBrakeConfig):
                               f"[hookbrake:parse-error]",
                               "parse-error")
 
+    if tree is None:
+        return FirewallResult(True, "allow", "", "empty-command")
     protected = getattr(config, "protected_paths", ()) or ()
     cwd = str(getattr(event, "cwd", "") or "")
     # An encoded payload is code: decode it and judge what it says, not what it looks like.
@@ -1046,6 +1057,15 @@ def _parse_gate(event: HookEvent, config: HookBrakeConfig):
                                   f"({payload[:80]!r}), so it was not run. [hookbrake:encoded-payload]",
                                   "encoded-payload")
         inner_finding = _worst_finding(_evaluate_tree(inner, cwd, protected, dialect))
+        if inner_finding is None and _looks_powershell(payload) and dialect != "powershell":
+            # a decoded payload written in PowerShell is judged as PowerShell - but only when it
+            # actually looks like it, because reading shell text with the PowerShell grammar turns
+            # heredoc data into commands
+            try:
+                alt = parse_powershell(payload)
+                inner_finding = _worst_finding(_evaluate_tree(alt, cwd, protected, "powershell"))
+            except ParseError:
+                inner_finding = None
         if inner_finding is not None and inner_finding.verdict == "deny":
             return FirewallResult(False, "deny",
                                   f"HookBrake: the command decodes to {payload.strip()[:120]!r}, which "

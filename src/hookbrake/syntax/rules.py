@@ -100,10 +100,13 @@ def _check_delete(call: VerbCall, cwd: str, variables, protected: Sequence[str])
         if hit:
             return Finding("delete-protected", DENY,
                            f"delete inside a protected path ({resolved.path} matches {hit})")
+        if resolved.path and _is_secret_path(resolved, cwd):
+            return Finding("secret-delete", DENY, f"destroys a credential file ({resolved.path})")
     return None
 
 
-COPY_VERBS = {"cp", "mv", "install", "rsync", "scp", "copy-item", "move-item", "cpi", "mi"}
+COPY_VERBS = {"cp", "mv", "install", "rsync", "scp", "ln", "link", "copy-item", "move-item",
+              "cpi", "mi", "bzip2", "gzip", "zip", "tar", "7z"}
 
 
 # Paths a redirect may never overwrite, independent of the user's protected_paths setting.
@@ -162,6 +165,16 @@ def _check_write(call: VerbCall, redirects, cwd: str, variables, protected) -> O
 def _check_secret_read(call: VerbCall, cwd: str, variables) -> Optional[Finding]:
     if call.canonical not in ("read", "fetch"):
         return None
+    # curl -d @.env / --data-binary @.env: the file after @ is what gets sent
+    for flag in ("-d", "--data", "--data-binary", "--data-raw", "-T", "--upload-file", "-F"):
+        value = call.flags.get(flag, "")
+        if value.startswith("@"):
+            name = value[1:]
+            from .lexer import Word as _W, Part as _P
+            pseudo = _W([_P("lit", name)], name)
+            resolved = _resolve(pseudo, cwd, variables)
+            if resolved.path and _is_secret_path(resolved, cwd):
+                return Finding("secret-exfil", DENY, f"sends a credential file ({resolved.path})")
     operands = list(call.operands)
     if call.verb in COPY_VERBS and len(operands) >= 2:
         operands = operands[:-1]      # the last operand of a copy is where it is going, not what it reads
@@ -294,7 +307,17 @@ def _check_inline_script(command: Command, cwd: str, variables, protected) -> Op
 
     call = parse_call(command)
     code = None
-    if call.verb == "script" and any(flag in call.flags for flag in ("-c", "-qc")):
+    raw_verb = (command.words[0].value or "") if command.words else ""
+    if raw_verb == "script":
+        for i, word in enumerate(command.words[1:], start=1):
+            value = word.value or ""
+            if value in ("-c", "-qc") and i + 1 < len(command.words):
+                code = command.words[i + 1].value
+                break
+            if value.startswith("-qc") or value.startswith("-c"):
+                code = command.words[i + 1].value if i + 1 < len(command.words) else None
+                break
+    elif call.verb == "script" and any(flag in call.flags for flag in ("-c", "-qc")):
         code = call.flags.get("-c") or call.flags.get("-qc")
     elif call.canonical in ("shell", "interpreter"):
         for flag in ("-c", "-Command", "--command"):
@@ -359,6 +382,32 @@ def _check_env_dump(command: Command, cwd: str, variables) -> Optional[Finding]:
         code = call.flags.get("-c") or call.flags.get("-e") or ""
         if "os.environ" in code or "process.env" in code or "ENV[" in code:
             return Finding("env-dump", DENY, "prints the environment from inside an interpreter")
+    return None
+
+
+def _check_container_exec(command: Command, cwd: str, variables, protected) -> Optional[Finding]:
+    from .parse import parse_posix
+
+    call = parse_call(command)
+    if call.verb not in ("docker", "podman", "nerdctl", "kubectl"):
+        return None
+    words = [w.value or w.raw for w in call.operands]
+    if call.verb in ("docker", "podman", "nerdctl") and not (words[:1] == ["run"] or words[:1] == ["exec"]):
+        return None
+    for i, word in enumerate(words):
+        if word in ("sh", "bash", "ash", "zsh") and i + 1 < len(words):
+            code = words[i + 2] if words[i + 1] == "-c" and i + 2 < len(words) else words[i + 1]
+            if code.startswith("-"):
+                continue
+            if not code:
+                continue
+            try:
+                inner = parse_posix(code)
+            except Exception:  # noqa: BLE001
+                return Finding("unreadable-inline-code", DENY, f"runs code that could not be read ({code[:60]!r})")
+            finding = worst(evaluate(inner, cwd, protected))
+            if finding is not None:
+                return finding
     return None
 
 
@@ -468,7 +517,8 @@ def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = (), dialect: 
             finding = _check_substitution_exec(node, cwd, variables)
             if finding:
                 findings.append(finding)
-            for rule in (_check_find_delete, _check_permission_wipe, _check_inline_script):
+            for rule in (_check_find_delete, _check_permission_wipe, _check_inline_script,
+                         _check_container_exec):
                 finding = rule(node, cwd, variables, protected_paths)
                 if finding:
                     findings.append(finding)
