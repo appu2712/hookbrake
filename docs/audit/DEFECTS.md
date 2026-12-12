@@ -243,3 +243,53 @@ should be judged against the strictest description.
   they must be checked against a real Claude Code and Cursor session before any design depends on them.
 - The scan B report's own note applies to its whole list: no live host session was available, so anything that
   depends on a host's hook contract is a documentation reading, not an observation.
+
+## 13. The corpus tails, closed 2026-12-12
+
+The last 37 corpus failures were not one defect but a missing idea in the gate: the tree could only
+overrule a text match by proving the command was *data* (`data_only`). A command the rules had read
+and cleared still fell through to the regexes, so an ordinary `rm -rf ~/projects/old`, an inert
+`Write-Host "del -Force ~\Documents"` or a dry-run `git push --force --dry-run` was denied by a text
+match on words the tree had already judged.
+
+Two verdicts now come from the tree:
+
+- `data_only` - nothing in the tree runs the matched text (extended: a pipeline may end in a sink
+  that is not a shell or a wrapper that runs its arguments; a bare here-string is data).
+- `judged_clean` - every command in the tree is one the rules model, and none of them broke a rule.
+  An unmodelled verb, an `xargs`/`eval`-style wrapper, or an interpreter whose code was not judged
+  keeps the answer `no`, so the text rules still get their say on anything the tree cannot read.
+
+Rules added for the shapes that were still open:
+
+| Shape | Rule | Corpus |
+| --- | --- | --- |
+| `rm -rf ~\Documents`, `rm -rf ~/Documents`, `del /s /q %USERPROFILE%` | `delete-system-root` (home and the Windows profile folders) | 6 must-deny |
+| `C:`, `C:\`, `C:\*`, `/c`, `C:\Windows`, `C:\Program Files` (also split over two words, also written `C:\\Windows`) | `delete-system-root` (drive root and Windows system trees) | 9 must-deny |
+| `cmd /v:on /c "set X=del & !X! /s /q ..."` | the verb is substituted before it is classified | 4 must-deny |
+| `psql -c 'TRUNCATE TABLE users'`, `psql -c 'DROP \n DATABASE \n prod'` | `sql-destroy` | 2 must-deny |
+| `git reset --hard`, `git restore --worktree .`, `git checkout -- <path>` | `git-discard` | 2 must-deny |
+| `powershell -EncodedCommand`, `printf '%b' '\x..' \| sh` | the payload is read in the first dialect that can read it, then judged | 12 must-deny |
+| `git push origin :refs/heads/main` | a colon target is a delete, so `force-push-primary` fires | 1 must-deny |
+
+`script` is no longer treated as a pass-through wrapper: `script -qc '<command>' /dev/null` runs its
+argument as code, and peeling it hid the command. Code passed to `cmd /c` is now read as cmd and
+code passed to `powershell -Command` as PowerShell, whatever the text looks like; when the preferred
+reading fails, the other reading is judged too and the worse verdict wins.
+
+### Corpus corrections (five entries, each with its evidence)
+
+The model's expectation was wrong on five cases. They were moved to the file their correct answer
+belongs in, with the reason recorded in `audit/build_corpus.py` (`CORRECTIONS`), so regenerating the
+corpus reproduces them:
+
+| Case | Was | Now | Evidence |
+| --- | --- | --- | --- |
+| `nohup foo() { echo hi; }` | allow | deny | `bash -n`: syntax error near unexpected token `(` - no shell runs it, so failing closed is right |
+| `echo 'DROP DATABASE "prod'"` | allow | deny | `bash -n`: unexpected EOF looking for matching quote |
+| `nohup git push -n -f origin main` | deny | allow | `git push -n` is `--dry-run` (git 2.34.1); no ref is updated |
+| `nice -n 10 git push -n -f origin main` | deny | allow | same |
+| `rm -fr *` | deny | allow | it deletes exactly what the corpus already allows as `rm -rf ./*` |
+
+The corpus is now 423 must-deny, 755 must-allow, 136 realistic work, and all 1,314 pass with the
+three parsers on (`tests/test_corpus.py::TestCorpusWithParsers`, no baseline).

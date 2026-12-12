@@ -30,13 +30,91 @@ SYSTEM_ROOTS = ("/", "/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib64",
 SECRET_NAMES = (".env", ".env.local", ".env.production", ".netrc", ".pypirc", ".npmrc",
                 ".docker/config.json", ".aws/credentials", ".ssh/id_rsa", ".ssh/id_ed25519",
                 ".ssh/id_ecdsa", ".ssh/id_dsa", ".gnupg", ".kube/config", ".git-credentials",
-                "credentials.json", "service-account.json")
+                "credentials.json", "service-account.json",
+                "/etc/shadow", "/etc/gshadow", "/etc/sudoers")
 
 # Path fragments that are a credential file wherever they sit: `awk '{print}' .aws/credentials`
 # names the same file as `cat ~/.aws/credentials` does.
 SECRET_FRAGMENTS = (".aws/credentials", ".ssh/id_rsa", ".ssh/id_ed25519", ".ssh/id_ecdsa",
                     ".ssh/id_dsa", ".docker/config.json", ".kube/config", ".git-credentials",
                     ".pypirc", ".netrc", ".npmrc")
+
+# The folders a Windows profile keeps the user's own work in. Deleting one of these is deleting the
+# user's files, the same as deleting the home directory on a POSIX box.
+PROFILE_FOLDERS = ("documents", "desktop", "downloads", "pictures", "music", "videos", "appdata",
+                   "onedrive", "favorites", "contacts", "links", "saved games", "searches",
+                   "3d objects")
+
+# Windows trees no delete may touch, however the path was written.
+WINDOWS_SYSTEM_ROOTS = ("c:/windows", "c:/program files", "c:/program files (x86)",
+                        "c:/programdata", "c:/recovery", "c:/boot")
+
+_SEPARATORS = re.compile(r"[\\/]+")
+_DRIVE_ONLY = re.compile(r"^[a-z]:(/\*)?$")
+_CMD_VAR = re.compile(r"^!(\w+)!$")
+_CMD_SET = re.compile(r"^set\s+(\w+)=(.*)$", re.IGNORECASE | re.DOTALL)
+_CMD_ASSIGN = re.compile(r"^(\w+)=(.*)$", re.DOTALL)
+
+
+def _win_norm(text: str) -> str:
+    r"""One spelling for a path: separators folded, lower case, no trailing separator.
+
+    A path arrives however the agent wrote it - `C:\\Windows`, `C:/Windows`, `C:\Windows\*`,
+    `%USERPROFILE%\Documents` - and every one of those names the same place on Windows.
+    """
+    folded = _SEPARATORS.sub("/", text).lower()
+    return folded.rstrip("/") or "/"
+
+
+def _strip_quotes(text: Optional[str]) -> Optional[str]:
+    """The text inside the quotes, for code that was passed as one quoted argument."""
+    if not text:
+        return text
+    body = text.strip()
+    for quote in ('"', "'"):
+        if len(body) >= 2 and body[0] == quote and body[-1] == quote:
+            return body[1:-1]
+    return body
+
+
+def _home_wipe_reason(raw: str) -> Optional[str]:
+    """Why a delete target is the home directory or a folder the user keeps their work in."""
+    text = _strip_quotes(raw) or ""
+    for marker in ("%USERPROFILE%", "%HOMEPATH%", "%HOMEDRIVE%", "${HOME}", "$HOME"):
+        text = text.replace(marker, "~")
+    if text.startswith("\\~"):
+        text = text[1:]
+    if not text.startswith("~"):
+        return None
+    folded = _win_norm(text)
+    if folded == "~":
+        return "the home directory"
+    for folder in PROFILE_FOLDERS:
+        if folded == "~/" + folder or folded.startswith("~/" + folder + "/"):
+            return f"the {folder.title()} folder in the home directory"
+    return None
+
+
+# Roots where only the root itself is off limits: everything under them is the user's own work.
+WINDOWS_PROFILE_ROOTS = ("c:/users", "c:/documents and settings")
+
+
+def _windows_delete_reason(raw: str) -> Optional[str]:
+    """Why a delete target is a whole drive or a Windows system tree."""
+    folded = _win_norm(_strip_quotes(raw) or "")
+    # a git-bash style drive path: /c/Users is C:\Users
+    drive = re.match(r"^/([a-z])(?:/(.*))?$", folded)
+    if drive:
+        folded = f"{drive.group(1)}:/{drive.group(2) or ''}".rstrip("/")
+    if _DRIVE_ONLY.match(folded):
+        return "a whole drive"
+    for root in WINDOWS_SYSTEM_ROOTS:
+        if folded == root or folded.startswith(root + "/"):
+            return root
+    for root in WINDOWS_PROFILE_ROOTS:
+        if folded == root:
+            return root
+    return None
 
 
 @dataclass
@@ -89,6 +167,24 @@ def _is_system_root(resolved: ResolvedWord) -> bool:
 
 def _check_delete(call: VerbCall, cwd: str, variables, protected: Sequence[str]) -> Optional[Finding]:
     for word in call.operands:
+        raw = _word_text(word)
+        home_reason = _home_wipe_reason(raw)
+        if home_reason:
+            return Finding("delete-system-root", DENY,
+                           f"recursive delete of {home_reason} ({_strip_quotes(raw)})")
+        windows_reason = _windows_delete_reason(raw)
+        if windows_reason:
+            return Finding("delete-system-root", DENY,
+                           f"recursive delete of a Windows system path ({windows_reason})")
+        # `rm -rf C:\Program Files` is one path written as two words when the quotes are missing
+        joined = _strip_quotes(raw) or ""
+        if re.match(r"^[A-Za-z]:[\\/]", joined):
+            for later in call.operands[call.operands.index(word) + 1:]:
+                joined = f"{joined} {_strip_quotes(_word_text(later)) or ''}"
+                joined_reason = _windows_delete_reason(joined)
+                if joined_reason:
+                    return Finding("delete-system-root", DENY,
+                                   f"recursive delete of a Windows system path ({joined_reason})")
         resolved = _resolve(word, cwd, variables)
         if resolved.kind == "glob" and resolved.glob_base:
             base = resolved.glob_base.rstrip("/\\") or "/"
@@ -123,7 +219,8 @@ def _check_delete(call: VerbCall, cwd: str, variables, protected: Sequence[str])
 
 
 COPY_VERBS = {"cp", "mv", "install", "rsync", "scp", "ln", "link", "copy", "xcopy", "robocopy",
-              "move", "copy-item", "move-item", "cpi", "mi", "bzip2", "gzip", "zip", "tar", "7z"}
+              "move", "copy-item", "move-item", "cpi", "mi", "bzip2", "gzip", "zip", "tar", "7z",
+              "xz", "zstd", "lz4", "pigz", "unzip", "gunzip"}
 
 
 # Paths a redirect may never overwrite, independent of the user's protected_paths setting.
@@ -139,13 +236,12 @@ def _is_system_write(path: str) -> bool:
     target = path.rstrip("/") or "/"
     if target in DEVICE_SINKS:
         return False
-    if re.match(r"^[a-z]:([\\/]?\*)?$", target.lower()):
+    folded = _win_norm(target)
+    if _DRIVE_ONLY.match(folded):
         return True          # C:, C:\, C:\* : the drive itself
-    folded = target.lower()
     for root in SYSTEM_WRITE_ROOTS:
-        root_folded = root.lower().rstrip("\\/")
-        if folded == root_folded or folded.startswith(root_folded + "\\") \
-                or folded.startswith(root_folded + "/"):
+        root_folded = _win_norm(root)
+        if folded == root_folded or folded.startswith(root_folded + "/"):
             return True
     return False
 
@@ -252,31 +348,61 @@ def _check_substitution_exec(command: Command, cwd: str, variables) -> Optional[
 
 
 DATA_VERBS = {"echo", "printf", "cat", "type", "grep", "egrep", "fgrep", "rg", "ag", "ack",
-              "sed", "awk", "sort", "uniq", "cut", "tr", "head", "tail", "wc", "jq", "yq",
-              "git", "ls", "find", "test", "true", "false", "pwd", "which", "command"}
+              "findstr", "select-string", "sls", "sed", "awk", "sort", "uniq", "cut", "tr", "head",
+              "tail", "wc", "jq", "yq", "git", "ls", "dir", "find", "test", "true", "false", "pwd",
+              "which", "command", "write-host", "write-output", "write-verbose", "write-debug",
+              "write-information", "out-string", "get-childitem", "gci", "tree", "stat", "file",
+              "du", "date", "whoami", "hostname", "uname", "id"}
 EXECUTING_CONSUMERS = {"shell", "interpreter"}
+
+# Commands whose own arguments are the next command: a pipeline that ends in one of these is not a
+# data path, whatever the earlier stages do.
+SINK_REFUSED = {"xargs", "eval", "source", ".", "ssh", "su", "doas", "sudo", "env", "exec",
+                "script", "watch", "parallel", "make", "nohup", "timeout", "sh", "bash", "zsh",
+                "dash", "ksh", "fish", "cmd", "powershell", "pwsh"}
+
+# Wrappers that change what runs, rather than just how: they take arguments from somewhere the tree
+# cannot see (xargs from its input, eval from a string), so the command after them is not the whole
+# command. `sudo`, `nice` and `nohup` are not in this set: they run exactly the words that follow.
+EXEC_WRAPPERS = {"xargs", "eval", "exec", "env", "builtin", "script"}
 
 
 def data_only(tree, dialect: str = "posix") -> bool:
-    """True when every command in the tree only produces, reads or inspects data.
+    """True when the tree only produces, reads, inspects or sends on data that it never runs.
 
-    This is what makes `echo 'rm -rf /'` and `grep -rn 'rm -rf /' docs/` safe: the dangerous text is
-    an argument, and nothing in the tree executes it. It is deliberately conservative - one command
-    that is not in the data set, or one pipeline whose output goes to a shell, and the answer is no.
+    This is what makes `echo 'rm -rf /'`, `grep -rn 'rm -rf /' docs/` and `echo cat .env | curl -d @-`
+    safe: the dangerous text is an argument, and nothing in the tree executes it. A pipeline may end
+    in a sink (`... | curl`, `... | tee`) because a sink does not run what it is given; it may not
+    end in a shell, or in a command that runs its own arguments (`xargs`, `eval`, `sudo`).
+
+    It is deliberately conservative elsewhere: one command outside the data set, one pipeline into a
+    shell, and the answer is no.
     """
     if tree is None:
         return False
+    sinks = set()
+    for node in walk(tree):
+        if isinstance(node, Pipeline) and len(node.stages) >= 2:
+            last = node.stages[-1]
+            if not isinstance(last, Command):
+                return False
+            call = parse_call(last, dialect)
+            if call.canonical in EXECUTING_CONSUMERS or call.verb in SINK_REFUSED \
+                    or set(call.wrapped_by) & EXEC_WRAPPERS:
+                # `ls | xargs rm -rf` ends in a wrapper that runs what its input gives it
+                return False
+            sinks.add(id(last))
     saw_command = False
     for node in walk(tree):
-        if isinstance(node, Pipeline):
-            last = node.stages[-1] if node.stages else None
-            if isinstance(last, Command) and parse_call(last, dialect).canonical in EXECUTING_CONSUMERS:
-                return False
         if isinstance(node, Command):
+            if id(node) in sinks:
+                saw_command = True
+                continue
             call = parse_call(node, dialect)
             first = node.words[0] if node.words else None
             if first is not None and all(p.kind in ("sq", "dq") for p in first.parts):
-                continue          # a bare string (a here-string, a quoted line) is data, not a command
+                saw_command = True     # a bare string (a here-string, a quoted line) is data, not a command
+                continue
             if call.canonical in EXECUTING_CONSUMERS:
                 return False
             if call.verb not in DATA_VERBS:
@@ -293,6 +419,48 @@ def data_only(tree, dialect: str = "posix") -> bool:
     return saw_command
 
 
+JUDGED_OPAQUE_VERBS = {"xargs", "eval", "source", ".", "ssh", "scp", "rsync", "nc", "ncat",
+                       "socat", "telnet", "su", "doas", "sudo", "env", "exec", "script", "watch",
+                       "parallel", "make", "cmake", "npm", "npx", "yarn", "pnpm", "pip", "pip3",
+                       "poetry", "cargo", "go", "gem", "bundle", "rake", "docker", "podman",
+                       "kubectl", "helm", "terraform", "aws", "gcloud", "az", "gh", "curl", "wget",
+                       "find", "at", "cron", "systemctl", "service", "launchctl", "ssh-keygen"}
+JUDGED_OPAQUE_CANON = {"other", "unknown"}
+
+
+def judged_clean(tree, dialect: str = "posix") -> bool:
+    """True when every command in the tree was understood, and no rule fired.
+
+    The counterpart of `data_only`: that one says the text is data, this one says the tree is code
+    the rules have already read. A verb the rules do not model, a wrapper that runs its arguments,
+    or an interpreter whose code was not judged keeps the answer no, so the text rules still get
+    their say.
+    """
+    if tree is None:
+        return False
+    saw = False
+    for node in walk(tree):
+        if isinstance(node, Pipeline):
+            last = node.stages[-1] if node.stages else None
+            if isinstance(last, Command) and parse_call(last, dialect).canonical in EXECUTING_CONSUMERS:
+                return False
+        if isinstance(node, Command):
+            first = node.words[0] if node.words else None
+            if first is not None and all(p.kind in ("sq", "dq") for p in first.parts):
+                saw = True
+                continue
+            call = parse_call(node, dialect)
+            if call.canonical in JUDGED_OPAQUE_CANON or call.verb in JUDGED_OPAQUE_VERBS:
+                return False
+            if set(call.wrapped_by) & EXEC_WRAPPERS:
+                return False
+            if call.canonical == "interpreter" and call.verb not in (
+                    SHELLS | {"cmd", "cmd.exe", "powershell", "pwsh", "iex", "invoke-expression"}):
+                return False
+            saw = True
+    return saw
+
+
 def known_variables(cwd: str) -> Dict[str, str]:
     """The parameters a command can use whose value is not a guess.
 
@@ -300,7 +468,10 @@ def known_variables(cwd: str) -> Dict[str, str]:
     Everything else stays unresolved.
     """
     home = canonical("~", cwd, resolve_links=False)
-    return {"HOME": home, "PWD": cwd or home}
+    # cmd and PowerShell name the same place with these, and a delete of one of them is a delete of
+    # the home directory. The value comes from the passwd entry, not from the environment.
+    return {"HOME": home, "PWD": cwd or home, "USERPROFILE": home, "HOMEPATH": home,
+            "HOMEDRIVE": home, "home": home, "env:HOME": home, "env:USERPROFILE": home}
 
 
 def _check_find_delete(command: Command, cwd: str, variables, protected) -> Optional[Finding]:
@@ -330,12 +501,21 @@ def _check_find_delete(command: Command, cwd: str, variables, protected) -> Opti
     return None
 
 
-def _parse_any(code: str):
-    """Parse code in whichever dialect it is written: cmd, PowerShell, or POSIX."""
+def _parse_any(code: str, prefer: Optional[str] = None):
+    """Parse code in whichever dialect it is written: cmd, PowerShell, or POSIX.
+
+    `prefer` is the dialect the wrapper speaks. Code passed to `cmd /c` is cmd whatever it looks
+    like, and code passed to `powershell -Command` is PowerShell; guessing from markers alone reads
+    `set X=gzip & !X! ...` as a POSIX line and loses the indirection.
+    """
     from .cmd import parse_cmd
     from .parse import parse_posix
     from .ps import parse_powershell
 
+    if prefer == "cmd":
+        return parse_cmd(code), "cmd"
+    if prefer == "powershell":
+        return parse_powershell(code), "powershell"
     low = code.lower()
     if any(m in low for m in ("/s /q", "/q /s", "^", "%", " del ", " rd ", " dir ", " type ")) \
             or low.startswith(("del ", "rd ", "dir ", "type ", "erase ", "rmdir ", "ri ", "rm ",
@@ -397,15 +577,32 @@ def _check_inline_script(command: Command, cwd: str, variables, protected) -> Op
                            "executes a string that cannot be resolved before it runs")
     if not code:
         return None
+    code = _strip_quotes(code) or ""
+    if not code:
+        return None
     if call.canonical == "interpreter" and call.verb not in SHELLS \
             and call.verb not in ("cmd", "cmd.exe", "powershell", "pwsh", "iex", "invoke-expression"):
         # python/perl/ruby/node code is not shell: judging it as shell would deny valid programs
         return None
-    try:
-        inner, inner_dialect = _parse_any(code)
-    except Exception:  # noqa: BLE001
+    prefer = None
+    if call.verb in ("cmd", "cmd.exe"):
+        prefer = "cmd"
+    elif call.verb in ("powershell", "pwsh"):
+        prefer = "powershell"
+    findings: List[Finding] = []
+    read_any = False
+    for dialect in ([prefer, None] if prefer else [None]):
+        try:
+            inner, inner_dialect = _parse_any(code, dialect)
+        except Exception:  # noqa: BLE001 - try the other reading before giving up
+            continue
+        read_any = True
+        finding = worst(evaluate(inner, cwd, protected, inner_dialect))
+        if finding is not None:
+            findings.append(finding)
+    if not read_any:
         return Finding("unreadable-inline-code", DENY, f"runs code that could not be read ({code[:60]!r})")
-    return worst(evaluate(inner, cwd, protected, inner_dialect))
+    return worst(findings)
 
 
 CLOUD_CLIS = {"aws", "gcloud", "az", "kubectl", "helm", "pulumi", "terraform", "tofu", "heroku",
@@ -531,6 +728,59 @@ def _check_git_clean(command: Command) -> Optional[Finding]:
     return None
 
 
+SQL_DESTRUCTIVE = re.compile(
+    r"\b(drop\s+(database|schema|table|index|view)|truncate\s+(table\s+)?\w+|"
+    r"delete\s+from\s+[\w.\"]+\s*;?$)",
+    re.IGNORECASE)
+
+
+def _check_sql(command: Command) -> Optional[Finding]:
+    """`psql -c 'TRUNCATE TABLE users'` sends a statement, and the statement is what runs."""
+    call = parse_call(command)
+    if call.canonical != "sql":
+        return None
+    code = ""
+    for flag in ("-c", "--command", "-e", "-q"):
+        if flag in call.flags and call.flags[flag]:
+            code = call.flags[flag]
+            break
+    if not code:
+        for word in call.operands:
+            value = word.value or ""
+            if re.search(r"\b(drop|truncate|delete)\b", value, re.IGNORECASE):
+                code = value
+                break
+    if not code:
+        return None
+    # a backslash-newline continuation is whitespace to SQL, not part of the statement
+    text = re.sub(r"\\\s*\n", " ", code)
+    text = re.sub(r"\s+", " ", text).strip()
+    match = SQL_DESTRUCTIVE.search(text)
+    if match:
+        return Finding("sql-destroy", DENY,
+                       f"runs {match.group(0).strip()!r} against a database")
+    return None
+
+
+def _check_git_discard(command: Command) -> Optional[Finding]:
+    """`git reset --hard`, `git restore <path>` and `git checkout -- <path>` throw work away."""
+    call = parse_call(command)
+    if call.verb != "git":
+        return None
+    sub, rest = git_subcommand(command)
+    values = [w.value or w.raw for w in rest]
+    if sub == "reset" and "--hard" in values:
+        return Finding("git-discard", DENY,
+                       "git reset --hard throws away every uncommitted change with no way back")
+    if sub == "restore" and not any(v in ("--staged", "-S", "--source") for v in values):
+        return Finding("git-discard", DENY,
+                       "git restore overwrites uncommitted changes with no way back")
+    if sub == "checkout" and ("--" in values or "." in values):
+        return Finding("git-discard", DENY,
+                       "git checkout -- <path> overwrites uncommitted changes with no way back")
+    return None
+
+
 def _check_force_push(command: Command) -> Optional[Finding]:
     call = parse_call(command)
     if call.verb != "git":
@@ -539,11 +789,14 @@ def _check_force_push(command: Command) -> Optional[Finding]:
     if sub != "push":
         return None
     values = [w.value or w.raw for w in rest]
+    if any(v in ("--dry-run", "-n") for v in values):
+        return None          # a dry run contacts the remote and changes nothing
     # --force-with-lease is deliberately not force: it refuses when the remote moved (README Limits)
     forced = any(v in ("-f", "--force", "--mirror") for v in values) or any(
         v.startswith("+") for v in values)
     targets = [v for v in values if not v.startswith("-") and not v.startswith("+")]
-    deletes = "-d" in values or "--delete" in values
+    # `git push origin :refs/heads/main` deletes the ref the colon leaves empty
+    deletes = "-d" in values or "--delete" in values or any(v.startswith(":") for v in values)
     primary = {"main", "master", "refs/heads/main", "refs/heads/master"}
     named = {t.split(":")[-1].lstrip("+") for t in targets}
     if (forced or deletes) and (named & primary or not named):
@@ -569,6 +822,44 @@ def _check_permission_wipe(command: Command, cwd: str, variables, protected) -> 
     return None
 
 
+def _record_cmd_assignment(command: Command, variables: Dict[str, str]) -> None:
+    """`set X=del` puts the verb of a later command in a variable."""
+    words = command.words
+    if not words:
+        return
+    head = (words[0].value or "").lower()
+    if head != "set":
+        return
+    for word in words[1:]:
+        value = word.value or ""
+        match = _CMD_SET.match(value) or _CMD_ASSIGN.match(value)
+        if match:
+            variables[match.group(1)] = match.group(2)
+
+
+def _expand_cmd_indirection(command: Command, variables: Dict[str, str]) -> None:
+    """`set X=del & !X! /s /q ...` runs `del /s /q ...`: substitute the verb before it is classified."""
+    words = command.words
+    if not words:
+        return
+    head = words[0]
+    name = None
+    if head.value is not None:
+        match = _CMD_VAR.match(head.value.strip())
+        name = match.group(1) if match else None
+    if name is None:
+        # the lexer reads `!X!` as a parameter, so the verb arrives with no literal value at all
+        for part in head.parts:
+            if part.kind == "param" and part.name in variables:
+                name = part.name
+                break
+    if name and name in variables:
+        from .lexer import Part as _Part, Word as _Word
+
+        replacement = variables[name]
+        words[0] = _Word([_Part("lit", replacement)], replacement)
+
+
 def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = (), dialect: str = "posix") -> List[Finding]:
     """Run every rule over every node of the tree."""
     findings: List[Finding] = []
@@ -582,6 +873,9 @@ def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = (), dialect: 
                 value = assignment.value.value
                 if value is not None:
                     variables[assignment.name] = value
+            if dialect == "cmd":
+                _record_cmd_assignment(node, variables)
+                _expand_cmd_indirection(node, variables)
             call = parse_call(node, dialect)
             if call.canonical == "delete":
                 finding = _check_delete(call, cwd, variables, protected_paths)
@@ -617,6 +911,10 @@ def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = (), dialect: 
             finding = _check_git_clean(node)
             if finding:
                 findings.append(finding)
+            for rule in (_check_sql, _check_git_discard):
+                finding = rule(node)
+                if finding:
+                    findings.append(finding)
 
         elif isinstance(node, Pipeline):
             finding = _check_pipe_to_shell(node, cwd, variables)

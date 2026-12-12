@@ -19,7 +19,9 @@ from .parse import Command
 
 # wrapper verbs: they run the command that follows them
 WRAPPERS = {"sudo", "doas", "env", "nice", "ionice", "nohup", "time", "command", "exec", "builtin",
-            "stdbuf", "timeout", "chronic", "setsid", "unbuffer", "xargs", "script", "env"}
+            "stdbuf", "timeout", "chronic", "setsid", "unbuffer", "xargs", "env"}
+# `script` is deliberately not a wrapper: `script -qc '<command>' /dev/null` runs its argument as
+# code, so peeling it would hide the command it runs (rules._check_inline_script reads it instead).
 
 # wrappers whose own flags take a value, so the next word is not the command
 WRAPPER_VALUE_FLAGS = {
@@ -41,6 +43,9 @@ NET_FETCH = {"curl", "wget", "fetch", "aria2c", "http", "https", "xh", "iwr", "i
              "invoke-restmethod", "irm", "nc", "netcat", "ncat", "socat", "scp", "rsync"}
 NET_UPLOAD = {"curl", "wget", "scp", "rsync", "sftp", "ftp", "nc", "ncat", "socat", "aws", "gsutil",
               "az", "rclone", "gh", "hub"}
+
+# clients that take SQL on their command line: the argument is a statement, not shell text
+SQL_VERBS = {"psql", "mysql", "mariadb", "sqlite3", "sqlcmd", "usql"}
 
 # verb classes: (dialect-agnostic name) -> the verbs that mean it, per dialect family
 DELETE_VERBS = {"rm", "unlink", "shred", "rmdir", "del", "erase", "rd", "sdelete", "trash"}
@@ -84,6 +89,9 @@ for _shell in ("sh", "bash", "zsh", "dash", "ksh", "fish", "ash", "busybox", "py
                "osascript", "Rscript", "deno", "bun", "cmd", "cmd.exe"):
     FLAG_ARITY[_shell] = {"-c": 1, "-e": 1, "--command": 1, "-Command": 1, "-m": 1, "/c": 1, "/C": 1,
                           "-EncodedCommand": 1, "-CommandWithArgs": 1}
+# cmd's /c and /k carry the command that runs, and /v:on only turns delayed expansion on
+for _cmd in ("cmd", "cmd.exe"):
+    FLAG_ARITY[_cmd] = {"/c": 1, "/k": 1, "/v:on": 0, "/v:off": 0, "-c": 1, "-Command": 1}
 
 
 @dataclass
@@ -172,6 +180,8 @@ def classify(verb: Optional[str], dialect: str = "posix") -> str:
         return "delete"
     if name in NET_FETCH:
         return "fetch"
+    if name in SQL_VERBS:
+        return "sql"
     if name in READ_VERBS:
         return "read"
     if name in WRITE_VERBS:
@@ -220,6 +230,11 @@ def parse_call(command: Command, dialect: str = "posix") -> VerbCall:
             i += 1
             continue
         if value.startswith("/") and dialect == "cmd" and len(value) <= 3:
+            takes = arity.get(value.lower(), 0)
+            if takes and i < len(rest):
+                call.flags[value.lower()] = rest[i].value or rest[i].raw
+                i += 2
+                continue
             call.flags[value.lower()] = ""
             i += 1
             continue

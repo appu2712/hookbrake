@@ -26,7 +26,7 @@ from .parse import (Chain, Command, Group, ParseError, Pipeline, Subshell)
 
 CHAIN_OPS = ("&&", "||", ";", "&")
 PIPE_OPS = ("|", "|&")
-_HERESTRING = re.compile(r"^@([\"'])\s*$")
+_HERESTRING = re.compile(r"^@([\"'])[ \t]*(?:\r?\n|$)")
 
 
 class PSToken:
@@ -180,8 +180,9 @@ class PSLexer:
         return Word(parts, self.text[start:self.i])
 
     def _at_herestring(self) -> bool:
-        m = _HERESTRING.match(self.text[self.i:self.i + 4])
-        return bool(m)
+        # `@'` opens a here-string when the quote is followed by a newline (or ends the text):
+        # matching only a four-character window missed it and read the body as commands.
+        return bool(_HERESTRING.match(self.text, self.i))
 
     def _read_herestring(self, start: int) -> Part:
         quote = self.text[self.i + 1]

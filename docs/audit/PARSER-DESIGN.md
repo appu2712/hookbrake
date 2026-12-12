@@ -415,3 +415,16 @@ stated, it names the commit it was measured at.
   is given, and when) that no live session has confirmed. They are marked `must-verify` in the
   register. They get a live check when the adapter work lands in 4b; if the check cannot be made,
   they stay unverified in the register rather than being closed as fixed.
+
+## 19. What the tree may decide, and what it may not
+
+The gate answers in this order, and the first answer wins: a decoded payload judged clean, then a
+rule over the tree, then `data_only`, then `judged_clean`, then the text rules.
+
+`judged_clean` is the one that needs saying out loud, because it is the point where the parser
+starts overruling the regexes. It is true only when every command in the tree is a verb the rules
+model, no rule fired, no pipeline ends in a shell, and no command is a wrapper that runs arguments
+the tree cannot see (`xargs`, `eval`, `exec`, `env`, `script`) or an interpreter whose code was not
+judged. Anything outside that set falls through to the text rules exactly as before. The corpus is
+what keeps this honest: `tests/test_corpus.py::TestCorpusWithParsers` runs all 1,314 cases with the
+three parsers on and no baseline, so a command the tree clears by mistake fails CI.

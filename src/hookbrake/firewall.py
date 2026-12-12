@@ -17,7 +17,8 @@ from .syntax.parse import ParseError, parse_posix
 from .syntax.cmd import parse_cmd
 from .syntax.ps import parse_powershell
 from .syntax.decode import encoded_payloads
-from .syntax.rules import data_only as _data_only, evaluate as _evaluate_tree, worst as _worst_finding
+from .syntax.rules import (data_only as _data_only, evaluate as _evaluate_tree,
+                           judged_clean as _judged_clean, worst as _worst_finding)
 from .features import feature_disabled
 
 
@@ -1033,6 +1034,30 @@ def _is_powershell_event(event: HookEvent, config: HookBrakeConfig) -> bool:
     return harness in ("antigravity", "powershell", "pwsh", "cmd")
 
 
+def _read_payload(payload: str, dialect: str):
+    """Read a decoded payload in the first dialect that can read it.
+
+    The payload says how it is written, not the wrapper that carried it: an EncodedCommand payload
+    can hold a POSIX-looking line, and a printf hex tail can hold a cmd one. Judging it in the
+    dialect that parses is the difference between reading the command and guessing at it.
+    """
+    order = [dialect]
+    if _looks_cmd(payload):
+        order.append("cmd")
+    if _looks_powershell(payload):
+        order.append("powershell")
+    for name in ("posix", "cmd", "powershell"):
+        if name not in order:
+            order.append(name)
+    for name in order:
+        parser = {"powershell": parse_powershell, "cmd": parse_cmd}.get(name, parse_posix)
+        try:
+            return parser(payload), name
+        except ParseError:
+            continue
+    return None, dialect
+
+
 def _parse_gate(event: HookEvent, config: HookBrakeConfig):
     """Read the command as a POSIX command line when parser_posix is on.
 
@@ -1069,24 +1094,13 @@ def _parse_gate(event: HookEvent, config: HookBrakeConfig):
     # An encoded payload is code: decode it and judge what it says, not what it looks like.
     payloads = encoded_payloads(tree)
     for payload in payloads:
-        try:
-            inner = parse(raw=payload, **({} if dialect == "powershell" else {})) if False else (
-                parse_powershell(payload) if dialect == "powershell" else parse_posix(payload))
-        except ParseError:
+        inner, inner_dialect = _read_payload(payload, dialect)
+        if inner is None:
             return FirewallResult(False, "deny",
                                   f"HookBrake: the command decodes to something that could not be read "
                                   f"({payload[:80]!r}), so it was not run. [hookbrake:encoded-payload]",
                                   "encoded-payload")
-        inner_finding = _worst_finding(_evaluate_tree(inner, cwd, protected, dialect))
-        if inner_finding is None and _looks_powershell(payload) and dialect != "powershell":
-            # a decoded payload written in PowerShell is judged as PowerShell - but only when it
-            # actually looks like it, because reading shell text with the PowerShell grammar turns
-            # heredoc data into commands
-            try:
-                alt = parse_powershell(payload)
-                inner_finding = _worst_finding(_evaluate_tree(alt, cwd, protected, "powershell"))
-            except ParseError:
-                inner_finding = None
+        inner_finding = _worst_finding(_evaluate_tree(inner, cwd, protected, inner_dialect))
         if inner_finding is not None and inner_finding.verdict == "deny":
             return FirewallResult(False, "deny",
                                   f"HookBrake: the command decodes to {payload.strip()[:120]!r}, which "
@@ -1109,6 +1123,10 @@ def _parse_gate(event: HookEvent, config: HookBrakeConfig):
         # The dangerous text is an argument, and nothing in the tree runs it. That is a fact about
         # structure, so it can override a regex that matched the text.
         return FirewallResult(True, "allow", "", "data-only")
+    if _judged_clean(tree, dialect):
+        # Every command in the tree is one the rules model, and none of them broke a rule. The text
+        # rules matched the words of a command that was read and judged, so the tree decides.
+        return FirewallResult(True, "allow", "", "tree-clean")
     return None
 
 

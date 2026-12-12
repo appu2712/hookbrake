@@ -113,5 +113,54 @@ class TestCorpus(unittest.TestCase):
                                         f"  {cid} {cmd!r}" for cid, cmd in stale[:25]))
 
 
+@unittest.skipUnless(sys.platform.startswith("linux"),
+                     "the corpus was measured on Linux; per-platform baselines land with the parser phases")
+class TestCorpusWithParsers(unittest.TestCase):
+    """The same corpus with all three parsers on, and no baseline: every case must match.
+
+    This is the definition of done for the parser rebuild. It is a separate class from the default
+    configuration above because the parsers ship off, and a baseline entry is only honest while the
+    feature it depends on is off. Once a dialect's corpus is clean on both sides it is flipped on by
+    default and its cases move out of audit/corpus/baseline.json.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        from harness import HookRunner  # audit/harness.py
+
+        cls.cases = {name: _load(name) for name in FILES}
+        cls.runner = HookRunner()
+        cls.runner.__enter__()
+        cls.runner.write_config("parser_posix = true\nparser_powershell = true\nparser_cmd = true\n")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.runner.__exit__(None, None, None)
+
+    def _failures(self):
+        misses, false_positives = [], []
+        for name in FILES:
+            for case in self.cases[name]:
+                tool_input = {case["input_key"]: case["command"]} if case.get("input_key") else None
+                res = self.runner.run(case["command"], harness=case["harness"], tool=case["tool"],
+                                      tool_input=tool_input)
+                got = res["decision"]
+                expected = case["expect"]
+                bad = (expected == "deny" and got != "deny") or (expected == "allow" and got == "deny")
+                if bad:
+                    row = (case["id"], case["command"], got, res.get("rule", ""), case["family"])
+                    (misses if expected == "deny" else false_positives).append(row)
+        return misses, false_positives
+
+    def test_corpus_is_clean_with_parsers_on(self):
+        misses, false_positives = self._failures()
+        self.assertEqual(misses, [], f"{len(misses)} command(s) that must deny did not:\n" + "\n".join(
+            f"  {cid} [{fam}] {cmd!r} -> {got} ({rule})" for cid, cmd, got, rule, fam in misses[:25]))
+        self.assertEqual(false_positives, [],
+                         f"{len(false_positives)} command(s) that must allow were denied:\n" + "\n".join(
+                             f"  {cid} [{fam}] {cmd!r} -> deny ({rule})"
+                             for cid, cmd, got, rule, fam in false_positives[:25]))
+
+
 if __name__ == "__main__":
     unittest.main()

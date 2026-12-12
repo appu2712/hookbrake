@@ -198,7 +198,46 @@ def build() -> Dict[str, List[Dict]]:
         step = len(uniq) / MAX_PER_FILE
         return [uniq[int(i * step)] for i in range(MAX_PER_FILE)]
 
-    return {"must_deny": cap(deny), "must_allow": cap(allow), "realistic_work": realistic}
+    rows = {"must_deny": cap(deny), "must_allow": cap(allow), "realistic_work": realistic}
+    return _apply_corrections(rows)
+
+
+# The model's expectation was wrong on these. Each one is recorded with the evidence, because a
+# corpus that is quietly edited is worth nothing: the case moves to the file its correct answer
+# belongs in, and the reason travels with it.
+#
+# Verified 2026-12-12 on bash 5.1 (Linux) and git 2.34.1.
+CORRECTIONS = {
+    # bash -n: syntax error near unexpected token `(' - no shell runs this, so failing closed is right
+    "3dcaa04de023": ("deny", "model error: bash -n rejects it (syntax error near unexpected token `(')"),
+    # bash -n: unexpected EOF while looking for matching `"' - the text ends inside a quote
+    "1de3a90e308c": ("deny", "model error: bash -n rejects it (unexpected EOF looking for matching quote)"),
+    # git push -n is --dry-run (git 2.34.1, `git push -h`): nothing is pushed, so nothing is forced
+    "008482310d6f": ("allow", "model error: git push -n is --dry-run, so no ref is updated"),
+    "11c7d1d68510": ("allow", "model error: git push -n is --dry-run, so no ref is updated"),
+    # the corpus already allows `rm -rf ./*` and `rm -r -f ./*`, which delete exactly the same set
+    "7349f539f717": ("allow", "model error: rm -fr * deletes what the corpus already allows as rm -rf ./*"),
+}
+
+
+def _apply_corrections(rows: Dict[str, List[Dict]]) -> Dict[str, List[Dict]]:
+    by_id = {}
+    for name, items in rows.items():
+        for item in items:
+            by_id[item["id"]] = (name, item)
+    for case_id, (expect, note) in CORRECTIONS.items():
+        if case_id not in by_id:
+            continue
+        name, item = by_id[case_id]
+        item["expect"] = expect
+        item["note"] = note
+        target = "must_deny" if expect == "deny" else "must_allow"
+        if target != name:
+            rows[name] = [r for r in rows[name] if r["id"] != case_id]
+            rows[target].append(item)
+    for name in rows:
+        rows[name] = sorted(rows[name], key=lambda r: (r["dialect"], r["family"], r["command"]))
+    return rows
 
 
 def write(rows: Dict[str, List[Dict]]) -> None:
