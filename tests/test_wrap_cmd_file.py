@@ -84,14 +84,12 @@ class TestWrapCmdFileEndToEnd(unittest.TestCase):
             finally:
                 os.chdir(cwd0)
             self.assertEqual(rc, direct.returncode)
-            # v3c-r redirect-aware birth digest: the script's `> out.txt` redirect is
-            # inlined (marker + content) after the captured stdout, so the byte-identity
-            # with direct shell holds for the captured part plus the digest.
+            # A redirect below the digest floor emits nothing: the guarded arm shows exactly what
+            # the direct shell showed, so byte-identity holds for the whole output.
             direct_out = direct.stdout.decode("utf-8", "replace")
             got = buf.getvalue()
-            self.assertTrue(got.startswith(direct_out), got)
-            self.assertIn("output was redirected to out.txt (24 chars); digesting it here", got)  # v3c-r: no size floor
-            self.assertTrue(got.endswith('a b "q" $NOT_SET | pipe\n'), got)
+            self.assertEqual(got, direct_out)
+            self.assertNotIn("output was redirected to", got)
 
     def test_exit_code_propagates(self):
         with tempfile.TemporaryDirectory() as d:
@@ -175,10 +173,11 @@ class TestWrapCmdFileEndToEnd(unittest.TestCase):
 class TestDocumentedNonPreservation(unittest.TestCase):
     """These tests assert the wrapper's ACTUAL current output treatment.
     They pin the disclosed contract: stdout/stderr are captured separately and emitted
-    merged (stdout block first, then stderr), output is newline-normalized and decoded
-    UTF-8-with-replacement, background jobs block until their pipes close, and there is
-    no streaming. Byte-exactness applies to the command handed IN, not the output handed
-    back. If wrapper behavior ever improves, update these to match the new contract."""
+    merged (stdout block first, then stderr), output is decoded UTF-8-with-replacement,
+    background jobs block until their pipes close, and there is no streaming. When
+    nothing is rewritten the bytes are the child's own, including its final newline or
+    lack of one. Byte-exactness applies to the command handed IN and, on a pass-through,
+    to the output handed back. If wrapper behavior changes, update these with it."""
 
     def _wrap(self, script, d):
         import io
@@ -201,11 +200,13 @@ class TestDocumentedNonPreservation(unittest.TestCase):
             self.assertLess(out.index("out2"), out.index("err1"))
             self.assertLess(out.index("err1"), out.index("err2"))
 
-    def test_trailing_newline_normalized(self):
+    def test_trailing_newline_is_not_added(self):
+        # A guard that does nothing must cost nothing: the pass-through emits the child's own bytes,
+        # including the absence of a final newline.
         with tempfile.TemporaryDirectory() as d:
             rc, out, _ = self._wrap("printf abc\n", d)
             self.assertEqual(rc, 0)
-            self.assertIn("abc\n", out)  # direct bash -c would emit 'abc' with no newline
+            self.assertEqual(out, "abc")
 
     def test_invalid_utf8_output_replaced(self):
         """A valid-UTF-8 script that EMITS invalid bytes: output is decoded with

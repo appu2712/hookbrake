@@ -274,16 +274,14 @@ def _run_stream(
             if _rok:
                 with open(_rp, encoding="utf-8", errors="replace") as _fh:
                     _rc = _fh.read()
-                if _rc:
-                    _red_min = 0 if cfg.compact_threshold_chars <= 2500 else cfg.compact_threshold_chars
-                    _how = "digesting" if len(_rc) > _red_min else "showing"
+                # Only a redirect whose content crosses the digest floor is worth a word. Below it
+                # the guarded arm must show exactly what the bare arm showed - nothing - because the
+                # notice and the file body are tokens the unwrapped command never spent.
+                _red_min = max(cfg.compact_threshold_chars, 1)
+                if _rc and len(_rc) > _red_min:
                     tail_emit += (f"[hookbrake: output was redirected to {_rt} ({len(_rc):,} chars); "
-                                  f"{_how} it here so it does not need to be re-read. The raw file stays on disk.]" + "\n")
-                    if _how == "showing":
-                        tail_emit += _rc
-                        compact_redirect = False
-                    else:
-                        compact_redirect = True
+                                  f"digesting it here so it does not need to be re-read. The raw file stays on disk.]" + "\n")
+                    compact_redirect = True
                     if redact and cfg.redact_secrets:
                         red = redact_secrets(tail_emit, strict=cfg.strict_policy)
                         tail_emit = red.text
@@ -370,13 +368,20 @@ def _run_stream(
             except OSError:
                 pass
 
-    # SO-D definition prefetch (additive trailing block, same as hold).
-    tail_emit += prefetch.prefetch_block(cmd_str, combined, resolved_cwd)
+    # SO-D definition prefetch (additive trailing block, same as hold). Off by default: it is text
+    # the bare arm never printed, so it only earns its tokens when the operator asks for it.
+    if getattr(cfg, "prefetch_definitions", False):
+        tail_emit += prefetch.prefetch_block(cmd_str, combined, resolved_cwd)
 
     if tail_emit:
-        sys.stdout.write(("\n" if streamed and not tail_emit.startswith("\n") else "") + tail_emit)
-        if not tail_emit.endswith("\n"):
-            sys.stdout.write("\n")
+        if tail_emit == combined_raw:
+            # Nothing was rewritten: these are the child's own bytes, and the guarded arm has to be
+            # indistinguishable from the bare one - including whether the output ends in a newline.
+            sys.stdout.write(tail_emit)
+        else:
+            sys.stdout.write(("\n" if streamed and not tail_emit.startswith("\n") else "") + tail_emit)
+            if not tail_emit.endswith("\n"):
+                sys.stdout.write("\n")
         sys.stdout.flush()
 
     if crossed:
@@ -522,7 +527,15 @@ def run_wrapped_command(
         return code
 
     parts = [p for p in (proc.stdout, proc.stderr) if p]
-    combined = "\n".join(parts)
+    # Merge the two streams the way a terminal shows them: a separator only when the previous
+    # stream did not end its own line. Joining with "\n" unconditionally added a blank line that the
+    # bare command never printed.
+    combined = ""
+    for part in parts:
+        if combined and not combined.endswith("\n"):
+            combined += "\n"
+        combined += part
+    combined_raw = combined
 
     secrets_count = 0
     if redact and cfg.redact_secrets and combined:
@@ -546,18 +559,16 @@ def run_wrapped_command(
             if _rok:
                 with open(_rp, encoding="utf-8", errors="replace") as _fh:
                     _rc = _fh.read()
-                if _rc:
-                    # v3e: when the operator raises the compaction threshold, the redirect digest
-                    # follows it (small redirected logs are merely pointed to, not inlined).
-                    _red_min = 0 if cfg.compact_threshold_chars <= 2500 else cfg.compact_threshold_chars
-                    _how = "digesting" if len(_rc) > _red_min else "showing"
+                # Only a redirect whose content crosses the digest floor earns a word. Below it the
+                # guarded arm must show exactly what the bare arm showed - nothing - because the
+                # notice and the file body are tokens the unwrapped command never spent.
+                _red_min = max(cfg.compact_threshold_chars, 1)
+                if _rc and len(_rc) > _red_min:
                     _marker = (f"[hookbrake: output was redirected to {_rt} ({len(_rc):,} chars); "
-                               f"{_how} it here so it does not need to be re-read. The raw file stays on disk.]" + "\n")
+                               f"digesting it here so it does not need to be re-read. The raw file stays on disk.]" + "\n")
                     # Recorded v3c firings all had empty captured output (cmd > log 2>&1);
                     # keep any real captured output ahead of the digest instead of dropping it.
                     combined = (combined + "\n" + _marker + _rc) if combined else (_marker + _rc)
-                    if _how == "showing":
-                        compact = False
                     if redact and cfg.redact_secrets:
                         red = redact_secrets(combined, strict=cfg.strict_policy)
                         combined = red.text
@@ -674,7 +685,14 @@ def run_wrapped_command(
 
     # SO-D (v3e/v3f): definition prefetch - append matched definitions' source
     # blocks to rg/grep definition-search results (append-only, capped; PREDICTION-SO1 S4).
-    combined += prefetch.prefetch_block(cmd_str, combined, resolved_cwd)
+    if getattr(cfg, "prefetch_definitions", False):
+        combined += prefetch.prefetch_block(cmd_str, combined, resolved_cwd)
+
+    # True when nothing on this path changed the child's bytes: the pass-through case, where the
+    # guarded arm has to be indistinguishable from the bare one.
+    untouched = combined.rstrip("\n") == combined_raw.rstrip("\n")
+    if untouched:
+        combined = combined_raw       # the child's own bytes, exactly: no re-added line ending
 
     store.attach_post_result(
         session_id=session_id,
@@ -696,7 +714,13 @@ def run_wrapped_command(
         )
 
     if combined:
-        sys.stdout.write(combined if combined.endswith("\n") else combined + "\n")
+        # A trailing newline is output the bare arm did not produce. Add one only when this path
+        # rewrote the text (a digest or a compaction needs its own line ending), never on a
+        # pass-through: `untouched` means these are the child's own bytes, emitted exactly.
+        if combined.endswith("\n") or untouched:
+            sys.stdout.write(combined)
+        else:
+            sys.stdout.write(combined + "\n")
 
     # POSIX: a signal-killed child has a negative code; report it as a shell does (128 + signal number).
     if os.name == "posix" and proc.returncode < 0:

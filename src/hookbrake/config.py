@@ -316,6 +316,9 @@ class HookBrakeConfig:
     extended_firewall: bool = False
     # Read POSIX shell commands as a syntax tree instead of matching their text (see syntax/). Off by default;
     # a command the parser cannot read is denied, because a command it cannot read is one it cannot judge.
+    # Definition prefetch appends matched source blocks to a definition search. It is text the
+    # bare arm never printed, so it is off by default: a guard with nothing to cut costs nothing.
+    prefetch_definitions: bool = False
     parser_posix: bool = False
     # Read PowerShell commands as a syntax tree (syntax/ps.py). Off by default, same rules as parser_posix.
     parser_powershell: bool = False
