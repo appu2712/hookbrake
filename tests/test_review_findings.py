@@ -105,6 +105,32 @@ class TestCodexApplyPatchReadsItsOwnKey(unittest.TestCase):
         self.assertEqual(self._notice_for({"patch": patch}), patch)
 
 
+class TestExtendedFirewallClosesTheFour(unittest.TestCase):
+    """5. With the extended firewall on, four bulk deletes still passed and must not."""
+
+    def _run(self, command):
+        from hookbrake.adapters import HarnessType, HookEvent
+        from hookbrake.firewall import check_pre_tool_firewall
+
+        cfg = HookBrakeConfig()
+        cfg.extended_firewall = True
+        ev = HookEvent(harness=HarnessType.CLAUDE, phase="pre_tool", session_id="s",
+                       tool_name="Bash", tool_input={"command": command}, cwd=os.getcwd())
+        return check_pre_tool_firewall(ev, cfg)
+
+    def test_bulk_deletes_deny(self):
+        for command in ("kubectl delete namespace prod", "aws s3 rm --recursive s3://b/x",
+                        'psql -c "DROP TABLE users"', "docker system prune -af",
+                        "kubectl delete deployment api", "aws s3 rb s3://b --force"):
+            self.assertFalse(self._run(command).allowed, command)
+
+    def test_routine_neighbours_still_allow(self):
+        for command in ("kubectl delete pod x", "aws s3 ls", "docker ps", "docker image ls",
+                        'psql -c "SELECT 1"', 'psql -c "DELETE FROM t WHERE id=1"',
+                        "docker compose down", "kubectl get pods"):
+            self.assertTrue(self._run(command).allowed, command)
+
+
 class TestLimitsListIsTrue(unittest.TestCase):
     """4. The Limits section listed three commands as allowed that are denied."""
 
