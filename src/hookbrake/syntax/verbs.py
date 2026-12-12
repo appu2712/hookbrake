@@ -65,6 +65,7 @@ FLAG_ARITY: Dict[str, Dict[str, int]] = {
     "mv": {"-t": 1, "--target-directory": 1, "-S": 1, "--suffix": 1},
     "dd": {k: 1 for k in ("if", "of", "bs", "count", "seek", "skip", "conv", "status")},
     "curl": {"-o": 1, "--output": 1, "-H": 1, "--header": 1, "-d": 1, "--data": 1, "-X": 1,
+             "--data-binary": 1, "--data-raw": 1, "--form": 1, "--json": 1,
              "--request": 1, "-u": 1, "--user": 1, "-T": 1, "--upload-file": 1, "-F": 1},
     "wget": {"-O": 1, "--output-document": 1, "--header": 1, "-P": 1, "--directory-prefix": 1},
     "git": {"-C": 1, "-c": 1, "--git-dir": 1, "--work-tree": 1},
@@ -140,7 +141,7 @@ def classify(verb: Optional[str], dialect: str = "posix") -> str:
     if not verb:
         return "unknown"
     name = verb.lower().strip("\"'")
-    if dialect == "powershell":
+    if dialect in ("powershell", "cmd"):
         name = PS_ALIASES.get(name, name)
     name = name.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
     if name.endswith(".exe"):
@@ -161,7 +162,7 @@ def classify(verb: Optional[str], dialect: str = "posix") -> str:
         if name in NET_FETCH:
             return "fetch"
     if dialect == "cmd":
-        if name in DELETE_CMD:
+        if name in DELETE_CMD or name in DELETE_PS:
             return "delete"
         if name in ("type", "findstr", "more", "sort", "certutil"):
             return "read"

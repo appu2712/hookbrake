@@ -377,6 +377,8 @@ class PSParser:
         self.i += 1
 
     def _parse_simple(self) -> Command:
+        from .parse import Assignment
+
         cmd = Command()
         while True:
             tok = self._peek()
@@ -384,7 +386,13 @@ class PSParser:
                 break
             self.i += 1
             cmd.words.append(tok.word)
-        if not cmd.words:
+        # `$x = 'code'`: a variable assignment, so `iex $x` can be resolved
+        if len(cmd.words) >= 3 and cmd.words[0].parts and cmd.words[0].parts[0].kind == "param" \
+                and (cmd.words[1].value or "") == "=":
+            name = cmd.words[0].parts[0].name or ""
+            cmd.assignments.append(Assignment(name, cmd.words[2]))
+            cmd.words = cmd.words[3:]
+        if not cmd.words and not cmd.assignments:
             tok = self._peek()
             raise ParseError(f"unexpected {tok.text if tok else 'end of input'!r}",
                              tok.position if tok else 0)

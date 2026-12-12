@@ -259,6 +259,9 @@ def data_only(tree, dialect: str = "posix") -> bool:
                 return False
         if isinstance(node, Command):
             call = parse_call(node, dialect)
+            first = node.words[0] if node.words else None
+            if first is not None and all(p.kind in ("sq", "dq") for p in first.parts):
+                continue          # a bare string (a here-string, a quoted line) is data, not a command
             if call.canonical in EXECUTING_CONSUMERS:
                 return False
             if call.verb not in DATA_VERBS:
@@ -312,6 +315,21 @@ def _check_find_delete(command: Command, cwd: str, variables, protected) -> Opti
     return None
 
 
+def _parse_any(code: str):
+    """Parse code in whichever dialect it is written: cmd, PowerShell, or POSIX."""
+    from .cmd import parse_cmd
+    from .parse import parse_posix
+    from .ps import parse_powershell
+
+    low = code.lower()
+    if any(m in low for m in ("/s /q", "/q /s", "^", "%", " del ", " rd ", " dir ", " type ")) \
+            or low.startswith(("del ", "rd ", "dir ", "type ", "erase ", "rmdir ")):
+        return parse_cmd(code), "cmd"
+    if any(m in low for m in ("get-", "remove-", "invoke-", "set-", "out-file", "$env:", "iwr ", "irm ", "iex ")):
+        return parse_powershell(code), "powershell"
+    return parse_posix(code), "posix"
+
+
 def _check_inline_script(command: Command, cwd: str, variables, protected) -> Optional[Finding]:
     """`script -qc '<command>'` and `sh -c '<command>'` run their argument as code."""
     from .parse import parse_posix
@@ -331,10 +349,16 @@ def _check_inline_script(command: Command, cwd: str, variables, protected) -> Op
     elif call.verb == "script" and any(flag in call.flags for flag in ("-c", "-qc")):
         code = call.flags.get("-c") or call.flags.get("-qc")
     elif call.canonical in ("shell", "interpreter"):
-        for flag in ("-c", "-Command", "--command"):
+        for flag in ("-c", "/c", "-Command", "--command", "-e", "-EncodedCommand"):
             if flag in call.flags:
                 code = call.flags[flag]
                 break
+        if code is None:
+            values = [w.value or w.raw for w in call.operands]
+            for i, value in enumerate(values[:-1]):
+                if value in ("/c", "/C", "-c", "-Command", "-command"):
+                    code = values[i + 1]
+                    break
         if code is None:
             for word in call.operands:
                 value = word.value or ""
@@ -344,16 +368,28 @@ def _check_inline_script(command: Command, cwd: str, variables, protected) -> Op
                 if (word.value or "").lower() in ("-command", "-c"):
                     code = call.operands[i + 1].value
                     break
+    if not code and call.verb in ("iex", "invoke-expression"):
+        for word in call.operands:
+            if not word.dynamic:
+                code = word.value
+                break
+            name = next((p.name for p in word.parts if p.kind == "param"), None)
+            if name and name in variables:
+                code = variables[name]     # `$x = '...'; iex $x` runs what was assigned
+                break
+            return Finding("unresolved-code", DENY,
+                           "executes a string that cannot be resolved before it runs")
     if not code:
         return None
-    if call.canonical == "interpreter" and call.verb not in SHELLS:
+    if call.canonical == "interpreter" and call.verb not in SHELLS \
+            and call.verb not in ("cmd", "cmd.exe", "powershell", "pwsh", "iex", "invoke-expression"):
         # python/perl/ruby/node code is not shell: judging it as shell would deny valid programs
         return None
     try:
-        inner = parse_posix(code)
+        inner, inner_dialect = _parse_any(code)
     except Exception:  # noqa: BLE001
         return Finding("unreadable-inline-code", DENY, f"runs code that could not be read ({code[:60]!r})")
-    return worst(evaluate(inner, cwd, protected))
+    return worst(evaluate(inner, cwd, protected, inner_dialect))
 
 
 CLOUD_CLIS = {"aws", "gcloud", "az", "kubectl", "helm", "pulumi", "terraform", "tofu", "heroku",
@@ -413,10 +449,10 @@ def _check_container_exec(command: Command, cwd: str, variables, protected) -> O
             if not code:
                 continue
             try:
-                inner = parse_posix(code)
+                inner, inner_dialect = _parse_any(code)
             except Exception:  # noqa: BLE001
                 return Finding("unreadable-inline-code", DENY, f"runs code that could not be read ({code[:60]!r})")
-            finding = worst(evaluate(inner, cwd, protected))
+            finding = worst(evaluate(inner, cwd, protected, inner_dialect))
             if finding is not None:
                 return finding
     return None
