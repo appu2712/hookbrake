@@ -75,10 +75,11 @@ def _literal_of(command: Command) -> Optional[str]:
     values = [w.value for w in call.operands]
     if not values or any(v is None for v in values):
         return None
-    text = " ".join(values)
     if call.verb == "printf":
-        text = text.replace("\\n", "\n").replace("\\t", "\t")
-    return text
+        # the first operand is the format; `printf '%b' '\x63...'` writes the second
+        body = values[1:] if len(values) > 1 and values[0].startswith("%") else values
+        return " ".join(body)
+    return " ".join(values)
 
 
 def _decoder_kind(command: Command) -> Optional[str]:
@@ -97,6 +98,10 @@ def _decoder_kind(command: Command) -> Optional[str]:
         if values[:1] == ["base64"] and any(v in ("-d", "-decode") for v in values):
             return "base64"
         return None
+    if verb in ("powershell", "pwsh"):
+        if any(flag.lower() in ("-encodedcommand", "-e", "-ec", "-en") for flag in call.flags):
+            return "base64-utf16"
+        return None
     if verb == "certutil":
         if any(str(v).lower() == "-decode" for v in call.flags) or "-decode" in [
                 str(w.value).lower() for w in call.operands]:
@@ -114,6 +119,16 @@ def encoded_payloads(tree, depth: int = 0) -> List[str]:
         if isinstance(node, Pipeline):
             found.extend(_from_pipeline(node, depth))
         elif isinstance(node, Command):
+            if _decoder_kind(node) == "base64-utf16":
+                call = parse_call(node)
+                for word in call.operands:
+                    value = word.value or word.raw
+                    if value.startswith("-") or value.lower() in ("-e", "-ec", "-encodedcommand"):
+                        continue
+                    decoded = _decode_utf16_base64(value)
+                    if decoded:
+                        found.append(decoded)
+                        found.extend(_decode_again(decoded, depth + 1))
             for word in node.words:
                 for body in word.substitutions:
                     from .parse import parse_posix
@@ -126,9 +141,39 @@ def encoded_payloads(tree, depth: int = 0) -> List[str]:
     return found
 
 
+def _decode_utf16_base64(text: str) -> Optional[str]:
+    cleaned = re.sub(r"\s+", "", text)
+    cleaned += "=" * (-len(cleaned) % 4)
+    try:
+        raw = base64.b64decode(cleaned, validate=True)
+    except (binascii.Error, ValueError):
+        return None
+    for codec in ("utf-16-le", "utf-16-be"):
+        try:
+            decoded = raw.decode(codec)
+        except UnicodeDecodeError:
+            continue
+        if decoded and sum(ch.isprintable() or ch in "\n\t" for ch in decoded) / len(decoded) > 0.85:
+            return decoded
+    return None
+
+
 def _from_pipeline(pipeline: Pipeline, depth: int) -> List[str]:
     out: List[str] = []
     stages = pipeline.stages
+
+    # powershell -EncodedCommand <base64 of UTF-16>: the payload is the argument, not a pipeline
+    for stage in stages:
+        if isinstance(stage, Command) and _decoder_kind(stage) == "base64-utf16":
+            call = parse_call(stage)
+            for word in call.operands:
+                value = word.value or word.raw
+                if value.startswith("-") or value.lower() in ("-e", "-ec", "-encodedcommand"):
+                    continue
+                decoded = _decode_utf16_base64(value)
+                if decoded:
+                    out.append(decoded)
+                    out.extend(_decode_again(decoded, depth + 1))
 
     # printf '\x72\x6d ...' | sh : the bytes are made by the producer, not by a decoder stage
     last = stages[-1] if stages else None

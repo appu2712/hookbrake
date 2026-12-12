@@ -19,7 +19,7 @@ from .parse import Command
 
 # wrapper verbs: they run the command that follows them
 WRAPPERS = {"sudo", "doas", "env", "nice", "ionice", "nohup", "time", "command", "exec", "builtin",
-            "stdbuf", "timeout", "chronic", "setsid", "unbuffer", "xargs"}
+            "stdbuf", "timeout", "chronic", "setsid", "unbuffer", "xargs", "script", "env"}
 
 # wrappers whose own flags take a value, so the next word is not the command
 WRAPPER_VALUE_FLAGS = {
@@ -29,12 +29,14 @@ WRAPPER_VALUE_FLAGS = {
     "ionice": {"-c", "-n", "-p", "-t"},
     "timeout": {"-s", "-k", "--signal", "--kill-after"},
     "xargs": {"-n", "-I", "-P", "-L", "-d", "-E", "-s", "-a"},
+    "script": {"-c", "-qc", "-q", "-t", "-a", "-f", "-e"},
     "stdbuf": {"-i", "-o", "-e"},
 }
 
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "ash", "busybox"}
 INTERPRETERS = {"python", "python2", "python3", "perl", "ruby", "node", "nodejs", "php", "lua",
-                "pwsh", "powershell", "cmd", "cmd.exe", "osascript", "Rscript", "deno", "bun"}
+                "pwsh", "powershell", "cmd", "cmd.exe", "osascript", "Rscript", "deno", "bun",
+                "iex", "invoke-expression"}
 NET_FETCH = {"curl", "wget", "fetch", "aria2c", "http", "https", "xh", "iwr", "invoke-webrequest",
              "invoke-restmethod", "irm", "nc", "netcat", "ncat", "socat", "scp", "rsync"}
 NET_UPLOAD = {"curl", "wget", "scp", "rsync", "sftp", "ftp", "nc", "ncat", "socat", "aws", "gsutil",
@@ -73,7 +75,14 @@ FLAG_ARITY: Dict[str, Dict[str, int]] = {
     "chmod": {"-R": 0, "--recursive": 0, "--reference": 1},
     "chown": {"-R": 0, "--recursive": 0, "--reference": 1},
     "docker": {"-v": 1, "--volume": 1, "--rm": 0, "-e": 1, "--env": 1, "-w": 1, "--workdir": 1},
+    "script": {"-c": 1, "-qc": 1, "-t": 1, "-a": 0, "-q": 0, "-f": 0, "-e": 0},
 }
+# every shell and interpreter: the flag that carries the code
+for _shell in ("sh", "bash", "zsh", "dash", "ksh", "fish", "ash", "busybox", "python", "python2",
+               "python3", "perl", "ruby", "node", "nodejs", "php", "lua", "pwsh", "powershell",
+               "osascript", "Rscript", "deno", "bun", "cmd", "cmd.exe"):
+    FLAG_ARITY[_shell] = {"-c": 1, "-e": 1, "--command": 1, "-Command": 1, "-m": 1, "/c": 1, "/C": 1,
+                          "-EncodedCommand": 1, "-CommandWithArgs": 1}
 
 
 @dataclass

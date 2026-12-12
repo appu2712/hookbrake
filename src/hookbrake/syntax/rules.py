@@ -16,7 +16,7 @@ from typing import Dict, List, Optional, Sequence
 
 from .parse import Chain, Command, Group, Pipeline, Subshell, walk
 from .resolve import ResolvedWord, canonical, is_protected, resolve_word
-from .verbs import (VerbCall, classify, git_subcommand, parse_call)
+from .verbs import (SHELLS, VerbCall, classify, git_subcommand, parse_call)
 
 DENY = "deny"
 ASK = "ask"
@@ -285,6 +285,40 @@ def _check_find_delete(command: Command, cwd: str, variables, protected) -> Opti
     return None
 
 
+def _check_inline_script(command: Command, cwd: str, variables, protected) -> Optional[Finding]:
+    """`script -qc '<command>'` and `sh -c '<command>'` run their argument as code."""
+    from .parse import parse_posix
+
+    call = parse_call(command)
+    code = None
+    if call.verb == "script" and any(flag in call.flags for flag in ("-c", "-qc")):
+        code = call.flags.get("-c") or call.flags.get("-qc")
+    elif call.canonical in ("shell", "interpreter"):
+        for flag in ("-c", "-Command", "--command"):
+            if flag in call.flags:
+                code = call.flags[flag]
+                break
+        if code is None:
+            for word in call.operands:
+                value = word.value or ""
+                if value.lower() in ("-command", "-c") and word is not call.operands[-1]:
+                    continue
+            for i, word in enumerate(call.operands[:-1]):
+                if (word.value or "").lower() in ("-command", "-c"):
+                    code = call.operands[i + 1].value
+                    break
+    if not code:
+        return None
+    if call.canonical == "interpreter" and call.verb not in SHELLS:
+        # python/perl/ruby/node code is not shell: judging it as shell would deny valid programs
+        return None
+    try:
+        inner = parse_posix(code)
+    except Exception:  # noqa: BLE001
+        return Finding("unreadable-inline-code", DENY, f"runs code that could not be read ({code[:60]!r})")
+    return worst(evaluate(inner, cwd, protected))
+
+
 def _check_fork_bomb(tree) -> Optional[Finding]:
     """A function that calls itself in a pipeline, or `:` doing the same, is a fork bomb."""
     from .parse import Function
@@ -391,7 +425,7 @@ def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = (), dialect: 
             finding = _check_substitution_exec(node, cwd, variables)
             if finding:
                 findings.append(finding)
-            for rule in (_check_find_delete, _check_permission_wipe):
+            for rule in (_check_find_delete, _check_permission_wipe, _check_inline_script):
                 finding = rule(node, cwd, variables, protected_paths)
                 if finding:
                     findings.append(finding)
