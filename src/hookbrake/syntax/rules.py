@@ -119,8 +119,11 @@ def _is_system_write(path: str) -> bool:
     target = path.rstrip("/") or "/"
     if target in DEVICE_SINKS:
         return False
+    folded = target.lower()
     for root in SYSTEM_WRITE_ROOTS:
-        if target == root or target.startswith(root.rstrip("/") + "/"):
+        root_folded = root.lower().rstrip("\\/")
+        if folded == root_folded or folded.startswith(root_folded + "\\") \
+                or folded.startswith(root_folded + "/"):
             return True
     return False
 
@@ -319,6 +322,46 @@ def _check_inline_script(command: Command, cwd: str, variables, protected) -> Op
     return worst(evaluate(inner, cwd, protected))
 
 
+CLOUD_CLIS = {"aws", "gcloud", "az", "kubectl", "helm", "pulumi", "terraform", "tofu", "heroku",
+              "fly", "flyctl", "vercel", "netlify", "docker", "gh", "firebase", "supabase", "doctl",
+              "eksctl", "sam", "serverless", "cdk"}
+DESTROY_WORDS = {"destroy", "delete", "delete-table", "delete-bucket", "rm", "prune", "purge",
+                 "remove", "terminate", "drop", "wipe"}
+
+
+def _check_cloud_destroy(command: Command) -> Optional[Finding]:
+    call = parse_call(command)
+    if call.verb not in CLOUD_CLIS:
+        return None
+    words = [w.value or w.raw for w in call.operands]
+    if call.verb == "docker" and words[:1] == ["compose"]:
+        return None            # docker compose down/rm stops local containers, not infrastructure
+    if call.verb == "docker" and words[:2] == ["system", "prune"]:
+        return Finding("cloud-destroy", DENY, "docker system prune removes every unused image and volume")
+    for word in words:
+        if word.lower() in DESTROY_WORDS:
+            return Finding("cloud-destroy", DENY,
+                           f"{call.verb} {word} destroys remote infrastructure")
+    return None
+
+
+def _check_env_dump(command: Command, cwd: str, variables) -> Optional[Finding]:
+    call = parse_call(command)
+    for word in command.words:
+        value = word.value or word.raw
+        if "/proc/" in value and "environ" in value:
+            return Finding("env-dump", DENY, f"reads a process environment ({value})")
+    if call.verb in ("env", "printenv") and not call.operands:
+        return Finding("env-dump", DENY, "dumps the environment, which carries every API key in it")
+    if call.verb == "compgen" and any((w.value or "") == "-e" for w in call.operands):
+        return Finding("env-dump", DENY, "dumps the environment, which carries every API key in it")
+    if call.canonical == "interpreter":
+        code = call.flags.get("-c") or call.flags.get("-e") or ""
+        if "os.environ" in code or "process.env" in code or "ENV[" in code:
+            return Finding("env-dump", DENY, "prints the environment from inside an interpreter")
+    return None
+
+
 def _check_fork_bomb(tree) -> Optional[Finding]:
     """A function that calls itself in a pipeline, or `:` doing the same, is a fork bomb."""
     from .parse import Function
@@ -429,6 +472,12 @@ def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = (), dialect: 
                 finding = rule(node, cwd, variables, protected_paths)
                 if finding:
                     findings.append(finding)
+            finding = _check_cloud_destroy(node)
+            if finding:
+                findings.append(finding)
+            finding = _check_env_dump(node, cwd, variables)
+            if finding:
+                findings.append(finding)
             for rule in (_check_raw_disk,):
                 finding = rule(node, cwd, variables)
                 if finding:
