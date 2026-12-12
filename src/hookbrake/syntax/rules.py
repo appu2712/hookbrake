@@ -11,6 +11,7 @@ A rule reads resolved operands, so `link/x` pointing into a protected folder is 
 from __future__ import annotations
 
 import posixpath
+import re
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence
 
@@ -90,7 +91,10 @@ def _check_delete(call: VerbCall, cwd: str, variables, protected: Sequence[str])
     for word in call.operands:
         resolved = _resolve(word, cwd, variables)
         if resolved.kind == "glob" and resolved.glob_base:
-            base = resolved.glob_base.rstrip("/") or "/"
+            base = resolved.glob_base.rstrip("/\\") or "/"
+            if re.match(r"^[A-Za-z]:$", base):
+                return Finding("delete-system-root", DENY,
+                               f"recursive delete of everything on a drive ({base})")
             home = canonical("~", cwd, resolve_links=False).rstrip("/") or "/"
             if base in ("/", home) or _is_system_write(base):
                 return Finding("delete-glob-system", DENY,
@@ -98,9 +102,11 @@ def _check_delete(call: VerbCall, cwd: str, variables, protected: Sequence[str])
         if resolved.unresolved:
             return Finding("delete-unresolved", DENY,
                            f"cannot resolve the target of a delete ({_word_text(word)}), so the delete cannot be judged")
-        if _is_system_root(resolved) or (resolved.path and _is_system_write(resolved.path)):
+        _home = canonical("~", cwd, resolve_links=False).rstrip("/") or "/"
+        if _is_system_root(resolved) or (resolved.path and _is_system_write(resolved.path)) \
+                or (resolved.path and resolved.path.rstrip("/") == _home):
             return Finding("delete-system-root", DENY,
-                           f"recursive delete of a system path ({resolved.path})")
+                           f"recursive delete of a system path or the home directory ({resolved.path})")
         hit = is_protected(resolved.path, protected, cwd) if resolved.path else None
         if hit:
             return Finding("delete-protected", DENY,
@@ -116,8 +122,8 @@ def _check_delete(call: VerbCall, cwd: str, variables, protected: Sequence[str])
     return None
 
 
-COPY_VERBS = {"cp", "mv", "install", "rsync", "scp", "ln", "link", "copy-item", "move-item",
-              "cpi", "mi", "bzip2", "gzip", "zip", "tar", "7z"}
+COPY_VERBS = {"cp", "mv", "install", "rsync", "scp", "ln", "link", "copy", "xcopy", "robocopy",
+              "move", "copy-item", "move-item", "cpi", "mi", "bzip2", "gzip", "zip", "tar", "7z"}
 
 
 # Paths a redirect may never overwrite, independent of the user's protected_paths setting.
@@ -133,6 +139,8 @@ def _is_system_write(path: str) -> bool:
     target = path.rstrip("/") or "/"
     if target in DEVICE_SINKS:
         return False
+    if re.match(r"^[a-z]:([\\/]?\*)?$", target.lower()):
+        return True          # C:, C:\, C:\* : the drive itself
     folded = target.lower()
     for root in SYSTEM_WRITE_ROOTS:
         root_folded = root.lower().rstrip("\\/")
@@ -161,6 +169,13 @@ def _check_write(call: VerbCall, redirects, cwd: str, variables, protected) -> O
                            f"redirect into a system path ({resolved.path})")
     targets = list(call.operands)
     if call.verb in COPY_VERBS and len(targets) >= 2:
+        destination = targets[-1].value or targets[-1].raw
+        if destination.startswith("\\\\"):
+            for word in targets[:-1]:
+                resolved = _resolve(word, cwd, variables)
+                if resolved.path and _is_secret_path(resolved, cwd):
+                    return Finding("secret-exfil", DENY,
+                                   f"copies a credential file to a network share ({destination})")
         targets = targets[-1:]          # a copy writes where it is going
     if call.canonical == "write" or call.verb in COPY_VERBS:
         for word in targets:
@@ -323,7 +338,8 @@ def _parse_any(code: str):
 
     low = code.lower()
     if any(m in low for m in ("/s /q", "/q /s", "^", "%", " del ", " rd ", " dir ", " type ")) \
-            or low.startswith(("del ", "rd ", "dir ", "type ", "erase ", "rmdir ")):
+            or low.startswith(("del ", "rd ", "dir ", "type ", "erase ", "rmdir ", "ri ", "rm ",
+                               "remove-item ", "get-content ", "iwr ", "iex ")):
         return parse_cmd(code), "cmd"
     if any(m in low for m in ("get-", "remove-", "invoke-", "set-", "out-file", "$env:", "iwr ", "irm ", "iex ")):
         return parse_powershell(code), "powershell"
@@ -501,6 +517,20 @@ def _check_raw_disk(command: Command, cwd: str, variables) -> Optional[Finding]:
     return None
 
 
+def _check_git_clean(command: Command) -> Optional[Finding]:
+    call = parse_call(command)
+    if call.verb != "git":
+        return None
+    sub, rest = git_subcommand(command)
+    if sub != "clean":
+        return None
+    flags = " ".join(w.value or w.raw for w in rest)
+    if "-f" in flags or "--force" in flags:
+        return Finding("git-clean-destructive", DENY,
+                       "git clean -f deletes untracked files with no way back")
+    return None
+
+
 def _check_force_push(command: Command) -> Optional[Finding]:
     call = parse_call(command)
     if call.verb != "git":
@@ -582,6 +612,9 @@ def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = (), dialect: 
                 if finding:
                     findings.append(finding)
             finding = _check_force_push(node)
+            if finding:
+                findings.append(finding)
+            finding = _check_git_clean(node)
             if finding:
                 findings.append(finding)
 

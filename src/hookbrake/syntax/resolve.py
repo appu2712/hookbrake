@@ -72,13 +72,13 @@ def expand_tilde(text: str) -> str:
     """Expand ~ and ~user from the passwd database, not from $HOME, so a hostile HOME cannot move it."""
     if not text.startswith("~"):
         return text
-    if text == "~" or text.startswith("~/"):
+    if text == "~" or text.startswith("~/") or text.startswith("~\\"):
         try:
             import pwd
             home = pwd.getpwuid(os.getuid()).pw_dir
         except Exception:  # no passwd entry (some containers, Windows)
             home = os.path.expanduser("~")
-        return home + text[1:]
+        return home + text[1:].replace("\\", "/")
     m = _TILDE_USER.match(text)
     if m:
         try:

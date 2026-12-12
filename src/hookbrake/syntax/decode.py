@@ -121,9 +121,11 @@ def encoded_payloads(tree, depth: int = 0) -> List[str]:
         elif isinstance(node, Command):
             if _decoder_kind(node) == "base64-utf16":
                 call = parse_call(node)
-                for word in call.operands:
-                    value = word.value or word.raw
-                    if value.startswith("-") or value.lower() in ("-e", "-ec", "-encodedcommand"):
+                candidates = [w.value or w.raw for w in call.operands]
+                candidates += [v for v in call.flags.values() if isinstance(v, str)]
+                for value in candidates:
+                    if not value or value.startswith("-") or value.lower() in (
+                            "-e", "-ec", "-en", "-encodedcommand"):
                         continue
                     decoded = _decode_utf16_base64(value)
                     if decoded:
