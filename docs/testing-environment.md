@@ -15,22 +15,17 @@ cannot be verified are omitted rather than invented.
   basic built-in fallback is used and the full-parser tests skip; the package
   itself has no required dependencies). Offline token counting used
   tiktoken 0.14.0 (not a test dependency).
-- Test runner A (CI runner): `PYTHONPATH=src python3 -m unittest discover -s tests`
-  - 497 tests (on main after the `load_tests` change; the v0.3.1 tag predates it
-    and discovers 475 there - the 22 module-level tests run only under pytest on
-    that tag; this is a coverage addition, not a retroactive change to what
-    v0.3.1's CI covered). The 22 plain module-level functions (13 in
-    tests/test_audit_outcomes.py, 9 in tests/test_clip_line_no_growth.py) are
-    exposed to unittest through each module's `load_tests` hook, so unittest
-    and pytest collect the same 497 tests and the 15-job CI matrix covers all
-    of them.
+- Test runner A (CI runner): `python -m pytest -q`, after `pip install .` and `pip install pytest` (see `.github/workflows/ci.yml`)
+  - 1,072 tests collected, 1,062 passed and 2 skipped on Linux with Python 3.10
+    (the two skips are the POSIX/root-gated tests), plus 5,327 subtests. Counts
+    move as tests are added; this page states the ones measured at the 0.5.3 tag.
   - Skip count varies by platform, Python version, privilege and optional
     packages: tests gated on POSIX or on a non-root user skip on Windows or
     when run as root, and the full-TOML tests skip when no full parser is
     installed (local Linux non-root run with tomli: 0 skips; per-job skip
     counts are in each CI job's log).
 - Test runner B (full suite): `PYTHONPATH=src python3 -m pytest`
-  - The same 497 tests, all passing, plus 4,604 subtests (loop-based
+  - The same tests, all passing, plus 5,327 subtests (loop-based
     parametrized/property checks inside tests; a failing subtest fails its
     parent test).
 - Test vs subtest: a **test** is one collected test function or method. A
@@ -66,7 +61,7 @@ cannot be verified are omitted rather than invented.
   - https://github.com/appu2712/hookbrake/actions/runs/46259405872/job/141335383001 (windows)
   - https://github.com/appu2712/hookbrake/actions/runs/46259405872/job/141335382613 (macos)
 - Matrix: 3 OS x Python 3.10, 3.11, 3.12, 3.13, 3.14 = 15 jobs
-- Commands per job: `pip install .`, then `python -m unittest discover -s tests -v`,
+- Commands per job: `pip install .`, `pip install pytest`, then `python -m pytest -q`,
   then a CLI smoke check (`hookbrake --version`, `compact --help`, `audit --help`)
 - Gate applied for the v0.3.1 release (historical record, verified by the
   release operator): all 15 jobs green on the exact pull-request head commit
@@ -99,7 +94,7 @@ cannot be verified are omitted rather than invented.
 1. `git checkout main` for the current suite, or a tagged release such as
    `git checkout v0.3.1` (counts there differ - see the note in section 1)
 2. `python -m pip install .` (Python 3.10-3.14; no required dependencies)
-3. CI-equivalent: `PYTHONPATH=src python3 -m unittest discover -s tests`
+3. CI-equivalent: `pip install pytest`, then `python -m pytest -q`
 4. Full suite: `python -m pip install pytest` (and `tomli` on Python 3.10 for
    the full-TOML tests), then `PYTHONPATH=src python3 -m pytest`
 5. Browser comparisons: the fixtures, questions and tester procedure are not

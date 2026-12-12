@@ -1,9 +1,10 @@
 # HookBrake MCP server (advisory)
 
-`hookbrake mcp` runs a stdio MCP server (newline-delimited JSON-RPC). It exposes two read-only tools:
+`hookbrake mcp` runs a stdio MCP server (newline-delimited JSON-RPC). It exposes three read-only tools:
 
 - `hookbrake_check_command`: would HookBrake's firewall block this shell command, and why.
 - `hookbrake_redact_text`: scrub recognised secrets from text.
+- `hookbrake_retrieve`: read back the full original of a compacted tool output from its `hb-` handle, with `offset` and `limit` to page a large one. It reads the local store only.
 
 **The MCP server does not compact output and does not block retry loops.** Output compaction and the identical-retry block run through `hookbrake wrap` (the path exercised in the pilot runs) or a hook adapter, where the host tool's hook interface allows replacing tool output (not confirmed in live sessions), so an agent with only this server attached gets neither. Use `wrap` when measuring token use.
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hookbrake"
-version = "0.5.1"
+version = "0.5.3"
 authors = [
   { name = "Aprameya Acharya" }
 ]
@@ -43,6 +43,8 @@ dependencies = []
 Homepage = "https://github.com/appu2712/hookbrake"
 Repository = "https://github.com/appu2712/hookbrake"
 Issues = "https://github.com/appu2712/hookbrake/issues"
+Security = "https://github.com/appu2712/hookbrake/security/policy"
+Changelog = "https://github.com/appu2712/hookbrake/blob/main/CHANGELOG.md"
 
 [project.scripts]
 hookbrake = "hookbrake.cli:main"

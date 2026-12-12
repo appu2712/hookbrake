@@ -34,13 +34,15 @@ class DefaultStateTests(unittest.TestCase):
             line = next(l for l in table.splitlines() if l.strip().startswith(name + " "))
             self.assertIn("off", line, line)
 
-    def test_command_features_are_listed_as_commands(self):
+    def test_switchless_features_are_listed_as_commands_or_settings(self):
+        """No switch means either a command you run or (protected-paths) a setting you fill in."""
         table = features_table(HookBrakeConfig())
         for name, _summary, switch in FEATURE_INFO:
             if switch is not None:
                 continue
             line = next(l for l in table.splitlines() if l.strip().startswith(name + " "))
-            self.assertIn("command", line, line)
+            expected = "config" if name == "protected-paths" else "command"
+            self.assertIn(expected, line, line)
 
     def test_every_registered_feature_is_in_the_table(self):
         table = features_table(HookBrakeConfig())

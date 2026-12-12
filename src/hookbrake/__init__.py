@@ -3,7 +3,7 @@ HookBrake: Runtime circuit-breaker, secret redactor, output compactor,
 and session waste auditor for AI coding agents.
 """
 
-__version__ = "0.5.1"
+__version__ = "0.5.3"
 
 _LAZY = {
     "HookBrakeConfig": "config", "load_config": "config",

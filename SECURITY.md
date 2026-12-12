@@ -4,6 +4,20 @@
 
 Only the newest release on PyPI gets fixes. If you are on an older version, upgrade first (`pip install -U hookbrake`) and check whether the issue is still there.
 
+## What leaves your machine
+
+Nothing, unless you turn on the package check.
+
+- Off by default, and the only code that makes a network request: `package_check` (or `--preset strict`, which enables it) sends a
+  `HEAD` request to `https://pypi.org/pypi/<name>/json` or `https://registry.npmjs.org/<name>` for each package name it finds in a
+  `pip`, `uv pip`, `pipx`, `npm` or `pnpm` install command, with the user agent `hookbrake-package-check`. It sends the package name and
+  nothing else, and it caches the answers.
+- Everything else reads local files only: `audit`, `stats`, `ledger`, `ceiling`, `report`, `reasoning`, `retrieve` and `artifact` never
+  open a socket.
+- Hook invocations make no network calls at all, so the guard path works on a machine with no route out.
+
+If you need a hard no-egress guarantee, leave `package_check` off and do not use the `strict` preset; every other setting is local.
+
 ## Reporting a vulnerability
 
 Please do not open a public issue for a security problem.

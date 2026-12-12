@@ -244,6 +244,10 @@ def _read_toml_file(path: Path, strict: bool = False) -> Dict[str, Any]:
 class HookBrakeConfig:
     """Runtime policy and threshold configuration for HookBrake."""
 
+    # Longest shell command the firewall will inspect. Above this the call is denied rather than skipped, because
+    # the checks are what make the guard; the cost is a linear regex scan (about 0.9 ms per 1,000 characters on one
+    # Linux machine), so the cap bounds hook latency. Raise it in the global config, up to MAX_CHECKED_COMMAND_CEILING.
+    max_checked_command_chars: int = 32768
     max_identical_retries: int = 3
     max_unchanged_rereads: int = 3
     max_ping_pong_cycles: int = 4
@@ -303,6 +307,7 @@ class HookBrakeConfig:
     # Ask the model once per session to keep replies short. Off by default, unproven. See stylenote.py.
     concise_output_note: bool = False
     # Warn when tool output looks like instructions aimed at the model. Warn-only. See injectscan.py.
+    latency_log: bool = False  # append one timing line per hook call to latency.log; read with `hookbrake latency`
     injection_scan: bool = False
     secret_scan: bool = False
     # Hash-chained log of pre-tool decisions (stores redacted, truncated commands). See actionlog.py.
@@ -335,6 +340,7 @@ class HookBrakeConfig:
 #  - enum fields (recovery_pointer) may only move towards tighter values ("path" -> "handle").
 _BOOL_FIELDS = (
     "compact_shapes",
+    "latency_log",
     "redact_secrets",
     "block_destructive_commands",
     "block_exfiltration",
@@ -359,6 +365,7 @@ _BOOL_FIELDS = (
     "command_aware_compaction",
 )
 _INT_FIELDS = (
+    "max_checked_command_chars",
     "max_identical_retries",
     "max_unchanged_rereads",
     "max_ping_pong_cycles",
@@ -396,9 +403,16 @@ def _flatten_for_lookup(data: Dict[str, Any]) -> Dict[str, Any]:
     return flat
 
 
+MAX_CHECKED_COMMAND_CEILING = 131072
+
+
 def _valid(name: str, value: Any) -> bool:
     if name in _BOOL_FIELDS:
         return isinstance(value, bool)
+    if name == "max_checked_command_chars":
+        # Never below the default (the cap only moves up), never above the ceiling.
+        return (isinstance(value, int) and not isinstance(value, bool)
+                and HookBrakeConfig.max_checked_command_chars <= value <= MAX_CHECKED_COMMAND_CEILING)
     if name in _INT_FIELDS:
         return isinstance(value, int) and not isinstance(value, bool) and value >= (0 if name in _ZERO_OK_INTS else 1)
     if name in _LIST_FIELDS:
@@ -418,6 +432,9 @@ def _restrict_repo(repo: Dict[str, Any], baseline: Dict[str, Any], path: Path) -
     known = set(_BOOL_FIELDS) | set(_INT_FIELDS) | set(_LIST_FIELDS) | set(_ENUM_FIELDS) | {"allow_repo_policy_overrides"}
     for k, v in repo.items():
         if k == "allow_repo_policy_overrides":
+            continue
+        if k == "max_checked_command_chars":
+            _warn(f"ignoring {k} from repo config '{path}' (a cloned repo may not change the scan limit). {hint}")
             continue
         if k in known and k not in _LIST_FIELDS and not _valid(k, v):
             raise ConfigError(f"invalid value for {k} in repo config '{path}': {v!r}. Fix it; HookBrake will not guess the intended policy.")

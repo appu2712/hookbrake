@@ -287,9 +287,55 @@ _PIPE_TRIGGER = re.compile(r"\b(?:curl|wget|iwr|irm)\b", re.IGNORECASE)
 _PIPE_SHELL = re.compile(r"\|\s*(?:sh|bash|zsh|pwsh|powershell|python\d?)\b", re.IGNORECASE)
 
 
+_SHELL_NAMES = {"sh", "bash", "zsh", "dash", "ksh", "fish", "pwsh", "powershell",
+                "python", "python2", "python3"}
+# A token that starts with a shell name is treated as that shell (`sh-c`, `bash/`), which is what the old
+# pattern matched; `shell` and `shasum` do not match because a word character follows.
+_SHELL_START = re.compile(r"^(?:sh|bash|zsh|pwsh|powershell|python\d?)\b")
+# Commands that pass their arguments through to what follows, so `| sudo bash` and `| env bash` are the same
+# hazard as `| bash`. Bounded list, scanned once per pipe: no nesting, no backtracking.
+_PIPE_WRAPPERS = {"sudo", "doas", "env", "exec", "nohup", "time", "nice", "command", "stdbuf",
+                  "xargs", "busybox", "builtin", "eval"}
+
+
+def _pipe_target_is_shell(cmd: str, pipe_at: int) -> bool:
+    """True when what follows a pipe is a shell, with wrapper commands skipped.
+
+    Catches `| bash`, `| sudo bash`, `| env FOO=1 bash` and `| xargs bash -c ...`. For `| tee f | bash` it
+    returns False at the first pipe and the caller's loop reaches the second pipe, where it is True."""
+    i = pipe_at + 1
+    n = len(cmd)
+    seen = 0
+    while i < n and seen < 6:
+        while i < n and cmd[i] in " \t":
+            i += 1
+        j = i
+        while j < n and cmd[j] not in " \t|;&<>\n":
+            j += 1
+        word = cmd[i:j]
+        if not word:
+            return False
+        w = word.strip("'\"`").rstrip("/\\")
+        base = os.path.basename(w)
+        if base in _SHELL_NAMES or _SHELL_START.match(w) or _SHELL_START.match(base):
+            return True
+        if word.startswith("-"):
+            # a flag of the wrapper just skipped, e.g. `sudo -E sh`
+            i = j
+            continue
+        if base in _PIPE_WRAPPERS or "=" in word:
+            i = j
+            seen += 1
+            continue
+        return False
+    return False
+
+
 class _LinearPipeToShell:
-    """Original: (curl|wget|iwr|irm) [^\\n|]* '|' \\s* SHELL. The wildcard cannot cross a pipe or newline, so each
-    trigger is tied to the first pipe after it; later triggers before that pipe share it."""
+    """(curl|wget|iwr|irm) ... '|' [wrappers] SHELL, inside one statement.
+
+    Each trigger is tied to the pipes after it up to the end of its statement, and every pipe is checked,
+    which is what catches `curl x | tee /tmp/a | bash`."""
 
     def search(self, cmd: str):
         pos = 0
@@ -297,14 +343,19 @@ class _LinearPipeToShell:
             t = _PIPE_TRIGGER.search(cmd, pos)
             if t is None:
                 return None
+            # Statement end is a newline only: the old pattern crossed ';', and this rule must never
+            # match less than it did.
+            end = cmd.find("\n", t.end())
+            if end == -1:
+                end = len(cmd)
             j = t.end()
-            while j < len(cmd) and cmd[j] not in "|\n":
+            while j < end:
+                if cmd[j] == "|" and _pipe_target_is_shell(cmd, j):
+                    return True
                 j += 1
-            if j >= len(cmd):
+            if end >= len(cmd):
                 return None
-            if cmd[j] == "|" and _PIPE_SHELL.match(cmd, j):
-                return True
-            pos = j + 1
+            pos = end + 1
 
 
 class _LinearCloudDestroy:
@@ -717,6 +768,36 @@ _SYSTEM_ROOTS = ("/bin", "/boot", "/dev", "/etc", "/lib", "/lib64", "/opt", "/pr
                  "/sbin", "/sys", "/usr", "/var", "/home", "/Users", "/System", "/Library", "/Applications")
 
 
+_REDIRECT_TARGET = re.compile(r"(?:^|[^0-9&>])>>?\s*([^\s;&|<>]+)")
+# Device files are legitimate redirect targets, not system files.
+_REDIRECT_SAFE_PREFIXES = ("/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty", "/dev/fd/")
+# Roots where a redirect can break the machine or the shell itself. Deliberately narrower than
+# _SYSTEM_ROOTS: /home and /Users are where people work, and writing there is normal.
+_REDIRECT_ROOTS = ("/etc", "/bin", "/sbin", "/usr", "/lib", "/lib64", "/boot", "/proc", "/sys",
+                   "/System", "/Library", "/Applications", "/root", "/var/lib")
+
+
+def _check_system_redirect(cmd: str):
+    """Target of a '>' or '>>' redirect that resolves inside a top-level system directory."""
+    for m in _REDIRECT_TARGET.finditer(cmd):
+        target = m.group(1).strip("'\"")
+        if not target or target.startswith("&") or target in ("/dev/null", "-"):
+            continue
+        if any(target.startswith(p) for p in _REDIRECT_SAFE_PREFIXES):
+            continue
+        if not (target.startswith(("/", "~", "."))):
+            continue
+        try:
+            norm = os.path.normpath(os.path.expanduser(target))
+        except (OSError, ValueError):
+            continue
+        roots = {os.path.normpath(r) for r in _REDIRECT_ROOTS}
+        if norm == os.path.normpath("/") or norm in roots or any(
+                norm.startswith(r + os.sep) or norm.startswith(r + "/") for r in roots):
+            return target
+    return None
+
+
 def _check_rm_traversal(cmd: str):
     """Target of an rm -rf command whose normalized path is root or a top-level system directory
     (catches traversal forms like /tmp/../etc that the literal patterns do not)."""
@@ -741,11 +822,31 @@ def _check_rm_traversal(cmd: str):
     return None
 
 
+_WIN_ABS = re.compile(r"^(?:[A-Za-z]:[\\/]|\\\\)")
+
+
+def _looks_like_path(token: str) -> bool:
+    """A filesystem path, POSIX or Windows: /x, ~/x, ./x, C:\\x, \\\\server\\share.
+
+    Windows drive paths matter: without this the symlink resolution was skipped there entirely, so a link into
+    a protected folder was not resolved and the check passed it."""
+    return bool(token) and (token.startswith(("/", "~", ".")) or bool(_WIN_ABS.match(token)))
+
+
 def _protected_match(token: str, patterns):
     """The protected_paths entry that covers token (filesystem prefix, ~ ok; or a glob/URI pattern), else None."""
     if not token:
         return None
-    t = os.path.normpath(os.path.expanduser(token)) if token.startswith(("/", "~", ".")) else token
+    fs_token = _looks_like_path(token)
+    t = os.path.normpath(os.path.expanduser(token)) if fs_token else token
+    # A symlink into a protected folder is the same delete or overwrite as the folder itself, so the resolved
+    # path is matched too. Only for filesystem-looking tokens; globs and URIs are matched as text.
+    resolved = None
+    if fs_token:
+        try:
+            resolved = os.path.realpath(os.path.expanduser(token))
+        except OSError:
+            resolved = None
     for pat in patterns:
         pexp = os.path.expanduser(pat)
         if "*" in pexp or "?" in pexp or "://" in pexp:
@@ -753,10 +854,19 @@ def _protected_match(token: str, patterns):
                 return pat
         else:
             pn = os.path.normpath(pexp)
+            # The pattern may itself live behind a symlink (macOS /var -> /private/var), so resolve it too.
+            try:
+                pn_resolved = os.path.realpath(pexp) if _looks_like_path(pexp) else pn
+            except OSError:
+                pn_resolved = pn
             # Windows normalises "/data" to "\\data", so the child separator must be os.sep,
             # not a literal "/", or a POSIX-style protected path never matches on Windows.
-            if t == pn or t.startswith(pn.rstrip("/\\") + os.sep) or t.startswith(pn.rstrip("/\\") + "/"):
-                return pat
+            for cand in (t, resolved):
+                if cand is None:
+                    continue
+                for root in (pn, pn_resolved):
+                    if cand == root or cand.startswith(root.rstrip("/\\") + os.sep) or cand.startswith(root.rstrip("/\\") + "/"):
+                        return pat
     return None
 
 
@@ -897,12 +1007,14 @@ def check_pre_tool_firewall(event: HookEvent, config: HookBrakeConfig) -> Firewa
         # kept as the first variant because Windows-style paths legitimately contain backslashes.
         _deesc = _deescape_shell(cmd)
         _variants = (cmd,) if _deesc == cmd else (cmd, _deesc)
-        if len(cmd) > MAX_CHECKED_COMMAND_CHARS and (config.block_destructive_commands or config.block_exfiltration):
+        limit = getattr(config, "max_checked_command_chars", MAX_CHECKED_COMMAND_CHARS)
+        if len(cmd) > limit and (config.block_destructive_commands or config.block_exfiltration):
             return FirewallResult(
                 False,
                 "deny",
-                f"[hookbrake:command-too-long] Command is {len(cmd)} characters; HookBrake only checks commands up to "
-                f"{MAX_CHECKED_COMMAND_CHARS}. Split it, or write large files with the editor tool.",
+                f"[hookbrake:command-too-long] Command is {len(cmd)} characters; HookBrake checks commands up to {limit}. "
+                "Split it, write large files with the editor tool, or raise max_checked_command_chars in "
+                "~/.hookbrake/config.toml (default 32768, ceiling 131072).",
                 "command-too-long",
             )
         if config.block_destructive_commands:
@@ -925,6 +1037,14 @@ def check_pre_tool_firewall(event: HookEvent, config: HookBrakeConfig) -> Firewa
                     f"[hookbrake:destructive-rm-traversal] rm target '{trav}' resolves to root or a system directory.",
                     "destructive-rm-traversal",
                 )
+        red = next((_check_system_redirect(t) for t in _variants if _check_system_redirect(t) is not None), None)
+        if red is not None and config.block_destructive_commands:
+            return FirewallResult(
+                False, "deny",
+                f"[hookbrake:destructive-redirect] Blocked redirect into the system file '{red}'. "
+                "Write it somewhere you own, or do it outside the agent.",
+                "destructive-redirect",
+            )
         hit = next((_check_protected_shell(t, config) for t in _variants if _check_protected_shell(t, config) is not None), None)
         if hit is not None:
             return FirewallResult(

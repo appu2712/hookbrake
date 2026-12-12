@@ -56,11 +56,13 @@ That is the whole claim. It is scoped to these tasks, this agent and these limit
 Per-task geometric mean token ratio, Codex, digest build, largest output 13,000 characters or more:
 
 
-- gtf: 0.736 (+26% tokens)
-- ci8: 0.806 (+19% tokens)
-- dep7: 0.899 (+10% tokens)
-- jsbf: 0.918 (+8% tokens)
-- flask-wtf: 1.000 (-0% tokens)
+Ratios are tool over bare: below 1.00 means fewer tokens, and the parenthetical is the change in tokens.
+
+- gtf: 0.736 (26% fewer tokens)
+- ci8: 0.806 (19% fewer tokens)
+- dep7: 0.899 (10% fewer tokens)
+- jsbf: 0.918 (8% fewer tokens)
+- flask-wtf: 1.000 (0% change)
 
 Across those tasks the geometric mean is 0.867 (95% bootstrap interval 0.783-0.946). The
 interval is wide because there are five tasks; that width is part of the result, not a detail to hide.

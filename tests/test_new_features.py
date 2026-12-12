@@ -365,6 +365,10 @@ if __name__ == "__main__":
 
 
 class LatencyTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.write_cfg("latency_log = true\n")
+
     def test_logs_and_reports(self):
         for i in range(3):
             _run_hook(self.home, _pre(f"echo {i}", cwd=str(self.cwd)))
