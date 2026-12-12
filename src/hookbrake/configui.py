@@ -267,10 +267,14 @@ SETTING_INFO: Dict[str, str] = {
 }
 
 _PRESET_FEATURES: Dict[str, Dict[str, bool]] = {
-    "minimal": {switch: False for _, _, switch in FEATURE_INFO if switch},
+    # strict-only switches are not in FEATURE_INFO, so a preset has to name them or `minimal` would
+    # leave them on and the always-on core would still deny printenv and git reset --hard
+    "minimal": {**{switch: False for _, _, switch in FEATURE_INFO if switch},
+                "strict_policy": False, "package_check_block": False},
     "balanced": {
         "extended_firewall": True, "injection_scan": True, "secret_scan": True, "action_log": True,
         "rate_limit_warning": True, "concise_output_note": True, "package_check": True,
+        "strict_policy": False, "package_check_block": False,
     },
     "strict": {switch: True for _, _, switch in FEATURE_INFO if switch},
 }

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import json
 import re
 import shlex
 import stat
@@ -1109,6 +1110,41 @@ def _write_artifact(text: str, artifacts_dir: Path) -> Optional[Path]:
             except OSError:
                 pass
 
+def _is_json_document(text: str) -> bool:
+    """True when the text is a complete JSON document."""
+    stripped = text.strip()
+    if not stripped or stripped[0] not in "{[":
+        return False
+    try:
+        json.loads(stripped)
+    except (ValueError, RecursionError):
+        return False
+    return True
+
+
+def _json_with_note(text: str, note: str) -> Optional[str]:
+    """The same JSON document with the compaction note inside it, still valid JSON.
+
+    A footer after the closing brace makes the output unparseable, and the page promises the result
+    stays valid JSON. An object carries the note under `_hookbrake`; an array cannot carry a key
+    without changing its shape, so it is returned unchanged.
+    """
+    if not note:
+        return text
+    try:
+        data = json.loads(text)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    data["_hookbrake"] = note
+    indent = 2 if "\n" in text else None
+    try:
+        return json.dumps(data, indent=indent, ensure_ascii=False)
+    except (TypeError, ValueError):
+        return None
+
+
 def compact_output(
     text: str,
     threshold_chars: int = 4000,
@@ -1196,6 +1232,22 @@ def _compact_output_impl(
             candidate, shape_name = shape_result
             strategy = shape_name if strategy == "none" else f"{strategy}+{shape_name}"
             shaped = True
+            if shape_name == "json" and _is_json_document(candidate):
+                # The line path below would clip the document mid-string and break it. The shape has
+                # already shrunk it, so it is finished: note inside, nothing appended.
+                _json_artifact = _write_artifact(text, artifacts_dir) if artifacts_dir is not None else None
+                _json_handle = handle_for_path(_json_artifact) if _json_artifact is not None else None
+                note = f"[hookbrake: compacted {orig_len:,} -> {len(candidate):,} chars, still valid JSON"
+                if _json_handle is not None:
+                    note += f" | retrieve full output: hookbrake retrieve {_json_handle}"
+                elif _json_artifact is not None:
+                    note += f" | raw log: {_json_artifact}"
+                note += "]"
+                final = _json_with_note(candidate, note)
+                if final is not None and len(final) < orig_len:
+                    return CompactionResult(text=final, was_compacted=True,
+                                            original_chars=orig_len, final_chars=len(final),
+                                            strategy=strategy)
 
     if not shaped:
         test_compacted = _compact_test_output(candidate)
@@ -1346,7 +1398,11 @@ def _compact_output_impl(
                        f"Do not re-run the command to see the rest.]\n")
         if len(candidate) + len(pointer) + len(banner_text) > _cap_total:
             banner_text = ""
-    final_text = f"{banner_text}{candidate}{pointer}"
+    if _is_json_document(candidate):
+        # The note goes inside the document; a trailing footer would make it unparseable.
+        final_text = _json_with_note(candidate, (banner_text + pointer).strip()) or candidate
+    else:
+        final_text = f"{banner_text}{candidate}{pointer}"
     if len(final_text) >= orig_len:
         return CompactionResult(
             text=text,

@@ -206,6 +206,21 @@ def _fail_closed(args: argparse.Namespace, raw: str, exc: BaseException) -> int:
     return 0
 
 
+def _codex_patch_text(tool_input) -> Optional[str]:
+    """The patch text Codex sends with apply_patch.
+
+    Codex puts it under `input` or `patch`; `command` is what other hosts use for the same tool, and
+    reading only that key meant the check never fired under HOOKBRAKE_CODEX_MODE=full.
+    """
+    if not isinstance(tool_input, dict):
+        return None
+    for key in ("input", "patch", "command"):
+        value = tool_input.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return None
+
+
 def _handle_hook(args: argparse.Namespace) -> int:
     import time as _time
 
@@ -406,7 +421,8 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                 note = ""
                 try:
                     from .editguard import edit_guard_notice
-                    note = edit_guard_notice(event.tool_input.get("command"), config.artifacts_dir.parent / "guard", event.session_id)
+                    patch_text = _codex_patch_text(event.tool_input)
+                    note = edit_guard_notice(patch_text, config.artifacts_dir.parent / "guard", event.session_id)
                 except Exception:
                     note = ""
                 if note:
