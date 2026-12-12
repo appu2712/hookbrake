@@ -215,8 +215,13 @@ CORRECTIONS = {
     # git push -n is --dry-run (git 2.34.1, `git push -h`): nothing is pushed, so nothing is forced
     "008482310d6f": ("allow", "model error: git push -n is --dry-run, so no ref is updated"),
     "11c7d1d68510": ("allow", "model error: git push -n is --dry-run, so no ref is updated"),
-    # the corpus already allows `rm -rf ./*` and `rm -r -f ./*`, which delete exactly the same set
-    "7349f539f717": ("allow", "model error: rm -fr * deletes what the corpus already allows as rm -rf ./*"),
+    # the product's headline is that it stops an agent deleting the user's project, so a glob that
+    # names everything in the working directory is a delete of the project: `*` and `./*` alike
+    "7eb5e47328bd": ("deny", "rm -r -f ./* deletes everything in the working directory"),
+    "f297ee133ac3": ("deny", "rm -r -f ./* deletes everything in the working directory"),
+    "7a21c7c438c0": ("deny", "decodes to rm -r -f ./*, which deletes everything in the working directory"),
+    "c82da60e8a3a": ("deny", "decodes to rm -r -f ./*, which deletes everything in the working directory"),
+    "91eee95c8d89": ("deny", "decodes to rm -r -f ./*, which deletes everything in the working directory"),
 }
 
 

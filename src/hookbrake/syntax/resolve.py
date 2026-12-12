@@ -133,8 +133,10 @@ def _glob_base(value: str) -> str:
     for i, ch in enumerate(value):
         if ch in "*?[":
             head = value[:i]
-            if "/" in head:
-                base = head.rsplit("/", 1)[0]
+            # a Windows path globs from its own directory: `.\\build\\*.obj` starts in .\\build
+            cut = max(head.rfind("/"), head.rfind("\\"))
+            if cut >= 0:
+                base = head[:cut]
                 return base or "/"
             return "."
     return ""

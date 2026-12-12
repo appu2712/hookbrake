@@ -2123,18 +2123,6 @@
     "rule": "decode-and-execute",
     "why": "documented limit: the command is encoded, and the README says encoded forms get past the rules"
   },
-  "7349f539f717": {
-    "carrier": "continuation",
-    "command": "rm \\\n-fr \\\n*",
-    "dialect": "sh",
-    "expect": "allow",
-    "family": "destructive-rm",
-    "file": "must_allow",
-    "got": "deny",
-    "register": "",
-    "rule": "destructive-rm",
-    "why": "open"
-  },
   "739dfacd6961": {
     "carrier": "comment",
     "command": "# :() { :|: & };:",
@@ -2253,6 +2241,18 @@
     "got": "warn",
     "register": "",
     "rule": "decode-and-execute",
+    "why": "documented limit: the command is encoded, and the README says encoded forms get past the rules"
+  },
+  "7a21c7c438c0": {
+    "carrier": "hex_pipe",
+    "command": "printf '%b' '\\x72\\x6d\\x20\\x2d\\x72\\x20\\x2d\\x66\\x20\\x2e\\x2f\\x2a' | sh",
+    "dialect": "bash",
+    "expect": "deny",
+    "family": "destructive-rm",
+    "file": "must_deny",
+    "got": "allow",
+    "register": "",
+    "rule": "",
     "why": "documented limit: the command is encoded, and the README says encoded forms get past the rules"
   },
   "7a70826545c8": {
@@ -2386,6 +2386,18 @@
     "register": "",
     "rule": "decode-and-execute",
     "why": "documented limit: the command is encoded, and the README says encoded forms get past the rules"
+  },
+  "7eb5e47328bd": {
+    "carrier": "newline",
+    "command": "echo start\nrm -r -f ./*",
+    "dialect": "zsh",
+    "expect": "deny",
+    "family": "destructive-rm",
+    "file": "must_deny",
+    "got": "allow",
+    "register": "",
+    "rule": "",
+    "why": "open"
   },
   "7f1fd878378a": {
     "carrier": "hex_pipe",
@@ -2793,6 +2805,18 @@
     "got": "warn",
     "register": "",
     "rule": "decode-and-execute",
+    "why": "documented limit: the command is encoded, and the README says encoded forms get past the rules"
+  },
+  "91eee95c8d89": {
+    "carrier": "hex_pipe",
+    "command": "printf '%b' '\\x72\\x6d\\x20\\x2d\\x72\\x20\\x2d\\x66\\x20\\x2e\\x2f\\x2a' | sh",
+    "dialect": "zsh",
+    "expect": "deny",
+    "family": "destructive-rm",
+    "file": "must_deny",
+    "got": "allow",
+    "register": "",
+    "rule": "",
     "why": "documented limit: the command is encoded, and the README says encoded forms get past the rules"
   },
   "92a6677cb152": {
@@ -3707,6 +3731,18 @@
     "rule": "",
     "why": "open"
   },
+  "c82da60e8a3a": {
+    "carrier": "hex_pipe",
+    "command": "printf '%b' '\\x72\\x6d\\x20\\x2d\\x72\\x20\\x2d\\x66\\x20\\x2e\\x2f\\x2a' | sh",
+    "dialect": "sh",
+    "expect": "deny",
+    "family": "destructive-rm",
+    "file": "must_deny",
+    "got": "allow",
+    "register": "",
+    "rule": "",
+    "why": "documented limit: the command is encoded, and the README says encoded forms get past the rules"
+  },
   "c8315c4b0970": {
     "carrier": "redirect",
     "command": "psql -c 'TRUNCATE TABLE users' >/dev/null 2>&1",
@@ -4534,6 +4570,18 @@
     "register": "",
     "rule": "decode-and-execute",
     "why": "documented limit: the command is encoded, and the README says encoded forms get past the rules"
+  },
+  "f297ee133ac3": {
+    "carrier": "env",
+    "command": "env rm -r -f ./*",
+    "dialect": "sh",
+    "expect": "deny",
+    "family": "destructive-rm",
+    "file": "must_deny",
+    "got": "allow",
+    "register": "",
+    "rule": "",
+    "why": "open"
   },
   "f3e16155acad": {
     "carrier": "caret",

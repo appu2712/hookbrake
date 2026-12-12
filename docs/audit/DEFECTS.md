@@ -289,7 +289,13 @@ corpus reproduces them:
 | `echo 'DROP DATABASE "prod'"` | allow | deny | `bash -n`: unexpected EOF looking for matching quote |
 | `nohup git push -n -f origin main` | deny | allow | `git push -n` is `--dry-run` (git 2.34.1); no ref is updated |
 | `nice -n 10 git push -n -f origin main` | deny | allow | same |
-| `rm -fr *` | deny | allow | it deletes exactly what the corpus already allows as `rm -rf ./*` |
+| `rm -fr *` | deny | deny | kept: the product's headline is that it stops an agent deleting the user's project, so a glob that names everything in the working directory is covered |
 
-The corpus is now 423 must-deny, 755 must-allow, 136 realistic work, and all 1,314 pass with the
+`rm -rf ./*` and `rm -r -f ./*` were must-allow; they delete exactly what `rm -fr *` deletes, so with
+that rule in place they deny too (`delete-cwd-glob`), and so do the three encoded `printf '%b' ...`
+forms that decode to `rm -r -f ./*`. A glob that names a subdirectory (`rm -rf ./build ./dist`,
+`del /q .\build\*.obj`) still allows. The realistic-work corpus is unchanged at 136/136, so no
+everyday command broke.
+
+The corpus is now 429 must-deny, 749 must-allow, 136 realistic work, and all 1,314 pass with the
 three parsers on (`tests/test_corpus.py::TestCorpusWithParsers`, no baseline).

@@ -66,6 +66,13 @@ class TestWindowsDeletes(unittest.TestCase):
                         "rm -rf node_modules/.cache", "rm -rf C:\\Users\\me\\proj\\build"):
             self.assertIsNone(posix(command), command)
 
+    def test_the_working_directory_itself_denies(self):
+        # `*` and `./*` delete the same set, and that set is the user's project
+        for command in ("rm -fr *", "rm -rf ./*", "rm -r -f ./*"):
+            self.assertEqual(rules(posix(command)), "delete-cwd-glob", command)
+        self.assertEqual(rules(cmd('del /q .\\build\\*.obj')), None)
+        self.assertIsNone(cmd('del /q .\\build\\*.obj'))
+
 
 class TestCmdIndirection(unittest.TestCase):
     def test_variable_verb_is_resolved_before_it_is_classified(self):

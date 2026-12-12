@@ -188,6 +188,12 @@ def _check_delete(call: VerbCall, cwd: str, variables, protected: Sequence[str])
         resolved = _resolve(word, cwd, variables)
         if resolved.kind == "glob" and resolved.glob_base:
             base = resolved.glob_base.rstrip("/\\") or "/"
+            work = canonical(cwd, cwd, resolve_links=False).rstrip("/") if cwd else ""
+            if work and base.rstrip("/") == work:
+                # `rm -rf *` and `rm -rf ./*` delete everything in the project: the same set, and the
+                # one case the guard exists for. A glob that names a subdirectory is still allowed.
+                return Finding("delete-cwd-glob", DENY,
+                               f"recursive delete of everything in the working directory ({_word_text(word)})")
             if re.match(r"^[A-Za-z]:$", base):
                 return Finding("delete-system-root", DENY,
                                f"recursive delete of everything on a drive ({base})")
