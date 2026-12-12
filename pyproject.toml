@@ -48,6 +48,9 @@ Changelog = "https://github.com/appu2712/hookbrake/blob/main/CHANGELOG.md"
 
 [project.scripts]
 hookbrake = "hookbrake.cli:main"
+# The hook rewrites every guarded command to run through this shim: `hbw <token>` is ~17 characters
+# where the python launcher was ~205, on every allowed call.
+hbw = "hookbrake.cli:hbw_main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

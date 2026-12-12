@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import shutil
 import sys
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -29,6 +30,18 @@ def already_wrapped(command: str) -> bool:
     return "hookbrake" in low and ("wrap" in low or " hook " in low)
 
 
+def shim_on_path() -> Optional[str]:
+    """The `hbw` console script, when this host can find it.
+
+    A GUI-launched host can start with a PATH that has no user bin directory, so this is a check and
+    not an assumption: when it returns nothing the rewrite falls back to the python launcher, which
+    needs nothing but the interpreter path.
+    """
+    if os.environ.get("HOOKBRAKE_NO_SHIM"):
+        return None
+    return shutil.which("hbw")
+
+
 def rewrite_run_command(
     args: Dict[str, Any], *, session_id: str, cmds_dir: Path, python: Optional[str] = None
 ) -> Optional[Dict[str, Any]]:
@@ -42,12 +55,19 @@ def rewrite_run_command(
         return None  # background servers must stream; never wrap twice
     try:
         data = command.encode("utf-8")
-        name = hashlib.sha256(data).hexdigest()[:20] + ".cmd"
+        name = hashlib.sha256(data).hexdigest()[:12] + ".cmd"
         cmds_dir.mkdir(parents=True, exist_ok=True)
         path = cmds_dir / name
         path.write_bytes(data)
     except (OSError, UnicodeEncodeError):
         return None  # fail open to the plain command: the hook never breaks the host
+    token = path.stem
+    shim = shim_on_path()
+    if shim:
+        # The shim resolves the token to the same file and calls the same entry point. The rewrite is
+        # `hbw <token>` (~17 characters) instead of the launcher (~205), on every guarded call.
+        amp = "& " if os.name == "nt" else ""
+        return {"CommandLine": f"{amp}{_quote(shim)} {token}"}
     exe = python or sys.executable or "python"
     amp = "& " if os.name == "nt" else ""
     new = f"{amp}{_quote(exe)} -c {_quote(LAUNCH_CODE)} wrap --session {_quote(session_id)} --cmd-file {_quote(str(path))}"

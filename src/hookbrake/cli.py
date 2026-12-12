@@ -917,6 +917,29 @@ def _handle_install(args: argparse.Namespace) -> int:
     return 0
 
 
+def hbw_main(argv: Optional[list] = None) -> int:
+    """`hbw <token>`: the short form the hook rewrites a guarded command into.
+
+    The hook saves the command's exact bytes under the HookBrake home and hands the host this token,
+    so the rewrite costs ~17 characters instead of a python launcher. Everything else is the same
+    call: `wrap --cmd-file`, with the same default session, the same exit code and the same stdin.
+    """
+    args = list(sys.argv[1:] if argv is None else argv)
+    if len(args) != 1 or args[0].startswith("-"):
+        sys.stderr.write("hbw: usage: hbw <token>\n")
+        return 2
+    token = args[0].strip()
+    if not re.fullmatch(r"[0-9a-f]{8,64}", token):
+        sys.stderr.write("hbw: not a command token\n")
+        return 2
+    cfg = load_config()
+    path = cfg.artifacts_dir.parent / "cmds" / f"{token}.cmd"
+    if not path.is_file():
+        sys.stderr.write("hbw: that command token has no saved command\n")
+        return 2
+    return main(["wrap", "--session", _default_wrap_session(), "--cmd-file", str(path)])
+
+
 def _default_wrap_session() -> str:
     """Per-project (and per-CI-run) default so unrelated wrap calls do not share loop history."""
     import hashlib
