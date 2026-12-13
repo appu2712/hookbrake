@@ -111,7 +111,9 @@ class TestWrapCmdFileEndToEnd(unittest.TestCase):
             script = "printf '%s|%s' \"$PWD\" \"$HB_T_MARKER\"\n"
             f = Path(d) / "cmd.sh"
             f.write_text(script, encoding="utf-8")
+            # Pinned to hold: this test asserts the documented hold-mode newline normalisation.
             env = dict(os.environ, PYTHONPATH=str(src), HOOKBRAKE_HOME=str(Path(d) / "hb-home"),
+                       HOOKBRAKE_WRAP_MODE="hold",
                        HB_T_MARKER="mark-1")
             p = subprocess.run(
                 [sys.executable, "-c",
@@ -187,7 +189,10 @@ class TestDocumentedNonPreservation(unittest.TestCase):
         f.write_bytes(script if isinstance(script, bytes) else script.encode())
         buf, err = io.StringIO(), io.StringIO()
         cfg = HookBrakeConfig(home_dir=Path(d) / "hb-home")
-        with mock.patch("hookbrake.cli.load_config", return_value=cfg), \
+        # Pinned to hold: the trailing-newline normalisation asserted below is the hold-mode contract, and an
+        # inherited HOOKBRAKE_WRAP_MODE=stream in the developer's shell changed what was under test.
+        with mock.patch.dict(os.environ, {"HOOKBRAKE_WRAP_MODE": "hold"}), \
+             mock.patch("hookbrake.cli.load_config", return_value=cfg), \
              mock.patch("sys.stdout", buf), mock.patch("sys.stderr", err):
             rc = main(["wrap", "--cmd-file", str(f)])
         return rc, buf.getvalue(), err.getvalue()
