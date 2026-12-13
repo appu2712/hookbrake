@@ -26,10 +26,20 @@ def test_a1_one_character_shrink_is_not_a_saving():
     assert "under one token" in d.reason
 
 
-# ------------------------------------------------------------------ A2: cost ratio is never negative
-def test_a2_cost_ratio_is_clamped_at_zero():
+# ------------------------------------------------------------------ A2: no clamp, no extrapolated credit
+def test_a2_out_of_domain_extrapolation_is_refused_not_clamped():
+    """This test used to assert `cost_ratio >= 0.0 and compact is True`, which was the clamp written down as a
+    fix. The review rejected the clamp, so the test was wrong rather than the code: the same fixture is the
+    model extrapolating (cost ratio -0.283), and the honest answer is to refuse it with that reason."""
     d = profit.gate(200000, 1000, 5, 120000)
-    assert d.cost_ratio >= 0.0
+    assert d.cost_ratio < 0.0
+    assert d.compact is False
+    assert "outside the fitted model" in d.reason
+
+
+def test_a2_in_domain_saving_is_still_admitted():
+    d = profit.gate(60000, 40000, 1, 120000)
+    assert 0.0 <= d.cost_ratio <= 1.0
     assert d.compact is True
 
 

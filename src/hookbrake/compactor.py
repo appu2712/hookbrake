@@ -101,7 +101,11 @@ class CompactionResult:
 
     @property
     def chars_saved(self) -> int:
-        return max(0, self.original_chars - self.final_chars)
+        """Signed: a replacement larger than the original reports a negative saving (audit A2).
+
+        The 0.5.x property floored this at zero, so a payload that grew recorded no cost at all.
+        """
+        return self.original_chars - self.final_chars
 
 
 def _collapse_lockfile_diffs(text: str) -> Optional[str]:

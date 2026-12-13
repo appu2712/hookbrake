@@ -39,8 +39,8 @@ def x_factor(chars_before: int, chars_after: int, calls_after: int, run_tokens: 
     """X, the modelled share of the run the saved characters would have been re-billed in."""
     if run_tokens <= 0:
         return 0.0
-    saved_tokens = max(0, chars_before - chars_after) / CHARS_PER_TOKEN
-    return saved_tokens * (max(0, calls_after) + 1) / float(run_tokens)
+    saved_tokens = (chars_before - chars_after) / CHARS_PER_TOKEN
+    return saved_tokens * (calls_after + 1) / float(run_tokens)
 
 
 def predict_token_ratio(x: float) -> float:
@@ -88,7 +88,10 @@ def gate(chars_before: int, chars_after: int, calls_after: int, run_tokens: int,
 
     Invalid input, an unknown run size, a candidate that does not shrink, or a predicted saving under one token
     all return "do not compact" with the reason, so a caller never has to guard the call (findings A1-A3). The
-    cost ratio is clamped at zero: the model must not report a saving larger than the whole cost (finding A2).
+    cost ratio is reported signed. The shipped 0.5.x code clamped it at zero, which turned "the model is
+    extrapolating past its fit" into "the saving is exactly the whole cost" and let the gate accept it (finding
+    A2). A negative ratio is now a domain violation: the candidate is refused with that reason instead of being
+    credited.
     """
     if min_saving_pct is not None:  # legacy alias, same meaning
         max_cost_ratio_pct = min_saving_pct
@@ -99,11 +102,16 @@ def gate(chars_before: int, chars_after: int, calls_after: int, run_tokens: int,
         return GateDecision(False, 0.0, 1.0, 1.0, "compaction would not shrink the output")
     x = x_factor(chars_before, chars_after, calls_after, run_tokens)
     token_ratio = predict_token_ratio(x)
-    cost_ratio = max(0.0, predict_cost_ratio(token_ratio))
+    cost_ratio = predict_cost_ratio(token_ratio)
     saved_tokens = (chars_before - chars_after) / CHARS_PER_TOKEN * (calls_after + 1)
     if saved_tokens < 1.0:
         return GateDecision(False, x, token_ratio, cost_ratio,
                             "the predicted saving is under one token, so there is nothing to save")
+    if cost_ratio < 0.0:
+        return GateDecision(False, x, token_ratio, cost_ratio,
+                            f"predicted cost ratio {cost_ratio:.3f} is outside the fitted model's domain "
+                            f"(the fit covers [0, 1]); the model is extrapolating, so this candidate is refused "
+                            f"rather than credited")
     threshold = max_cost_ratio_pct / 100.0
     if cost_ratio > threshold:
         return GateDecision(False, x, token_ratio, cost_ratio,

@@ -130,10 +130,44 @@ Still open, by file and line so they cannot disappear:
 
 - **Repo-wide sweep for the `crossed` shape** (a flag set independently of whether its consuming branch runs).
   Only `_run_stream` has been checked. Not started.
-- **`src/hookbrake/profit.py:42-43`** clamps `saved_tokens` with `max(0, chars_before - chars_after)` and clamps
-  the call count, and `gate()` clamps the cost ratio with `max(0.0, predict_cost_ratio(...))`. The review rejected
-  exactly this flooring. It belongs to the A2 replacement, not fixed by the controller module alone.
-- **`src/hookbrake/compactor.py:104`** `chars_saved` property floors at zero, so a payload that grew reports zero
-  rather than a negative saving.
+- **`src/hookbrake/profit.py`** clamps removed (13 Dec). `x_factor` no longer floors the saved characters or the
+  call count, and `gate()` no longer clamps the cost ratio with `max(0.0, ...)`. A negative ratio is now a domain
+  violation: the candidate is refused with "outside the fitted model's domain" instead of being credited. The A2
+  test that asserted `cost_ratio >= 0.0 and compact is True` was the clamp written down as a fix and was changed
+  to the refusal; that is a test correction, recorded as such, not a test bent to match code.
+- **`src/hookbrake/compactor.py:103-108`** `chars_saved` is signed (13 Dec). It floored at zero, so a payload that
+  grew recorded no cost. Consumers (`audit.py`, `cli.py`) sum or print it, so a negative value now reads as the
+  loss it is.
 - **The fitted curve is still the live gate** (`profit_gate`), kept for comparison. Removing it is the next step
   once the controller can bound its terms.
+
+### Definition of done for leaving shadow mode
+
+The controller stays a shadow pass until all four of these hold. Stated now, while it is cheap to state:
+
+1. **Every sign-bearing term returns a bound, from a named source.** `extra_model_calls`, `extra_tool_calls` and
+   `polling` must come from the section 4 usage collectors (per-turn `Usage` on Codex, status-line JSON on Claude,
+   the `stats` block on Gemini), not from a constant. `host_capability` must come from the host capability matrix
+   with the version it was checked against. `calibration` must come from a measured token count on a corpus that
+   includes CJK, not from a per-character factor.
+2. **A recorded divergence window.** Shadow verdicts and live gate verdicts are compared over at least 200
+   decisions on real sessions, with every disagreement attributed to a term value rather than to a bug.
+3. **No permissive disagreement.** Zero cases where the controller admits a candidate the live gate refuses. A
+   controller that is more permissive than the thing it replaces is the failure mode this work exists to remove.
+4. **The flip is one commit** that changes this paragraph and the line below, so the change of authority is
+   visible in history rather than implied by a flag default.
+
+### The fitted curve is still the live gate
+
+`profit_gate` (the fitted cost-ratio model in `profit.py`) still decides what is emitted. It now refuses
+out-of-domain extrapolation instead of clamping it, but it is still the fitted curve. The controller replaces it
+only at the flip described above.
+
+### The `crossed` sweep
+
+Swept `src/hookbrake/wrapper.py` for flags assigned in one branch and consumed in another: `crossed` (fixed: now
+consumed on both the compaction-on and compaction-off paths), `compact_redirect` (assigned and consumed in the same
+block), `_rok` (same block), `v2_unknown` (consumed by the `if compact and combined` branch that follows
+unconditionally), and the three `compact = False` sites (each followed by an unconditional re-read of `compact`).
+No other instance of the shape was found in that module. `cli.py`, `state.py`, `adapters.py` and the remaining
+modules were not swept; that is recorded as unstarted rather than clean.

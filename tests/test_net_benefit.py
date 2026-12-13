@@ -166,3 +166,31 @@ def test_shadow_pass_records_a_verdict_without_changing_output(tmp_path):
     assert rows, "no shadow verdict recorded"
     assert rows[-1][0] == "rejected"
     assert "cannot bound" in rows[-1][1] or "unknown" in rows[-1][1]
+
+
+# ------------------------------------------------ every named term must reject when it is UNKNOWN
+# A term that silently acquires a default later is the failure this design exists to prevent, so each one is
+# tested on its own rather than through a single representative.
+@pytest.mark.parametrize("term, fragment", [
+    ("fresh_cached_split", "fresh_cached_split"),
+    ("extra_model_calls", "extra_model_calls"),
+    ("extra_tool_calls", "extra_tool_calls"),
+    ("polling", "polling"),
+    ("host_capability", "host_capability"),
+    ("information_loss", "information loss"),
+    ("calibration", "calibration"),
+])
+def test_each_unknown_sign_term_rejects_and_is_named(term, fragment):
+    d = decide(original_tokens=40_000, optimized_tokens=8_000, **_bounded(**{term: UNKNOWN}))
+    assert d.admitted is False, term
+    assert fragment in d.reason, (term, d.reason)
+
+
+@pytest.mark.parametrize("field", ["retrieval_probability", "retrieval_tokens",
+                                   "rerun_probability", "rerun_tokens"])
+def test_each_unknown_recovery_field_rejects_and_is_named(field):
+    kwargs = dict(retrieval_probability=0.0, retrieval_tokens=0, rerun_probability=0.0, rerun_tokens=0)
+    kwargs[field] = UNKNOWN
+    d = decide(original_tokens=40_000, optimized_tokens=8_000, **_bounded(recovery=Recovery(**kwargs)))
+    assert d.admitted is False, field
+    assert field in d.reason, (field, d.reason)
