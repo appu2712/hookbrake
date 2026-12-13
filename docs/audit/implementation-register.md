@@ -967,3 +967,20 @@ The distinction is position, not wording, so an ambiguous real command is not le
 **Still open in section 5:** C18 (legitimate test additions raise the tampering notice), C19 (MCP payload sent twice,
 blocked on a live host for the exposure half), C20 (Cursor `modified_output` undocumented, needs a live check), and the
 remaining feature and CLI verification.
+
+## Fourth directive, milestone 9: section 5, C18
+
+Status: FIXED_TESTED for the wording; the non-blocking, once-per-path behaviour was already correct and is unchanged.
+Two of the three new tests fail at `aa0f725` and all three pass after.
+
+**C18 — a legitimate test addition raised a notice that read as suspicion.** The notice said "If it is only there to
+make failing tests pass ... do not ship it", which lands on exactly the tasks where adding a test is the right work.
+It is now headed "HookBrake information", says that adding or extending tests is normal work, names the one pattern
+worth avoiding, and leaves the judgement with the reader. The `kind` classifier in the guard log accepts both the old
+and the new heading, so existing log parsing is unaffected.
+
+**Section 5 status after this milestone.** Fixed and fixture-tested: C3 (widened), C7, C8, C9, C10, C11, C16, C18.
+Still REPRODUCED and unfixed: C19 (the MCP payload is sent in both `content[0].text` and `structuredContent`; the
+exposure half needs a live host to measure, so only the duplication is verifiable here) and C20 (Cursor
+`modified_output` is undocumented; needs a live check). The remaining feature and CLI verification from section 5 is
+not done.

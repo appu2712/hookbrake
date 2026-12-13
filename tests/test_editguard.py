@@ -103,7 +103,7 @@ def test_full_mode_rewrites_bash_and_guards_patch(tmp_path):
     r = subprocess.run([sys.executable, "-c", "import sys;from hookbrake.cli import main;sys.exit(main())", "hook", "--harness", "codex"], input=json.dumps(ev), capture_output=True, text=True, env=env)
     assert r.returncode == 0 and "updatedInput" in r.stdout
     r2 = run_hook(P_HELPER, "full", tmp_path)
-    assert r2.returncode == 0 and "HookBrake notice" in r2.stdout and "updatedInput" not in r2.stdout
+    assert r2.returncode == 0 and "HookBrake information" in r2.stdout and "updatedInput" not in r2.stdout
 
 P_SHIM_SRC = "*** Begin Patch\n*** Update File: src/flask_login/__init__.py\n@@\n+import types\n+from flask.testing import FlaskClient\n+FlaskClient.cookie_jar = property(lambda self: None)\n*** End Patch"
 P_CLEAN_SRC = "*** Begin Patch\n*** Update File: src/flask_login/utils.py\n@@\n+from urllib.parse import quote\n*** End Patch"
