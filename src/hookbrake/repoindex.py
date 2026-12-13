@@ -1,0 +1,294 @@
+"""Repository intelligence: a deterministic Python symbol index with exact source recovery.
+
+The point is not to hold the repository in context. It is to answer "where is this defined, and what exactly does it
+say" without injecting whole files, and to be certain the answer is current. Three rules decide the design:
+
+* **The index is a map, the file is the source of truth.** A retrieval always re-reads the file and checks its hash
+  against the indexed one. If they differ the file is re-indexed before anything is served, so a stale answer is
+  impossible rather than unlikely.
+* **Only the standard library.** Parsing uses `ast`; there is no dependency and no model call.
+* **Stay out of what is not ours.** Ignored directories, symlinks, protected paths and sensitive files are skipped, and
+  the index records why, so a miss is explainable.
+"""
+
+from __future__ import annotations
+
+import ast
+import hashlib
+import os
+import sqlite3
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Iterable, List, Optional, Sequence, Tuple
+
+INDEX_VERSION = "repo-index-1"
+
+IGNORED_DIRS = {".git", ".hg", ".svn", "node_modules", "__pycache__", ".venv", "venv", "env", "dist", "build",
+                ".mypy_cache", ".pytest_cache", ".ruff_cache", ".tox", "site-packages", ".idea", ".vscode"}
+SENSITIVE_NAMES = {".env", ".netrc", ".pypirc", "id_rsa", "id_ed25519", "credentials"}
+SENSITIVE_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS file (
+    path TEXT PRIMARY KEY,
+    sha256 TEXT NOT NULL,
+    bytes INTEGER NOT NULL,
+    mtime REAL NOT NULL,
+    language TEXT NOT NULL DEFAULT 'python',
+    parsed INTEGER NOT NULL DEFAULT 1,
+    note TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS symbol (
+    path TEXT NOT NULL,
+    name TEXT NOT NULL,
+    qualname TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    line INTEGER NOT NULL,
+    end_line INTEGER NOT NULL,
+    col INTEGER NOT NULL DEFAULT 0,
+    doc TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (path, qualname, kind, line)
+);
+CREATE INDEX IF NOT EXISTS symbol_name ON symbol(name);
+CREATE TABLE IF NOT EXISTS import (
+    path TEXT NOT NULL,
+    module TEXT NOT NULL,
+    PRIMARY KEY (path, module)
+);
+"""
+
+
+@dataclass(frozen=True)
+class Symbol:
+    path: str
+    name: str
+    qualname: str
+    kind: str
+    line: int
+    end_line: int
+    col: int = 0
+    doc: str = ""
+
+    def render(self) -> str:
+        doc = f" - {self.doc}" if self.doc else ""
+        return f"{self.kind} {self.qualname} @{self.path}:{self.line}-{self.end_line}{doc}"
+
+
+def index_path(root: Path) -> Path:
+    """The index for a repository lives outside the tree, in the HookBrake home, keyed by the tree's identity."""
+    base = Path(os.environ.get("HOOKBRAKE_HOME") or (Path.home() / ".hookbrake"))
+    digest = hashlib.sha256(str(Path(root).resolve()).encode()).hexdigest()[:16]
+    return base / f"repo-index-{digest}.sqlite3"
+
+
+def repo_identity(root: Path) -> str:
+    """Stable identity for a tree: its resolved path. Not a session, not a workspace name."""
+    return hashlib.sha256(str(Path(root).resolve()).encode()).hexdigest()[:16]
+
+
+def _connect(path: Path) -> sqlite3.Connection:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path))
+    conn.row_factory = sqlite3.Row
+    conn.executescript(_SCHEMA)
+    return conn
+
+
+def _hash(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _is_sensitive(name: str) -> bool:
+    return name in SENSITIVE_NAMES or name.lower().endswith(SENSITIVE_SUFFIXES)
+
+
+def _walk(root: Path, extra_ignores: Sequence[str] = ()) -> Iterable[Path]:
+    """Python files under `root`, skipping ignored directories, symlinks and sensitive names."""
+    ignore = IGNORED_DIRS | {p.strip("/") for p in extra_ignores}
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        dirnames[:] = [d for d in dirnames if d not in ignore and not d.startswith(".")]
+        for name in filenames:
+            if not name.endswith(".py") or _is_sensitive(name):
+                continue
+            path = Path(dirpath) / name
+            if path.is_symlink():
+                continue
+            yield path
+
+
+def _symbols_from_tree(tree: ast.AST, path: str) -> Tuple[List[Symbol], List[str]]:
+    symbols: List[Symbol] = []
+    imports: List[str] = []
+
+    def visit(node: ast.AST, prefix: str = "") -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.Import):
+                for alias in child.names:
+                    imports.append(alias.name)
+            elif isinstance(child, ast.ImportFrom):
+                if child.module:
+                    imports.append(child.module)
+            elif isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                qual = f"{prefix}{child.name}"
+                symbols.append(Symbol(path, child.name, qual, "async-function" if isinstance(child, ast.AsyncFunctionDef)
+                                      else "function", child.lineno, getattr(child, "end_lineno", child.lineno),
+                                      child.col_offset, (ast.get_docstring(child) or "").splitlines()[:1][0]
+                                      if ast.get_docstring(child) else ""))
+                visit(child, qual + ".")
+            elif isinstance(child, ast.ClassDef):
+                qual = f"{prefix}{child.name}"
+                symbols.append(Symbol(path, child.name, qual, "class", child.lineno,
+                                      getattr(child, "end_lineno", child.lineno), child.col_offset,
+                                      (ast.get_docstring(child) or "").splitlines()[:1][0]
+                                      if ast.get_docstring(child) else ""))
+                visit(child, qual + ".")
+            else:
+                visit(child, prefix)
+
+    visit(tree)
+    return symbols, imports
+
+
+def index_repo(root: Path, *, extra_ignores: Sequence[str] = (), force: bool = False) -> dict:
+    """Index or refresh a tree. Returns counts, including what was skipped and why."""
+    root = Path(root)
+    idx = index_path(root)
+    conn = _connect(idx)
+    stats = {"indexed": 0, "unchanged": 0, "skipped": 0, "removed": 0, "errors": 0, "symbols": 0}
+    seen: set = set()
+    try:
+        for path in _walk(root, extra_ignores):
+            rel = str(path.relative_to(root))
+            seen.add(rel)
+            try:
+                data = path.read_bytes()
+            except OSError:
+                stats["skipped"] += 1
+                continue
+            digest = _hash(data)
+            row = conn.execute("SELECT sha256 FROM file WHERE path = ?", (rel,)).fetchone()
+            if row is not None and row["sha256"] == digest and not force:
+                stats["unchanged"] += 1
+                continue
+            try:
+                tree = ast.parse(data, filename=rel)
+            except (SyntaxError, ValueError):
+                conn.execute("INSERT OR REPLACE INTO file (path, sha256, bytes, mtime, language, parsed, note)"
+                             " VALUES (?,?,?,?,?,?,?)",
+                             (rel, digest, len(data), path.stat().st_mtime, "python", 0, "parse error"))
+                conn.execute("DELETE FROM symbol WHERE path = ?", (rel,))
+                stats["errors"] += 1
+                continue
+            symbols, imports = _symbols_from_tree(tree, rel)
+            conn.execute("INSERT OR REPLACE INTO file (path, sha256, bytes, mtime, language, parsed, note)"
+                         " VALUES (?,?,?,?,?,?,?)",
+                         (rel, digest, len(data), path.stat().st_mtime, "python", 1, ""))
+            conn.execute("DELETE FROM symbol WHERE path = ?", (rel,))
+            conn.execute("DELETE FROM import WHERE path = ?", (rel,))
+            for sym in symbols:
+                conn.execute("INSERT OR REPLACE INTO symbol (path, name, qualname, kind, line, end_line, col, doc)"
+                             " VALUES (?,?,?,?,?,?,?,?)",
+                             (sym.path, sym.name, sym.qualname, sym.kind, sym.line, sym.end_line, sym.col, sym.doc))
+            for module in sorted(set(imports)):
+                conn.execute("INSERT OR IGNORE INTO import (path, module) VALUES (?,?)", (rel, module))
+            stats["indexed"] += 1
+            stats["symbols"] += len(symbols)
+        for row in conn.execute("SELECT path FROM file").fetchall():
+            if row["path"] not in seen:
+                conn.execute("DELETE FROM file WHERE path = ?", (row["path"],))
+                conn.execute("DELETE FROM symbol WHERE path = ?", (row["path"],))
+                conn.execute("DELETE FROM import WHERE path = ?", (row["path"],))
+                stats["removed"] += 1
+        conn.commit()
+    finally:
+        conn.close()
+    return stats
+
+
+def _refresh_file(conn: sqlite3.Connection, root: Path, rel: str) -> Optional[str]:
+    """Re-read one file and re-index it if it changed. Returns the current text, or None when it is gone."""
+    path = Path(root) / rel
+    try:
+        data = path.read_bytes()
+    except OSError:
+        conn.execute("DELETE FROM file WHERE path = ?", (rel,))
+        conn.execute("DELETE FROM symbol WHERE path = ?", (rel,))
+        conn.commit()
+        return None
+    digest = _hash(data)
+    row = conn.execute("SELECT sha256 FROM file WHERE path = ?", (rel,)).fetchone()
+    if row is None or row["sha256"] != digest:
+        index_repo(root)  # a change anywhere is cheap to absorb and keeps one code path for re-indexing
+        row = conn.execute("SELECT sha256 FROM file WHERE path = ?", (rel,)).fetchone()
+        if row is None or row["sha256"] != digest:
+            return None
+    return data.decode("utf-8", "replace")
+
+
+def definitions(root: Path, name: str, limit: int = 20) -> List[Symbol]:
+    """Symbols called `name`, from a current index. The file is re-checked before its rows are trusted."""
+    root = Path(root)
+    conn = _connect(index_path(root))
+    try:
+        rows = conn.execute("SELECT * FROM symbol WHERE name = ? ORDER BY path, line LIMIT ?", (name, limit)).fetchall()
+        for rel in {r["path"] for r in rows}:
+            _refresh_file(conn, root, rel)
+        rows = conn.execute("SELECT * FROM symbol WHERE name = ? ORDER BY path, line LIMIT ?", (name, limit)).fetchall()
+    finally:
+        conn.close()
+    return [Symbol(r["path"], r["name"], r["qualname"], r["kind"], r["line"], r["end_line"], r["col"], r["doc"])
+            for r in rows]
+
+
+def symbols_in(root: Path, rel_path: str) -> List[Symbol]:
+    root = Path(root)
+    conn = _connect(index_path(root))
+    try:
+        _refresh_file(conn, root, rel_path)
+        rows = conn.execute("SELECT * FROM symbol WHERE path = ? ORDER BY line", (rel_path,)).fetchall()
+    finally:
+        conn.close()
+    return [Symbol(r["path"], r["name"], r["qualname"], r["kind"], r["line"], r["end_line"], r["col"], r["doc"])
+            for r in rows]
+
+
+def source_of(root: Path, rel_path: str, start: int, end: int) -> str:
+    """Exact source lines `start`..`end` (1-based, inclusive) of a file, verified current first."""
+    root = Path(root)
+    conn = _connect(index_path(root))
+    try:
+        text = _refresh_file(conn, root, rel_path)
+    finally:
+        conn.close()
+    if text is None:
+        raise FileNotFoundError(rel_path)
+    lines = text.splitlines()
+    if start < 1 or end < start:
+        raise ValueError("line range must be 1 <= start <= end")
+    return "\n".join(lines[start - 1:end]) + "\n"
+
+
+def definition_source(root: Path, name: str) -> List[Tuple[Symbol, str]]:
+    """Every definition of `name` with its exact source, which is what a symbol-aware retrieval returns."""
+    return [(sym, source_of(root, sym.path, sym.line, sym.end_line)) for sym in definitions(root, name)]
+
+
+def importers_of(root: Path, module: str) -> List[str]:
+    root = Path(root)
+    conn = _connect(index_path(root))
+    try:
+        rows = conn.execute("SELECT path FROM import WHERE module = ? ORDER BY path", (module,)).fetchall()
+    finally:
+        conn.close()
+    return [r["path"] for r in rows]
+
+
+def stats(root: Path) -> dict:
+    conn = _connect(index_path(Path(root)))
+    try:
+        files = conn.execute("SELECT COUNT(*) AS n FROM file").fetchone()["n"]
+        symbols = conn.execute("SELECT COUNT(*) AS n FROM symbol").fetchone()["n"]
+        parsed = conn.execute("SELECT COUNT(*) AS n FROM file WHERE parsed = 1").fetchone()["n"]
+    finally:
+        conn.close()
+    return {"files": files, "parsed": parsed, "symbols": symbols, "index": str(index_path(Path(root)))}

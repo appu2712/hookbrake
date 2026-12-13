@@ -1240,3 +1240,29 @@ and the compactor indexing a 400-failure log end to end.
 **Not done in section 8:** retrieval frequency, retrieved token volume, additional model calls and repeated retrieval
 are recorded by nothing yet; the artifact index has no retention policy; and the index is not yet consulted by the
 diagnostic engine when it decides between a full view and an index view.
+
+## Fifth directive, milestone 5: section 9, repository intelligence
+
+Status: implemented, fixture-tested. First increment: the Python symbol index and exact source recovery.
+
+`src/hookbrake/repoindex.py` parses Python with the standard-library `ast` and keeps a SQLite index **outside** the
+tree, keyed by the tree's resolved-path identity. It records files (path, content hash, bytes, mtime, language, whether
+it parsed, and why not), symbols (name, qualname, kind, line range, column, first docstring line) and imports.
+
+The rule that decides the design: **the index is a map, the file is the source of truth.** Every retrieval re-reads the
+file, compares its hash with the indexed one and re-indexes when they differ, so stale source cannot be served. That is
+tested directly: a file changed on disk is served with its new body, and a deleted file disappears from the index.
+
+Scope rules, each with a test: `.git`, `node_modules`, virtualenvs, caches and other build directories are skipped,
+hidden directories are skipped, symlinks are not followed, and sensitive names (`.env`, `.netrc`, keys and certificates)
+are never indexed. A file that does not parse is recorded as a parse error rather than guessed at, and its symbols are
+removed.
+
+Retrieval API: `definitions(root, name)`, `symbols_in(root, path)`, `source_of(root, path, start, end)` for exact line
+ranges, `definition_source(root, name)` returning each definition with its exact source, `importers_of(root, module)`
+and `stats(root)`.
+
+**Not done in section 9:** reference tracking beyond imports, dependency-aware source selection, content deduplication
+across the session, incremental invalidation driven by file-watch events rather than a re-check at retrieval time,
+optional parsers for other languages, and any measurement of how much repeated source injection this avoids. The
+`ast`-based index covers Python only, which is stated rather than implied.
