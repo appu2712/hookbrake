@@ -95,6 +95,10 @@ ci8               41203     35611   0.864    142.0    131.5  True/True
 - `cost`: from the price table, or `unknown` when the model is not listed.
 - `passed`: the fixture's own check before the run failed and after it passed, per arm. If the bare arm passed
   and the hookbrake arm did not, the ratio is not a saving at any price.
+- Each arm runs in its own temp directory, with a name that says nothing about the task or the arm, and the project
+  inside it is always called `proj`. A pair is marked **VOID** rather than scored when either arm's transcript names
+  the other arm's root: an agent that reads the other arm's files, or copies its solution, would otherwise score as a
+  pass. `benchmarks/test_arm_isolation.py` pins both rules.
 - A single run per arm is a data point, not a result. For anything you intend to publish, run each pair several
   times (`--arm both` repeatedly) and compare medians; the published numbers used 3-10 pairs per task.
 

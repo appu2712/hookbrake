@@ -188,8 +188,38 @@ def run_command(command: str, cwd: Path, timeout: int = 300) -> tuple[int, str]:
     return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
 
 
+def arm_workspace() -> Path:
+    """A fresh root for one arm, named after nothing.
+
+    The two arms used to share one temp directory as <task>-bare and <task>-hookbrake. A sibling
+    directory whose name contains the other arm's name is one `ls ..` away, and an agent doing
+    environment archaeology finds it: on 2026-12-13 the hookbrake arm of jsbf read ../jsbf-bare/src
+    and even ran the build inside it. Each arm now gets its own mkdtemp root with a name that says
+    nothing about the task or the arm, and the project inside it is always called "proj".
+    """
+    return Path(tempfile.mkdtemp(prefix="ws-"))
+
+
+def leaked(transcript_path: Path | None, other_root: Path | None) -> str:
+    """Return a reason if this arm's transcript mentions the other arm's root, else "".
+
+    A run that saw the other arm's files is not a measurement: a model that copies the other arm's
+    solution would score as a pass. The pair is reported void rather than scored.
+    """
+    if transcript_path is None or other_root is None or not transcript_path.exists():
+        return ""
+    text = transcript_path.read_text(encoding="utf-8", errors="replace")
+    # Either the absolute path or the root's own name: a model that walks up with `ls ../ws-ab12cd`
+    # leaves the name in the transcript without the rest of the path.
+    if str(other_root) in text:
+        return f"transcript mentions the other arm's root {other_root}"
+    if other_root.name and other_root.name in text:
+        return f"transcript mentions the other arm's root name {other_root.name}"
+    return ""
+
+
 def prepare(task: dict, workdir: Path, arm: str) -> Path:
-    dest = workdir / f"{task['name']}-{arm}"
+    dest = workdir / "proj"
     shutil.copytree(task["dir"], dest)
     for cmd in task.get("setup", []):
         run_command(cmd, dest)
@@ -375,26 +405,44 @@ def main(argv: list[str] | None = None) -> int:
 
     client = Client(args.base_url, key, args.model)
     results = []
-    workdir = Path(tempfile.mkdtemp(prefix="hb-bench-"))
     transcripts = Path(args.transcripts)
+    roots: list[Path] = []
     # Write after every row: a crash on the fifth task must not lose the four that finished.
     def flush() -> None:
         Path(args.out).write_text(json.dumps(results, indent=2))
 
     try:
         for task in tasks:
+            # One root per arm, created before either arm runs, so the second arm cannot inherit a
+            # directory the first arm already used. Names are neutral: no task name, no arm name.
+            task_roots = {arm: arm_workspace() for arm in arms}
+            roots.extend(task_roots.values())
+            rows_this_task: dict[str, dict] = {}
             for arm in arms:
                 print(f"running {task['name']} [{arm}] ...", flush=True)
-                row = run_arm(task, arm, client, args.max_turns, workdir, transcripts, price_book)
+                row = run_arm(task, arm, client, args.max_turns, task_roots[arm], transcripts, price_book)
+                rows_this_task[arm] = row
                 results.append(row)
                 flush()
                 cost = "unknown" if row["cost_usd"] is None else f"${row['cost_usd']:.4f}"
                 print(f"  {row['turns']} turns, {row['prompt_tokens']}+{row['completion_tokens']} tokens, "
                       f"{row['seconds']}s, cost {cost}, attempts {row['request_attempts']}, "
                       f"passed={row['passed']}", flush=True)
+            # A pair where either arm saw the other arm's files is void, not scored.
+            for arm, row in rows_this_task.items():
+                for other_arm, other_root in task_roots.items():
+                    if other_arm == arm:
+                        continue
+                    reason = leaked(Path(row["transcript"]) if row.get("transcript") else None, other_root)
+                    if reason:
+                        row["void"] = True
+                        row["void_reason"] = reason
+                        print(f"  VOID {task['name']} [{arm}]: {reason}", flush=True)
+                        flush()
     finally:
         if not args.keep:
-            shutil.rmtree(workdir, ignore_errors=True)
+            for root in roots:
+                shutil.rmtree(root, ignore_errors=True)
 
     flush()
     print(f"\nwrote {args.out}")
@@ -407,6 +455,11 @@ def main(argv: list[str] | None = None) -> int:
         if bare and hook:
             bt = bare["prompt_tokens"] + bare["completion_tokens"]
             ht = hook["prompt_tokens"] + hook["completion_tokens"]
+            if bare.get("void") or hook.get("void"):
+                # A pair that saw the other arm's files is not a measurement; never show its ratio.
+                print(f"{name:<12}{bt:>10}{ht:>10}{'VOID':>8}{bare['seconds']:>9}{hook['seconds']:>9}"
+                      f"  void: one arm's transcript names the other arm's root")
+                continue
             ratio = (ht / bt) if bt else float("nan")
             cost = "unknown" if bare["cost_usd"] is None or hook["cost_usd"] is None else \
                 f"${bare['cost_usd'] + hook['cost_usd']:.4f}"
