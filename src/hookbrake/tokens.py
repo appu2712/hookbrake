@@ -94,6 +94,22 @@ def estimate(text: str, model: str = "unknown") -> TokenEstimate:
                          model, CALIBRATION_VERSION, cls, "heuristic")
 
 
+def exact_estimate(text: str, model: str) -> Optional["TokenEstimate"]:
+    """Estimate from a local exact tokenizer when one is installed for `model`, else None.
+
+    `coverage` is "exact-local": exact for the payload this wrapper can see, with a local tokenizer. It is not
+    provider session accounting (no envelope, no cache accounting, no reasoning tokens), and nothing downstream may
+    present it as such.
+    """
+    from .tokenizers import count_exact
+
+    n = count_exact(text, model)
+    if n is None:
+        return None
+    cls = content_class(text)
+    return TokenEstimate(n, n, n, "exact-local", model, CALIBRATION_VERSION, cls, "exact-local")
+
+
 def estimate_tokens(text: str) -> int:
     """Point estimate, kept for callers that only need one number."""
     return estimate(text).expected

@@ -123,9 +123,24 @@ def _tokens():
     return _t
 
 
-def admission_basis(base: str, candidate: Candidate, same_class_ok: bool) -> Tuple[bool, str, int]:
-    """Step 7: profitability of the complete payload. Returns (admitted, basis, conservative token saving)."""
+def admission_basis(base: str, candidate: Candidate, same_class_ok: bool,
+                    model: str = "") -> Tuple[bool, str, int]:
+    """Step 7: profitability of the complete payload. Returns (admitted, basis, conservative token saving).
+
+    With a model whose local tokenizer is installed, the exact counts decide and the basis says `exact-local`. That
+    is exact for the payload, not for the provider session. Without one, the heuristic bound decides, and a
+    lexically-identical candidate may fall back to the character floor.
+    """
     t = _tokens()
+    if model:
+        exact_base = t.exact_estimate(base, model)
+        exact_cand = t.exact_estimate(candidate.payload, model)
+        if exact_base is not None and exact_cand is not None:
+            saved_exact = exact_base.expected - exact_cand.expected
+            if len(candidate.payload) < len(base) and saved_exact > 0:
+                return True, "exact-local", saved_exact
+            if saved_exact <= 0:
+                return False, "exact-local-unprofitable", saved_exact
     saved = t.savings_lower(base, candidate.payload)
     if len(candidate.payload) >= len(base):
         return False, "no-character-reduction", saved
@@ -165,7 +180,7 @@ def _record(name: str, base: str, payload: str, compacted_chars: int, saved: int
 
 
 def select(base: str, candidates: Sequence[Candidate], same_class_ok: bool = False,
-           original: Optional[str] = None, security_chars: int = 0) -> Selection:
+           original: Optional[str] = None, security_chars: int = 0, model: str = "") -> Selection:
     """Steps 6 to 8 for one decision: verify, admit, select. The first admissible candidate wins."""
     original = base if original is None else original
     best: Optional[Selection] = None
@@ -180,7 +195,7 @@ def select(base: str, candidates: Sequence[Candidate], same_class_ok: bool = Fal
             rec["verification"] = check.note
             rejected.append(rec)
             continue
-        admitted, basis, saved = admission_basis(base, cand, same_class_ok)
+        admitted, basis, saved = admission_basis(base, cand, same_class_ok, model=model)
         rec = _record(cand.name, base, cand.payload, cand.compacted_chars, saved, basis, cand.preservation,
                       security_chars)
         if admitted and best is None:
@@ -230,9 +245,9 @@ class Pipeline:
         return self
 
     # 6, 7 and 8. verify preservation, evaluate complete-candidate profitability, select
-    def decide(self, same_class_ok: bool = False) -> Selection:
+    def decide(self, same_class_ok: bool = False, model: str = "") -> Selection:
         self.selection = select(self.base, self.candidates, same_class_ok=same_class_ok,
-                                original=self.original, security_chars=len(self.security_notice))
+                                original=self.original, security_chars=len(self.security_notice), model=model)
         return self.selection
 
     # 9. the payload to emit, unchanged from the selected candidate

@@ -841,3 +841,25 @@ digests (exit status unchanged).
 **Not covered:** Windows and macOS execution contracts (no CI run from this environment); TTY detection and
 interactive children; and the hook (`cli.py`) path, which is a different execution model and is not part of this
 comparison.
+
+## Fourth directive, milestone 3: section 3, optional tokenizers
+
+Status: implemented, fixture-tested; no exact tokenizer installed in this environment, so every exact path here is
+exercised through an injected counter rather than a real package. That gap is stated rather than hidden.
+
+`src/hookbrake/tokenizers.py` is the seam: model identification (`family_for`), optional local loading
+(`_load_counter`, import only, no asset download, no service call), explicit unsupported-model handling, the
+dependency-free fallback (the heuristic in `tokens.py` stays the default), and calibration with per-fixture error
+measurement (`calibrate`, `calibration_summary`) over Unicode, CJK, emoji, source code and structured-data fixtures.
+
+`tokens.exact_estimate` reports `coverage="exact-local"`, and `candidate.admission_basis` accepts a `model` argument:
+with an exact counter available the exact counts decide and the record's basis is `exact-local`; without one the
+heuristic bound decides as before.
+
+Hard limits the module keeps: it never downloads a tokenizer asset and never contacts a service (tested by forbidding
+socket connects), an unsupported model returns a reason rather than a guess from a neighbouring family, and no number
+from it is described as provider session accounting. Envelope, cache and reasoning-token accounting are outside it.
+
+Measured error: unavailable, because no package is installed. `tokenizers.calibration_summary("gpt-4o")` prints
+"exact unavailable" per fixture rather than a zero error, so the register cannot read as though the heuristic had
+been validated against a real tokenizer.
