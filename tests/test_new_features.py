@@ -329,7 +329,7 @@ class McpCostTests(Base):
                                                     "remote": {"url": "https://example.invalid/mcp"}}}))
         out = io.StringIO()
         with redirect_stdout(out):
-            self.assertEqual(cli.main(["mcp-cost", "--config", str(cfgp), "--probe", "--timeout", "5", "--json"]), 0)
+            self.assertEqual(cli.main(["mcp-cost", "--config", str(cfgp), "--probe", "--trust-config", "--timeout", "5", "--json"]), 0)
         rep = json.loads(out.getvalue())
         self.assertEqual([s["server"] for s in rep["servers"]], ["fake"])
         self.assertEqual(rep["total_tools"], 2)

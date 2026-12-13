@@ -17,81 +17,49 @@ from typing import Any, List, Optional, Tuple
 
 from .tokens import estimate_tokens
 
-_JSON_MAX_ITEMS = 40
-_JSON_HEAD = 24
-_JSON_TAIL = 4
-_JSON_STR_MAX = 400
-_JSON_DEPTH = 6
-
 _DIFF_CONTEXT_EDGE = 2
-_TABLE_MIN_ROWS = 30
-_TABLE_HEAD = 12
-_TABLE_TAIL = 6
-
-# A row that mentions trouble is never dropped: if one hides in the middle of a table, that table is left alone.
-_TROUBLE = re.compile(
-    r"error|fail|warn|exception|traceback|panic|fatal|denied|refused|timeout|timed out|crash|backoff|"
-    r"unhealthy|notready|pending|evicted|oom|degraded|restart",
-    re.IGNORECASE,
-)
-# Log lines can look like a table (a timestamp, a level and a message line up). Those belong to the log path,
-# which pins failures and hints at the raw log, so a block that is mostly log lines is never table-elided.
-_LOGLINE = re.compile(
-    r"^\s*(?:\[?\d{4}-\d{2}-\d{2}|\[?\d{2}:\d{2}:\d{2}|\[?\d{1,2}/\d{1,2}/\d{2,4}|\[?\d{4}/\d{2}/\d{2})"
-)
-_COLUMNS = re.compile(r"\S\s{2,}\S")
 
 
 def _elision(n: int, what: str) -> str:
     return "... [hookbrake: {:,} {} elided] ...".format(n, what)
 
 
-def _json_value(value: Any, depth: int = 0) -> Any:
-    """Copy of a JSON value with the bulk replaced by annotated strings (the result stays valid JSON)."""
-    if isinstance(value, str):
-        if len(value) > _JSON_STR_MAX:
-            keep = _JSON_STR_MAX // 2
-            return (
-                value[:keep]
-                + f" ... [hookbrake: {len(value) - 2 * keep:,} chars elided] ... "
-                + value[-keep:]
-            )
-        return value
-    if depth >= _JSON_DEPTH:
-        if isinstance(value, dict):
-            return f"... [hookbrake: object with {len(value)} keys elided] ..."
-        if isinstance(value, list):
-            return f"... [hookbrake: list of {len(value)} items elided] ..."
-        return value
-    if isinstance(value, list):
-        if len(value) > _JSON_MAX_ITEMS:
-            head = [_json_value(v, depth + 1) for v in value[:_JSON_HEAD]]
-            tail = [_json_value(v, depth + 1) for v in value[-_JSON_TAIL:]]
-            middle = len(value) - _JSON_HEAD - _JSON_TAIL
-            return head + [f"... [hookbrake: {middle:,} more items elided] ..."] + tail
-        return [_json_value(v, depth + 1) for v in value]
-    if isinstance(value, dict):
-        return {k: _json_value(v, depth + 1) for k, v in value.items()}
-    return value
+def _no_duplicate_keys(pairs):
+    """object_pairs_hook that refuses duplicate keys instead of silently keeping the last one."""
+    seen = set()
+    for k, _ in pairs:
+        if k in seen:
+            raise ValueError(f"duplicate key {k!r}")
+        seen.add(k)
+    return dict(pairs)
+
+
+def _no_nonfinite(name):
+    raise ValueError(f"non-finite number {name}")
 
 
 def compact_json(text: str) -> Optional[str]:
-    """Shrink a large JSON document, keeping every key and the first and last items of a long list."""
+    """Shrink a large JSON document by removing insignificant whitespace, and nothing else.
+
+    Every key, item and value survives and the result parses to the same object, because the middle of a list
+    is exactly where the decisive record hides (audit finding C12). A document with duplicate keys or with
+    NaN/Infinity is left alone rather than silently rewritten (C13, C14). Number lexemes are re-serialised, so
+    1.50 becomes 1.5; the value is unchanged.
+    """
     stripped = text.strip()
     if not stripped or stripped[0] not in "{[":
         return None
     try:
-        data = json.loads(stripped)
+        data = json.loads(stripped, object_pairs_hook=_no_duplicate_keys, parse_constant=_no_nonfinite)
     except (ValueError, RecursionError):
         return None
     if not isinstance(data, (dict, list)):
         return None
-    reduced = _json_value(data)
-    if reduced == data:
-        return None
     try:
-        out = json.dumps(reduced, indent=2 if "\n" in stripped else None, ensure_ascii=False)
+        out = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
     except (TypeError, ValueError):
+        return None
+    if out == stripped:
         return None
     return out if estimate_tokens(out) < estimate_tokens(text) else None
 
@@ -128,49 +96,13 @@ def compact_diff(text: str) -> Optional[str]:
 
 
 def compact_table(text: str) -> Optional[str]:
-    """Keep the header, the first rows and the last rows of a long aligned table; elide the middle rows.
+    """Aligned tables are data, so no row is ever dropped.
 
-    A block only counts as a table when its rows line up: at least two cells split on two-or-more spaces, and
-    almost every row in the block has the same number of cells. That keeps ordinary log lines out.
+    Middle-row elision cannot tell a decisive record from filler, and the trouble-word guard only catches rows
+    that happen to use a known word (audit finding C15). Table compaction is declined: the text is returned
+    untouched so the model sees every row.
     """
-    lines = text.splitlines()
-    out: List[str] = []
-    i = 0
-    changed = False
-    while i < len(lines):
-        if not _COLUMNS.search(lines[i]):
-            out.append(lines[i])
-            i += 1
-            continue
-        j = i
-        while j < len(lines) and _COLUMNS.search(lines[j]):
-            j += 1
-        block = lines[i:j]
-        cells = [[c for c in re.split(r"\s{2,}", row.strip()) if c] for row in block]
-        widths = [len(c) for c in cells]
-        width = max(set(widths), key=widths.count)  # the usual column count; a header may differ by one
-        aligned = sum(1 for w in widths if w == width)
-        loglines = sum(1 for row in block if _LOGLINE.match(row))
-        if (
-            len(block) >= _TABLE_MIN_ROWS
-            and width >= 2
-            and aligned >= 0.9 * len(block)
-            and loglines < 0.3 * len(block)
-        ):
-            middle = block[_TABLE_HEAD : len(block) - _TABLE_TAIL]
-            if middle and not any(_TROUBLE.search(row) for row in middle):
-                out.extend(block[:_TABLE_HEAD])
-                out.append(_elision(len(middle), "table rows"))
-                out.extend(block[len(block) - _TABLE_TAIL :])
-                changed = True
-                i = j
-                continue
-        out.extend(block)
-        i = j
-    if not changed:
-        return None
-    result = "\n".join(out)
-    return result if estimate_tokens(result) < estimate_tokens(text) else None
+    return None
 
 
 _SHAPES: Tuple[Tuple[str, Any], ...] = (

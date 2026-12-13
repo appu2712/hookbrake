@@ -241,6 +241,7 @@ SETTING_INFO: Dict[str, str] = {
     "profit_gate_min_saving_pct": "Predicted cost ratio a compaction has to reach to be worth it (95 = a 5% cost saving)",
     "compact_token_gate": "Keep the original when the local token estimate says the replacement is not smaller",
     "compact_shapes": "Also shrink large JSON, diffs and aligned tables (each gated on the token estimate)",
+    "prefetch_definitions": "Append matched definitions to rg/grep output (adds tokens; off until measured)",
     "command_aware_compaction": "Never elide file-read/review output; compact bulk and test output only",
     "command_aware_hard_cap_chars": "Even never-elide output is head+tail capped above this many characters",
     "latency_log": "Log how long each hook call takes to ~/.hookbrake/latency.log (read with `hookbrake latency`); off by default",

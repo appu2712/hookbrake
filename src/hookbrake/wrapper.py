@@ -370,8 +370,13 @@ def _run_stream(
             except OSError:
                 pass
 
-    # SO-D definition prefetch (additive trailing block, same as hold).
-    tail_emit += prefetch.prefetch_block(cmd_str, combined, resolved_cwd)
+    # SO-D definition prefetch (additive trailing block, same as hold; opt-in, and counted against the
+    # saving so the recorded number matches what the model sees).
+    if cfg.prefetch_definitions:
+        _pf = prefetch.prefetch_block(cmd_str, combined, resolved_cwd)
+        if _pf:
+            tail_emit += _pf
+            chars_saved = max(0, chars_saved - len(_pf))
 
     if tail_emit:
         sys.stdout.write(("\n" if streamed and not tail_emit.startswith("\n") else "") + tail_emit)
@@ -634,7 +639,6 @@ def run_wrapped_command(
         if v2_unknown and (comp.original_chars <= 2 * cfg.compact_threshold_chars or comp.final_chars > int(0.6 * comp.original_chars)):
             comp = CompactionResult(text=combined, was_compacted=False, original_chars=len(combined), final_chars=len(combined), strategy="passthrough")
         combined = comp.text
-        chars_saved = comp.chars_saved
         strategy = comp.strategy
         if cur_sigs and prev_sigs and comp.was_compacted and comp.artifact_path is not None:
             delta = rerun_delta.describe(prev_sigs, cur_sigs)
@@ -642,7 +646,6 @@ def run_wrapped_command(
                 pointer = "[hookbrake: " + _pointer_display(comp.artifact_path, cfg.recovery_pointer) + "]"
                 reps = rerun_delta.bump_repeats(state_dir, session_id, resolved_cwd, cmd_str)
                 new_text = rerun_delta.same_failures_note(cur_sigs, pointer, repeats=reps)
-                chars_saved += max(0, len(combined) - len(new_text))
                 combined = new_text
                 strategy = strategy + "+rerun-same"
             else:
@@ -672,9 +675,12 @@ def run_wrapped_command(
             except OSError:
                 pass
 
-    # SO-D (v3e/v3f): definition prefetch - append matched definitions' source
-    # blocks to rg/grep definition-search results (append-only, capped; PREDICTION-SO1 S4).
-    combined += prefetch.prefetch_block(cmd_str, combined, resolved_cwd)
+    # SO-D (v3e/v3f): definition prefetch - append matched definitions' source blocks to rg/grep results.
+    # Opt-in only (audit finding B2), and applied before the final accounting so the recorded saving is
+    # measured against the payload that is actually printed (audit finding B1).
+    if cfg.prefetch_definitions:
+        combined += prefetch.prefetch_block(cmd_str, redact_input, resolved_cwd)
+    chars_saved = max(0, len(redact_input) - len(combined))
 
     store.attach_post_result(
         session_id=session_id,

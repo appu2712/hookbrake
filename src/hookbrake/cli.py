@@ -1154,7 +1154,13 @@ def _handle_mcp_vet(args: argparse.Namespace) -> int:
     for path in args.tools_json or []:
         servers.update(mcpcost.load_tools_json(path))
     if args.config and args.probe:
-        got, notes = mcpcost.probe_servers(mcpcost.load_server_config(args.config), timeout=args.timeout)
+        if not getattr(args, "trust_config", False):
+            sys.stderr.write(
+                "--probe starts the server programs named in the config. Review that file first, then re-run "
+                "with --trust-config. Nothing was started.\n"
+            )
+            return 2
+        got, notes = mcpcost.probe_servers(mcpcost.load_server_config(args.config), timeout=args.timeout, trusted=True)
         servers.update(got)
     if not servers:
         sys.stderr.write("Nothing to check. Give --tools-json FILE or --config FILE --probe.\n")
@@ -1215,7 +1221,15 @@ def _handle_mcp_cost(args: argparse.Namespace) -> int:
     if cfg_path:
         cfg = mcpcost.load_server_config(cfg_path)
         if args.probe:
-            got, notes = mcpcost.probe_servers(cfg, timeout=args.timeout)
+            if not getattr(args, "trust_config", False):
+                # --probe runs the commands in the file (audit finding C4). A config is untrusted input until the
+                # user says otherwise, so starting its programs needs an explicit flag on the same command line.
+                sys.stderr.write(
+                    "--probe starts the server programs named in the config. Review that file first, then re-run "
+                    "with --trust-config. Nothing was started.\n"
+                )
+                return 2
+            got, notes = mcpcost.probe_servers(cfg, timeout=args.timeout, trusted=True)
             servers.update(got)
         else:
             notes.append(
@@ -1364,7 +1378,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_mv = sub.add_parser("mcp-vet", help="Scan MCP tool names/descriptions/schemas for injection-style text (heuristic, warn only).", description="Scan MCP tool names/descriptions/schemas for injection-style text (heuristic, warn only).")
     p_mv.add_argument("--tools-json", action="append")
     p_mv.add_argument("--config", default=None)
-    p_mv.add_argument("--probe", action="store_true")
+    p_mv.add_argument("--probe", action="store_true", help="Start each server in --config to read its tools. Needs --trust-config.")
+    p_mv.add_argument("--trust-config", action="store_true", help="Required with --probe: you have reviewed this config and trust its commands to run.")
     p_mv.add_argument("--timeout", type=float, default=15.0)
     p_mv.add_argument("--json", action="store_true")
 
@@ -1374,7 +1389,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_mc = sub.add_parser("mcp-cost", help="Estimate the token cost of MCP tool lists (name, description, schema) per server and tool.", description="Estimate the token cost of MCP tool lists (name, description, schema) per server and tool.")
     p_mc.add_argument("--tools-json", action="append", help="Saved tools/list JSON ({'tools': [...]} or {server: ...}); '-' for stdin. Repeatable.")
     p_mc.add_argument("--config", default=None, help="MCP config file with mcpServers (default: ./.mcp.json if present).")
-    p_mc.add_argument("--probe", action="store_true", help="Start each stdio server in --config and read its tool list (runs those commands).")
+    p_mc.add_argument("--probe", action="store_true", help="Start each stdio server in --config and read its tool list (runs those commands; needs --trust-config).")
+    p_mc.add_argument("--trust-config", action="store_true", help="Required with --probe: you have reviewed this config and trust its commands to run.")
     p_mc.add_argument("--timeout", type=float, default=15.0, help="Seconds to wait per server reply when probing.")
     p_mc.add_argument("--top", type=int, default=5, help="Tools to list per server.")
     p_mc.add_argument("--json", action="store_true")

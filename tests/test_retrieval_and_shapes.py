@@ -184,13 +184,14 @@ class HookPathTests(Base):
 
 
 class ShapeTests(unittest.TestCase):
-    def test_json_stays_valid_and_keeps_keys(self):
+    def test_json_is_whitespace_only_and_keeps_every_item(self):
+        """Phase A: JSON compaction may not drop data. Every item survives (audit finding C12), and the
+        shrink comes from insignificant whitespace alone."""
         doc = json.dumps({"items": [{"id": i, "note": "y" * 500} for i in range(300)]}, indent=2)
         out = compact_json(doc)
         parsed = json.loads(out)
-        self.assertIn("items", parsed)
-        self.assertLess(len(parsed["items"]), 300)
-        self.assertTrue(any("elided" in str(x) for x in parsed["items"]))
+        self.assertEqual(parsed, json.loads(doc))
+        self.assertEqual(len(parsed["items"]), 300)
         self.assertLess(estimate_tokens(out), estimate_tokens(doc))
 
     def test_json_unparseable_returns_none(self):
@@ -207,12 +208,10 @@ class ShapeTests(unittest.TestCase):
         self.assertIn("unchanged diff lines elided", out)
         self.assertNotIn("ctx-20", out)
 
-    def test_table_elides_middle_rows(self):
+    def test_table_is_never_row_elided(self):
+        """Phase A: aligned tables are data, so no row is dropped (audit finding C15)."""
         table = "NAME          STATUS    AGE\n" + "".join(f"pod-{i:<10} Running   {i}d\n" for i in range(80))
-        out = compact_table(table)
-        self.assertIn("NAME", out)
-        self.assertIn("table rows elided", out)
-        self.assertIn("pod-79", out)
+        self.assertIsNone(compact_table(table))
 
     def test_table_declines_when_a_trouble_row_would_be_dropped(self):
         rows = [f"pod-{i:<10} Running   {i}d" for i in range(40)]

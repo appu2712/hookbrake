@@ -152,6 +152,35 @@ def _save_cache(path: Path, cache: Dict[str, List[float]]) -> None:
         pass
 
 
+_INDEX_OPTS = ("-i", "--index-url", "--extra-index-url", "--registry", "--find-links", "-f")
+_INDEX_ENV = re.compile(r"^(?:PIP_INDEX_URL|PIP_EXTRA_INDEX_URL|npm_config_registry)=(.+)$")
+
+
+def private_index_sources(cmd: str) -> List[str]:
+    """Index, extra-index, registry or find-links values in the command (env assignments included).
+
+    A name resolved against one of these is not the public registry's to answer, so the check reports the
+    source as unverifiable instead of asking PyPI or npm about an internal package (audit finding C3).
+    """
+    out: List[str] = []
+    for seg in _split_segments(cmd):
+        try:
+            toks = shlex.split(seg, posix=True)
+        except ValueError:
+            continue
+        for i, tok in enumerate(toks):
+            name, sep, inline = tok.partition("=")
+            if name in _INDEX_OPTS:
+                val = inline if sep else (toks[i + 1] if i + 1 < len(toks) else "")
+                if val and not val.startswith("-"):
+                    out.append(f"{name} {val}")
+                continue
+            m = _INDEX_ENV.match(tok)
+            if m:
+                out.append(f"{tok.split('=')[0]} {m.group(1)}")
+    return out
+
+
 def find_unverifiable_installs(cmd: str) -> List[str]:
     """Install arguments pointing at a URL, VCS or file source, so no registry existence check is possible."""
     out: List[str] = []
@@ -180,6 +209,9 @@ def find_unverifiable_installs(cmd: str) -> List[str]:
                 continue
             if "://" in t or t.startswith(("git+", "file:", "github:")):
                 out.append(t)
+    for src in private_index_sources(cmd):
+        if src not in out:
+            out.append(src)
     return out[:MAX_NAMES]
 
 
@@ -190,6 +222,10 @@ def unverifiable_message(sources: List[str]) -> str:
 
 
 def find_missing_packages(cmd: str, config: HookBrakeConfig) -> List[Tuple[str, str]]:
+    if private_index_sources(cmd):
+        # A private or alternate index answers for these names, not the public registry: no network lookup,
+        # and the caller reports the source as unverifiable.
+        return []
     targets = extract_install_targets(cmd)
     if not targets:
         return []

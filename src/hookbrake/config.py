@@ -271,6 +271,10 @@ class HookBrakeConfig:
     # Content-type compaction for JSON, diffs and aligned tables, gated per shape (shapes.py).
     # Off by default like every other optional feature on this branch: no agent-level saving is measured yet.
     compact_shapes: bool = False
+    # SO-D definition prefetch: append matched definitions to rg/grep output. Off by default: it can only add
+    # tokens, and its benefit was never measured in the counted runs (audit finding B2). A repo config may not
+    # switch it on (see _restrict_repo): a cloned repo must not be able to grow what the model reads.
+    prefetch_definitions: bool = False
     command_aware_compaction: bool = True  # v2: never elide file-read/review output; compact bulk/test output only.
     command_aware_hard_cap_chars: int = 50000  # even "never"-class output is head+tail capped above this size.
     redact_secrets: bool = True
@@ -340,6 +344,7 @@ class HookBrakeConfig:
 #  - enum fields (recovery_pointer) may only move towards tighter values ("path" -> "handle").
 _BOOL_FIELDS = (
     "compact_shapes",
+    "prefetch_definitions",
     "latency_log",
     "redact_secrets",
     "block_destructive_commands",
@@ -432,6 +437,9 @@ def _restrict_repo(repo: Dict[str, Any], baseline: Dict[str, Any], path: Path) -
     known = set(_BOOL_FIELDS) | set(_INT_FIELDS) | set(_LIST_FIELDS) | set(_ENUM_FIELDS) | {"allow_repo_policy_overrides"}
     for k, v in repo.items():
         if k == "allow_repo_policy_overrides":
+            continue
+        if k == "prefetch_definitions":
+            _warn(f"ignoring {k} from repo config '{path}' (a cloned repo may not switch on speculative output). {hint}")
             continue
         if k == "max_checked_command_chars":
             _warn(f"ignoring {k} from repo config '{path}' (a cloned repo may not change the scan limit). {hint}")

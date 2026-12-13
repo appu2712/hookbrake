@@ -166,9 +166,18 @@ def _rpc_session(command: str, args: List[str], env: Dict[str, str], timeout: fl
             pass
 
 
-def probe_servers(cfg: Dict[str, Dict[str, Any]], timeout: float = 15.0) -> Tuple[Dict[str, List[Dict[str, Any]]], List[str]]:
+def probe_servers(cfg: Dict[str, Dict[str, Any]], timeout: float = 15.0,
+                  trusted: bool = False) -> Tuple[Dict[str, List[Dict[str, Any]]], List[str]]:
+    """Read each stdio server's tool list by starting it.
+
+    Starting a program named in a config file is an effect, and a config is untrusted input until the user says
+    otherwise, so nothing runs unless the caller passes trusted=True after an explicit opt-in (audit finding C4).
+    """
     tools: Dict[str, List[Dict[str, Any]]] = {}
     notes: List[str] = []
+    if not trusted:
+        return tools, ["probe not run: starting the servers in a config file needs an explicit opt-in "
+                       "(--trust-config on the command line, trusted=True in code)"]
     for name, spec in cfg.items():
         cmd = spec.get("command")
         if not cmd:
