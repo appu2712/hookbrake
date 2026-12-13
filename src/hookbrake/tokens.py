@@ -1,6 +1,9 @@
 """Local token estimate with an explicit interval, used as a fail-closed gate before HookBrake replaces output.
 
-No provider tokenizer is bundled, so every number here is an estimate and says so. What the interval adds is the
+No provider tokenizer is bundled, so every number here is an estimate and says so. The interval is a HEURISTIC
+interval derived from a per-class factor table, not a mathematical bound on the true count, and the docstrings say
+"heuristic" wherever a reader might otherwise take it for a guarantee. Same-class comparisons are the only place the
+point estimate is trusted, because there the factor cancels. What the interval adds is the
 thing the audit asked for (finding A5): a candidate is only accepted when it is smaller under the *uncertain* view
 of both texts, not merely under one heuristic point estimate.
 
@@ -78,9 +81,13 @@ def estimate(text: str, model: str = "unknown") -> TokenEstimate:
         return TokenEstimate(0, 0, 0, "empty", model, CALIBRATION_VERSION, "ascii-code-or-log", "exact-empty")
     cls = content_class(text)
     k_exp, k_low, k_high = _FACTORS[cls]
-    by_chars = math.ceil(len(text) / 4)
+    # The class factor has to drive the point estimate, not just the interval. The shipped code computed
+    # `max(len/4, token_runs)`, which ignores the class table entirely: a 2,000-character CJK document estimated
+    # 500 tokens against a real count of roughly 2,000-3,000 (the review's example), because chars/4 was applied
+    # to a script where one character is about one token.
+    by_class = math.ceil(len(text) * k_exp)
     by_runs = len(_TOKENISH.findall(text))
-    expected = max(by_chars, by_runs)
+    expected = max(by_class, by_runs)
     lower = min(expected, max(1, int(len(text) * k_low)))
     upper = max(expected, math.ceil(len(text) * k_high), by_runs)
     return TokenEstimate(expected, lower, upper, f"heuristic:chars/4+runs:{CALIBRATION_VERSION}",

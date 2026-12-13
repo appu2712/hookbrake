@@ -347,3 +347,24 @@ and no credentials, and signing in needs his browser and his plan. Quota: the po
 (three for an interval, ten for a comfortable one) cost nothing, because the harness runs shell commands through the
 wrapper with no model calls. Only the reconciliation arm costs quota: one Claude Code session with a single wrapped
 command and a handful of turns.
+
+## Token estimate: the class factor now drives the point estimate (13 Dec)
+
+The review's example was a ~2,000-character CJK document estimated at 500 tokens against a real count of roughly
+2,000-3,000. The cause was not the factor table, which had a CJK entry: `estimate()` computed
+`max(len/4, token_runs)` and ignored the class factor entirely, so chars/4 was applied to a script where one
+character is about one token. A factor of four wrong, in the permissive direction, on the number the gate decides
+with.
+
+Now `expected = max(ceil(len * k_exp), token_runs)` with `k_exp` from the class table, so the 2,000-character CJK
+document estimates 2,400 tokens and the interval brackets it. ASCII is unchanged, because its factor is 0.25.
+
+One existing test had to change, and the direction is recorded: `test_a5_cross_class_comparison_is_conservative`
+asserted that a 1,120-character ASCII log was NOT smaller than 1,400 CJK characters, which was only true because the
+broken point estimate capped the CJK lower bound at 350. With the fix the ASCII log really is smaller, so the
+assertion is True now, and the guard is re-tested with a pair whose intervals genuinely overlap (a 70-character CJK
+document against a 720-character ASCII one). The old test encoded the bug; the code was wrong.
+
+The docstrings now say the interval is a heuristic interval from a factor table, not a mathematical bound.
+Still open: no exact tokenizer is available offline, so this remains an estimate; the CJK factor is a bracket, not a
+measurement, and it should be replaced by a measured count on a real CJK corpus.

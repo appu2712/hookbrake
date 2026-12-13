@@ -92,8 +92,17 @@ def test_a5_cross_class_comparison_is_conservative():
     shorter_log = ("x = 1\n" * 200)[:1120]    # 1120 chars, class ascii-text
     assert tokens.content_class(cjk) == "cjk"
     assert tokens.content_class(shorter_log) == "ascii-text"
-    assert tokens.is_smaller(cjk, shorter_log) is False
-    assert tokens.savings_lower(cjk, shorter_log) < 0
+    # This assertion used to be False, and that expectation came from the broken CJK point estimate: chars/4 gave
+    # 350 tokens for 1,400 CJK characters, which capped the original's lower bound below the candidate's upper
+    # bound. The test was encoding the bug the review found. With the class factor driving the estimate, 1,120
+    # characters of ASCII really are fewer tokens than 1,400 characters of CJK, so True is correct here.
+    assert tokens.is_smaller(cjk, shorter_log) is True
+    # The conservative guard still bites where the intervals genuinely overlap: a short CJK document against a much
+    # longer ASCII one cannot be called smaller.
+    short_cjk = "漢字かな交じり文" * 10        # 70 CJK characters
+    long_log = "x = 1\n" * 120               # 720 ASCII characters
+    assert tokens.is_smaller(short_cjk, long_log) is False
+    assert tokens.savings_lower(short_cjk, long_log) < 0
     # The same document against its own digest stays a same-class comparison and passes.
     assert tokens.is_smaller("x = 1\n" * 400, "x = 1\n" * 100) is True
 
@@ -186,3 +195,27 @@ def test_a8_partial_coverage_warns_instead_of_blocking(tmp_path):
     res = budgets.check_budget(ev, store, cfg, log_paths=[logs])
     assert res.deny is False
     assert "incomplete" in res.warn
+
+
+# ------------------------------------------------------------------ A5: the class factor must drive the estimate
+def test_a5_cjk_estimate_is_not_chars_over_four():
+    """The review's example: a ~2,000-character CJK document estimated at 500 tokens against a real 2,000-3,000."""
+    doc = "测试失败" * 500          # 2,000 CJK characters
+    est = tokens.estimate(doc)
+    assert est.content_class == "cjk"
+    assert est.expected >= 2000, est
+    assert est.expected <= 3000, est
+    assert est.lower < est.expected < est.upper
+
+
+def test_a5_ascii_estimate_is_unchanged_by_the_class_factor():
+    doc = "tests/test_mod.py::test_alpha FAILED\nE   assert 1 == 2\n" * 100
+    est = tokens.estimate(doc)
+    assert est.content_class == "ascii-text"
+    assert est.expected == max(len(doc) // 4, est.expected)
+
+
+def test_a5_the_interval_is_labelled_heuristic_not_a_bound():
+    est = tokens.estimate("hello world")
+    assert est.coverage == "heuristic"
+    assert "heuristic" in est.method
