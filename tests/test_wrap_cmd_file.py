@@ -206,11 +206,14 @@ class TestDocumentedNonPreservation(unittest.TestCase):
             self.assertLess(out.index("out2"), out.index("err1"))
             self.assertLess(out.index("err1"), out.index("err2"))
 
-    def test_trailing_newline_normalized(self):
+    def test_no_artificial_trailing_newline(self):
+        """The wrapper emits the payload exactly as evaluated, so it does not add a newline the command did not
+        print. This test used to assert the opposite ("abc\n"), which was the wrapper's own formatting leaking into
+        the model-visible output and into the accounting."""
         with tempfile.TemporaryDirectory() as d:
             rc, out, _ = self._wrap("printf abc\n", d)
             self.assertEqual(rc, 0)
-            self.assertIn("abc\n", out)  # direct bash -c would emit 'abc' with no newline
+            self.assertEqual(out, "abc")
 
     def test_invalid_utf8_output_replaced(self):
         """A valid-UTF-8 script that EMITS invalid bytes: output is decoded with

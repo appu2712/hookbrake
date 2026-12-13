@@ -23,6 +23,7 @@ Nothing here spends model quota: every input is arithmetic over the payload abou
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Dict, Optional, Tuple
 
@@ -95,6 +96,13 @@ class Recovery:
                 return None, f"{name} is unknown"
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 return None, f"{name} is not a number ({value!r})"
+            try:
+                finite = math.isfinite(value)
+            except (OverflowError, TypeError):
+                # An integer too large for a float is finite as an integer but cannot join float arithmetic safely.
+                return None, f"{name} is outside the supported numeric range ({value!r})"
+            if not finite:
+                return None, f"{name} is nonfinite"
             if value < 0:
                 return None, f"{name} is negative ({value!r})"
         for name, value in (("retrieval_probability", self.retrieval_probability),
@@ -114,6 +122,14 @@ class Decision:
     margin_tokens: Optional[float]
     terms: Dict[str, object]
     assumptions: Tuple[str, ...] = ()
+
+
+def _finite(value: object) -> bool:
+    """True for a finite int or float. An int too large for a float is not usable in this arithmetic."""
+    try:
+        return math.isfinite(value)  # type: ignore[arg-type]
+    except (OverflowError, TypeError):
+        return False
 
 
 def _reject(reason: str, terms: Dict[str, object], assumptions: Tuple[str, ...] = (),
@@ -171,6 +187,12 @@ def decide(
     if exposures < 1:
         return _reject("invalid input: exposures must be at least 1; an emitted payload is read at least once",
                        terms, tuple(assumptions))
+    # The safety margin guards against marginal decisions, so a negative one defeats its purpose and a nonfinite
+    # one makes the arithmetic meaningless. `float("nan") < 0` is False, which is why the comparison alone is not
+    # enough.
+    if (isinstance(safety_margin_tokens, bool) or not isinstance(safety_margin_tokens, (int, float))
+            or not _finite(safety_margin_tokens) or safety_margin_tokens < 0):
+        return _reject(f"invalid safety margin ({safety_margin_tokens!r})", terms, tuple(assumptions))
 
     saved = original_tokens - optimized_tokens - metadata_overhead_tokens
     if saved <= 0:
@@ -209,8 +231,8 @@ def decide(
 
     for name in ("extra_model_calls", "extra_tool_calls", "polling"):
         value = terms[name]
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
-            return _reject(f"invalid input: {name} is not a non-negative number ({value!r})", terms,
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not _finite(value) or value < 0:
+            return _reject(f"invalid input: {name} is not a finite non-negative number ({value!r})", terms,
                            tuple(assumptions))
 
     # Conservative lower bound on benefit: one exposure, the wide token bound, no credit for later re-reads.
@@ -218,6 +240,10 @@ def decide(
     cost_upper = recovery_tokens + float(extra_model_calls) + float(extra_tool_calls) + float(polling)
     cost_upper += float(safety_margin_tokens)
     margin = benefit_lower - cost_upper
+    if not (_finite(benefit_lower) and _finite(cost_upper) and _finite(margin)):
+        # Derived arithmetic can overflow even when every input was finite, so the result is checked too.
+        return _reject("the derived arithmetic is not finite, so no decision can be trusted", terms,
+                       tuple(assumptions))
     if margin <= 0:
         return _reject(
             f"the conservative bound does not clear the cost: benefit >= {benefit_lower:.0f} tokens against "

@@ -12,6 +12,9 @@ the whole output. Unparseable input returns None (fail closed, original text kep
 from __future__ import annotations
 
 import json
+import math
+
+from .tokens import _TOKENISH
 import re
 from typing import Any, List, Optional, Tuple
 
@@ -38,30 +41,84 @@ def _no_nonfinite(name):
     raise ValueError(f"non-finite number {name}")
 
 
+# A whitespace-only rewrite has to save a real amount before it is worth a different document: below this the
+# change is noise, and the caller is better off with the original bytes.
+_JSON_MIN_SAVED_CHARS = 32
+
+
+def _finite_lexeme(value: str) -> str:
+    """Keep the numeric lexeme exactly as written; use float only to reject out-of-range magnitudes.
+
+    `1e400` is valid JSON. Refusing it is HookBrake's policy, not the standard's, and the policy is kept so
+    behaviour does not change silently; the point here is that the check never rewrites the number it checks.
+    """
+    try:
+        finite = math.isfinite(float(value))
+    except (OverflowError, ValueError):
+        raise ValueError("number outside supported finite range")
+    if not finite:
+        raise ValueError("number outside supported finite range")
+    return value
+
+
 def compact_json(text: str) -> Optional[str]:
     """Shrink a large JSON document by removing insignificant whitespace, and nothing else.
 
-    Every key, item and value survives and the result parses to the same object, because the middle of a list
-    is exactly where the decisive record hides (audit finding C12). A document with duplicate keys or with
-    NaN/Infinity is left alone rather than silently rewritten (C13, C14). Number lexemes are re-serialised, so
-    1.50 becomes 1.5; the value is unchanged.
+    Every key, item and value survives (audit finding C12), and so does every lexical detail: `1.5000` stays
+    `1.5000`, `1e-7` stays `1e-7`, `-0` stays `-0`, `"\u0041"` stays `"\u0041"`. The previous implementation
+    parsed and re-serialised, which rewrote all four of those and changed the exact evidence an agent may be
+    debugging. Parsing is now used only to validate; the output is built from the original characters, with
+    whitespace outside strings dropped and everything inside a string left untouched.
+
+    Duplicate keys and NaN/Infinity are still refused rather than rewritten (C13, C14).
     """
-    stripped = text.strip()
+    stripped = text.strip(" \t\r\n")
     if not stripped or stripped[0] not in "{[":
         return None
     try:
-        data = json.loads(stripped, object_pairs_hook=_no_duplicate_keys, parse_constant=_no_nonfinite)
+        parsed = json.loads(
+            stripped,
+            object_pairs_hook=_no_duplicate_keys,
+            parse_constant=_no_nonfinite,
+            parse_float=_finite_lexeme,
+            parse_int=str,
+        )
     except (ValueError, RecursionError):
         return None
-    if not isinstance(data, (dict, list)):
+    if not isinstance(parsed, (dict, list)):
         return None
-    try:
-        out = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
-    except (TypeError, ValueError):
+
+    out_parts: List[str] = []
+    in_string = False
+    escaped = False
+    for ch in stripped:
+        if in_string:
+            out_parts.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+        elif ch == '"':
+            in_string = True
+            out_parts.append(ch)
+        elif ch not in " \t\r\n":
+            out_parts.append(ch)
+    out = "".join(out_parts)
+    if out == text:
         return None
-    if out == stripped:
-        return None
-    return out if estimate_tokens(out) < estimate_tokens(text) else None
+    if estimate_tokens(out) < estimate_tokens(text):
+        return out
+    # Whitespace-only rewrites need a second test. The heuristic estimate is max(chars/4, token runs), and JSON is
+    # punctuation-dense, so the run count can dominate and make a smaller document look the same size: the runs are
+    # identical by construction when only whitespace was removed. In that case the only thing that changed is the
+    # whitespace, and the character bound is the honest comparison. Anything that is not whitespace-identical still
+    # has to clear the full estimate.
+    if (_TOKENISH.findall(out) == _TOKENISH.findall(stripped)
+            and (len(stripped) - len(out)) >= _JSON_MIN_SAVED_CHARS):
+        return out
+    return None
 
 
 def compact_diff(text: str) -> Optional[str]:

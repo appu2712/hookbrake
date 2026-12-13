@@ -149,10 +149,15 @@ class TestHandleModeGoldens(unittest.TestCase):
 class TestRealWrapStdoutGoldens(unittest.TestCase):
     """End-to-end through the real `wrap --cmd-file` CLI (the path hooks drive).
 
-    stdout must equal the compacted golden plus exactly one trailing newline. The footer is a
+    stdout must equal the compacted golden exactly. The footer is a
     marker line, then an OPTIONAL hint line (the hint only appears when failures were omitted;
     this fixture has one failure, so no hint fires here - the hint branch is pinned by the
-    manyfail goldens above). Nothing follows the final "]" + newline.
+    manyfail goldens above).
+
+    The goldens lost their final newline on purpose: the buffered path no longer appends one. The wrapper used to
+    add "\n" to a payload that did not end with one and then subtract that character from the recorded saving; the
+    candidate has to be emitted exactly as it was evaluated, so the newline is gone and the accounting no longer
+    compensates for it. The expected bytes changed with the code, which is the only reason a golden may change.
     """
 
     def _run_wrap(self, home: Path, work: Path) -> subprocess.CompletedProcess:
@@ -180,7 +185,7 @@ class TestRealWrapStdoutGoldens(unittest.TestCase):
             stdout = _norm(p.stdout.replace(str(home), "{HBHOME}"))
             self.assertEqual(stdout, _norm(golden),
                              "wrap stdout drifted from golden_wrap_stdout_pathmode.txt")
-            self.assertTrue(stdout.endswith("]\n") and not stdout.endswith("]\n\n"))
+            self.assertTrue(stdout.endswith("]"))  # no artificial trailing newline any more
             self.assertIn("| raw log: ", stdout.rstrip("\n").splitlines()[-1])
             # artifact-content equality is covered by test_wrap_recovery.py
 
@@ -195,7 +200,7 @@ class TestRealWrapStdoutGoldens(unittest.TestCase):
             stdout = _norm(p.stdout.replace(str(home), "{HBHOME}"))
             self.assertEqual(stdout, _norm(golden),
                              "wrap stdout drifted from golden_wrap_stdout_handlemode.txt")
-            self.assertTrue(stdout.endswith("]\n"))
+            self.assertTrue(stdout.endswith("]"))  # no artificial trailing newline any more
             self.assertNotIn(str(home), p.stdout)
             self.assertNotIn(str(Path(d)), p.stdout)
             self.assertNotIn("| raw log: ", stdout)

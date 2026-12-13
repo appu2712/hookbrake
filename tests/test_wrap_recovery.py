@@ -54,7 +54,8 @@ class TestWrapRecovery(unittest.TestCase):
             self.assertNotIn("test_blueprint_specific_error_handling PASSED", p.stdout)
             self.assertIn("test_empty_name_not_allowed", p.stdout)  # failure needle kept
             # recovery pointer present, absolute, under HOOKBRAKE_HOME/artifacts
-            m = re.search(r"raw log: (\S+?)\]?[\r\n]", p.stdout)
+            # the pointer may now end the stream, because no trailing newline is appended after it
+            m = re.search(r"raw log: (\S+?)\]?(?:[\r\n]|$)", p.stdout)
             self.assertIsNotNone(m, "recovery pointer missing from model-visible output")
             raw_path = Path(m.group(1))
             self.assertTrue(raw_path.is_absolute())

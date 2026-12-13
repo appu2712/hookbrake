@@ -829,8 +829,9 @@ def run_wrapped_command(
         redact_input, candidates, same_class_ok=_same_class)
     # Signed net, measured on the bytes the model receives: the emit below adds a newline when the payload does not
     # end with one, and that newline is part of what is printed.
-    _emit_extra = 0 if combined.endswith("\n") else 1
-    chars_saved = decision_record["net_chars"] - _emit_extra
+    # Signed net character savings measured against the final rendered payload. The emitter must not append
+    # additional formatting after selection, so there is no extra character to account for.
+    chars_saved = decision_record["net_chars"]
     strategy = chosen if chosen != "baseline" else strategy
     _record_pointer_event(store, session_id, [combined] + [c[1] for c in candidates], chosen, loop.call_id)
 
@@ -873,7 +874,7 @@ def run_wrapped_command(
         )
 
     if combined:
-        sys.stdout.write(combined if combined.endswith("\n") else combined + "\n")
+        sys.stdout.write(combined)
 
     # POSIX: a signal-killed child has a negative code; report it as a shell does (128 + signal number).
     if os.name == "posix" and proc.returncode < 0:
