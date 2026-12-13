@@ -1438,3 +1438,54 @@ provider collector is wired in. Tests: `tests/test_harness_arms.py` (9).
 **Not done in section 14:** no arm has been run against a real provider, so there is no token, cost or correctness
 figure from this harness and none may be quoted as one; the tasks for each family are not yet written; and the
 negative controls are declared but not yet executed against every arm.
+
+## Sixth directive: evidence levels, completeness against the original, and the pilot manifest
+
+Status: implemented and suite-tested. The correction this block accepts: exact local tokenization establishes exact
+local payload counts and nothing about session profitability, so its absence does not make optimisation impossible.
+
+**Three evidence levels** (`src/hookbrake/evidence.py`). `exact-local` when a verified model-to-tokenizer mapping
+exists; `calibrated-policy` when a provider-specific policy has been measured for that provider; otherwise
+`conservative-native-fallback`. `admit()` decides at the model's level: exact counts at level 1, a policy's measured
+worst case as the threshold at level 2, and at level 3 no transformation that removes content at all. Claude and
+Gemini are supported targets, not unsupported models: `level_for` names them as targets and says what would raise the
+level (a measured policy recorded with its sample count and the tool that produced it). The policy table is empty
+because no provider measurement exists here, and a test holds it empty rather than letting a borrowed number in.
+Tests: `tests/test_evidence_levels.py` (8).
+
+**Parser completeness against the original text** (`src/hookbrake/parsers/verify.py`). The old check compared a
+transformation with the events the parser had already extracted, which can only prove internal consistency: a
+diagnostic region the parser never recognised was never in the list, so a transformation that dropped it passed. The
+new check runs on the original: every extracted event must still be represented, and every line that looks like a
+diagnostic but that no event accounts for must still appear verbatim, or the transformation is rejected with the
+reason recorded. Tests: `tests/test_parser_completeness.py` (6), including a dropped unparsed `ERROR:` line that the
+old check would have missed.
+
+**Session deduplication integration.** `session_dedup.apply` is now called by the wrapper and by the native hook path,
+so the gate is one implementation. Deliveries are always recorded; a reference is emitted only when the host holds
+reference support, a verified recovery route, truncation tolerance and retention. The wrapper's default contract
+refuses references, so the default behaviour is unchanged and measured: identical second runs still deliver their
+output, and with all four flags set the second run emits the reference. A dedup failure returns the payload
+unchanged. Tests: `tests/test_session_dedup.py` (19).
+
+**Benchmark tasks and single-command interface.** `bench_tasks` maps every category to one of the nine families, adds
+a documentation task so no family is uncovered, and `tools/run_bench.py` is the runnable interface (`--list`,
+`--plan`, `--arm`, `--family`, `--repeats`, `--json`). A local run of the debugging family measured 25,672 characters
+for `native` and 8 for `hookbrake`; those are local payload counts, not provider savings, and `provider_usage` is
+`None` in every row. Tests: `tests/test_bench_tasks.py` (8), `tests/test_harness_arms.py` (9).
+
+**Behavioural acceptance tests for the remaining commands** (`tests/test_command_behaviour.py`, 10): audit against a
+real session log (counts sessions, calls and oversized outputs) and against an empty directory; doctor emitting a row
+per check; install writing hook entries and uninstall removing them; retrieve returning the original bytes for a
+handle produced by a real hook run, and failing loudly for an unknown handle; compact shrinking a real file; budget
+reporting itself inactive rather than claiming a figure when no usage has been measured; caps allowing an ordinary
+command.
+
+**Pilot manifest.** `docs/audit/pilot-manifest.json` pins the five arms A to E, the repeat/interleave plan, the
+measurement list and the prohibited claims, with the host version, model id, reasoning setting and repository state
+left as explicit "record before the first trial" fields rather than guessed values.
+
+**Not done in this block, and why:** no authenticated usage was spent, so there is no provider measurement of any arm
+and none may be quoted; the artifact-integrity, recovery-permission and session-isolation checks exist as tests from
+milestone 5 and were not re-verified here; repository-index performance and concurrent-modification handling are still
+unmeasured; and usage reconciliation has no provider side to reconcile against yet.

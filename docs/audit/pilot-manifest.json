@@ -1,0 +1,21 @@
+{
+  "pilot": "first authenticated five-arm pilot",
+  "status": "not run: no authenticated usage has been spent",
+  "pinned": {
+    "host": {"name": "codex", "version": "RECORD BEFORE THE FIRST TRIAL: codex --version"},
+    "model": "RECORD BEFORE THE FIRST TRIAL: the model id the host reports, not a guessed name",
+    "reasoning_setting": "RECORD BEFORE THE FIRST TRIAL: the host's own reasoning/effort setting",
+    "repository_state": "RECORD BEFORE THE FIRST TRIAL: git rev-parse HEAD of the tree under test, plus the hookbrake commit",
+    "task_instructions": "the per-family task text in src/hookbrake/bench_tasks.py, pinned by content hash before the first trial"
+  },
+  "arms": {
+    "A": {"name": "native", "hookbrake": "none: no hooks installed, no wrapper", "harness_arm": "native"},
+    "B": {"name": "inert hooks", "hookbrake": "hooks installed, every decision passes through", "harness_arm": "inert-hooks"},
+    "C": {"name": "wrapper without optimisation", "hookbrake": "hookbrake wrap, compaction disabled", "harness_arm": "wrapper-no-compaction"},
+    "D": {"name": "existing compaction", "hookbrake": "hookbrake wrap with compaction and the candidate pipeline", "harness_arm": "hookbrake"},
+    "E": {"name": "adaptive architecture", "hookbrake": "parsers, templates, artifact index, repoindex, efficiency, dedup", "harness_arm": "adaptive"}
+  },
+  "trials": {"repeats": 3, "order": "interleaved and rotated per round (harness.interleaved)", "families": ["debugging", "repository-exploration", "negative-control"]},
+  "measurements": ["total provider tokens per successful task (failed attempts included)", "fresh input tokens", "cached input tokens", "output tokens", "model calls", "tool calls", "polling", "retrieval", "runtime", "task correctness"],
+  "prohibited": ["quoting local payload compression as session-level savings", "borrowing OpenAI tokenizer measurements as evidence about Claude or Gemini", "running any arm before this manifest is filled in"]
+}
