@@ -18,7 +18,8 @@ from .ceiling import CeilingReport, analyze_transcript
 from .circuit_breaker import _hash_args, check_loop_breaker
 from .caps import check_caps
 from .features import feature_disabled, run_feature
-from .config import ConfigError, HookBrakeConfig, _default_home, load_config
+from .config import (ConfigError, HookBrakeConfig, _default_home, _legacy_home,
+                     _preferred_state_dir, load_config)
 from .firewall import check_pre_tool_firewall
 from .state import StateStore, compute_git_state_hash, stable_output_hash
 from .ledger import build_ledger, format_ledger
@@ -1102,6 +1103,39 @@ def _handle_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def _handle_paths(args: argparse.Namespace) -> int:
+    """Print where state lives, and say when an old ~/.hookbrake is still the one in use."""
+    cfg = load_config()
+    home = cfg.home_dir
+    rows = [
+        ("state directory", home),
+        ("config", home / "config.toml"),
+        ("state db", cfg.db_path),
+        ("artifacts", cfg.artifacts_dir),
+    ]
+    legacy = _legacy_home()
+    legacy_in_use = False
+    if legacy.is_dir() and home.exists():
+        try:
+            legacy_in_use = legacy.resolve() == home.resolve()
+        except OSError:
+            legacy_in_use = False
+    if args.json:
+        out = {k.replace(" ", "_"): str(v) for k, v in rows}
+        out["legacy_state_in_use"] = bool(legacy_in_use)
+        print(json.dumps(out, indent=2))
+        return 0
+    width = max(len(k) for k, _ in rows)
+    for name, path in rows:
+        print(f"{name:<{width}}  {path}")
+    if legacy_in_use:
+        print(f"\nThis is the old location, inside the agent's home. Move it with: "
+              f"mv {legacy} {_preferred_state_dir()}")
+    elif legacy.is_dir():
+        print(f"\n{legacy} still exists but is not in use; its config and artifacts are not read.")
+    return 0
+
+
 def _handle_log(args: argparse.Namespace) -> int:
     from . import actionlog
 
@@ -1189,7 +1223,7 @@ def _handle_latency(args: argparse.Namespace) -> int:
         return 0
     if not rep:
         print("No hook calls logged yet. Latency logging is off by default: turn it on with")
-        print("`hookbrake features enable latency` (or latency_log = true in ~/.hookbrake/config.toml).")
+        print("`hookbrake features enable latency` (or latency_log = true in the global config.toml).")
         return 0
     print("\n=== HookBrake hook latency (inside the process; excludes Python start-up and imports) ===")
     for ph, r in sorted(rep.items()):
@@ -1309,6 +1343,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_inst.add_argument("--json", action="store_true")
 
     p_doc = sub.add_parser("doctor", help="Read-only setup report. Reports unknown for anything it cannot verify.", description="Read-only setup report. Reports unknown for anything it cannot verify.")
+    p_paths = sub.add_parser("paths", help="Print where HookBrake keeps its state, config and artifacts.", description="Print where HookBrake keeps its state, config and artifacts.")
+    p_paths.add_argument("--json", action="store_true", help="Machine-readable output.")
     p_doc.add_argument("--json", action="store_true")
 
     sub.add_parser("mcp", help="Run the advisory MCP server over stdio (check a command, redact text, read a retrieve handle). Not enforcement.", description="Run the advisory MCP server over stdio (check a command, redact text, read a retrieve handle). Not enforcement.")
@@ -1427,6 +1463,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "wrap": _handle_wrap,
         "mcp": _handle_mcp,
         "doctor": _handle_doctor,
+        "paths": _handle_paths,
         "mcp-cost": _handle_mcp_cost,
         "latency": _handle_latency,
         "mcp-vet": _handle_mcp_vet,

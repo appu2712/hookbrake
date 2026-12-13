@@ -1,6 +1,6 @@
 """User-friendly configuration: `hookbrake features` and `hookbrake config get/set/unset/list`.
 
-Today every switch lives in ~/.hookbrake/config.toml as hand-edited TOML. These commands list the
+Every switch lives in config.toml in the state directory (see `hookbrake paths`). These commands list the
 optional features in plain language, show the effective configuration and where it comes from, and
 change the global config file with validation and did-you-mean errors - no TOML editing needed.
 """
@@ -19,6 +19,7 @@ from .config import (
     _LIST_FIELDS,
     _ZERO_OK_INTS,
     HookBrakeConfig,
+    ensure_home,
     load_config,
 )
 
@@ -116,7 +117,7 @@ def _toml_literal(value: Any) -> str:
 def set_value(cfg: HookBrakeConfig, key: str, value: Any) -> Path:
     """Write key = value into the global config file, replacing an existing line or appending."""
     path = config_path(cfg)
-    cfg.home_dir.mkdir(parents=True, exist_ok=True)
+    ensure_home(cfg.home_dir)
     lines = _read_lines(path)
     new_line = f"{key} = {_toml_literal(value)}"
     for i, line in enumerate(lines):
@@ -243,7 +244,7 @@ SETTING_INFO: Dict[str, str] = {
     "compact_shapes": "Also shrink large JSON, diffs and aligned tables (each gated on the token estimate)",
     "command_aware_compaction": "Never elide file-read/review output; compact bulk and test output only",
     "command_aware_hard_cap_chars": "Even never-elide output is head+tail capped above this many characters",
-    "latency_log": "Log how long each hook call takes to ~/.hookbrake/latency.log (read with `hookbrake latency`); off by default",
+    "latency_log": "Log how long each hook call takes, to latency.log in the state directory (read with `hookbrake latency`); off by default",
     "recovery_pointer": "How compacted output points back to the original: 'path' prints the raw-log path, 'handle' prints the retrieve command",
     "session_max_steps": "Session cap: maximum tool calls (0 = no cap)",
     "session_max_minutes": "Session cap: maximum minutes (0 = no cap)",

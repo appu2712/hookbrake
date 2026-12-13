@@ -1,5 +1,41 @@
 # Changelog
 
+## Unreleased
+
+### The state directory moved out of the agent's home
+State, config and artifacts lived in `~/.hookbrake`: a directory named after the product, at the top of the
+agent's own home, which is the first place an exploring agent looks. In our own benchmark on 2026-12-13 one
+run did exactly that (`cat ~/.hookbrake/*`), read 64 KB of artifact files and lost a turn to it, and reading
+the saved artifacts also defeats the compaction that was supposed to save those tokens.
+
+The default is now the **state directory**, resolved in this order: `HOOKBRAKE_HOME`, `$XDG_STATE_HOME/hookbrake`,
+`~/.local/state/hookbrake`, and `/var/tmp/hookbrake-<uid>` when the home is not writable. It is created
+owner-only (`0700`) and an existing directory with looser permissions is tightened to `0700`. The new
+`hookbrake paths` command prints the paths in use.
+
+**Upgrade behaviour: state is moved, not orphaned.** The first time HookBrake runs after the upgrade, an
+existing `~/.hookbrake` is moved to the new location and a one-line notice goes to stderr. If the directory is
+over 200 MB the move is refused (a hook call should not spend a minute copying files), the old directory keeps
+being used, and the notice prints the `mv` command. If the move fails, the old directory keeps being used and
+the failure is reported. `HOOKBRAKE_HOME` still overrides everything and never triggers a move.
+
+Same-user readability is inherent: the agent runs as the same user, so anything HookBrake can read the agent
+can read. The new location only stops the agent from walking into the state by accident.
+
+Related changes in the same commit:
+- Self-protection covers the state directory wherever it lives: the `self-protect` write guard matches
+  `~/.hookbrake`, `state/hookbrake` and `/var/tmp/hookbrake-<uid>`, and additionally checks the configured
+  state directory directly, so a custom `HOOKBRAKE_HOME` is protected too.
+- The held-output marker no longer prints `.hookbrake/artifacts/`; it says the raw output is saved as an
+  artifact in the state directory.
+- The identical-retrieval nudge recognises artifact reads at the configured state directory as well as the
+  old literal path.
+- `hookbrake config set`, `features enable/disable` and `setup` create the state directory owner-only.
+- New tests in `tests/test_state_dir.py` (12) cover the default location, the XDG override, the env override
+  not touching the legacy directory, the `0700` mode, the `/var/tmp` fallback when the home is read-only, the
+  one-time migration (config, `state.db` and artifacts all preserved), the existing-directory case, the
+  oversized refusal, and self-protection for the default, legacy, fallback and custom paths.
+
 ## 0.5.3 (2026-12-11)
 
 A behaviour fix, a feature switch that finally matches its documentation, and the page corrected against a full audit. Read the first section before upgrading: it changes what the hooks do with small outputs.

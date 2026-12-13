@@ -126,15 +126,16 @@ class TestWrapIntegration(unittest.TestCase):
     def _run(self, strict):
         with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as work:
             if strict:
-                Path(home, ".hookbrake").mkdir()
-                Path(home, ".hookbrake", "config.toml").write_text("strict_policy = true\n")
+                state = Path(home, ".local", "state", "hookbrake")
+                state.mkdir(parents=True)
+                (state / "config.toml").write_text("strict_policy = true\n")
             code = ("print('\\n'.join(f'line {i} padding text for the log' for i in range(200))); "
                     "print('remote https://deploy:hunter2pw@git.example.test/o/r.git'); "
                     "print('\\n'.join(f'tail {i} padding text for the log' for i in range(200)))")
             env = {**os.environ, "HOME": home, "PYTHONPATH": SRC}
             p = subprocess.run([sys.executable, "-m", "hookbrake.cli", "wrap", "--", sys.executable, "-c", code],
                                cwd=work, env=env, capture_output=True, text=True)
-            logs = [f.read_text() for f in Path(home, ".hookbrake", "artifacts").glob("*.log")]
+            logs = [f.read_text() for f in Path(home, ".local", "state", "hookbrake", "artifacts").glob("*.log")]
             return p, logs
 
     def test_stdout_and_raw_log_never_hold_the_password(self):

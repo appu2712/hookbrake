@@ -154,6 +154,16 @@ def _wrap_mode() -> str:
     return mode if mode in ("hold", "stream") else "hold"
 
 
+def _reads_own_artifacts(cmd_str: str, state_dir: Path) -> bool:
+    """True when a command reads HookBrake's own saved artifacts, in any state location."""
+    if ".hookbrake/artifacts/" in cmd_str:
+        return True
+    try:
+        return str(state_dir) in cmd_str
+    except (TypeError, ValueError):
+        return False
+
+
 def _run_stream(
     cmd: List[str],
     cmd_str: str,
@@ -201,8 +211,8 @@ def _run_stream(
     def _marker() -> None:
         sys.stdout.write(
             f"\n[hookbrake: output exceeded {cutoff:,} chars; the rest is held and its "
-            f"digest follows when the command ends. The full raw output is saved under "
-            f".hookbrake/artifacts/.]\n"
+            f"digest follows when the command ends. The full raw output is saved as an "
+            f"artifact in HookBrake's state directory.]\n"
         )
         sys.stdout.flush()
 
@@ -353,7 +363,7 @@ def _run_stream(
         rerun_delta.save_current(state_dir, session_id, resolved_cwd, cmd_str, cur_sigs)
 
     # v3b identical-retrieval nudge (additive trailing note, same as hold).
-    if state_dir is not None and ".hookbrake/artifacts/" in cmd_str and _re.match(
+    if state_dir is not None and _reads_own_artifacts(cmd_str, state_dir) and _re.match(
             r"\s*(rg|grep|sed|cat|head|tail|awk|less|find|strings)\b", cmd_str):
         seenp = state_dir / (session_id + ".retrieval-seen")
         try:
@@ -655,7 +665,7 @@ def run_wrapped_command(
         rerun_delta.save_current(state_dir, session_id, resolved_cwd, cmd_str, cur_sigs)
     # v3b identical-retrieval nudge: a byte-identical read of an artifact log already returned its
     # answer once; repeating it wastes a whole agent turn (~35k cached tokens measured on LV3-typ).
-    if state_dir is not None and ".hookbrake/artifacts/" in cmd_str and _re.match(
+    if state_dir is not None and _reads_own_artifacts(cmd_str, state_dir) and _re.match(
             r"\s*(rg|grep|sed|cat|head|tail|awk|less|find|strings)\b", cmd_str):
         seenp = state_dir / (session_id + ".retrieval-seen")
         try:

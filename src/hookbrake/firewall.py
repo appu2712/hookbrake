@@ -468,10 +468,29 @@ _SENSITIVE_PATH_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+# HookBrake's own config and state, which the agent may never rewrite: the agent-side hook configs,
+# a repo's hookbrake.toml, and the state directory in any of the locations it can live in (the
+# pre-0.6 ~/.hookbrake, the XDG state dir, the /var/tmp fallback). The configured directory is also
+# checked directly in _self_protected_path, so a custom HOOKBRAKE_HOME is covered too.
 _SELF_PROTECTION_PATTERN = re.compile(
-    r"(?:^|[\\/])(?:\.claude[\\/](?:hooks|settings\.json)|\.gemini[\\/]settings\.json|\.cursor[\\/]hooks\.json|\.hookbrake[\\/]|hookbrake\.toml$)",
+    r"(?:^|[\\/])(?:\.claude[\\/](?:hooks|settings\.json)|\.gemini[\\/]settings\.json|\.cursor[\\/]hooks\.json"
+    r"|\.hookbrake[\\/]|state[\\/]hookbrake[\\/]|var[\\/]tmp[\\/]hookbrake-[^\\/]+[\\/]|hookbrake\.toml$)",
     re.IGNORECASE,
 )
+
+
+def _self_protected_path(norm_path: str, config: Any) -> bool:
+    """True when a write target is HookBrake's own config or state."""
+    if _SELF_PROTECTION_PATTERN.search(norm_path):
+        return True
+    home = getattr(config, "home_dir", None)
+    if not home:
+        return False
+    home_s = str(home).replace("\\", "/").rstrip("/")
+    path_s = str(norm_path).replace("\\", "/")
+    if not home_s or home_s == ".":
+        return False
+    return path_s == home_s or path_s.startswith(home_s + "/")
 
 _TEST_FILE_PATTERN = re.compile(
     r"(?:^|[\\/])(?:tests?[\\/][^\\/]+\.(?:py|[jt]sx?)|test_[^\\/]+\.py|[^\\/]+_test\.py|[^\\/]+\.(?:test|spec)\.[jt]sx?)$",
@@ -1137,7 +1156,7 @@ def check_pre_tool_firewall(event: HookEvent, config: HookBrakeConfig) -> Firewa
                         "Remove that entry to allow.",
                         "protected-path",
                     )
-            if _SELF_PROTECTION_PATTERN.search(norm_path):
+            if _self_protected_path(norm_path, config):
                 return FirewallResult(
                     False,
                     "deny",

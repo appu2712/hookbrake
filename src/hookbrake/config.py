@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import os
-import stat
 import re
+import shutil
+import stat
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -23,11 +24,131 @@ except ImportError:  # pragma: no cover - Python 3.10
         _TOMLI_BROKEN = f"{_exc.__class__.__name__}: {_exc}"
 
 
+# Where HookBrake keeps its state. The old default was ~/.hookbrake: a directory named after the
+# product, at the top of the agent's own home, which is exactly what an agent poking around its
+# environment reads first (on 2026-12-13 one arm of our own benchmark ran `cat ~/.hookbrake/*` and
+# swallowed 64 KB of artifact files). The default is now a state directory the agent has no reason to
+# look in: $XDG_STATE_HOME/hookbrake, else ~/.local/state/hookbrake, else /var/tmp/hookbrake-<uid>
+# at 0700 when the home is not writable. HOOKBRAKE_HOME still overrides everything.
+#
+# Same-user readability is inherent and cannot be fixed here: the agent runs as the same user as
+# HookBrake, so any file HookBrake can read, the agent can read too. A different location only stops
+# the agent from tripping over the state by accident.
+_LEGACY_HOME_NAME = ".hookbrake"
+_MIGRATE_MAX_BYTES = 200 * 1024 * 1024
+
+
+def _legacy_home() -> Path:
+    """The pre-0.6 default: ~/.hookbrake, inside the agent's home."""
+    return Path.home() / _LEGACY_HOME_NAME
+
+
+def _preferred_state_dir() -> Path:
+    xdg = os.environ.get("XDG_STATE_HOME")
+    if xdg:
+        return Path(xdg) / "hookbrake"
+    if os.name == "nt":
+        local = os.environ.get("LOCALAPPDATA")
+        if local:
+            return Path(local) / "hookbrake"
+    return Path.home() / ".local" / "state" / "hookbrake"
+
+
+def _fallback_state_dir() -> Path | None:
+    """Outside the home entirely, for when the home is not writable (some sandboxes). Not on Windows."""
+    if os.name == "nt":
+        return None
+    uid = os.getuid() if hasattr(os, "getuid") else "user"
+    return Path("/var/tmp") / f"hookbrake-{uid}"
+
+
+def ensure_home(home: Path) -> Path:
+    """Create the state directory owner-only (0700) and tighten it if it is already looser."""
+    home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        if home.stat().st_mode & 0o077:
+            os.chmod(home, 0o700)
+    except OSError:
+        pass
+    return home
+
+
+def _dir_size(path: Path, cap: int) -> int:
+    """Bytes under path, stopping once cap is exceeded (so a huge tree is never walked twice)."""
+    total = 0
+    for root, _dirs, files in os.walk(path):
+        for name in files:
+            try:
+                total += (Path(root) / name).stat().st_size
+            except OSError:
+                continue
+        if total > cap:
+            return total
+    return total
+
+
+def _migrate_legacy_state(target: Path) -> Path | None:
+    """Move an existing ~/.hookbrake to the new default once, so an upgrade keeps its state.
+
+    Returns the directory to use: target after a successful move, the legacy directory when the move
+    is refused or fails (never a split where the old config is silently ignored), or None when there
+    is nothing to migrate.
+    """
+    legacy = _legacy_home()
+    if target.exists() or not legacy.is_dir():
+        return None
+    try:
+        if legacy.resolve() == target.resolve():
+            return None
+    except OSError:
+        pass
+    size = _dir_size(legacy, _MIGRATE_MAX_BYTES)
+    if size > _MIGRATE_MAX_BYTES:
+        _warn(f"state in {legacy} is over {_MIGRATE_MAX_BYTES // (1024 * 1024)} MB, too large to move during a "
+              f"hook call, so it is still used from there. Move it to {target} when convenient: "
+              f"mv {legacy} {target}")
+        return legacy
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(legacy), str(target))
+    except OSError as exc:
+        _warn(f"could not move state from {legacy} to {target} ({exc}); still using {legacy}.")
+        return legacy
+    _warn(f"moved state from {legacy} to {target}. Set HOOKBRAKE_HOME to keep it somewhere else.")
+    return target
+
+
+def _adopt(candidate: Path) -> Path | None:
+    """Use candidate as the state directory if it exists or can be created, migrating legacy state in."""
+    if candidate.is_dir():
+        try:
+            return ensure_home(candidate)
+        except OSError:
+            return None
+    migrated = _migrate_legacy_state(candidate)
+    if migrated is not None:
+        return migrated
+    try:
+        return ensure_home(candidate)
+    except OSError:
+        return None
+
+
 def _default_home() -> Path:
     env_home = os.environ.get("HOOKBRAKE_HOME")
     if env_home:
         return Path(env_home)
-    return Path.home() / ".hookbrake"
+    candidates = [_preferred_state_dir()]
+    fallback = _fallback_state_dir()
+    if fallback is not None:
+        candidates.append(fallback)
+    for candidate in candidates:
+        chosen = _adopt(candidate)
+        if chosen is not None:
+            return chosen
+    # Nothing writable: use the legacy path rather than refusing to run. It is created on demand by
+    # whoever writes state, and the warning above has already said where the state is.
+    return _legacy_home()
 
 
 def _strip_toml_comment(line: str) -> str:
@@ -428,7 +549,7 @@ def _warn(msg: str) -> None:
 
 def _restrict_repo(repo: Dict[str, Any], baseline: Dict[str, Any], path: Path) -> Dict[str, Any]:
     out: Dict[str, Any] = {}
-    hint = "Set allow_repo_policy_overrides = true in ~/.hookbrake/config.toml to allow it."
+    hint = "Set allow_repo_policy_overrides = true in the global config.toml (see `hookbrake paths`) to allow it."
     known = set(_BOOL_FIELDS) | set(_INT_FIELDS) | set(_LIST_FIELDS) | set(_ENUM_FIELDS) | {"allow_repo_policy_overrides"}
     for k, v in repo.items():
         if k == "allow_repo_policy_overrides":
@@ -471,7 +592,7 @@ def _restrict_repo(repo: Dict[str, Any], baseline: Dict[str, Any], path: Path) -
 
 
 def load_config(cwd: str | Path | None = None) -> HookBrakeConfig:
-    """Load configuration: global (~/.hookbrake/config.toml) plus repo-local hookbrake.toml (restricted)."""
+    """Load configuration: global (config.toml in the state directory) plus repo-local hookbrake.toml (restricted)."""
     cfg = HookBrakeConfig()
     global_flat: Dict[str, Any] = {}
     global_cfg = cfg.home_dir / "config.toml"

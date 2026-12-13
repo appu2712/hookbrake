@@ -9,6 +9,11 @@ from pathlib import Path
 SRC = str(Path(__file__).resolve().parents[1] / "src")
 
 
+def global_config(home):
+    """The global config.toml lives in the state directory, not at the top of the home."""
+    return Path(home, ".local", "state", "hookbrake", "config.toml")
+
+
 def hook(event, cwd, home, command, session="s1", exit_code=None):
     d = {"hook_event_name": event, "tool_name": "Bash", "tool_input": {"command": command},
          "cwd": cwd, "session_id": session}
@@ -26,7 +31,7 @@ class TestRepoConfigThroughHooks(unittest.TestCase):
         self.t = tempfile.TemporaryDirectory()
         self.home = os.path.join(self.t.name, "home")
         self.repo = os.path.join(self.t.name, "repo")
-        os.makedirs(os.path.join(self.home, ".hookbrake"))
+        global_config(self.home).parent.mkdir(parents=True)
         os.makedirs(self.repo)
         self.addCleanup(self.t.cleanup)
 
@@ -39,7 +44,7 @@ class TestRepoConfigThroughHooks(unittest.TestCase):
         self.assertEqual(rc, 0)
 
     def test_repo_block_pattern_blocks_when_global_override_enabled(self):
-        Path(self.home, ".hookbrake", "config.toml").write_text("allow_repo_policy_overrides = true\n")
+        global_config(self.home).write_text("allow_repo_policy_overrides = true\n")
         self.repo_toml('custom_block_patterns = ["frobnicate"]\n')
         rc, _ = hook("PreToolUse", self.repo, self.home, "echo frobnicate")
         self.assertEqual(rc, 2)
