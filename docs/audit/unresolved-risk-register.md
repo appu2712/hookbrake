@@ -108,3 +108,32 @@ Remaining exposure, recorded rather than implied: the invariant is proven for te
 above, not for binary output, non-UTF-8 bytes or interleaved stdout/stderr (which stream mode merges by design).
 `hookbrake.profit` still clamps a saving to zero (`max(0, chars_before - chars_after)`), which is the same
 flooring the review rejected; it is on the A2 item, not fixed here.
+
+## Net-benefit controller (PARTIALLY_FIXED)
+
+`src/hookbrake/netbenefit.py` replaces the fitted cost-ratio gate's decision shape with a bound comparison: a
+conservative lower bound on saved tokens against an upper bound on cost, admitted only above the safety margin.
+Three terms carry a value because they can change the sign:
+
+- exposures K (default 1, recorded as an assumption until usage data exists);
+- recovery cost, `P(retrieval) * tokens + P(rerun) * tokens`, charged as an upper bound;
+- estimation uncertainty, the wide token bound, never a point estimate.
+
+The other terms are named and default to `UNKNOWN`, and `UNKNOWN` rejects the candidate with the term named. It
+does not become zero. That is deliberate and it means the controller as landed rejects most real candidates: it is
+wired as a **shadow pass** (`net_benefit_shadow`, default off) that records its verdict in `metrics` without
+changing what is emitted, because four of its terms cannot be bounded from inside the wrapper yet:
+`extra_model_calls`, `extra_tool_calls`, `polling`, `host_capability`. Until they carry values it cannot take the
+decision itself, and flipping it authoritative now would silently disable compaction for every user.
+
+Still open, by file and line so they cannot disappear:
+
+- **Repo-wide sweep for the `crossed` shape** (a flag set independently of whether its consuming branch runs).
+  Only `_run_stream` has been checked. Not started.
+- **`src/hookbrake/profit.py:42-43`** clamps `saved_tokens` with `max(0, chars_before - chars_after)` and clamps
+  the call count, and `gate()` clamps the cost ratio with `max(0.0, predict_cost_ratio(...))`. The review rejected
+  exactly this flooring. It belongs to the A2 replacement, not fixed by the controller module alone.
+- **`src/hookbrake/compactor.py:104`** `chars_saved` property floors at zero, so a payload that grew reports zero
+  rather than a negative saving.
+- **The fitted curve is still the live gate** (`profit_gate`), kept for comparison. Removing it is the next step
+  once the controller can bound its terms.

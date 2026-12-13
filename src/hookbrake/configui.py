@@ -239,6 +239,7 @@ SETTING_INFO: Dict[str, str] = {
     "profit_gate_run_tokens": "The run's total tokens, for the profit model's share-of-run estimate",
     "profit_gate_calls_after": "How many later calls re-read this output, for the profit model",
     "profit_gate_max_cost_ratio_pct": "Predicted cost ratio a compaction has to come in at or below (95 = a 5% cost saving)",
+    "net_benefit_shadow": "Record the uncertainty-aware net-benefit verdict for each candidate without changing what is emitted (off until its unbounded terms carry values)",
     "compact_token_gate": "Keep the original when the local token estimate says the replacement is not smaller",
     "compact_shapes": "Also shrink large JSON, diffs and aligned tables (each gated on the token estimate)",
     "prefetch_definitions": "Append matched definitions to rg/grep output (adds tokens; off until measured)",

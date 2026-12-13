@@ -268,6 +268,10 @@ class HookBrakeConfig:
     # Predicted cost ratio a compaction has to come in at or below (95 = a 5% cost saving). Named for what it is:
     # the 0.5.x name `profit_gate_min_saving_pct` said the opposite of what the number does (audit finding A4).
     profit_gate_max_cost_ratio_pct: int = 95
+    # Spec section 1 shadow pass: run the uncertainty-aware net-benefit controller on the same candidate and
+    # record its verdict, without changing what is emitted. Off by default, so behaviour is unchanged until the
+    # controller's unbounded terms are supplied and it can take the decision itself.
+    net_benefit_shadow: bool = False
     # Fail-closed gate: a replacement is used only when a local token estimate says it is smaller (tokens.py).
     compact_token_gate: bool = True
     # Content-type compaction for JSON, diffs and aligned tables, gated per shape (shapes.py).
@@ -382,6 +386,7 @@ _INT_FIELDS = (
     "profit_gate_run_tokens",
     "profit_gate_calls_after",
     "profit_gate_max_cost_ratio_pct",
+    "net_benefit_shadow",
     "session_max_steps",
     "session_max_minutes",
     "session_max_same_command",

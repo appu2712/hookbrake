@@ -709,6 +709,26 @@ def run_wrapped_command(
                                    cfg.profit_gate_run_tokens, cfg.profit_gate_max_cost_ratio_pct)
             if not decision.compact:
                 eff_threshold = max(eff_threshold, len(combined) + 1)
+            if cfg.net_benefit_shadow:
+                # Shadow only: the controller's verdict is recorded, never acted on, until its unbounded terms
+                # (extra calls, polling, host capability, calibration) carry values. Its reason names them.
+                from . import netbenefit as _nb
+                _nb_decision = _nb.decide(
+                    original_tokens=max(1, len(combined) // 4),
+                    optimized_tokens=max(0, len(probe.text) // 4),
+                    recovery=_nb.Recovery(0.0 if probe.artifact_path is None else _nb.UNKNOWN, 0, 0.0, 0),
+                    estimation_uncertainty=0.5,
+                    information_loss=False,
+                    calibration="heuristic-wide",
+                )
+                store.record_metric(
+                    session_id=session_id,
+                    event_type="netbenefit_shadow",
+                    decision="admitted" if _nb_decision.admitted else "rejected",
+                    reason=_nb_decision.reason[:400],
+                    gross_chars=int(_nb_decision.benefit_lower_tokens or 0),
+                    est_tokens_saved=int(_nb_decision.margin_tokens or 0),
+                )
         if cfg.digest_min_chars > 0 and len(combined) < cfg.digest_min_chars:
             eff_threshold = max(eff_threshold, len(combined) + 1)
         comp = compact_output(
