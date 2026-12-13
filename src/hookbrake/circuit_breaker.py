@@ -321,9 +321,21 @@ def evaluate_pre_tool_loop(
     return LoopDecision(allowed=True, target_key=target_key), args_hash, resolved_git, target_key
 
 
+_RETRIEVAL_RX = re.compile(r"artifacts/|hookbrake retrieve")
+
+
 def check_loop_breaker(event: HookEvent, store: StateStore, config: HookBrakeConfig) -> LoopDecision:
     """Check loop state and record allowed calls in the StateStore."""
     decision, args_hash, git_hash, target_key = evaluate_pre_tool_loop(event, store, config)
+    # An artifact retrieval is the tool call a compaction caused. Counted on every path, blocked or not, so the
+    # retrieval frequency the net-benefit controller measures has an unbiased denominator.
+    try:
+        command = str(event.tool_input.get("command") or event.tool_input.get("CommandLine") or "")
+        if command and _RETRIEVAL_RX.search(command):
+            store.record_metric(session_id=event.session_id, event_type="artifact_retrieval",
+                                decision="allowed" if decision.allowed else "blocked", reason=command[:200])
+    except Exception:
+        pass
     if decision.allowed:
         call_id = store.record_call(
             session_id=event.session_id,

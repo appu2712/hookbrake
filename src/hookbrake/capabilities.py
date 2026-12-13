@@ -21,10 +21,19 @@ from typing import Dict, Optional, Tuple
 
 from .netbenefit import UNKNOWN
 
-SUPPORTED = "supported"
+# Two independent axes, because one word cannot carry both. `status` says whether the capability exists; `evidence`
+# says how we know. A capability read out of vendor documentation is PRESENT at DOCUMENTED evidence, and a reader must
+# not mistake that for "someone ran it".
+PRESENT = "present"
 ABSENT = "absent"
 NOT_YET_INVESTIGATED = "not-yet-investigated"
-STATUSES = (SUPPORTED, ABSENT, NOT_YET_INVESTIGATED)
+STATUSES = (PRESENT, ABSENT, NOT_YET_INVESTIGATED)
+SUPPORTED = PRESENT  # older name, same meaning
+
+DOCUMENTED = "documented"
+FIXTURE_VERIFIED = "fixture-verified"
+LIVE_VERIFIED = "live-verified"
+EVIDENCE_LEVELS = (DOCUMENTED, FIXTURE_VERIFIED, LIVE_VERIFIED)
 
 
 @dataclass(frozen=True)
@@ -35,10 +44,13 @@ class Capability:
     checked_against: str
     how_checked: str
     note: str = ""
+    evidence: str = DOCUMENTED   # how the status is known: documented | fixture-verified | live-verified
 
     def __post_init__(self) -> None:
         if self.status not in STATUSES:
             raise ValueError(f"status must be one of {STATUSES}, got {self.status!r}")
+        if self.evidence not in EVIDENCE_LEVELS:
+            raise ValueError(f"evidence must be one of {EVIDENCE_LEVELS}, got {self.evidence!r}")
 
 
 # Checked 13 Dec 2026. Nothing here was exercised against a live host binary in this environment; where a status is
@@ -104,6 +116,25 @@ MATRIX: Dict[str, Tuple[Capability, ...]] = {
 }
 
 
+def summary() -> Dict[str, Dict[str, int]]:
+    """Counts by host: how many capabilities are present/absent/uninvestigated and at which evidence level."""
+    out: Dict[str, Dict[str, int]] = {}
+    for host, entries in MATRIX.items():
+        counts = {f"status:{s}": 0 for s in STATUSES}
+        counts.update({f"evidence:{e}": 0 for e in EVIDENCE_LEVELS})
+        for entry in entries:
+            counts[f"status:{entry.status}"] += 1
+            counts[f"evidence:{entry.evidence}"] += 1
+        out[host] = counts
+    return out
+
+
+def live_verified() -> Tuple[Tuple[str, str], ...]:
+    """Every (host, capability) actually exercised against a live host. Empty means nothing has been."""
+    return tuple((host, entry.name) for host, entries in MATRIX.items() for entry in entries
+                 if entry.evidence == LIVE_VERIFIED)
+
+
 def capability(host: str, name: str) -> Optional[Capability]:
     for entry in MATRIX.get(host, ()):
         if entry.name == name:
@@ -124,6 +155,6 @@ def host_capability_term(host: str) -> object:
     with the term named rather than a silent assumption of zero cost.
     """
     entry = capability(host, "replace_tool_output")
-    if entry is not None and entry.status == SUPPORTED:
+    if entry is not None and entry.status == PRESENT:
         return 0
     return UNKNOWN

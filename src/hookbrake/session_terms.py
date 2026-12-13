@@ -104,3 +104,28 @@ def controller_inputs(terms: Iterable[EmpiricalTerm]) -> Tuple[dict, Tuple[str, 
         "polling": UNKNOWN,
     }
     return kwargs, assumptions + unknown
+
+
+def observations_from_metrics(rows: Iterable[tuple]) -> List[SessionObservation]:
+    """Build session observations from recorded metric rows: (session_id, event_type, decision).
+
+    `pointer_emitted` counts every session where a pointer was in play, accepted or rejected, so the denominator
+    includes the sessions that went badly. `artifact_retrieval` counts the retrievals themselves.
+    """
+    per_session: dict = {}
+    for row in rows:
+        try:
+            session_id, event_type, decision = row[0], row[1], row[2]
+        except (TypeError, IndexError):
+            continue
+        entry = per_session.setdefault(str(session_id), {"pointer": False, "calls": 0})
+        if event_type == "pointer_emitted":
+            entry["pointer"] = True
+        elif event_type == "artifact_retrieval":
+            entry["calls"] += 1
+            entry["pointer"] = True
+    return [
+        SessionObservation(session_id=sid, pointer_emitted=entry["pointer"],
+                           retrieval_calls=entry["calls"], turns_after_pointer=entry["calls"])
+        for sid, entry in per_session.items()
+    ]

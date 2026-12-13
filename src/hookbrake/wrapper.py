@@ -154,6 +154,25 @@ def _wrap_mode() -> str:
     return mode if mode in ("hold", "stream") else "hold"
 
 
+_POINTER_RX = _re.compile(r"artifacts/|hookbrake retrieve")
+
+
+def _record_pointer_event(store, session_id: str, payloads, verdict: str, call_id) -> None:
+    """Record that a pointer was in play, whatever the decision was.
+
+    Written for every decision, including rejections, because a denominator that only counts the sessions that went
+    the happy way makes P(retrieval) look lower than it is: the sessions that went wrong are exactly the ones a
+    happy-path-only recording drops.
+    """
+    if not any(isinstance(p, str) and _POINTER_RX.search(p) for p in payloads):
+        return
+    try:
+        store.record_metric(session_id=session_id, event_type="pointer_emitted", decision=verdict,
+                            reason=f"call_id={call_id}")
+    except Exception:
+        pass
+
+
 def _choose_payload(base: str, candidates, same_class_ok: bool = False):
     """Choose the payload to emit from complete, already-built candidates (audit finding B1).
 
@@ -813,6 +832,7 @@ def run_wrapped_command(
     _emit_extra = 0 if combined.endswith("\n") else 1
     chars_saved = decision_record["net_chars"] - _emit_extra
     strategy = chosen if chosen != "baseline" else strategy
+    _record_pointer_event(store, session_id, [combined] + [c[1] for c in candidates], chosen, loop.call_id)
 
     store.attach_post_result(
         session_id=session_id,
