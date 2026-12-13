@@ -50,7 +50,16 @@ class Report:
         return [f for f in self.fields if f.status == "not-comparable"]
 
 
-def reconcile(collector: Usage, provider: Usage, *, session_id: str, source: str) -> Report:
+class ProviderUsageMissing(RuntimeError):
+    """The provider side of a reconciliation was absent, so nothing can be reconciled.
+
+    Raised by `reconcile(strict=True)`. A missing provider figure is not a zero difference, and a harness that accepts
+    None silently reports a comparison it never made.
+    """
+
+
+def reconcile(collector: Usage, provider: Usage, *, session_id: str, source: str,
+              strict: bool = False) -> Report:
     diffs: List[FieldDiff] = []
     for name in FIELDS:
         a = getattr(collector, name)
@@ -72,4 +81,9 @@ def reconcile(collector: Usage, provider: Usage, *, session_id: str, source: str
         if missing:
             parts.append("not comparable on " + ", ".join(missing) + " (unknown is not a zero difference)")
         note = "; ".join(parts)
-    return Report(session_id=session_id, source=source, fields=diffs, reconciled=reconciled, notes=note)
+    report = Report(session_id=session_id, source=source, fields=diffs, reconciled=reconciled, notes=note)
+    if strict and report.not_comparable:
+        missing = ", ".join(f.field for f in report.not_comparable)
+        raise ProviderUsageMissing(
+            f"no provider figure for {missing} in session {session_id}; a missing figure is not a zero difference")
+    return report

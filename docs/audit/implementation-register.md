@@ -1489,3 +1489,39 @@ left as explicit "record before the first trial" fields rather than guessed valu
 and none may be quoted; the artifact-integrity, recovery-permission and session-isolation checks exist as tests from
 milestone 5 and were not re-verified here; repository-index performance and concurrent-modification handling are still
 unmeasured; and usage reconciliation has no provider side to reconcile against yet.
+
+## Sixth directive, second block: index concurrency and cost, reconciliation strictness, artifact security re-check
+
+**Repository indexing: measured and hardened.** `tools/measure_repoindex.py` measures a real tree. On this repository
+(220 Python files, 37,180 lines): cold index 0.386 s, warm re-index 0.005 s, one definition lookup 0.0004 s, peak RSS
+26,872 kB with an 8,020 kB delta, 2,833 symbols, 220 files parsed and none failing. Those are wall-clock and memory
+figures for this machine and this tree; they say nothing about tokens or cost.
+
+Two correctness changes came out of it:
+
+* The index file was created `0644` by sqlite's default, which exposed a map of every path, symbol name and docstring
+  first line in the user's tree to every account on the machine. `_connect` now sets `0600`.
+* `definition_source` could pair symbol line ranges from one version of a file with source text from another: a torn
+  read that produces a plausible, wrong answer. It now reads each file once, checks its digest against the indexed one,
+  and either retries after re-indexing or raises `ConcurrentModification` rather than pairing mismatched versions. A
+  `busy_timeout` of 10 s makes a concurrent writer wait instead of failing as though the symbol were missing.
+
+Tests: `tests/test_repoindex_concurrency.py` (7): modified-after-index served current, deleted file not served,
+unrepairable change refused, a writer holding the index makes the indexer wait, retrieval bounded by the file, index
+file private, and a real-tree guard rail on cold and warm indexing time.
+
+**Usage reconciliation fails loudly.** `reconcile(strict=True)` raises `ProviderUsageMissing` when any field has no
+provider figure, naming the fields, instead of returning a report that reads like a comparison. Without `strict`, an
+absent figure is still `not-comparable` with the note "unknown is not a zero difference". Tests:
+`tests/test_reconciliation_strict.py` (5).
+
+**Artifact integrity, recovery permissions and session isolation, re-verified in the current tree.**
+`tests/test_artifact_security_current.py` (9): changed and truncated artifacts refused by hash, the artifact index
+private to the user (`0600`), the retrieved view free of the local path, another session refused unless explicitly
+allowed, the owning session always served, a path outside the store refused, a symlink out of the store refused, and an
+unknown handle an error rather than an empty view.
+
+**Still not done offline:** no provider figure exists for any arm, so nothing is reconciled against a real provider
+side yet; the harness's usage collector is the piece that must supply fresh input, cached input, output, reasoning
+where the provider reports it, model calls, tool calls, retrieval and runtime, per session; and the five-arm pilot has
+not been run.

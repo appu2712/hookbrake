@@ -86,11 +86,24 @@ def repo_identity(root: Path) -> str:
     return hashlib.sha256(str(Path(root).resolve()).encode()).hexdigest()[:16]
 
 
+class ConcurrentModification(RuntimeError):
+    """A file changed while it was being read, so symbols and source would come from different versions."""
+
+
 def _connect(path: Path) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(path))
+    conn = sqlite3.connect(str(path), timeout=10.0)
     conn.row_factory = sqlite3.Row
+    # A concurrent writer must wait rather than fail: the index is shared, and a retrieval that gives up because
+    # another process is indexing would look like a missing symbol.
+    conn.execute("PRAGMA busy_timeout = 10000")
     conn.executescript(_SCHEMA)
+    # The index records every path, symbol name and docstring first line in the user's tree, so it is private to the
+    # user: sqlite creates it 0644 by default, which would expose a map of their code to every account on the machine.
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
     return conn
 
 
@@ -268,9 +281,42 @@ def source_of(root: Path, rel_path: str, start: int, end: int) -> str:
     return "\n".join(lines[start - 1:end]) + "\n"
 
 
-def definition_source(root: Path, name: str) -> List[Tuple[Symbol, str]]:
-    """Every definition of `name` with its exact source, which is what a symbol-aware retrieval returns."""
-    return [(sym, source_of(root, sym.path, sym.line, sym.end_line)) for sym in definitions(root, name)]
+def definition_source(root: Path, name: str, attempts: int = 3) -> List[Tuple[Symbol, str]]:
+    """Every definition of `name` with its exact source, both taken from one consistent read of each file.
+
+    A symbol's line range and the text it is sliced from must come from the same version of the file. If the file
+    changes between the index read and the source read, the pair would be torn: the range from one version, the text
+    from another. Each attempt therefore reads the file once, checks its digest against the indexed one, and refuses
+    to pair anything until they agree. A file that keeps changing raises `ConcurrentModification` rather than
+    returning a plausible pair from mismatched versions.
+    """
+    root = Path(root)
+    last_path = ""
+    for _attempt in range(max(1, attempts)):
+        pairs: List[Tuple[Symbol, str]] = []
+        consistent = True
+        conn = _connect(index_path(root))
+        try:
+            for sym in definitions(root, name):
+                data = (root / sym.path).read_bytes()
+                digest = _hash(data)
+                row = conn.execute("SELECT sha256 FROM file WHERE path = ?", (sym.path,)).fetchone()
+                if row is None or row["sha256"] != digest:
+                    consistent = False
+                    last_path = sym.path
+                    break
+                lines = data.decode("utf-8", "replace").splitlines()
+                start = max(1, sym.line)
+                end = min(len(lines), max(start, sym.end_line))
+                pairs.append((sym, "\n".join(lines[start - 1:end]) + "\n"))
+        finally:
+            conn.close()
+        if consistent:
+            return pairs
+        index_repo(root)
+    raise ConcurrentModification(
+        f"{last_path} changed while it was being read; refusing to pair symbols from one version with source from "
+        f"another")
 
 
 def importers_of(root: Path, module: str) -> List[str]:
