@@ -887,3 +887,22 @@ the message.
 
 **Still open in section 5:** C7, C8, C9, C10, C11, C16, C18, C19, C20 remain REPRODUCED, not fixed, and the
 remaining feature and CLI verification is not done. Section 5 is not complete.
+
+## Fourth directive, milestone 5: section 5, C7 and C8 scan coverage
+
+Status: FIXED_TESTED. Four of the six new tests fail at `a3d4a4d` (the scanners truncated at 200,000 characters and
+reported nothing past it) and all six pass after; the two controls pass at both.
+
+**C7, injection scan.** `scan_text` now walks overlapping 200,000-character windows (1,024-character overlap) and
+counts findings across all of them, instead of reading `text[:200_000]`. `ScanResult` reports `chars_scanned` and
+`coverage`, so a caller can see what was looked at rather than assuming everything was.
+
+**C8, secret scan.** Same windowing, and `SecretScanResult` carries `chars_scanned` and `coverage`. The scan stays
+advisory and warn-only; the mandatory redactor remains the enforcement path, which is what the finding's own fix note
+asks for. The boundary is now stated instead of implied, and there is no boundary to state.
+
+Tests: `tests/test_scan_coverage.py` covers a match past the old limit, a match straddling a window edge, and a clean
+long text (so the change cannot pass by flagging everything).
+
+**Still open in section 5:** C9 (rate-limit false positives), C10 (latency trim loses concurrent writes), C11 (style
+note delivered twice), C16, C18, C19, C20, and the remaining feature and CLI verification.
