@@ -39,6 +39,14 @@ classifiers = [
 ]
 dependencies = []
 
+[project.optional-dependencies]
+# Optional exact tokenizers (fourth directive, section 3). The core install stays dependency-free: without this extra
+# the heuristic in hookbrake/tokens.py is the only estimator, and every caller works unchanged.
+#   pip install "hookbrake[tokenizers]"
+# tiktoken fetches its encoding files (about 3.6 MB for o200k_base) from OpenAI's public blob storage on first use and
+# caches them locally; nothing else leaves the machine. Set TIKTOKEN_CACHE_DIR to control where they are cached.
+tokenizers = ["tiktoken>=0.7"]
+
 [project.urls]
 Homepage = "https://github.com/appu2712/hookbrake"
 Repository = "https://github.com/appu2712/hookbrake"

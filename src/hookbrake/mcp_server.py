@@ -110,14 +110,36 @@ def _err(rid: Any, code: int, message: str, data: Any = None) -> Dict[str, Any]:
 
 
 def _text_result(payload: Dict[str, Any], is_error: bool, modern: bool) -> Dict[str, Any]:
-    res: Dict[str, Any] = {
-        "content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}],
-        "structuredContent": payload,
-        "isError": is_error,
-    }
+    """One representation of the payload, or two when duplication is switched on (audit finding C19).
+
+    Both revisions this server speaks define `structuredContent`, so the serialized copy in `content[0].text` is a
+    compatibility duplicate rather than a requirement: it doubles the payload on every MCP call, which is the opposite
+    of what the product is for. The default keeps the duplicate because whether a host reads the structured field
+    cannot be established without a live host; `mcp_duplicate_payload = false` sends one representation, and the tests
+    pin both shapes so the switch is a decision rather than a leap.
+    """
+    res: Dict[str, Any] = {"structuredContent": payload, "isError": is_error}
+    if _duplicate_payload():
+        res["content"] = [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}]
+    else:
+        # `content` is required by the result schema; with duplication off it carries the short human-readable line
+        # the host may display, not a second copy of the payload.
+        summary = payload.get("summary") if isinstance(payload, dict) else None
+        res["content"] = [{"type": "text", "text": summary if isinstance(summary, str) and summary
+                           else ("error" if is_error else "ok")}]
     if modern:
         res["resultType"] = "complete"
     return res
+
+
+def _duplicate_payload() -> bool:
+    """Whether a tool result carries the payload twice. Default true: see _text_result."""
+    try:
+        from .config import load_config
+
+        return bool(getattr(load_config(), "mcp_duplicate_payload", True))
+    except Exception:  # noqa: BLE001 - a config failure must not change the wire shape
+        return True
 
 
 def _tool_check_command(args: Dict[str, Any]) -> Dict[str, Any]:

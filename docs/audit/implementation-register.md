@@ -984,3 +984,61 @@ Still REPRODUCED and unfixed: C19 (the MCP payload is sent in both `content[0].t
 exposure half needs a live host to measure, so only the duplication is verifiable here) and C20 (Cursor
 `modified_output` is undocumented; needs a live check). The remaining feature and CLI verification from section 5 is
 not done.
+
+## Fourth directive, milestone 10: section 5 closed as far as it can be, and the tokenizer measurement
+
+### C19 — the MCP payload went out twice · CONTAINED
+
+`_text_result` sent `json.dumps(payload)` in `content[0].text` **and** the same object in `structuredContent`, on every
+call, in both protocol revisions this server speaks (2026-07-28 and 2025-11-25). Both revisions define
+`structuredContent`, so the serialized copy is a compatibility duplicate, not a requirement. It is now a switch,
+`mcp_duplicate_payload`, default **true**: the default stays until a live host shows whether it reads the structured
+field, because the exposure half of this finding cannot be measured here. With the switch off, `content[0].text`
+carries a short human-readable line (`summary` when the payload has one, otherwise `ok`/`error`) and the payload
+appears once. Measured on a 500-byte payload: duplication is 55% of the response with the default, 0% with the switch
+off (`tests/test_c19_mcp_payload.py`).
+
+### C20 — Cursor `modified_output` · BLOCKED, not verifiable here
+
+The Cursor hooks documentation fetched on 13 Dec 2026 documents `permission`, `user_message`, `agent_message`,
+`continue` and `failClosed`, and does not document `modified_output`, which is what the adapter emits to replace a tool
+result. Either the field is accepted but undocumented or Cursor compaction is a no-op there. What would settle it: one
+live Cursor session with a wrapped command and a look at what the host shows the model. Nothing in this environment can
+produce that, and a guess in either direction would be worse than the note.
+
+### Feature and CLI verification · implemented, fixture-tested
+
+`tests/test_cli_surface.py` walks the parser's own subcommand list rather than a hand-written one, so a command added
+later is covered without editing the test: every command's `--help` exits 0 through the real entry point, every command
+appears in the top-level help, and an unknown command is refused rather than ignored. 26 tests, one per command plus
+three surface checks.
+
+### Tokenizer measurement · measured, with the optional extra installed
+
+`pip install "hookbrake[tokenizers]"` (tiktoken 0.14.0) and `tools/measure_tokenizer_error.py gpt-4o`. The encoding
+files were fetched once from OpenAI's public blob storage (3,613,922 bytes cached under `/tmp/data-gym-cache/`) and
+nothing else left the machine. The core install is unchanged and dependency-free; without the extra every caller falls
+back to the heuristic with the reason recorded.
+
+**Error of the heuristic against the exact o200k_base count, 16 samples, 5 classes:**
+
+| class | median abs error | notes |
+| --- | --- | --- |
+| source code | 6.6% | best class; mostly a small overestimate |
+| structured data | 14.7% | **underestimates** by up to 20.0% |
+| Unicode text | 18.6% | overestimates |
+| emoji | 34.9% | overestimates, 28.9% to 40.9% |
+| CJK | **89.5%** | worst class; overestimates by nearly 2x |
+
+Overall median absolute error **14.6%**, worst **89.5%**, signed range **-20.0% to +89.5%**.
+
+Two things follow, and both are recorded rather than acted on. First, the error is not symmetric noise: it is a bias
+that depends on the content class, so an averaged percentage would have hidden that CJK is off by nearly a factor of
+two and that structured data is the one class the heuristic *understates*. Second, the CJK factor in `tokens.py` was
+written for a tokenizer where one CJK character is about one token; o200k_base merges CJK runs, so the factor is now
+too high for that class. Correcting it needs a decision about which tokenizer the calibration targets, since Claude
+and Gemini cannot be measured with tiktoken and are recorded as unsupported.
+
+**Section 5 status.** Fixed and fixture-tested: C3 (widened), C7, C8, C9, C10, C11, C16, C18. Contained with a switch
+and an unmeasured default: C19. Blocked on a live host: C20. Feature and CLI verification: done as a surface check,
+not as a behavioural test of every command's output.

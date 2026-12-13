@@ -244,6 +244,10 @@ def _read_toml_file(path: Path, strict: bool = False) -> Dict[str, Any]:
 class HookBrakeConfig:
     """Runtime policy and threshold configuration for HookBrake."""
 
+    # Audit finding C19: send the payload once (structuredContent only) instead of twice. The default keeps the
+    # duplicate until a live host shows whether it reads the structured field.
+    mcp_duplicate_payload: bool = True
+
     # Longest shell command the firewall will inspect. Above this the call is denied rather than skipped, because
     # the checks are what make the guard; the cost is a linear regex scan (about 0.9 ms per 1,000 characters on one
     # Linux machine), so the cap bounds hook latency. Raise it in the global config, up to MAX_CHECKED_COMMAND_CEILING.

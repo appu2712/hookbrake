@@ -26,12 +26,16 @@ def test_an_unmapped_model_is_unsupported_and_says_so():
     assert tk.count_exact("hello", "some-unknown-model-9") is None
 
 
-def test_a_mapped_model_without_its_package_falls_back_with_a_reason():
+def test_a_mapped_model_reports_availability_honestly():
+    """With the optional extra installed the count is exact; without it the reason says why. Both are valid."""
     p = tk.provider_for("gpt-4o")
     assert p.family == "o200k_base"
-    assert not p.available, "no tokenizer package is installed here, so the provider must not claim availability"
-    assert "not installed" in p.reason
-    assert tk.count_exact("hello world", "gpt-4o") is None
+    if p.available:
+        assert p.exact and p.counter is not None
+        assert tk.count_exact("hello world", "gpt-4o") == 2
+    else:
+        assert "not installed" in p.reason
+        assert tk.count_exact("hello world", "gpt-4o") is None
 
 
 def test_claude_and_gemini_map_but_never_claim_an_exact_payload_contract():
@@ -58,10 +62,15 @@ def test_loading_never_touches_the_network(monkeypatch):
 def test_calibration_reports_unavailable_rather_than_zero_error():
     rows = tk.calibrate("gpt-4o")
     assert {r.fixture for r in rows} == set(tk.FIXTURES)
-    for row in rows:
-        assert row.exact is None and row.error_ratio is None
-        assert "no exact counter" in row.note
-    assert "exact unavailable" in tk.calibration_summary("gpt-4o")
+    if tk.count_exact("x", "gpt-4o") is None:
+        for row in rows:
+            assert row.exact is None and row.error_ratio is None
+            assert "no exact counter" in row.note
+        assert "exact unavailable" in tk.calibration_summary("gpt-4o")
+    else:
+        for row in rows:
+            assert row.exact is not None and row.error_ratio is not None
+        assert "exact" in tk.calibration_summary("gpt-4o")
 
 
 def test_an_injected_counter_drives_exact_estimates_and_admission(monkeypatch):
