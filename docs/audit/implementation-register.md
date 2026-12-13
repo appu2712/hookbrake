@@ -809,3 +809,35 @@ selected payload and nothing else; there is no post-selection append.
   notice is included in the payload the model sees, but its characters are not part of any recorded saving. Recorded
   as open rather than claimed.
 - Section 4 (subprocess byte comparisons), then sections 3, 5, 6, 7 and 8 are not started.
+
+## Fourth directive, milestone 2: section 4, native versus wrapped execution
+
+Status: implemented, fixture-tested, with two documented limitations and one defect found and fixed.
+
+`tests/test_execution_contract.py` runs the same child twice, natively and through the wrapper, in both execution
+modes, and compares stdout bytes, stderr bytes and exit status independently.
+
+**Preserved, asserted byte for byte:** empty output; output with no trailing newline; multiple trailing newlines;
+CRLF; Unicode (UTF-8); output that is not valid UTF-8; arbitrary binary bytes; a successful command writing only to
+stderr; a failing command writing valid stdout (exit status preserved); a pipeline; and a large log that the wrapper
+digests (exit status unchanged).
+
+**Two fidelity defects this found, both fixed.**
+
+- The hold path captured with `text=True, encoding="utf-8", errors="replace"`. That translated CRLF to LF on the way
+  in and rewrote bytes that were not valid UTF-8. It now captures bytes, decodes strictly, and when the payload is
+  not valid UTF-8 it emits the child's bytes unchanged and declines optimization (`binary_passthrough` recorded).
+- The streaming redirect path, when the digest of the redirected file declined, emitted the marker and dropped the
+  file's content. It now inlines the content in that case (`+redirect-inline`).
+
+**Documented limitations, each held in place by a test rather than left implied.**
+
+- stderr is merged into stdout in both paths, because the model reads one tool result. Hold joins the streams with
+  one separator newline (stdout then stderr); stream concatenates them in arrival order. Separation is not preserved.
+- A command that redirected its output to a file is given the content back, marked as inlined. That is a deliberate
+  deviation from native execution, not passthrough.
+- A signal-killed child reports 143 where native reports -15, the shell convention.
+
+**Not covered:** Windows and macOS execution contracts (no CI run from this environment); TTY detection and
+interactive children; and the hook (`cli.py`) path, which is a different execution model and is not part of this
+comparison.

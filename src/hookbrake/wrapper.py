@@ -125,6 +125,17 @@ def _switch_raw(name: str, cfg, cwd: str = "") -> str:
     return ""
 
 
+def _stream_bytes(data: bytes) -> None:
+    """Write bytes to the real stdout when it has a byte stream, and fall back to a lossy decode when it does not."""
+    buf = getattr(sys.stdout, "buffer", None)
+    if buf is not None:
+        buf.write(data)
+        buf.flush()
+        return
+    sys.stdout.write(data.decode("utf-8", "replace"))
+    sys.stdout.flush()
+
+
 def _retrieve_banner() -> bool:
     """Retrieve banner switch (HOOKBRAKE_RETRIEVE_BANNER=1): state the handle at the top of a compacted output."""
     return os.environ.get("HOOKBRAKE_RETRIEVE_BANNER") == "1"
@@ -237,6 +248,7 @@ def _run_stream(
     # v4g: with the digest switched off there is nothing to hold for; stream everything
     # through (byte-identical passthrough) instead of crossing into hold-and-emit.
     digest_enabled = _stream_switches(cfg, resolved_cwd)[0] and _stream_switches(cfg, resolved_cwd)[1] != "none"
+    byte_mode = False
 
     marker_chars = 0
 
@@ -258,7 +270,20 @@ def _run_stream(
             chunk_b = raw.read1(65536) if hasattr(raw, "read1") else raw.read(65536)
             if not chunk_b:
                 break
-            chunk = chunk_b.decode("utf-8", "replace")
+            if byte_mode:
+                _stream_bytes(chunk_b)
+                continue
+            try:
+                chunk = chunk_b.decode("utf-8")
+            except UnicodeDecodeError:
+                # Not valid UTF-8: the text pipeline cannot reproduce these bytes, so everything after this point
+                # is written through untouched (fourth directive, section 4). What is already on the wire was valid.
+                if carry:
+                    _stream_bytes(carry.encode("utf-8"))
+                    carry = ""
+                _stream_bytes(chunk_b)
+                byte_mode = True
+                continue
             all_parts.append(chunk)
             if crossed:
                 continue  # held; redaction and emission happen at command end
@@ -285,6 +310,13 @@ def _run_stream(
         except OSError:
             pass
         rc = proc.wait()
+
+    if byte_mode:
+        # Byte passthrough: no digest, no accounting to invent, and the exit status is the child's.
+        store.record_metric(session_id, "binary_passthrough", reason="stream output is not valid utf-8")
+        if os.name == "posix" and rc < 0:
+            return 128 - rc
+        return rc
 
     if not crossed and carry:
         if streamed + len(carry) <= cutoff or not digest_enabled or not compact:
@@ -348,6 +380,11 @@ def _run_stream(
                             tail_emit = tail_emit[:tail_emit.index("\n") + 1] + _comp.text
                             chars_saved += _comp.chars_saved
                             strategy += "+redirect-digest"
+                        else:
+                            # The digest declined (nothing to shrink), so the content itself is what the model needs.
+                            # Without this the marker was the whole emission and the redirected output was lost.
+                            tail_emit += _rc
+                            strategy += "+redirect-inline"
 
     # Rerun-delta state tracks every run of this command, compacted or not.
     state_dir = cfg.db_path.parent / "rerun"
@@ -630,16 +667,31 @@ def run_wrapped_command(
             cmd,
             cwd=resolved_cwd,
             capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
+            text=False,
         )
     except OSError as exc:
         code, message = _launch_failure(cmd[0], resolved_cwd, exc)
         sys.stderr.write(message + "\n")
         return code
 
-    parts = [p for p in (proc.stdout, proc.stderr) if p]
+    # Bytes in, not text: decoding with errors="replace" rewrote output that was not valid UTF-8, and a text-mode
+    # capture translated CRLF to LF on the way in (fourth directive, section 4). Both are fidelity losses the
+    # wrapper cannot undo after the fact, so it reads bytes and decides.
+    _raw_out = proc.stdout or b""
+    _raw_err = proc.stderr or b""
+    try:
+        _out_text = _raw_out.decode("utf-8")
+        _err_text = _raw_err.decode("utf-8")
+    except UnicodeDecodeError:
+        # The payload is not valid UTF-8, so nothing downstream (redaction, compaction, accounting) can reproduce
+        # it: decline optimization and emit the child's bytes unchanged, stdout then stderr.
+        _stream_bytes(_raw_out + _raw_err)
+        store.record_metric(session_id, "binary_passthrough", reason="output is not valid utf-8")
+        if os.name == "posix" and proc.returncode < 0:
+            return 128 - proc.returncode
+        return proc.returncode
+
+    parts = [p for p in (_out_text, _err_text) if p]
     combined = "\n".join(parts)
 
     secrets_count = 0
