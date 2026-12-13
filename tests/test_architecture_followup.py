@@ -48,8 +48,19 @@ def test_malformed_and_duplicate_and_nonfinite_are_refused():
     assert compact_json('{"a": 1e400}' + " " * 200) is None
 
 
-def test_a_small_document_is_left_alone():
-    assert compact_json("[1, 2, 3]") is None
+def test_generation_and_admission_are_separate_decisions():
+    """Fourth directive, section 1: the shape generates, the controller decides.
+
+    `compact_json` returns the lexically compacted candidate whatever its size; whether emitting it pays is the
+    controller's decision, and a three-item document loses on that decision, not on the shape's own guess.
+    """
+    from hookbrake import candidate as cand
+
+    generated = compact_json("[1, 2, 3]")
+    assert generated == "[1,2,3]"
+    sel = cand.select("[1, 2, 3]", [cand.Candidate("json", generated, len(generated), cand.LEXICAL,
+                                                   body=generated)])
+    assert sel.name == "baseline" and sel.payload == "[1, 2, 3]"
 
 
 # ------------------------------------------------------------------ 2. finite validation

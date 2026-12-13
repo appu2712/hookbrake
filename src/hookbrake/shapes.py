@@ -1,12 +1,13 @@
-"""Content-type compaction for structured tool output: JSON, diffs and aligned tables.
+"""Content-type candidate generation for structured tool output: JSON, diffs and aligned tables.
 
 A test log is not the only oversized output an agent sees. This module keeps the part an agent acts on
 (changed lines, the interesting fields, the first rows) and replaces the bulk with one annotated elision
 line, so the model knows what is missing and how much.
 
-Nothing here decides on its own that a replacement is worth it: every shape is gated on a local token
-estimate and returns None when the result is not smaller, and the compactor's own token gate runs again on
-the whole output. Unparseable input returns None (fail closed, original text kept).
+This module only *generates* candidates. Whether a candidate is admissible is decided in `candidate.py`, on
+the complete rendered payload, by the centralised controller; a shape that returned None because its own
+heuristic said "not smaller" would be making an admission decision here, which the fourth directive (section 1)
+separates out. Unparseable input returns None (fail closed, original text kept).
 """
 
 from __future__ import annotations
@@ -14,11 +15,9 @@ from __future__ import annotations
 import json
 import math
 
-from .tokens import _TOKENISH
 import re
 from typing import Any, List, Optional, Tuple
 
-from .tokens import estimate_tokens
 
 _DIFF_CONTEXT_EDGE = 2
 
@@ -39,11 +38,6 @@ def _no_duplicate_keys(pairs):
 
 def _no_nonfinite(name):
     raise ValueError(f"non-finite number {name}")
-
-
-# A whitespace-only rewrite has to save a real amount before it is worth a different document: below this the
-# change is noise, and the caller is better off with the original bytes.
-_JSON_MIN_SAVED_CHARS = 32
 
 
 def _finite_lexeme(value: str) -> str:
@@ -108,17 +102,10 @@ def compact_json(text: str) -> Optional[str]:
     out = "".join(out_parts)
     if out == text:
         return None
-    if estimate_tokens(out) < estimate_tokens(text):
-        return out
-    # Whitespace-only rewrites need a second test. The heuristic estimate is max(chars/4, token runs), and JSON is
-    # punctuation-dense, so the run count can dominate and make a smaller document look the same size: the runs are
-    # identical by construction when only whitespace was removed. In that case the only thing that changed is the
-    # whitespace, and the character bound is the honest comparison. Anything that is not whitespace-identical still
-    # has to clear the full estimate.
-    if (_TOKENISH.findall(out) == _TOKENISH.findall(stripped)
-            and (len(stripped) - len(out)) >= _JSON_MIN_SAVED_CHARS):
-        return out
-    return None
+    # Candidate generation only: any document that came out lexically identical but shorter is a candidate. The
+    # profitability decision belongs to the controller (`candidate.admission_basis`), which sees the complete
+    # payload and records the basis it used.
+    return out
 
 
 def compact_diff(text: str) -> Optional[str]:
@@ -147,9 +134,9 @@ def compact_diff(text: str) -> Optional[str]:
         run.append(line)
     flush_run()
     result = "\n".join(out)
-    if result == text:
+    if result == text or len(result) >= len(text):
         return None
-    return result if estimate_tokens(result) < estimate_tokens(text) else None
+    return result
 
 
 def compact_table(text: str) -> Optional[str]:
@@ -162,6 +149,10 @@ def compact_table(text: str) -> Optional[str]:
     return None
 
 
+# What each shape keeps. A lexical rewrite proves its own preservation (identical lexemes); a diff keeps every
+# changed line but elides context, so it is only recoverable through the artifact the compactor writes.
+SHAPE_PRESERVATION = {"json": "lexical-lossless", "diff": "lossy", "table": "lossy"}
+
 _SHAPES: Tuple[Tuple[str, Any], ...] = (
     ("json", compact_json),
     ("diff", compact_diff),
@@ -170,12 +161,21 @@ _SHAPES: Tuple[Tuple[str, Any], ...] = (
 
 
 def compact_shape(text: str) -> Optional[Tuple[str, str]]:
-    """First shape that parses this text and shrinks it on the token estimate: (new_text, strategy_name)."""
+    """First shape that parses this text and produces a shorter document: (candidate_text, strategy_name).
+
+    Generation only. The caller may pass the candidate on to the controller, which decides whether emitting it
+    pays; a shape no longer vetoes its own candidate on a heuristic token count.
+    """
     for name, fn in _SHAPES:
         try:
             out = fn(text)
         except Exception:  # noqa: BLE001 - a shape bug must never cost the original output
             continue
-        if out is not None and estimate_tokens(out) < estimate_tokens(text):
+        if out is not None and len(out) < len(text):
             return out, name
     return None
+
+
+def shape_preservation(name: str) -> str:
+    """How much of the original a shape's candidate provably keeps."""
+    return SHAPE_PRESERVATION.get(name, "lossy")

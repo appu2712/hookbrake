@@ -173,51 +173,24 @@ def _record_pointer_event(store, session_id: str, payloads, verdict: str, call_i
         pass
 
 
-def _choose_payload(base: str, candidates, same_class_ok: bool = False):
+def _choose_payload(base: str, candidates, same_class_ok: bool = False, original=None, security_chars: int = 0):
     """Choose the payload to emit from complete, already-built candidates (audit finding B1).
 
     `base` is the security-processed original, which is always admissible. Each candidate is a complete payload:
     compaction, recovery pointer, rerun-delta note, prefetch and any other optional addition are already in the
-    string, so nothing can be added after this decision. A candidate is admissible only when it is smaller in
-    characters AND still smaller under the conservative token bound (``tokens.savings_lower``); otherwise the
-    baseline wins.
+    string, so nothing can be added after this decision. Verification, admission and selection live in
+    `candidate.select`, so both execution paths share one authority and every decision records its basis.
 
     Returns (payload, chosen_name, chosen_record, rejected_records). The records carry the five numbers:
     gross characters removed, characters of optional additions, signed net characters, conservative estimated
-    token saving, and provider usage (None: wrap sees no provider accounting).
+    token saving, and provider usage (None: wrap sees no provider accounting), plus the preservation class, the
+    admission basis and the mandatory security-notice characters (which sit on both sides and cancel).
     """
-    from . import tokens as _tokens
+    from . import candidate as _cand
 
-    def _record(name: str, payload: str, compacted_len: int) -> dict:
-        return {
-            "candidate": name,
-            "gross_chars": max(0, len(base) - compacted_len),
-            "overhead_chars": len(payload) - compacted_len,
-            "net_chars": len(base) - len(payload),
-            "est_tokens": _tokens.savings_lower(base, payload),
-            "provider_usage_tokens": None,
-        }
-
-    best = None
-    rejected = []
-    for name, payload, compacted_len in candidates:
-        rec = _record(name, payload, compacted_len)
-        if same_class_ok:
-            # Narrow comparison, allowed only when every component of the payload is in the baseline's class, so
-            # the per-character factor cancels. The point estimate decides, as the shipped gate always did.
-            admissible = rec["net_chars"] > 0 and _tokens.is_smaller(base, payload)
-        else:
-            # Wide comparison: the candidate's upper bound must fall below the baseline's lower bound.
-            admissible = rec["net_chars"] > 0 and rec["est_tokens"] > 0
-        if best is None and admissible:
-            best = (payload, name, rec)
-        else:
-            rejected.append(rec)
-    if best is None:
-        base_rec = {"candidate": "baseline", "gross_chars": 0, "overhead_chars": 0, "net_chars": 0,
-                    "est_tokens": 0, "provider_usage_tokens": None}
-        return base, "baseline", base_rec, rejected
-    return best[0], best[1], best[2], rejected
+    items = [c if isinstance(c, _cand.Candidate) else _cand.Candidate(c[0], c[1], c[2]) for c in candidates]
+    sel = _cand.select(base, items, same_class_ok=same_class_ok, original=original, security_chars=security_chars)
+    return sel.payload, sel.name, sel.record, sel.rejected
 
 
 def _run_stream(
@@ -256,6 +229,7 @@ def _run_stream(
         return code
 
     secrets_count = 0
+    _security_notice = ""
     all_parts: List[str] = []
     carry = ""
     streamed = 0
@@ -327,6 +301,11 @@ def _run_stream(
     if redact and cfg.redact_secrets and combined:
         red = redact_secrets(combined, strict=cfg.strict_policy)
         combined = red.text
+        if red.count:
+            # Mandatory security notice: emitted whatever the decision, and its cost is charged to both sides of
+            # the comparison rather than being invisible to the accounting.
+            _security_notice = (f"[hookbrake] Redacted {red.count} secret(s) "
+                                f"({', '.join(red.types_found)}) from wrapped output.\n")
 
     chars_saved = 0
     strategy = "stream-passthrough"
@@ -376,10 +355,11 @@ def _run_stream(
     prev_sigs = rerun_delta.load_previous(state_dir, session_id, resolved_cwd, cmd_str)
 
     emit_text = ""
+    _tail_comp = None
     if crossed and not compact:
         # Crossing the cutoff is a property of the output, not of the compaction setting. With compaction off the
         # held remainder is emitted verbatim, so the model still sees exactly what the command produced.
-        tail_emit += combined[streamed:]
+        emit_text = combined[streamed:]
         strategy += "+no-compact-passthrough"
     elif crossed and combined:
         stream_digest, digest_gate, yield_hint = _stream_switches(cfg, resolved_cwd)
@@ -410,6 +390,7 @@ def _run_stream(
                                     final_chars=len(tail_raw), strategy="passthrough-profit")
         if comp.was_compacted:
             emit_text = comp.text
+            _tail_comp = comp
             strategy = comp.strategy + "+stream"
             if cur_sigs and prev_sigs and comp.artifact_path is not None:
                 delta = rerun_delta.describe(prev_sigs, cur_sigs)
@@ -422,16 +403,19 @@ def _run_stream(
                     rerun_delta.reset_repeats(state_dir, session_id, resolved_cwd, cmd_str)
                     emit_text = delta + "\n" + emit_text
                     strategy += "+rerun-delta"
-            tail_emit += emit_text
         else:
             # Rules pass the full output through: emit the held remainder so the model
             # ends up with exactly the raw output, same as unwrapped.
-            tail_emit += combined[streamed:]
+            emit_text = combined[streamed:]
             strategy += "+held-passthrough"
     if state_dir is not None:
         rerun_delta.save_current(state_dir, session_id, resolved_cwd, cmd_str, cur_sigs)
 
-    # v3b identical-retrieval nudge (additive trailing note, same as hold).
+    # Optional additions are collected, never appended: each one goes inside a candidate below, so the controller
+    # can charge it against the saving and reject a candidate an addition made unprofitable (fourth directive,
+    # section 2, steps 5 and 9).
+    additions: List[str] = []
+    # v3b identical-retrieval nudge: a byte-identical read of an artifact log already returned its answer once.
     if state_dir is not None and ".hookbrake/artifacts/" in cmd_str and _re.match(
             r"\s*(rg|grep|sed|cat|head|tail|awk|less|find|strings)\b", cmd_str):
         seenp = state_dir / (session_id + ".retrieval-seen")
@@ -440,29 +424,61 @@ def _run_stream(
         except OSError:
             seen = []
         if cmd_str in seen:
-            tail_emit += ("\n[hookbrake: this exact retrieval already ran above and its output is in context; "
-                          "scroll up instead of re-running it]")
+            additions.append("\n[hookbrake: this exact retrieval already ran above and its output is in context; "
+                             "scroll up instead of re-running it]")
         else:
             try:
                 with seenp.open("a") as fh:
                     fh.write(cmd_str + "\n")
             except OSError:
                 pass
-
-    # SO-D definition prefetch (additive trailing block, same as hold; opt-in, and counted against the
-    # saving so the recorded number matches what the model sees).
+    # SO-D definition prefetch (opt-in only, finding B2), inside the candidate like every other addition.
     if cfg.prefetch_definitions:
         _pf = prefetch.prefetch_block(cmd_str, combined, resolved_cwd)
         if _pf:
-            tail_emit += _pf
+            additions.append(_pf)
 
-    # One signed number for the whole stream, measured on the bytes the model actually receives: the prefix that
-    # was already flushed, the separator the wrapper adds, the tail, and its trailing newline. No flooring: a
-    # stream that emits more than the command produced records a negative saving.
+    # ---- steps 5 to 9 for the held tail, on the same authority as the buffered path ----
+    # The redirect inlining in `tail_emit` is information the agent could not otherwise see, so it is mandatory and
+    # sits in the baseline as well as in every candidate. What is optional is the digest and the additions.
+    from . import candidate as _cand
+    _mandatory_tail = tail_emit
+    _raw_remainder = combined[streamed:] if crossed else ""
+    _tail_base = _mandatory_tail + _raw_remainder
+    _tail_cands = []
+    if emit_text:
+        _pres = _cand.ARTIFACT if getattr(_tail_comp, "artifact_path", None) is not None else _cand.LOSSY
+        _art = str(_tail_comp.artifact_path) if getattr(_tail_comp, "artifact_path", None) is not None else None
+        if additions:
+            _tail_cands.append(_cand.Candidate(strategy + "+additions", _mandatory_tail + emit_text + "".join(additions),
+                                               len(emit_text), _pres, _art))
+        _tail_cands.append(_cand.Candidate(strategy, _mandatory_tail + emit_text, len(emit_text), _pres, _art))
+    if additions:
+        _tail_cands.append(_cand.Candidate("additions", _tail_base + "".join(additions), len(_tail_base)))
+    # The same narrow-comparison rule as the buffered path: it is only sound when every part of the payload sits in
+    # the baseline's content class, so the per-character factor cancels. Otherwise the wide bound comes back.
+    from . import tokens as _tokens_tail
+    _tail_class = _tokens_tail.content_class(_raw_remainder or combined)
+    _tail_same_class = all(_tokens_tail.content_class(c.payload) == _tail_class for c in _tail_cands)
+    _sel = _cand.select(_tail_base, _tail_cands, same_class_ok=_tail_same_class,
+                        original=_raw_remainder or combined, security_chars=len(_security_notice))
+    tail_emit = _sel.payload
+    _tail_record = _sel.record
+    _rej_tail = _sel.rejected
+    _tail_choice = _sel.name
+    # A stream cannot retract what it already flushed, so the tail decision is verified against the whole emission:
+    # if the selected tail does not make the total smaller than the raw output, the raw remainder is emitted.
     _lead = 1 if (streamed and tail_emit and not tail_emit.startswith("\n")) else 0
     _trail = 1 if (tail_emit and not tail_emit.endswith("\n")) else 0
     emitted_chars = streamed + marker_chars + _lead + len(tail_emit) + _trail
     chars_saved = len(combined) - emitted_chars
+    if _tail_choice != "baseline" and chars_saved <= 0:
+        tail_emit = _mandatory_tail + _raw_remainder
+        _tail_choice = "baseline-stream-overhead"
+        _lead = 1 if (streamed and tail_emit and not tail_emit.startswith("\n")) else 0
+        _trail = 1 if (tail_emit and not tail_emit.endswith("\n")) else 0
+        emitted_chars = streamed + marker_chars + _lead + len(tail_emit) + _trail
+        chars_saved = len(combined) - emitted_chars
 
     if tail_emit:
         sys.stdout.write(("\n" if streamed and not tail_emit.startswith("\n") else "") + tail_emit)
@@ -497,19 +513,12 @@ def _run_stream(
         call_id=loop.call_id,
         output_chars=len(combined),
     )
-    # The streaming path keeps its own decision record: the prefix is already visible, so these numbers describe
-    # the tail it chose, not the buffered path's candidate set.
-    rejected_records = []
-    from . import tokens as _tokens
-    _tail_raw_chars = len(combined) - streamed
-    decision_record = {
-        "candidate": "stream" if chars_saved else "baseline",
-        "gross_chars": max(0, _tail_raw_chars - len(emit_text)),
-        "overhead_chars": max(0, len(tail_emit) - len(emit_text)),
-        "net_chars": chars_saved,
-        "est_tokens": _tokens.savings_lower(combined, combined[:streamed] + tail_emit),
-        "provider_usage_tokens": None,
-    }
+    # The streaming path's record comes from the same selection that chose the tail; `net_chars` is re-stated over
+    # the whole emission, because the prefix is already on the wire and cannot be taken back.
+    rejected_records = list(_rej_tail)
+    decision_record = dict(_tail_record)
+    decision_record["candidate"] = _tail_choice
+    decision_record["net_chars"] = chars_saved
     if secrets_count > 0 or decision_record["candidate"] != "baseline":
         store.record_metric(
             session_id=session_id,
@@ -634,14 +643,16 @@ def run_wrapped_command(
     combined = "\n".join(parts)
 
     secrets_count = 0
+    _security_notice = ""
     if redact and cfg.redact_secrets and combined:
         red = redact_secrets(combined, strict=cfg.strict_policy)
         combined = red.text
         secrets_count = red.count
         if secrets_count > 0:
-            sys.stderr.write(
+            _security_notice = (
                 f"[hookbrake] Redacted {secrets_count} secret(s) ({', '.join(red.types_found)}) from wrapped output.\n"
             )
+            sys.stderr.write(_security_notice)
 
     if len(combined) < 1500:
         _rt = _redirect_target(cmd_str)
@@ -811,13 +822,22 @@ def run_wrapped_command(
             additions.append(_pf)
 
     _compacted = compacted if "compacted" in dir() else combined
+    # What the compaction step provably kept, so verification can check it rather than trust the strategy name.
+    from . import candidate as _cand
+    _comp_obj = comp if "comp" in dir() else None
+    _artifact = getattr(_comp_obj, "artifact_path", None)
+    _pres = (_cand.LEXICAL if "json" in strategy.split("+")
+             else (_cand.ARTIFACT if _artifact is not None else _cand.LOSSY))
+    _art_path = str(_artifact) if _artifact is not None else None
+    _body = _compacted if _pres == _cand.LEXICAL else None
     candidates = []  # most-featured first: the decision takes the first admissible one
     if _compacted != redact_input:
         if additions:
-            candidates.append((strategy + "+additions", _compacted + "".join(additions), len(_compacted)))
-        candidates.append((strategy, _compacted, len(_compacted)))
+            candidates.append(_cand.Candidate(strategy + "+additions", _compacted + "".join(additions),
+                                              len(_compacted), _pres, _art_path, _body))
+        candidates.append(_cand.Candidate(strategy, _compacted, len(_compacted), _pres, _art_path, _body))
     elif additions:
-        candidates.append(("additions", redact_input + "".join(additions), len(redact_input)))
+        candidates.append(_cand.Candidate("additions", redact_input + "".join(additions), len(redact_input)))
     # The narrow bound is only sound when the whole emitted payload sits in the baseline's content class, so the
     # per-character factor cancels. A pointer, a warning line or an addition in another script changes the mix, and
     # then the wide bound comes back (a bound that is wrong in the permissive direction would look like a saving).
@@ -826,14 +846,15 @@ def run_wrapped_command(
     _same_class = (_tokens_mod.content_class(_compacted) == _base_class
                    and all(_tokens_mod.content_class(a) == _base_class for a in additions))
     combined, chosen, decision_record, rejected_records = _choose_payload(
-        redact_input, candidates, same_class_ok=_same_class)
+        redact_input, candidates, same_class_ok=_same_class, original=redact_input,
+        security_chars=len(_security_notice))
     # Signed net, measured on the bytes the model receives: the emit below adds a newline when the payload does not
     # end with one, and that newline is part of what is printed.
     # Signed net character savings measured against the final rendered payload. The emitter must not append
     # additional formatting after selection, so there is no extra character to account for.
     chars_saved = decision_record["net_chars"]
     strategy = chosen if chosen != "baseline" else strategy
-    _record_pointer_event(store, session_id, [combined] + [c[1] for c in candidates], chosen, loop.call_id)
+    _record_pointer_event(store, session_id, [combined] + [c.payload for c in candidates], chosen, loop.call_id)
 
     store.attach_post_result(
         session_id=session_id,

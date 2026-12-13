@@ -197,7 +197,10 @@ class ShapeTests(unittest.TestCase):
     def test_json_unparseable_returns_none(self):
         self.assertIsNone(compact_json('{"a": 1,}'))
         self.assertIsNone(compact_json("not json at all"))
-        self.assertIsNone(compact_json("[1, 2, 3]"))
+
+    def test_json_generation_is_not_admission(self):
+        """The shape generates a candidate even for a tiny document; admission belongs to the controller."""
+        self.assertEqual(compact_json("[1, 2, 3]"), "[1,2,3]")
 
     def test_diff_keeps_changes_and_elides_context(self):
         diff = "diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n@@ -1,80 +1,81 @@\n"

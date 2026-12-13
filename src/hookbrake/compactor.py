@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import List, Optional, Set, Tuple
 
 from .retrieval import handle_for_path
-from .shapes import compact_shape
+from .shapes import compact_shape, shape_preservation
 from .tokens import estimate_tokens, is_smaller
 
 _LOCKFILE_NAMES = (
@@ -1194,12 +1194,19 @@ def _compact_output_impl(
     # would break structured text (a JSON document must stay parseable). Each shape is gated on the token
     # estimate and returns None when it cannot shrink the text, and then the log path handles it as before.
     shaped = False
+    # A lexical-lossless shape leaves the token-run sequence identical to the input's, so the heuristic estimate
+    # below cannot separate the two documents. That is a fact about the estimate, not a reason to decline the
+    # candidate: the controller decides profitability on the complete payload (`candidate.admission_basis`).
+    lexical_shaped = False
     if shapes and len(candidate) > threshold_chars:
         shape_result = compact_shape(candidate)
         if shape_result is not None:
             candidate, shape_name = shape_result
             strategy = shape_name if strategy == "none" else f"{strategy}+{shape_name}"
             shaped = True
+            if shape_preservation(shape_name) == "lexical-lossless":
+                from .tokens import _TOKENISH
+                lexical_shaped = _TOKENISH.findall(candidate) == _TOKENISH.findall(text)
 
     if not shaped:
         test_compacted = _compact_test_output(candidate)
@@ -1361,7 +1368,7 @@ def _compact_output_impl(
         )
     # Fail-closed token gate: a shorter string is not automatically fewer tokens, and a replacement that
     # does not lower the local token estimate is not worth the risk of hiding something. Keep the original.
-    if token_gate and not is_smaller(text, final_text):
+    if token_gate and not is_smaller(text, final_text) and not lexical_shaped:
         return CompactionResult(
             text=text,
             was_compacted=False,

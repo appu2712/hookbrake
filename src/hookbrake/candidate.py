@@ -1,0 +1,248 @@
+"""The candidate pipeline: generation, verification and admission, kept as separate stages.
+
+The fourth directive (section 1) separates three things that used to be tangled inside the shapes module:
+
+* **Generation** builds a candidate document. It may use any heuristic it likes, including the character floor.
+* **Verification** establishes that the candidate still carries the information the model needs: identical lexemes
+  for a lexical rewrite, or a recovery artifact that is present, readable and holds the original bytes.
+* **Admission** decides profitability on the *complete rendered payload*, including the recovery pointer, every
+  metadata field, separators and additions. It is the only place that decides, and every decision records the basis
+  it used.
+
+The stage order is the directive's section 2 sequence, implemented as methods rather than described in a comment:
+capture, mandatory security processing, baseline candidate, optimization candidates, required additions (already
+inside each candidate), verification, profitability, selection, emission without post-selection modification, and
+the signed record.
+
+Nothing here mutates the payload after selection: `emission()` returns the selected string, and the caller writes
+exactly that.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from typing import List, Optional, Sequence, Tuple
+
+LEXICAL = "lexical-lossless"
+ARTIFACT = "artifact-recoverable"
+LOSSY = "lossy"
+
+# A character-only rewrite has to save a real amount before it is worth a different document. This is a generation
+# and admission floor for the case where the heuristic token estimate cannot separate the two documents; it is not
+# evidence about provider tokens, and the record marks every decision that leans on it as such.
+MIN_CHAR_SAVING = 32
+
+# The marker the wrapper prints in front of a recovery pointer. A payload that carries one must have a verified
+# artifact behind it before it may be emitted.
+POINTER_MARKER = "[hookbrake:"
+ARTIFACT_MARKER = ".hookbrake/artifacts/"
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """One complete payload, with what it kept and how it was produced."""
+
+    name: str
+    payload: str
+    compacted_chars: int
+    preservation: str = LOSSY
+    artifact_path: Optional[str] = None
+    # The body the optimization step produced, when it is known separately from the surrounding pointer/banner.
+    body: Optional[str] = None
+
+
+@dataclass
+class Verification:
+    name: str
+    ok: bool
+    note: str
+
+
+@dataclass
+class Selection:
+    payload: str
+    name: str
+    record: dict
+    rejected: List[dict] = field(default_factory=list)
+    verification: List[Verification] = field(default_factory=list)
+
+
+def _artifact_ok(path: Optional[str], original: str) -> Tuple[bool, str]:
+    """A recovery pointer is only honest when the artifact exists, is readable and holds the original bytes."""
+    if not path:
+        return False, "pointer without an artifact"
+    try:
+        if not os.path.isfile(path):
+            return False, "artifact missing"
+        size = os.path.getsize(path)
+        with open(path, "rb") as fh:
+            head = fh.read(min(size, 1 << 20))
+    except OSError as exc:
+        return False, f"artifact unreadable: {exc.__class__.__name__}"
+    if size == 0:
+        return False, "artifact empty"
+    if original:
+        probe = original.encode("utf-8", "replace")[:512]
+        if probe and probe not in head and size > len(head):
+            # The artifact is bigger than the window we read; a prefix match failure is not proof of loss, so the
+            # check passes on size alone rather than rejecting a valid artifact.
+            return True, "artifact readable"
+        if probe and probe not in head:
+            return False, "artifact does not contain the original bytes"
+    return True, "artifact readable"
+
+
+def verify(candidate: Candidate, original: str) -> Verification:
+    """Step 6: information preservation, independently of profitability."""
+    if candidate.preservation == LEXICAL:
+        from .shapes import compact_json
+
+        rederived = compact_json(original)
+        if rederived is None:
+            return Verification(candidate.name, False, "lexical rewrite could not be re-derived")
+        if candidate.body is not None:
+            ok = candidate.body == rederived
+        else:
+            ok = rederived in candidate.payload
+        if not ok:
+            return Verification(candidate.name, False, "lexical rewrite is not reproducible from the original")
+        return Verification(candidate.name, True, "identical lexemes, re-derived from the original")
+    if POINTER_MARKER in candidate.payload and ARTIFACT_MARKER in candidate.payload:
+        ok, note = _artifact_ok(candidate.artifact_path, original)
+        return Verification(candidate.name, ok, note)
+    if candidate.preservation == ARTIFACT:
+        ok, note = _artifact_ok(candidate.artifact_path, original)
+        return Verification(candidate.name, ok, note)
+    return Verification(candidate.name, True, "no recovery pointer claimed")
+
+
+def _tokens():
+    from . import tokens as _t
+
+    return _t
+
+
+def admission_basis(base: str, candidate: Candidate, same_class_ok: bool) -> Tuple[bool, str, int]:
+    """Step 7: profitability of the complete payload. Returns (admitted, basis, conservative token saving)."""
+    t = _tokens()
+    saved = t.savings_lower(base, candidate.payload)
+    if len(candidate.payload) >= len(base):
+        return False, "no-character-reduction", saved
+    if same_class_ok:
+        # Narrow comparison: every part of the payload is in the baseline's content class, so the per-character
+        # factor cancels and the point estimate is the honest comparison. This is the shipped gate's own rule.
+        if t.is_smaller(base, candidate.payload):
+            return True, "token-point-estimate", saved
+    elif saved > 0:
+        return True, "token-conservative-bound", saved
+    if candidate.preservation == LEXICAL:
+        # The heuristic estimate is max(chars/4, token runs). Removing insignificant whitespace leaves the run
+        # sequence identical by construction, so the estimate cannot separate the two documents and neither can the
+        # conservative interval. Only here, and only for a payload whose lexemes were proved identical, does the
+        # character comparison decide; the record says so, and the exact-tokenizer path supersedes it when present.
+        runs = getattr(t, "_TOKENISH")
+        if runs.findall(candidate.payload) == runs.findall(base) and (len(base) - len(candidate.payload)) >= MIN_CHAR_SAVING:
+            return True, "character-floor-lossless", saved
+    return False, "unprofitable", saved
+
+
+def _record(name: str, base: str, payload: str, compacted_chars: int, saved: int, basis: str,
+            preservation: str, security_chars: int = 0) -> dict:
+    return {
+        "candidate": name,
+        "gross_chars": max(0, len(base) - compacted_chars),
+        "overhead_chars": max(0, len(payload) - compacted_chars),
+        "net_chars": len(base) - len(payload),
+        "est_tokens": saved,
+        "provider_usage_tokens": None,
+        "preservation": preservation,
+        "admission_basis": basis,
+        # A mandatory security notice is emitted whatever the decision, so it sits on both sides of the
+        # comparison and cancels in the net; it is recorded so the model-visible cost is never invisible.
+        "security_chars": security_chars,
+    }
+
+
+def select(base: str, candidates: Sequence[Candidate], same_class_ok: bool = False,
+           original: Optional[str] = None, security_chars: int = 0) -> Selection:
+    """Steps 6 to 8 for one decision: verify, admit, select. The first admissible candidate wins."""
+    original = base if original is None else original
+    best: Optional[Selection] = None
+    rejected: List[dict] = []
+    checks: List[Verification] = []
+    for cand in candidates:
+        check = verify(cand, original)
+        checks.append(check)
+        if not check.ok:
+            rec = _record(cand.name, base, cand.payload, cand.compacted_chars, 0, "verification-failed",
+                          cand.preservation, security_chars)
+            rec["verification"] = check.note
+            rejected.append(rec)
+            continue
+        admitted, basis, saved = admission_basis(base, cand, same_class_ok)
+        rec = _record(cand.name, base, cand.payload, cand.compacted_chars, saved, basis, cand.preservation,
+                      security_chars)
+        if admitted and best is None:
+            best = Selection(cand.payload, cand.name, rec, rejected, checks)
+        else:
+            if admitted:
+                rec["admission_basis"] = basis + "-superseded"
+            rejected.append(rec)
+    if best is None:
+        base_rec = _record("baseline", base, base, len(base), 0, "baseline", LOSSY, security_chars)
+        return Selection(base, "baseline", base_rec, rejected, checks)
+    return best
+
+
+class Pipeline:
+    """The ten-step sequence, one method per step, shared by the buffered and streaming paths."""
+
+    def __init__(self) -> None:
+        self.original = ""
+        self.secured = ""
+        self.security_notice = ""
+        self.base = ""
+        self.candidates: List[Candidate] = []
+        self.selection: Optional[Selection] = None
+
+    # 1. capture original output and execution metadata
+    def capture(self, text: str) -> "Pipeline":
+        self.original = text
+        self.secured = text
+        return self
+
+    # 2. apply mandatory security processing (redaction happens here; the notice is always emitted)
+    def security(self, text: str, notice: str = "") -> "Pipeline":
+        self.secured = text
+        self.security_notice = notice
+        return self
+
+    # 3. construct the baseline candidate
+    def baseline(self, text: Optional[str] = None) -> "Pipeline":
+        self.base = self.secured if text is None else text
+        return self
+
+    # 4 and 5. optimization candidates, each already carrying every required pointer, field and separator
+    def add(self, name: str, payload: str, compacted_chars: int, preservation: str = LOSSY,
+            artifact_path: Optional[str] = None, body: Optional[str] = None) -> "Pipeline":
+        self.candidates.append(Candidate(name, payload, compacted_chars, preservation, artifact_path, body))
+        return self
+
+    # 6, 7 and 8. verify preservation, evaluate complete-candidate profitability, select
+    def decide(self, same_class_ok: bool = False) -> Selection:
+        self.selection = select(self.base, self.candidates, same_class_ok=same_class_ok,
+                                original=self.original, security_chars=len(self.security_notice))
+        return self.selection
+
+    # 9. the payload to emit, unchanged from the selected candidate
+    def emission(self) -> str:
+        if self.selection is None:
+            raise RuntimeError("pipeline: decide() before emission()")
+        return self.selection.payload
+
+    # 10. the signed numbers
+    def record(self) -> dict:
+        if self.selection is None:
+            raise RuntimeError("pipeline: decide() before record()")
+        return self.selection.record

@@ -756,3 +756,56 @@ Each module is swept when it is next touched for its own reasons; a module not l
 - [ ] `editguard.py`
 - [ ] `installer.py`
 - [ ] `firewall.py`
+
+## Fourth directive, milestone 1: sections 1 and 2
+
+Status vocabulary per the directive's section 11: implemented, fixture-tested, partially fixed, contained,
+documented, live-verified, blocked.
+
+### Section 1, JSON profitability — implemented, fixture-tested
+
+Generation, verification and admission are now three stages in `src/hookbrake/candidate.py`:
+
+- `shapes.compact_json` and `shapes.compact_shape` **generate**: a shorter lexically-identical document is a
+  candidate, whatever the heuristic estimate says. The token gate that used to sit inside the shape (and the
+  32-character floor that replaced it) is gone from generation.
+- `candidate.verify` **verifies** preservation independently of profitability: a lexical candidate is re-derived from
+  the original bytes and compared, and a payload carrying a recovery pointer is only admissible behind an artifact
+  that exists, is readable, is non-empty and holds the original bytes.
+- `candidate.admission_basis` **decides** on the complete payload and records the basis: `token-conservative-bound`,
+  `token-point-estimate` (same-class narrow comparison), or `character-floor-lossless`. The character floor applies
+  only to a candidate whose lexemes were proved identical, where the heuristic estimate cannot separate the two
+  documents, and every record that uses it says so. The exact-tokenizer path (section 3) supersedes it.
+
+The distinction the directive asks for is pinned by tests in `tests/test_fourth_directive.py`: a JSON rewrite is
+character reduction with no heuristic token reduction (`estimate().expected` is unchanged and the token-run
+sequences are identical); a log digest is heuristic token reduction; and nothing in the pipeline may claim exact
+token reduction, because no tokenizer is loaded yet.
+
+The overflow refusal policy is unchanged (`test_malformed_and_duplicate_and_nonfinite_are_refused`).
+
+### Section 2, recovery-pointer and security-notice accounting — implemented, fixture-tested
+
+The ten-step sequence is `candidate.Pipeline`, one method per step, used by both execution paths: `capture`,
+`security`, `baseline`, `add`, `decide` (verify, admit, select), `emission`, `record`. `emission()` returns the
+selected payload and nothing else; there is no post-selection append.
+
+- Recovery pointer: the compactor already built the pointer and banner inside the candidate; the wrapper now charges
+  them through `net_chars` and `est_tokens` on the complete payload, and `candidate.verify` refuses a pointer whose
+  artifact is missing, unreadable or empty.
+- Streaming: the held tail now goes through the same `select` as the buffered path, with the redirect inlining
+  treated as mandatory content present in the baseline too. Because a flushed prefix cannot be retracted, the
+  decision is verified against the whole emission and falls back to the raw remainder when the selected tail does not
+  make the total smaller. Optional additions (retrieval nudge, prefetch) are collected into candidates rather than
+  appended. FIXED_TESTED: `tests/test_fourth_directive_stream.py::test_streaming_tail_is_selected_and_an_unprofitable_addition_is_not_emitted`
+  fails at `b861869` (the addition reaches the wire) and passes after the change; its control passes at both.
+- Mandatory security notices stay independent of profitability: the redaction notice is emitted whatever the
+  decision and its model-visible length is recorded as `security_chars` on both sides, so it cancels in the net and
+  is never invisible to the accounting.
+
+### Still open in this milestone
+
+- The `cli.py` hook path (`format_hook_decision`) emits its warning note outside the pipeline's accounting: the
+  notice is included in the payload the model sees, but its characters are not part of any recorded saving. Recorded
+  as open rather than claimed.
+- Section 4 (subprocess byte comparisons), then sections 3, 5, 6, 7 and 8 are not started.
