@@ -304,3 +304,22 @@ Every shadow decision now records both verdicts in one row: `decision` is the co
 begins with `live_gate=compact` or `live_gate=passthrough`. A row with controller `admitted` and
 `live_gate=passthrough` is a permissive disagreement, and the definition of done requires zero of those. The flip
 commit summarises the window from these rows.
+
+## Reconciliation and harness (13 Dec)
+
+`src/hookbrake/reconcile.py` compares a collector's total against the provider's own reported usage for the same
+session, with three per-field outcomes: reconciled, different (with its delta), and NOT COMPARABLE when either side
+is unknown. The third is the one that matters: an unknown field is never reported as a zero difference, because that
+would call a session reconciled on a field nobody reported. The report records the session id and where the provider
+side came from, and the check only means anything on a session the wrapper actually ran; a hand-made transcript
+proves the parser, not the pipeline.
+
+`src/hookbrake/harness.py` runs tasks through the wrapper, which also makes a harness run a legitimate source of the
+`pointer_emitted` and `artifact_retrieval` rows the estimator needs. It measures tokens per successful task with the
+failed tasks' tokens still in the numerator, so an arm cannot look cheaper by failing more; `compare()` carries the
+failure counts alongside the ratio for the same reason. An arm with no successes reports `None`, not zero. Every arm
+reports `provider_usage_tokens = None` until a real usage collector is wired into the same run: the token figures are
+local character estimates, not an end-to-end provider saving.
+
+Still open: no arm has been run with a live usage collector attached, so the harness has no reconciled number yet,
+and its task set is a fixture rather than a benchmark of real work.
