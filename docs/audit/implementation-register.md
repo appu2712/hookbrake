@@ -863,3 +863,27 @@ from it is described as provider session accounting. Envelope, cache and reasoni
 Measured error: unavailable, because no package is installed. `tokenizers.calibration_summary("gpt-4o")` prints
 "exact unavailable" per fixture rather than a zero error, so the register cannot read as though the heuristic had
 been validated against a real tokenizer.
+
+## Fourth directive, milestone 4: section 5, C3 registry-resolution widening
+
+Status: FIXED_TESTED. All eight new tests fail at `b037f9a` (the module had no `configured_index_sources`) and pass
+after; the pre/post run is the pair, not an assertion.
+
+The original C3 fix read the command line and inline environment assignments. It missed every index configured in a
+file, which is how most private indexes are actually configured. `packagecheck.configured_index_sources` now reads,
+in the order the tools read them:
+
+- pip: `PIP_CONFIG_FILE` when set, then `~/.pip/pip.conf`, then `$XDG_CONFIG_HOME/pip/pip.conf`, then `/etc/pip.conf`
+  (`index-url`, `extra-index-url`);
+- npm: the project `.npmrc`, then `npm_config_userconfig`/`NPM_CONFIG_USERCONFIG` when set, then `~/.npmrc`
+  (`registry`, and scoped `@scope:registry` entries).
+
+Comments and unrelated keys are ignored. A configured index makes `find_missing_packages` decline without any
+network call (the test forbids a public lookup outright), and the firewall reports the source as
+`package-unverifiable-source` with the file and key that configured it, so the user sees why the check declined.
+
+Precedence is reported in read order rather than collapsed, so a later file overriding an earlier one is visible in
+the message.
+
+**Still open in section 5:** C7, C8, C9, C10, C11, C16, C18, C19, C20 remain REPRODUCED, not fixed, and the
+remaining feature and CLI verification is not done. Section 5 is not complete.

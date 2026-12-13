@@ -10,6 +10,8 @@ requirement files are all treated as "unknown" and let through. Results are cach
 
 from __future__ import annotations
 
+import os
+
 import json
 import re
 import shlex
@@ -215,14 +217,66 @@ def find_unverifiable_installs(cmd: str) -> List[str]:
     return out[:MAX_NAMES]
 
 
+_PIP_CONF_KEYS = ("index-url", "extra-index-url")
+_NPM_CONF_KEY = re.compile(r"^(?:@[^:]+:)?registry\s*=\s*(\S+)\s*$")
+
+
+def _read_conf_keys(path: Path, pattern: "re.Pattern[str]") -> List[str]:
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    out: List[str] = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith(("#", ";")):
+            continue
+        m = pattern.match(line)
+        if m:
+            out.append(f"{path}: {m.group(0)}")
+    return out
+
+
+def configured_index_sources(cwd: Optional[str] = None) -> List[str]:
+    """Indexes configured in files rather than on the command line (audit finding C3, widened).
+
+    pip reads pip.conf (PIP_CONFIG_FILE, then the user file, then the site file) and npm reads .npmrc (project, then
+    user, then the npm_config_userconfig override), including scoped registries. A package installed under any of
+    those is not the public registry's to answer for, so the existence check must decline instead of asking PyPI or
+    npm about a name it cannot resolve. Precedence is reported in the order the tools read it, so a later entry
+    overriding an earlier one is visible rather than collapsed.
+    """
+    out: List[str] = []
+    home = Path(os.path.expanduser("~"))
+    pip_conf = os.environ.get("PIP_CONFIG_FILE")
+    candidates: List[Path] = []
+    if pip_conf:
+        candidates.append(Path(pip_conf))
+    xdg = os.environ.get("XDG_CONFIG_HOME") or str(home / ".config")
+    candidates += [home / ".pip" / "pip.conf", Path(xdg) / "pip" / "pip.conf", Path("/etc/pip.conf")]
+    pip_pattern = re.compile(r"^(?:%s)\s*=\s*(\S+)\s*$" % "|".join(_PIP_CONF_KEYS))
+    for path in candidates:
+        out.extend(_read_conf_keys(path, pip_pattern))
+    npm_conf = os.environ.get("npm_config_userconfig") or os.environ.get("NPM_CONFIG_USERCONFIG")
+    npm_paths: List[Path] = []
+    if cwd:
+        npm_paths.append(Path(cwd) / ".npmrc")
+    if npm_conf:
+        npm_paths.append(Path(npm_conf))
+    npm_paths.append(home / ".npmrc")
+    for path in npm_paths:
+        out.extend(_read_conf_keys(path, _NPM_CONF_KEY))
+    return out
+
+
 def unverifiable_message(sources: List[str]) -> str:
     listing = ", ".join(sources[:5])
     return ("package check: install source cannot be verified against a registry (" + listing +
             "). Review the source before installing.")
 
 
-def find_missing_packages(cmd: str, config: HookBrakeConfig) -> List[Tuple[str, str]]:
-    if private_index_sources(cmd):
+def find_missing_packages(cmd: str, config: HookBrakeConfig, cwd: Optional[str] = None) -> List[Tuple[str, str]]:
+    if private_index_sources(cmd) or configured_index_sources(cwd):
         # A private or alternate index answers for these names, not the public registry: no network lookup,
         # and the caller reports the source as unverifiable.
         return []
