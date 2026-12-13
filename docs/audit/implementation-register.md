@@ -948,3 +948,22 @@ being suppressed, both orderings of hook-then-CLI and CLI-then-hook, and a diffe
 **Still open in section 5:** C16 (extended firewall flags quoted text), C18 (legitimate test additions raise the
 tampering notice), C19 (MCP payload sent twice), C20 (Cursor `modified_output` undocumented), and the remaining
 feature and CLI verification.
+
+## Fourth directive, milestone 8: section 5, C16
+
+Status: FIXED_TESTED. Two of the six new tests fail at `9b092f1` and all six pass after; the four that assert real
+commands stay denied pass at both, which is the point of keeping them.
+
+**C16 — the extended firewall flagged quoted text.** `git commit -m "docs: never run TRUNCATE TABLE users"` was denied
+as a database wipe, because the rules are lexical and saw the words rather than their position. `check_extended` now
+masks quoted spans that are message-flag arguments (`-m`, `--message`, `-F`, `--file`, `--body`, `--title`,
+`--description`, `--summary`, `--note`) or arguments to a pure data command (`echo`, `printf`, `cat`, `tee`,
+`git commit`, `git tag`, `gh pr/issue/release create`), then matches against the masked command.
+
+What stays denied, and is asserted: `bash -c "TRUNCATE TABLE users"`, `sh -c "redis-cli FLUSHALL"`,
+`psql -c "DELETE FROM users"`, a real command following a message argument in the same line, and the bare command.
+The distinction is position, not wording, so an ambiguous real command is not let through.
+
+**Still open in section 5:** C18 (legitimate test additions raise the tampering notice), C19 (MCP payload sent twice,
+blocked on a live host for the exposure half), C20 (Cursor `modified_output` undocumented, needs a live check), and the
+remaining feature and CLI verification.
