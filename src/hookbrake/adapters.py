@@ -117,6 +117,10 @@ def _extract_streams(response: Any) -> Tuple[str, str, Optional[int], str]:
     explicit_err = response.get("isError", response.get("is_error"))
     if explicit_err is True:
         outcome = "failure"
+    elif explicit_err is False:
+        # The host said the tool did not error. That is evidence of success even with no exit status: the hook
+        # envelope carries this flag instead of an exit code.
+        outcome = "success"
     if response.get("success") is False:
         outcome = "failure"
     elif response.get("success") is True and outcome == "unknown":

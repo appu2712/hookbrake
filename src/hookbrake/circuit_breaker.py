@@ -232,7 +232,11 @@ def evaluate_pre_tool_loop(
             consec_same += 1
             # A call counts as a proven success when the wrapper saw exit 0, or when the post phase saw the tool's
             # result and it reported no error (the hook path). A call whose post phase never ran stays unproven.
-            proven_success = rec.outcome == "success" or (bool(rec.post_git_hash) and not rec.is_error)
+            # Only a host-reported success counts. The old second clause treated "a post result was recorded and it
+            # was not flagged as an error" as a success, so a call whose outcome was never observed was credited and
+            # the repeat went uncounted (finding B4). Unknown stays unproven, which is the conservative direction the
+            # outcome tests already pin: repeats still count against the limit.
+            proven_success = rec.outcome == "success"
             if run_open and not proven_success:
                 unproven_run += 1
                 failing_outputs.append(rec.output_hash or "")

@@ -367,7 +367,9 @@ Status vocabulary is the specification's: `OBSERVED_STATIC`, `REPRODUCED`, `FIXE
 - Fixed (13 Dec): `HookEvent` gains `stdout`, `stderr`, `exit_code` and a tri-state `outcome`
   (success / failure / unknown, never defaulted). `tool_output` and `is_error` remain, but `is_error` now follows
   the host's own evidence only: a warning on stderr with exit 0 is a success, and with no evidence at all the
-  outcome is `unknown` and `is_error` stays False rather than being read as success.
+  outcome is `unknown` and `is_error` stays False rather than being read as success. The consumer the review named
+  is migrated too: `circuit_breaker.py` decides `proven_success = rec.outcome == "success"` (the legacy
+  `not rec.is_error` clause is gone), and an explicit `isError: False` from the host counts as a reported success.
 
 **B5 — session id falls back to the literal `default`** · P1 · FIXED_TESTED
 - Evidence: `adapters.py:130-138`

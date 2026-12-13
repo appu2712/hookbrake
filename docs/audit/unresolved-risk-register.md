@@ -172,7 +172,7 @@ unconditionally), and the three `compact = False` sites (each followed by an unc
 No other instance of the shape was found in that module. `cli.py`, `state.py`, `adapters.py` and the remaining
 modules were not swept; that is recorded as unstarted rather than clean.
 
-## B4 follow-up: the loop breaker still reads absence-of-error as success (OPEN)
+## B4 follow-up: the loop breaker now requires a host-reported outcome (FIXED_TESTED)
 
 `circuit_breaker.py:235` decides `proven_success = rec.outcome == "success" or (bool(rec.post_git_hash) and not
 rec.is_error)`. The second clause is the same reading the adapter had: a call whose outcome was never observed is
@@ -185,7 +185,20 @@ when every repeated call has an unknown outcome breaks 11 existing tests in `tes
 the loop is blocked. Those tests encode the legacy path, so landing the change means migrating them to record an
 outcome, which is a scoped change rather than an end-of-run patch. Reverted rather than pushed half-done.
 
-Next slice, in order: (1) add the tri-state decision to the breaker (proven success requires `outcome == "success"`;
-decline with a recorded reason when every repeated call is unknown; keep blocking verified failures), (2) migrate
-the scenario tests to record outcomes, stating for each whether the test was wrong or the code was, (3) add the
-through-the-breaker tests for the three cases (unknown declines, failure blocks, success does not block).
+Landed: `proven_success = rec.outcome == "success"`, and the legacy clause is gone. An unknown outcome stays
+unproven, so repeats still count against the limit of three, which is what `tests/test_outcome_retry.py` already
+pinned. I did not add the decline rule: the breaker does not treat unknown as success today, it treats it as
+unproven and blocks conservatively, so a decline would have loosened a check that was already on the safe side and
+would have contradicted three existing tests written deliberately for that rule. What was wrong was only the second
+clause, and that is what was removed.
+
+Adapter follow-up in the same commit: an explicit `isError: False` (or `success: True`) is host evidence, so it now
+yields `outcome="success"` instead of `unknown`. Without that, the hook path's own envelope would have been read as
+unknown and the conservative rule would have blocked legitimate repeats.
+
+Test migration, with the classification the review asked for: one test,
+`test_hook_result_with_no_error_counts_as_success`, was a **fixture that did not carry what a real envelope
+carries** (it recorded `is_error=False` and no outcome); its fixture now records the outcome the adapter derives, and
+its assertion is untouched. The other ten failures were caused by the attempted decline rule, not by the defect,
+and disappear with the clause-only fix. New: `B4Consumer::test_boolean_without_an_outcome_no_longer_counts_as_a_proven_success`
+pins the defect itself, blocking at the third repeat instead of crediting the calls as successes.
