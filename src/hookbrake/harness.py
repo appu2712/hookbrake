@@ -32,6 +32,8 @@ CHARS_PER_TOKEN = 4.0
 class Task:
     name: str
     command: Sequence[str]
+    # One of TASK_FAMILIES. Defaults to empty so an unlabelled task is visible as unlabelled rather than guessed at.
+    family: str = ""
     # A task "succeeds" when the harness can tell it worked: an expected exit code, or a check on the emitted text.
     expect_exit: int = 0
     expect_substring: Optional[str] = None
@@ -127,3 +129,72 @@ def compare(baseline: ArmResult, treatment: ArmResult) -> Dict[str, object]:
         "tasks": baseline.tasks,
         "comparable": bool(b and t and baseline.tasks == treatment.tasks),
     }
+
+
+# ------------------------------------------------------------------ the comparison arms (fifth directive, section 14)
+
+# Every arm the directive names, with what it turns on. `wrap=False` is native execution: the command runs with no
+# HookBrake code in the path at all. `inert-hooks` installs the hooks and lets every decision pass through, which
+# measures the cost of having the machinery there rather than of what it does.
+ARMS: Dict[str, Dict[str, object]] = {
+    "native": {"wrap": False, "features": (), "note": "no HookBrake code in the path"},
+    "inert-hooks": {"wrap": True, "features": (), "note": "hooks installed, every decision passes through"},
+    "wrapper-no-compaction": {"wrap": True, "features": ("compaction-off",), "note": "wrapper, compaction disabled"},
+    "hookbrake": {"wrap": True, "features": ("compaction", "candidate-pipeline"), "note": "existing optimisation"},
+    "diagnostic-engine": {"wrap": True, "features": ("compaction", "candidate-pipeline", "parsers"),
+                          "note": "semantic diagnostic engine"},
+    "template-factoring": {"wrap": True, "features": ("compaction", "candidate-pipeline", "templates"),
+                           "note": "repeated template factoring"},
+    "selective-retrieval": {"wrap": True, "features": ("compaction", "candidate-pipeline", "artifact-index"),
+                            "note": "bounded retrieval instead of whole-log reinjection"},
+    "repository-intelligence": {"wrap": True, "features": ("compaction", "candidate-pipeline", "repoindex"),
+                                "note": "symbol index and exact source recovery"},
+    "execution-efficiency": {"wrap": True, "features": ("compaction", "candidate-pipeline", "efficiency"),
+                             "note": "execution-efficiency mechanisms"},
+    "adaptive": {"wrap": True, "features": ("compaction", "candidate-pipeline", "parsers", "templates",
+                                            "artifact-index", "repoindex", "efficiency", "dedup"),
+                 "note": "complete adaptive architecture"},
+}
+
+# Tasks where optimisation must be declined: a payload that is already minimal, content the agent will re-read, and a
+# failure whose detail is the answer. An arm that "saves" tokens on these has broken something, so they are the
+# negative controls, and their expected outcome is that the payload is not shrunk.
+NEGATIVE_CONTROLS: List[str] = [
+    "tiny-output-below-digest-floor",
+    "source-read-that-will-be-read-again",
+    "failing-assertion-that-is-the-answer",
+    "unique-log-with-no-repetition",
+]
+
+# The task families the directive names. Each harness run is expected to cover all of them; `missing_task_families`
+# reports what a given task list does not cover rather than letting a partial run look complete.
+TASK_FAMILIES: List[str] = [
+    "debugging", "implementation", "refactoring", "testing", "repository-exploration", "code-review",
+    "documentation", "infrastructure", "data-processing",
+]
+
+
+def missing_task_families(tasks: Sequence[Task]) -> List[str]:
+    """Families no task in this list covers, so a partial run is reported as partial."""
+    covered = {getattr(t, "family", "") for t in tasks}
+    return [f for f in TASK_FAMILIES if f not in covered]
+
+
+def arm_plan(arms: Optional[Sequence[str]] = None) -> List[Dict[str, object]]:
+    """The arms to run, with their settings, refusing an unknown name rather than silently running something else."""
+    chosen = list(arms or ARMS)
+    unknown = [a for a in chosen if a not in ARMS]
+    if unknown:
+        raise ValueError(f"unknown arm(s): {', '.join(unknown)}")
+    return [dict(name=a, **ARMS[a]) for a in chosen]
+
+
+def interleaved(tasks: Sequence[Task], arms: Sequence[str], repeats: int = 3) -> List[tuple]:
+    """A repeat-interleaved schedule: every arm runs once per round, in a rotated order, so drift hits all arms."""
+    schedule = []
+    names = list(arms)
+    for round_index in range(repeats):
+        rotated = names[round_index % len(names):] + names[:round_index % len(names)]
+        for arm in rotated:
+            schedule.append((round_index, arm, list(tasks)))
+    return schedule

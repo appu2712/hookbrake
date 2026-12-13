@@ -1399,3 +1399,42 @@ sandbox.
 and the extended firewall; the remaining commands (audit, doctor, budget, caps, install, retrieve, index) still have
 unit and CLI-surface coverage without an end-to-end behavioural test each. macOS and Windows execution of the
 execution-contract tests has not been run; only Linux is measured.
+
+## Fifth directive, milestone 8: sections 10 and 14
+
+### Section 10: session-level deduplication
+
+`src/hookbrake/session_dedup.py`. Identity is a stable content hash (line endings normalised) plus a session id; an
+unknown session id disables deduplication entirely, because "probably the same session" is not an identity. Six
+categories are kept apart: identical, changed, similar-but-distinct (Jaccard over word shingles, threshold 0.80),
+repeated source read, repeated diagnostic event, previously delivered metadata.
+
+The safety rule is the point of the module. A reference is emitted only when `HostContract.references_are_safe`
+holds all four of: reference support, a verified recovery route, tolerance of truncation and compaction, and the host
+retaining delivered content. Any one missing and the original is emitted with the reason recorded. Similar and changed
+content is never replaced by a reference, because the difference is what the agent needs. A rerun is never suppressed:
+an identical diagnostic run produces a reference that says the rerun was not suppressed.
+
+The store is not a result cache. It records what was delivered and re-reads the content on every decision; a corrupt
+store degrades to "no history" and emits the original. Tests: `tests/test_session_dedup.py` (15), including the four
+partial-contract cases and the another-session case.
+
+**Not done in section 10:** the module is not yet wired into the wrapper or hook paths, so no production surface uses
+it; there is no retention policy on the delivery store; and similarity is shingle-based, so a heavy rewrite of the
+same content reads as changed rather than similar.
+
+### Section 14: benchmark harness arms
+
+`src/hookbrake/harness.py` now declares all ten arms the directive names (`native`, `inert-hooks`,
+`wrapper-no-compaction`, `hookbrake`, `diagnostic-engine`, `template-factoring`, `selective-retrieval`,
+`repository-intelligence`, `execution-efficiency`, `adaptive`), the four negative controls where optimisation must be
+declined, the nine task families with `missing_task_families` reporting a partial list as partial, and
+`interleaved()` producing a repeat-interleaved schedule whose order rotates so drift does not land on one arm.
+
+`arm_plan` refuses an unknown arm name instead of silently running something else. An arm with no successes reports
+`tokens_per_successful_task = None`, not zero, and `provider_usage_tokens` stays `None` on every arm because no
+provider collector is wired in. Tests: `tests/test_harness_arms.py` (9).
+
+**Not done in section 14:** no arm has been run against a real provider, so there is no token, cost or correctness
+figure from this harness and none may be quoted as one; the tasks for each family are not yet written; and the
+negative controls are declared but not yet executed against every arm.
