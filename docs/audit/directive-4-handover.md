@@ -184,10 +184,17 @@ Error of the heuristic estimate against the exact `o200k_base` count, 16 samples
 | source code | 6.6% | best class; mostly a small overestimate |
 | structured data | 14.7% | **underestimates**, by up to 20.0% |
 | Unicode text | 18.6% | overestimates |
-| emoji | 34.9% | overestimates, 28.9% to 40.9% |
+| emoji | 41.7% | **underestimates**, by 40.0% to 43.5% (see the correction below) |
 | CJK | **89.5%** | worst class; overestimates by nearly 2x |
 
-Overall median absolute error **14.6%**, worst **89.5%**, signed range **-20.0% to +89.5%**.
+Overall median absolute error **14.6%**, worst **89.5%**, signed range **-43.5% to +89.5%**.
+
+**Correction to an earlier run of this table.** The first measurement labelled every emoji sample `cjk`, because
+`tokens.content_class` counted any non-ASCII character as CJK. The label selects the factor, so emoji were priced at the
+CJK rate and the table showed them as a 29-41% overestimate. With the class fixed (CJK script counted specifically,
+other non-ASCII reported as `mixed`), emoji are a **40-43% underestimate** and the emoji class median is 41.7%. The
+overall median (14.6%) and the worst case (89.5%, CJK) are unchanged. The direction of the emoji error matters: an
+underestimate is the permissive one.
 
 Two things follow, both recorded rather than acted on. The error is not symmetric noise: it is a bias that depends on
 the content class, so a single averaged percentage would have hidden both the factor-of-two CJK error and the fact that

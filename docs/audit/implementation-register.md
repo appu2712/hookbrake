@@ -1042,3 +1042,31 @@ and Gemini cannot be measured with tiktoken and are recorded as unsupported.
 **Section 5 status.** Fixed and fixture-tested: C3 (widened), C7, C8, C9, C10, C11, C16, C18. Contained with a switch
 and an unmeasured default: C19. Blocked on a live host: C20. Feature and CLI verification: done as a surface check,
 not as a behavioural test of every command's output.
+
+## Fourth directive, milestone 11: the content-class label, corrected
+
+Status: FIXED_TESTED. Found by reading the measurement output rather than by looking for it: every emoji-heavy sample
+carried `content_class = cjk`.
+
+`tokens.content_class` counted every non-ASCII character as CJK. Emoji, maths symbols and accented Latin are non-ASCII
+but tokenise nothing like CJK, and because the class selects the factor, the label was not cosmetic: emoji payloads were
+priced at 1.20 tokens per character. It now counts CJK script specifically (Hangul, Kana, Han, CJK punctuation,
+full-width forms) and reports `mixed` for other non-ASCII.
+
+**The medians moved, and this is the correction.** Re-running `tools/measure_tokenizer_error.py gpt-4o` after the fix:
+
+| measure | before | after |
+| --- | --- | --- |
+| overall median absolute error | 14.6% | 14.6% (unchanged) |
+| worst case | 89.5% (CJK) | 89.5% (CJK, unchanged) |
+| emoji class, signed error | +28.9% to +40.9% (overestimate) | -40.0% to -43.5% (underestimate) |
+| emoji class, median absolute error | 34.9% | 41.7% |
+| signed range | -20.0% to +89.5% | -43.5% to +89.5% |
+
+The overall median and the worst case are unchanged, so the headline numbers in the handover stand. The emoji row does
+not: the heuristic used to overstate emoji cost because it applied the CJK factor, and with the label corrected it
+understates it by about 40%. An underestimate is the permissive direction, which is the direction that matters for a
+guardrail, so it is recorded here rather than quietly improved.
+
+Tests: `tests/test_content_class.py`, six cases including the negligible-minority case (three CJK characters in a
+6,400-character log stay ascii-text) and one asserting the class actually selects the factor.

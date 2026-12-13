@@ -58,19 +58,47 @@ class TokenEstimate:
     coverage: str = "heuristic"
 
 
+# CJK scripts and full-width punctuation: the ranges where one character is roughly one token in ASCII-era
+# tokenizers. Emoji, symbols and accented Latin are non-ASCII but not CJK, and counting them as CJK mislabelled every
+# emoji-heavy payload as the densest class (found while measuring the tokenizer error, 13 Dec 2026).
+_CJK_RANGES = (
+    (0x1100, 0x11FF), (0x2E80, 0x303F), (0x3040, 0x30FF), (0x3130, 0x318F), (0x31C0, 0x31EF),
+    (0x3400, 0x4DBF), (0x4E00, 0x9FFF), (0xA960, 0xA97F), (0xAC00, 0xD7AF), (0xF900, 0xFAFF),
+    (0xFE30, 0xFE4F), (0xFF00, 0xFFEF), (0x20000, 0x2FA1F),
+)
+
+
+def _is_cjk(ch: str) -> bool:
+    cp = ord(ch)
+    for lo, hi in _CJK_RANGES:
+        if lo <= cp <= hi:
+            return True
+    return False
+
+
 def content_class(text: str) -> str:
     """Content class used only to decide whether two texts are comparable at all.
 
     Script and long random tokens change tokens-per-character by several times; formatting does not. A digest of
     a log is therefore the same class as the log, which is what makes the same-class comparison usable.
+
+    "cjk" means CJK script specifically, not "any non-ASCII byte": emoji, maths symbols and accented Latin are
+    "mixed", because they tokenise nothing like CJK and treating them as CJK overstated their cost by several times.
     """
     if not text:
         return "ascii-text"
-    non_ascii = sum(1 for ch in text if ord(ch) > 127)
-    ratio = non_ascii / len(text)
-    if ratio >= 0.25:
+    non_ascii = 0
+    cjk = 0
+    for ch in text:
+        if ord(ch) > 127:
+            non_ascii += 1
+            if _is_cjk(ch):
+                cjk += 1
+    if not non_ascii:
+        return "ascii-text"
+    if cjk and cjk / len(text) >= 0.25:
         return "cjk"
-    if ratio >= 0.05:
+    if non_ascii / len(text) >= 0.05:
         return "mixed"
     return "ascii-text"
 
