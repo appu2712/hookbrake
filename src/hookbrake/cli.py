@@ -460,6 +460,7 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                 tool_name=event.tool_name,
                 output_hash=stable_output_hash(text or ""),
                 is_error=event.is_error,
+                outcome=event.outcome,
                 args_hash=_hash_args(event.tool_name, event.tool_input) if event.tool_input else None,
                 git_hash=compute_git_state_hash(event.cwd),
                 output_chars=len(text or ""),
@@ -535,6 +536,7 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                 tool_name=event.tool_name,
                 output_hash=stable_output_hash(text),
                 is_error=event.is_error,
+                outcome=event.outcome,
                 args_hash=_hash_args(event.tool_name, event.tool_input) if event.tool_input else None,
                 output_chars=len(text),
             )

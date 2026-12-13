@@ -171,3 +171,21 @@ block), `_rok` (same block), `v2_unknown` (consumed by the `if compact and combi
 unconditionally), and the three `compact = False` sites (each followed by an unconditional re-read of `compact`).
 No other instance of the shape was found in that module. `cli.py`, `state.py`, `adapters.py` and the remaining
 modules were not swept; that is recorded as unstarted rather than clean.
+
+## B4 follow-up: the loop breaker still reads absence-of-error as success (OPEN)
+
+`circuit_breaker.py:235` decides `proven_success = rec.outcome == "success" or (bool(rec.post_git_hash) and not
+rec.is_error)`. The second clause is the same reading the adapter had: a call whose outcome was never observed is
+credited as a success, so the repeat loop goes uncounted. The new `outcome` field is recorded (cli.py passes it
+through), but this consumer still uses the boolean.
+
+Attempted fix and why it is not landed: making `proven_success = rec.outcome == "success"` and declining the check
+when every repeated call has an unknown outcome breaks 11 existing tests in `tests/test_scenarios_from_threads.py`
+(`TestRetryLoopFingerprint` and neighbours), which record calls with `is_error=False` and no outcome and assert that
+the loop is blocked. Those tests encode the legacy path, so landing the change means migrating them to record an
+outcome, which is a scoped change rather than an end-of-run patch. Reverted rather than pushed half-done.
+
+Next slice, in order: (1) add the tri-state decision to the breaker (proven success requires `outcome == "success"`;
+decline with a recorded reason when every repeated call is unknown; keep blocking verified failures), (2) migrate
+the scenario tests to record outcomes, stating for each whether the test was wrong or the code was, (3) add the
+through-the-breaker tests for the three cases (unknown declines, failure blocks, success does not block).
