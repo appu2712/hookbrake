@@ -1354,3 +1354,48 @@ has been observed reading only the structured field; buffered and streaming exec
 covered, so a host-specific replacement envelope outside those is unmeasured; the calibration corpus measures the
 heuristic, not the provider's tokenizer for any non-OpenAI model; and candidate-comparison error has only 15 samples,
 which is enough to show the direction but not enough to bound the tail.
+
+## Fifth directive, milestone 7: section 12 behavioural acceptance tests
+
+Status: implemented, suite-tested. `tests/test_feature_acceptance.py` (34) drives features rather than help text.
+
+**Latency logging, cross-platform locking.** `latency.record` now takes an exclusive lock on POSIX (`fcntl.flock`)
+and on Windows (`msvcrt.locking` on the first byte), with the Windows path reached through the same `_lock` call and
+a no-op only when neither module exists. Six concurrent writer processes, 150 records: every line present, every line
+well formed, the summary counting 20 of 20. The Windows path is exercised with a stand-in `msvcrt` module and is
+**not** verified on a Windows host; that gap is stated rather than implied. Two limits of the Windows lock are
+written into the code: it binds only processes that take it, and locking byte 0 of an append-mode file relies on the
+byte existing, so a failure leaves the atomic single-write append in place.
+
+**Private registries.** A private index is recognised on the command line (`-i`, `--index-url`,
+`--extra-index-url`, `--registry`, `--find-links`), from an environment assignment (`PIP_INDEX_URL`,
+`PIP_EXTRA_INDEX_URL`, `npm_config_registry`), and from configured files (project `.npmrc`, user `.npmrc`,
+`npm_config_userconfig`, `pip.conf`, `PIP_CONFIG_FILE`, XDG and `/etc/pip.conf`). When any of those is present the
+existence check makes **no public lookup at all** and the source is reported unverifiable; the tests prove the
+absence by making `_fetch_exists` raise if it is called. A URL or VCS install is likewise reported unverifiable
+without a lookup, and a plain public name still gets exactly one lookup, so the suppression is scoped rather than a
+general switch-off.
+
+**Scanner boundaries, size and adversarial input.** A pattern straddling a window edge is found (the 1,024-character
+overlap), a pattern in the third window is found, a 2.4 MB input is scanned in under ten seconds with
+`chars_scanned` equal to its length, and six adversarial inputs (50,000 backticks, 50,000 quotes, 20,000 unclosed
+comment openers, 5,000 fake user turns, invisible-character runs, a pattern at the window edge) neither raise nor
+silently claim partial coverage. Coverage is reported as `full` or `truncated` rather than assumed.
+
+**Firewall masking and command boundaries.** Message data is not a command: `git commit -m "... TRUNCATE TABLE ..."`,
+`echo "kubectl delete --all"` and `printf "redis-cli FLUSHALL"` are not flagged. The same commands after a shell
+boundary (`&&`, `;`, `|`) are flagged with the expected rule, and an ambiguous real command (`TRUNCATE TABLE users`,
+`aws ec2 terminate-instances`) stays denied. The module's own docstring states the rules are lexical, not a shell
+parser or a sandbox, and can be bypassed; a test holds that wording in place.
+
+**Statuses held as the directive requires.** The MCP duplicate-payload switch stays in **containment**: the default
+still duplicates because no live host has been observed reading only the structured field, and section 4's accounting
+records the duplicate as zero saving rather than claiming the single-representation win. Cursor result replacement
+stays **blocked**: no live Cursor host has been driven, so the replacement contract is unverified and no status
+claims otherwise. Nothing in the product, the docs or the registers describes regex-based protection as a security
+sandbox.
+
+**Not done in section 12:** behavioural acceptance tests exist for latency logging, registry resolution, the scanner
+and the extended firewall; the remaining commands (audit, doctor, budget, caps, install, retrieve, index) still have
+unit and CLI-surface coverage without an end-to-end behavioural test each. macOS and Windows execution of the
+execution-contract tests has not been run; only Linux is measured.

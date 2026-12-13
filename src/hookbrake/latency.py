@@ -21,10 +21,41 @@ def _lock(fd: int) -> None:
     """Exclusive advisory lock where the platform has one; a no-op elsewhere (the append stays atomic)."""
     try:
         import fcntl
-    except ImportError:  # Windows: msvcrt locking has different semantics; the append is still a single write
+    except ImportError:
+        _lock_windows(fd)
         return
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
+    except OSError:
+        pass
+
+
+def _lock_windows(fd: int) -> None:
+    """Windows has no fcntl. `msvcrt.locking` on the first byte gives the same exclusivity for our appends.
+
+    Two limits are stated rather than implied: the lock is mandatory only for processes that also take it (a writer
+    that ignores it can still append), and locking byte 0 of a file opened for append relies on the byte existing,
+    which is why the seek is best-effort and a failure leaves the atomic single-write append in place.
+    """
+    try:
+        import msvcrt
+    except ImportError:
+        return
+    try:
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+    except OSError:
+        pass
+
+
+def _unlock_windows(fd: int) -> None:
+    try:
+        import msvcrt
+    except ImportError:
+        return
+    try:
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
     except OSError:
         pass
 
@@ -33,6 +64,7 @@ def _unlock(fd: int) -> None:
     try:
         import fcntl
     except ImportError:
+        _unlock_windows(fd)
         return
     try:
         fcntl.flock(fd, fcntl.LOCK_UN)
