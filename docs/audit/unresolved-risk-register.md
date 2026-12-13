@@ -368,3 +368,33 @@ document against a 720-character ASCII one). The old test encoded the bug; the c
 The docstrings now say the interval is a heuristic interval from a factor table, not a mathematical bound.
 Still open: no exact tokenizer is available offline, so this remains an estimate; the CJK factor is a bracket, not a
 measurement, and it should be replaced by a measured count on a real CJK corpus.
+
+## Directive sections 6 and 7 step 5: repository structure and pre-fix reproduction (13 Dec)
+
+**Section 6, repository structure.** `.gitignore` and `.gitattributes` are both present on the branch and neither has
+ever been deleted: `git log --diff-filter=D -- .gitignore .gitattributes` returns nothing across the whole history,
+`.gitignore` dates from the initial commit (9b4f190) and `.gitattributes` from cbc1a9c. The omission the directive
+describes happened in the independent repackaged ZIP, not on this branch, so there was nothing to restore.
+
+**Section 7 step 5, reproduce the defects against the pre-fix revision.** `tools/reproduce_directive_defects.py`
+takes a source tree and reports the three defects. Run against the pre-fix commit `5dbdd16` and against the fix
+`fc66152`:
+
+| defect | at 5dbdd16 (pre-fix) | at fc66152 (fixed) |
+| --- | --- | --- |
+| number and string lexemes | 1.5000 -> 1.5, 1e-7 -> 1e-07, -0 -> 0, the 29-digit decimal truncated, the unicode escape decoded | all preserved byte for byte |
+| NaN recovery value | `Recovery(0.1, nan, 0, 0).bound()` returns nan with no reason | rejected: "retrieval_tokens is nonfinite" |
+| NaN safety margin | `decide(..., safety_margin_tokens=nan)` ADMITS, reason "benefit >= 16000 tokens clears cost <= nan tokens by nan" | rejected: "invalid safety margin (nan)" |
+| artificial trailing newline | a command printing abc with no newline emits 'abc\n' | emits 'abc' |
+
+The NaN row is the one worth reading twice: the pre-fix controller did not merely tolerate a NaN, it admitted the
+candidate and printed a reason containing nan in both the benefit and the cost. The defect is reproduced rather than
+asserted.
+
+**The defect's own written evidence.** The pre-fix `compact_json` docstring said, in the shipped source: "Number
+lexemes are re-serialised, so 1.50 becomes 1.5; the value is unchanged." The behaviour was documented as acceptable
+by the code that had it, which is why the audit had to come from outside.
+
+**Section 8, evidence for the independent implementation.** Its own record: 20 targeted tests passed, the complete
+regression suite timed out and was never verified, nothing was pushed or merged. The full-suite result at fc66152 is
+the first complete-suite evidence this patch has had; it should not be read anywhere as previously green.
