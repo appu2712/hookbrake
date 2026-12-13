@@ -220,7 +220,19 @@ is a fact the controller must respect: an unverified contract's output is treate
 Open in this area:
 - Wiring the collectors into a real session (status line file for Claude, `codex exec --json` for Codex, headless
   JSON for Gemini) is not done; only the parsing and counting are.
-- The Claude status line reports the context window, not a billed split, so `fresh_input` stays unknown from that
-  surface. Fresh-versus-cached needs the per-request usage block, which is a different surface.
+- The Claude status line reports the context window, not a billed split, so `fresh_input` stays unknown FROM THAT
+  SURFACE. The split is not unavailable: a Claude Code session transcript carries it per reply in
+  `message.usage` (`input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`).
+  `ingest_claude_transcript` reads it. Status: documented from a measured third-party corpus (bough.run, Claude Code
+  2.1.238, 76,801 lines) and from agentstrack.ai, NOT from vendor documentation and NOT verified here, so the
+  contract stays documented-unverified.
+- **The Claude transcript double-count trap**, found while checking that surface and now closed by test: one reply
+  is written under several `uuid`s while keeping one `message.id`, with the usage figures repeated on every copy.
+  Deduplicating by `uuid` still triple-counts those replies (the cited corpus measured 12.4M output tokens by `uuid`
+  against 6.8M by `message.id`). `ingest_claude_transcript` deduplicates by `message.id`, and a record with no
+  `message.id` is counted once by line index rather than dropped.
+- Codex: `input_tokens` is inclusive of `cached_input_tokens` in both per-turn and cumulative blocks, so both are
+  split before counting. A repeated cumulative block is counted once (ledger), and per-turn usage events are summed
+  because they are already deltas.
 - Nothing here has been compared against a provider bill. Until it is, these are per-record numbers, not a
   reconciliation.

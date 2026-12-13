@@ -10,6 +10,7 @@ than inferred from the code compiling.
 """
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -101,3 +102,56 @@ def test_gemini_stats_usage_reads_the_documented_fields():
     assert u.fresh_input == 800
     assert u.cache_read == 100
     assert u.output == 250
+
+
+# ------------------------------------------------------------------ transcript ingestion
+
+def _claude_line(uuid, message_id, usage, kind="assistant"):
+    import json
+    return json.dumps({"type": kind, "uuid": uuid, "message": {"id": message_id, "usage": usage}})
+
+
+def test_claude_transcript_gives_the_split_and_counts_each_reply_once():
+    """One reply is written under several uuids with one message.id and the usage repeated on each copy."""
+    usage = {"input_tokens": 10, "cache_read_input_tokens": 900, "cache_creation_input_tokens": 90,
+             "output_tokens": 50}
+    lines = [_claude_line("u1", "msg_1", usage), _claude_line("u2", "msg_1", usage),
+             _claude_line("u3", "msg_1", usage), _claude_line("u4", "msg_2", usage),
+             json.dumps({"type": "user", "uuid": "u5", "message": {"role": "user"}})]
+    total, note = uc.ingest_claude_transcript(lines)
+    assert total.fresh_input == 20            # two replies, not four copies
+    assert total.cache_read == 1800
+    assert total.cache_write == 180
+    assert total.output == 100
+    assert "2 duplicate copies skipped" in note
+
+
+def test_claude_transcript_records_without_a_message_id_are_still_counted():
+    import json
+    usage = {"input_tokens": 5, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0, "output_tokens": 1}
+    lines = [json.dumps({"type": "assistant", "uuid": "a", "message": {"usage": usage}}),
+             json.dumps({"type": "assistant", "uuid": "b", "message": {"usage": usage}})]
+    total, _ = uc.ingest_claude_transcript(lines)
+    assert total.output == 2
+
+
+def test_codex_jsonl_counts_a_repeated_cumulative_block_once():
+    import json
+    block = {"type": "token_count", "total_token_usage": {"input_tokens": 1000, "cached_input_tokens": 800,
+                                                          "output_tokens": 100, "reasoning_output_tokens": 20}}
+    lines = [json.dumps(block), json.dumps(block)]
+    total, _ = uc.ingest_codex_jsonl(lines)
+    assert total.fresh_input == 200           # one increment of 200, not two
+    assert total.cache_read == 800
+    assert total.output == 100
+
+
+def test_codex_jsonl_sums_per_turn_usage_events():
+    import json
+    turn = {"type": "item.completed", "usage": {"input_tokens": 100, "cached_input_tokens": 40,
+                                                "cache_write_input_tokens": 0, "output_tokens": 10,
+                                                "reasoning_output_tokens": 2}}
+    total, note = uc.ingest_codex_jsonl([json.dumps(turn), json.dumps(turn)])
+    assert total.fresh_input == 120           # 60 + 60, input already split from cached
+    assert total.output == 20
+    assert "2 usage records" in note

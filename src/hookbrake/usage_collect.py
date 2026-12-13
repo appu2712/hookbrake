@@ -213,3 +213,109 @@ def from_gemini_stats(stats: Dict[str, Any]) -> Usage:
         "reasoning": None,
     }
     return _usage(values)
+
+
+# ------------------------------------------------------------------ transcript ingestion
+
+
+def ingest_claude_transcript(lines) -> Tuple[Usage, str]:
+    """Usage from Claude Code transcript records (JSONL lines or dicts).
+
+    Usage appears only on `assistant` records and carries `input_tokens`, `output_tokens`, `cache_read_input_tokens`
+    and `cache_creation_input_tokens`, so the fresh-versus-cached split IS available here; the status line was the
+    wrong surface for it, not a missing capability.
+
+    The trap: one reply is written under more than one `uuid` while keeping a single `message.id`, and the usage
+    figures are repeated on every copy, so summing records overstates the total. Replies are therefore deduplicated
+    by `message.id`, and a record with no `message.id` is counted once by its own line index rather than skipped.
+    """
+    import json as _json
+
+    seen: set = set()
+    total: Optional[Usage] = None
+    counted = 0
+    duplicates = 0
+    for index, raw in enumerate(lines):
+        record = raw
+        if isinstance(raw, str):
+            raw = raw.strip()
+            if not raw:
+                continue
+            try:
+                record = _json.loads(raw)
+            except ValueError:
+                continue
+        if not isinstance(record, dict) or record.get("type") != "assistant":
+            continue
+        message = record.get("message") if isinstance(record.get("message"), dict) else {}
+        usage = message.get("usage") if isinstance(message.get("usage"), dict) else None
+        if not isinstance(usage, dict):
+            continue
+        key = message.get("id") or f"line-{index}"
+        if key in seen:
+            duplicates += 1
+            continue
+        seen.add(key)
+        piece = from_claude_usage_block(usage)
+        total = piece if total is None else total.merged(piece)
+        counted += 1
+    note = f"{counted} replies counted, {duplicates} duplicate copies skipped by message.id"
+    return (total if total is not None else UNKNOWN), note
+
+
+def from_claude_usage_block(usage: Dict[str, Any]) -> Usage:
+    """One assistant `message.usage` block, with the cache-creation split left where the provider put it."""
+    fresh = _soft_int(usage.get("input_tokens"))
+    cache_read = _soft_int(usage.get("cache_read_input_tokens"))
+    cache_write = _soft_int(usage.get("cache_creation_input_tokens"))
+    out = _soft_int(usage.get("output_tokens"))
+    values = {"fresh_input": fresh, "cache_read": cache_read, "cache_write": cache_write,
+              "output": out, "reasoning": None}
+    return _usage(values, source="log")
+
+
+def ingest_codex_jsonl(lines) -> Tuple[Usage, str]:
+    """Usage from `codex exec --json` events. Per-turn `Usage` is already a delta, so it is summed, not ledgered."""
+    import json as _json
+
+    total: Optional[Usage] = None
+    turns = 0
+    cumulative_ledger = CumulativeLedger()
+    for index, raw in enumerate(lines):
+        if isinstance(raw, str):
+            raw = raw.strip()
+            if not raw:
+                continue
+            try:
+                raw = _json.loads(raw)
+            except ValueError:
+                continue
+        if not isinstance(raw, dict):
+            continue
+        payload = raw.get("msg") if isinstance(raw.get("msg"), dict) else raw
+        kind = str(payload.get("type") or raw.get("type") or "")
+        if "token_count" in kind and isinstance(payload.get("total_token_usage"), dict):
+            # A cumulative block: only the increment since the last one is new usage.
+            block = payload["total_token_usage"]
+            _raw_in = _soft_int(block.get("input_tokens"))
+            _cached = _soft_int(block.get("cached_input_tokens"))
+            # Codex's input_tokens is inclusive of cached_input_tokens, cumulative block or not, so it is split
+            # here too; otherwise the fresh count double counts everything the cache served.
+            _fresh = None if (_raw_in is None or _cached is None) else max(0, _raw_in - _cached)
+            snap = CumulativeSnapshot(
+                session_key="codex-total",
+                fresh_input=_fresh,
+                cache_read=_cached,
+                cache_write=_soft_int(block.get("cache_write_input_tokens")),
+                output=_soft_int(block.get("output_tokens")),
+                reasoning=_soft_int(block.get("reasoning_output_tokens")),
+            )
+            piece, _why = cumulative_ledger.observe(snap)
+            total = piece if total is None else total.merged(piece)
+            turns += 1
+            continue
+        if isinstance(payload.get("usage"), dict) or "input_tokens" in payload:
+            piece = from_codex_turn(payload)
+            total = piece if total is None else total.merged(piece)
+            turns += 1
+    return (total if total is not None else UNKNOWN), f"{turns} usage records"
