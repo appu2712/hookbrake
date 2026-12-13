@@ -245,13 +245,18 @@ def _run_stream(
     # through (byte-identical passthrough) instead of crossing into hold-and-emit.
     digest_enabled = _stream_switches(cfg, resolved_cwd)[0] and _stream_switches(cfg, resolved_cwd)[1] != "none"
 
+    marker_chars = 0
+
     def _marker() -> None:
-        sys.stdout.write(
+        nonlocal marker_chars
+        text = (
             f"\n[hookbrake: output exceeded {cutoff:,} chars; the rest is held and its "
             f"digest follows when the command ends. The full raw output is saved under "
             f".hookbrake/artifacts/.]\n"
         )
+        sys.stdout.write(text)
         sys.stdout.flush()
+        marker_chars += len(text)
 
     try:
         raw = proc.stdout
@@ -273,7 +278,7 @@ def _run_stream(
                 carry = pending
                 continue
             emit, carry = pending[:-_STREAM_CARRY_CHARS], pending[-_STREAM_CARRY_CHARS:]
-            if streamed + len(emit) <= cutoff or not digest_enabled:
+            if streamed + len(emit) <= cutoff or not digest_enabled or not compact:
                 sys.stdout.write(emit)
                 sys.stdout.flush()
                 streamed += len(emit)
@@ -289,7 +294,7 @@ def _run_stream(
         rc = proc.wait()
 
     if not crossed and carry:
-        if streamed + len(carry) <= cutoff or not digest_enabled:
+        if streamed + len(carry) <= cutoff or not digest_enabled or not compact:
             sys.stdout.write(carry)
             sys.stdout.flush()
             streamed += len(carry)
@@ -351,10 +356,19 @@ def _run_stream(
     cur_sigs = rerun_delta.failure_signatures(combined) if rc != 0 else None
     prev_sigs = rerun_delta.load_previous(state_dir, session_id, resolved_cwd, cmd_str)
 
-    if crossed and compact and combined:
+    emit_text = ""
+    if crossed and not compact:
+        # Crossing the cutoff is a property of the output, not of the compaction setting. With compaction off the
+        # held remainder is emitted verbatim, so the model still sees exactly what the command produced.
+        tail_emit += combined[streamed:]
+        strategy += "+no-compact-passthrough"
+    elif crossed and combined:
         stream_digest, digest_gate, yield_hint = _stream_switches(cfg, resolved_cwd)
+        # Only the held remainder is digested. The bytes already on the wire are visible to the model, so a digest
+        # of the whole buffer would re-emit them and would charge the tail for a saving it does not produce.
+        tail_raw = combined[streamed:]
         comp = compact_output(
-            combined,
+            tail_raw,
             threshold_chars=cutoff,
             min_input_chars=cfg.compact_min_input_chars,
             artifacts_dir=cfg.artifacts_dir,
@@ -362,19 +376,19 @@ def _run_stream(
             banner=_retrieve_banner(),
         )
         v2_class = command_compaction_class(cmd_str)
-        if v2_class == "never" and len(combined) <= cfg.command_aware_hard_cap_chars and not digestable_log(combined):
-            comp = CompactionResult(text=combined, was_compacted=False, original_chars=len(combined),
-                                    final_chars=len(combined), strategy="passthrough")
+        if v2_class == "never" and len(tail_raw) <= cfg.command_aware_hard_cap_chars and not digestable_log(tail_raw):
+            comp = CompactionResult(text=tail_raw, was_compacted=False, original_chars=len(tail_raw),
+                                    final_chars=len(tail_raw), strategy="passthrough")
         # v4f/v4g gates on the digest of the held tail (zero model cost: compact-then-compare).
         if not stream_digest or digest_gate == "none":
-            comp = CompactionResult(text=combined, was_compacted=False, original_chars=len(combined),
-                                    final_chars=len(combined), strategy="passthrough-digest-off")
-        elif digest_gate == "size2x" and len(combined) < 2 * cutoff:
-            comp = CompactionResult(text=combined, was_compacted=False, original_chars=len(combined),
-                                    final_chars=len(combined), strategy="passthrough-size2x")
-        elif digest_gate == "profit" and comp.was_compacted and len(comp.text) >= len(combined):
-            comp = CompactionResult(text=combined, was_compacted=False, original_chars=len(combined),
-                                    final_chars=len(combined), strategy="passthrough-profit")
+            comp = CompactionResult(text=tail_raw, was_compacted=False, original_chars=len(tail_raw),
+                                    final_chars=len(tail_raw), strategy="passthrough-digest-off")
+        elif digest_gate == "size2x" and len(tail_raw) < 2 * cutoff:
+            comp = CompactionResult(text=tail_raw, was_compacted=False, original_chars=len(tail_raw),
+                                    final_chars=len(tail_raw), strategy="passthrough-size2x")
+        elif digest_gate == "profit" and comp.was_compacted and len(comp.text) >= len(tail_raw):
+            comp = CompactionResult(text=tail_raw, was_compacted=False, original_chars=len(tail_raw),
+                                    final_chars=len(tail_raw), strategy="passthrough-profit")
         if comp.was_compacted:
             emit_text = comp.text
             strategy = comp.strategy + "+stream"
@@ -390,7 +404,6 @@ def _run_stream(
                     emit_text = delta + "\n" + emit_text
                     strategy += "+rerun-delta"
             tail_emit += emit_text
-            chars_saved += max(0, len(combined) - streamed - len(emit_text))
         else:
             # Rules pass the full output through: emit the held remainder so the model
             # ends up with exactly the raw output, same as unwrapped.
@@ -423,7 +436,14 @@ def _run_stream(
         _pf = prefetch.prefetch_block(cmd_str, combined, resolved_cwd)
         if _pf:
             tail_emit += _pf
-            chars_saved = max(0, chars_saved - len(_pf))
+
+    # One signed number for the whole stream, measured on the bytes the model actually receives: the prefix that
+    # was already flushed, the separator the wrapper adds, the tail, and its trailing newline. No flooring: a
+    # stream that emits more than the command produced records a negative saving.
+    _lead = 1 if (streamed and tail_emit and not tail_emit.startswith("\n")) else 0
+    _trail = 1 if (tail_emit and not tail_emit.endswith("\n")) else 0
+    emitted_chars = streamed + marker_chars + _lead + len(tail_emit) + _trail
+    chars_saved = len(combined) - emitted_chars
 
     if tail_emit:
         sys.stdout.write(("\n" if streamed and not tail_emit.startswith("\n") else "") + tail_emit)
@@ -461,9 +481,16 @@ def _run_stream(
     # The streaming path keeps its own decision record: the prefix is already visible, so these numbers describe
     # the tail it chose, not the buffered path's candidate set.
     rejected_records = []
-    decision_record = {"candidate": "stream" if chars_saved else "baseline",
-                       "gross_chars": max(0, chars_saved), "overhead_chars": 0,
-                       "net_chars": chars_saved, "est_tokens": 0, "provider_usage_tokens": None}
+    from . import tokens as _tokens
+    _tail_raw_chars = len(combined) - streamed
+    decision_record = {
+        "candidate": "stream" if chars_saved else "baseline",
+        "gross_chars": max(0, _tail_raw_chars - len(emit_text)),
+        "overhead_chars": max(0, len(tail_emit) - len(emit_text)),
+        "net_chars": chars_saved,
+        "est_tokens": _tokens.savings_lower(combined, combined[:streamed] + tail_emit),
+        "provider_usage_tokens": None,
+    }
     if secrets_count > 0 or decision_record["candidate"] != "baseline":
         store.record_metric(
             session_id=session_id,

@@ -76,3 +76,35 @@ the baseline's content class). **Open:** the streaming path has the same logic b
 the cutoff pinned low the addition is still admitted inside the tail's own saving, so the fixture has to make the
 tail's saving smaller than the addition before the test can tell the two behaviours apart. Until that test exists
 the streaming path is untested, which for the wrapper is the half most likely to be silently wrong.
+
+## Streaming emission (FIXED_TESTED on 13 Dec, risk recorded)
+
+Three defects in `_run_stream`, all present in the pinned baseline `df5e974` and therefore in every session that
+used stream mode. Fixed in the commit that carries this entry; `tests/test_stream_invariants.py` pins the property
+and was written red on the unmodified code first.
+
+- **The held digest covered the whole buffer, not the held remainder.** After crossing the cutoff the wrapper
+  digested `combined` and appended it after the bytes it had already flushed, so the streamed prefix reached the
+  model twice. Measured on the unmodified code with a chunked child (9,108 chars, pause, 31,172 chars; cutoff
+  12,000): 33,724 chars emitted for a 40,280-char original, and a unique token at position 0 appeared twice. This
+  is a token **waste** as well as an accounting error: the digest spent tokens summarising text the model already
+  had, and the recorded saving was inflated by exactly the duplicated prefix.
+- **Crossing the cutoff dropped the held remainder when compaction was off.** `crossed` was set by the cutoff
+  check, but the emitting block was gated on `if crossed and compact`, so nothing wrote the tail. Measured on the
+  unmodified code with `compact=False`: 9,017 chars emitted for a 40,280-char original; 31,372 chars of command
+  output never reached the model, and only the artifact pointer did. Reachable from the CLI, since `cli.py`
+  passes `compact=not args.no_compact`.
+- **The recorded saving was floored and did not match the wire.** `chars_saved += max(0, len(combined) - streamed -
+  len(emit_text))` subtracted the streamed bytes while the emitted tail still covered them, and the marker bytes
+  were never counted. Measured: recorded 6,627 against 6,460 actually saved; and 9,201 against 9,036 after the
+  duplication was fixed but before the marker was counted.
+
+What the tests now assert: with compaction off, stream mode is a byte-identical passthrough (no marker, nothing
+dropped); with compaction on, the already-flushed prefix appears exactly once and the held tail does not contain
+it; and the recorded saving equals `len(raw) - len(emitted)` exactly, signed. The hold path is held to the same
+invariant rather than assumed safe, because "the buffered path cannot do this" was the assumption that failed here.
+
+Remaining exposure, recorded rather than implied: the invariant is proven for text outputs and for the fixtures
+above, not for binary output, non-UTF-8 bytes or interleaved stdout/stderr (which stream mode merges by design).
+`hookbrake.profit` still clamps a saving to zero (`max(0, chars_before - chars_after)`), which is the same
+flooring the review rejected; it is on the A2 item, not fixed here.
