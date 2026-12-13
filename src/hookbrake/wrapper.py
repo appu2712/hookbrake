@@ -721,11 +721,16 @@ def run_wrapped_command(
                     information_loss=False,
                     calibration="heuristic-wide",
                 )
+                # The divergence window starts here: every row records what the controller would have done AND what
+                # the live gate did, so the flip commit can summarise agreements and disagreements from data rather
+                # than from memory. A row where the controller admits and the live gate passed the payload through
+                # is a permissive disagreement, which the definition of done requires to be zero.
+                _live = "compact" if decision.compact else "passthrough"
                 store.record_metric(
                     session_id=session_id,
                     event_type="netbenefit_shadow",
                     decision="admitted" if _nb_decision.admitted else "rejected",
-                    reason=_nb_decision.reason[:400],
+                    reason=f"live_gate={_live}; " + _nb_decision.reason[:380],
                     gross_chars=int(_nb_decision.benefit_lower_tokens or 0),
                     est_tokens_saved=int(_nb_decision.margin_tokens or 0),
                 )

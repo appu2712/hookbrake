@@ -266,3 +266,32 @@ Two separate checks, because only one of them needs a bill:
 
 Also pinned by test: a transcript missing `cache_creation_input_tokens` (older version) yields `cache_write = None`,
 `coverage = "partial"`, and `priced()` returns None. A session is never priced as if cache creation were free.
+
+## Empirical terms for the controller (13 Dec) and what is still missing to produce them
+
+`src/hookbrake/session_terms.py` turns session observations into the controller's measured terms: P(retrieval) as the
+fraction of pointer sessions with a subsequent artifact retrieval, retrieval cost as a mean token size, extra tool
+calls as retrieval calls per pointer session, extra model calls as the turns between the pointer and the next
+substantive action. Each carries its sample size and is marked `empirical`, never `bound`. Below five pointer
+sessions every term is `UNKNOWN` with the shortfall in the note, and the controller stays in shadow.
+
+`controller_inputs` keeps `polling` unknown deliberately: the breaker counts repeats for its own purposes, but
+nothing measures how many extra tool calls a compaction causes through polling yet.
+
+**What is still missing before those terms can be produced from real sessions.** The observations the estimator takes
+(`pointer_emitted`, `retrieval_calls`, `retrieval_chars`, `turns_after_pointer`) are not recorded anywhere yet. The
+wrapper knows when it emitted a pointer but does not write an event for it, and it does not mark a call as an
+artifact retrieval. So the estimator is correct and tested, and has no data source until two recordings exist:
+
+1. a `pointer_emitted` metric when the emitted payload contains a recovery pointer or artifact path;
+2. an `artifact_retrieval` mark on a call whose command reads `.hookbrake/artifacts/` or runs `hookbrake retrieve`.
+
+Until both exist the three terms stay unknown and the controller stays in shadow, which is the correct state rather
+than a defect to work around.
+
+## Divergence window (started 13 Dec)
+
+Every shadow decision now records both verdicts in one row: `decision` is the controller's verdict, and `reason`
+begins with `live_gate=compact` or `live_gate=passthrough`. A row with controller `admitted` and
+`live_gate=passthrough` is a permissive disagreement, and the definition of done requires zero of those. The flip
+commit summarises the window from these rows.
