@@ -1109,3 +1109,40 @@ failure identity is present and `facts_preserved` passes (`tests/test_diagnostic
 
 **Not done in section 6:** extractors for Maven/Gradle, make, Bazel, Terraform, pytest-xdist worker output and
 JUnit XML; causal chains beyond a single chained cause; and any live measurement of how much a real session saves.
+
+## Fifth directive, milestone 1: section 5, the modular parser architecture
+
+Status: implemented, fixture-tested. Extends the diagnostics work from the fourth directive; the extraction code now
+lives in a package rather than one module.
+
+`src/hookbrake/parsers/`:
+
+| module | tool | what it recognises |
+| --- | --- | --- |
+| `pytest_parser.py` | pytest | failure blocks, `E` lines, assertion comparisons, short summary, `-v` form |
+| `python_traceback.py` | Python | tracebacks with frames, the terminal exception and a chained cause |
+| `rustc.py` | rustc / cargo | `error[E0308]` with primary span, rendered source excerpts, `cargo test ... FAILED` |
+| `go.py` | go test | `--- FAIL:` with its output line and `_test.go` location, `panic:` |
+| `typescript.py` | tsc | `file(line,col): error TSxxxx: message` |
+| `jest_parser.py` | Jest / Vitest | the failing test, `Expected:`/`Received:`, the `at` location |
+| `gcc.py` | gcc, clang | `file:line:col: severity: message`, with `note:` lines attached to the error above |
+| `git.py` | git | `CONFLICT (...)`, `! [rejected]`, `error:`/`fatal:` |
+| `generic.py` | fallback | `path:line: severity: message` at confidence 0.5, infrastructure errors at 0.6 |
+
+`base.py` holds the parser protocol (`detect`, `parse`, `safe_parse` which never raises) and `events.py` the event
+model, extended for this directive: diagnostic kind, error code, test identity, assertion expression, stack frames,
+source excerpts, original byte range, parser confidence, mandatory flag and repetition count, plus `facts()` as the
+comparable structure the verifier checks.
+
+`parsers.parse` walks the registry in priority order, takes the first parser that recognises the text, and returns a
+`ParseResult` carrying the events, the parser that claimed them and the minimum confidence. `complete` is false for the
+generic fallback, so a caller can tell a parsed structure from a guessed one. Nothing recognised returns None, which
+remains the contract for keeping the native output.
+
+`diagnostics.py` keeps the rendering, aggregation, template factoring, candidate generation and verification, and
+re-exports the model, so the shape chain and the existing tests are unchanged.
+
+Two defects found while moving the parsers, both fixed: the Go parser crashed on its own location capture (it split the
+path on the last colon instead of using the match groups), and the pytest parser took its expected/actual pair from the
+`>` source line rather than the `E` line, which put `compute(2)` where `3` belonged. Both were caught by the tests
+written for the old module, which is the argument for keeping them.
