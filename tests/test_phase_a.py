@@ -70,7 +70,7 @@ def test_phase_a_recorded_chars_saved_equals_the_payload_the_model_got(tmp_path,
     assert prefetch.MARKER in emitted, "the prefetch block must be in what the model sees"
     rows = _metrics(cfg.home_dir, "sess-a")
     saved = sum(r[1] for r in rows if r[0] == "post_processed")
-    assert saved == max(0, len(log) - len(emitted)), (saved, len(log), len(emitted))
+    assert saved == len(log) - len(emitted), (saved, len(log), len(emitted))  # signed, not clamped
     with sqlite3.connect(str(cfg.home_dir / "state.db")) as conn:
         output_chars = conn.execute(
             "SELECT output_chars FROM tool_calls WHERE session_id = ? ORDER BY id DESC LIMIT 1", ("sess-a",)
