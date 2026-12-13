@@ -286,8 +286,17 @@ artifact retrieval. So the estimator is correct and tested, and has no data sour
 1. a `pointer_emitted` metric when the emitted payload contains a recovery pointer or artifact path;
 2. an `artifact_retrieval` mark on a call whose command reads `.hookbrake/artifacts/` or runs `hookbrake retrieve`.
 
-Until both exist the three terms stay unknown and the controller stays in shadow, which is the correct state rather
-than a defect to work around.
+Both recordings now exist (13 Dec): `pointer_emitted` is written for every decision, accepted or rejected, and
+`artifact_retrieval` for every command that reads an artifacts path. What remains is samples: those rows are
+produced only by real wrapper sessions, so the three terms cannot become anything but unknown until the wrapper has
+been used. That is a dependency on the tool being used, not a defect in the estimator.
+
+**Flip status in one line: no sessions, so no terms, so no flip.** The controller stays in shadow until sessions
+exist, and the register will say that until it changes.
+
+Sample size policy: the estimator reports a point value with a 95% Wilson interval from as few as three pointer
+sessions, labelled `empirical-wide` below twenty. It does not stay silent until two hundred: a wide interval from ten
+sessions is more useful at this stage than no number, and the interval's width is the honesty mechanism.
 
 ## Divergence window (started 13 Dec)
 

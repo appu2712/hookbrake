@@ -25,7 +25,11 @@ from typing import Iterable, List, Optional, Tuple
 
 from .netbenefit import UNKNOWN
 
-MIN_SESSIONS = 5  # below this, every term is unknown rather than a guess
+# A small sample is reported as a WIDE interval rather than as silence: a tool at this stage will not accumulate
+# hundreds of pointer sessions quickly, and a wide empirical interval from a handful is more useful than nothing.
+# Below MIN_SESSIONS there is no interval worth reporting and every term is unknown.
+MIN_SESSIONS = 3
+NARROW_SAMPLE = 20  # below this the interval is labelled empirical-wide
 
 
 @dataclass(frozen=True)
@@ -44,8 +48,10 @@ class EmpiricalTerm:
     name: str
     value: object                 # float/int, or UNKNOWN
     sample_size: int
-    method: str                   # "empirical" | "unknown"
+    method: str                   # "empirical" | "empirical-wide" | "unknown"
     note: str = ""
+    lower: object = UNKNOWN       # interval bounds where a proportion is reported
+    upper: object = UNKNOWN
 
     @property
     def known(self) -> bool:
@@ -56,13 +62,25 @@ def _ratio(numerator: int, denominator: int) -> float:
     return numerator / float(denominator) if denominator else 0.0
 
 
+def _wilson(successes: int, n: int, z: float = 1.96) -> Tuple[float, float]:
+    """95% Wilson interval for a proportion. Honest at small n: it stays wide rather than pretending a 4-of-10
+    sample pins the rate."""
+    if n == 0:
+        return 0.0, 1.0
+    p = successes / float(n)
+    denom = 1.0 + z * z / n
+    centre = (p + z * z / (2 * n)) / denom
+    half = z * ((p * (1 - p) / n + z * z / (4 * n * n)) ** 0.5) / denom
+    return max(0.0, centre - half), min(1.0, centre + half)
+
+
 def estimate(observations: Iterable[SessionObservation], *, min_sessions: int = MIN_SESSIONS) -> List[EmpiricalTerm]:
     """Measure the three terms, or return UNKNOWN for each when there is not enough evidence."""
     obs = list(observations)
     with_pointer = [o for o in obs if o.pointer_emitted]
     n = len(with_pointer)
     if n < min_sessions:
-        note = f"{n} sessions with a pointer; at least {min_sessions} are needed before any value is claimed"
+        note = f"{n} sessions with a pointer; at least {min_sessions} are needed before even a wide interval is claimed"
         return [
             EmpiricalTerm("retrieval_probability", UNKNOWN, n, "unknown", note),
             EmpiricalTerm("retrieval_tokens", UNKNOWN, n, "unknown", note),
@@ -72,20 +90,24 @@ def estimate(observations: Iterable[SessionObservation], *, min_sessions: int = 
 
     retrieved = [o for o in with_pointer if o.retrieval_calls > 0]
     probability = _ratio(len(retrieved), n)
+    low, high = _wilson(len(retrieved), n)
+    method = "empirical" if n >= NARROW_SAMPLE else "empirical-wide"
     token_samples = [o.retrieval_chars / 4.0 for o in retrieved if o.retrieval_chars > 0]
     mean_tokens: object = (sum(token_samples) / len(token_samples)) if token_samples else UNKNOWN
     mean_calls = _ratio(sum(o.retrieval_calls for o in with_pointer), n)
     mean_turns = _ratio(sum(o.turns_after_pointer for o in with_pointer), n)
     return [
-        EmpiricalTerm("retrieval_probability", round(probability, 4), n, "empirical",
-                      "fraction of pointer sessions with a subsequent artifact retrieval"),
+        EmpiricalTerm("retrieval_probability", round(probability, 4), n, method,
+                      "fraction of pointer sessions with a subsequent artifact retrieval; the interval is a 95% "
+                      "Wilson interval, not a bound on the true rate",
+                      lower=round(low, 4), upper=round(high, 4)),
         EmpiricalTerm("retrieval_tokens",
                       round(mean_tokens, 1) if isinstance(mean_tokens, float) else UNKNOWN,
-                      len(token_samples), "empirical" if isinstance(mean_tokens, float) else "unknown",
+                      len(token_samples), method if isinstance(mean_tokens, float) else "unknown",
                       "mean retrieval size in tokens at 4 chars/token; a local estimate, not a provider count"),
-        EmpiricalTerm("extra_tool_calls", round(mean_calls, 4), n, "empirical",
+        EmpiricalTerm("extra_tool_calls", round(mean_calls, 4), n, method,
                       "retrieval calls per pointer session: the tool calls a compaction caused"),
-        EmpiricalTerm("extra_model_calls", round(mean_turns, 4), n, "empirical",
+        EmpiricalTerm("extra_model_calls", round(mean_turns, 4), n, method,
                       "turns between the pointer and the next substantive action"),
     ]
 

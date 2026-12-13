@@ -19,7 +19,7 @@ def test_too_few_sessions_yields_unknown_not_a_small_number():
     terms = estimate([_obs(0, calls=1, chars=4000), _obs(1)])
     assert all(not t.known for t in terms)
     assert all(t.method == "unknown" for t in terms)
-    assert "at least 5" in terms[0].note
+    assert "at least 3" in terms[0].note
 
 
 def test_measured_probability_and_cost_from_enough_sessions():
@@ -30,7 +30,8 @@ def test_measured_probability_and_cost_from_enough_sessions():
     assert terms["retrieval_tokens"].value == 2000.0                 # 8000 chars at 4 chars/token
     assert terms["extra_tool_calls"].value == round(2 / 5, 4)
     assert terms["retrieval_probability"].sample_size == 5
-    assert terms["retrieval_probability"].method == "empirical"
+    assert terms["retrieval_probability"].method == "empirical-wide"  # small n, labelled as such
+    assert terms["retrieval_probability"].lower < 0.4 < terms["retrieval_probability"].upper
 
 
 def test_no_retrievals_means_zero_probability_not_unknown():
@@ -44,6 +45,17 @@ def test_controller_inputs_keep_polling_unknown_and_name_the_sample():
     kwargs, notes = session_terms.controller_inputs(terms)
     assert kwargs["polling"] is UNKNOWN
     assert any("6 sessions" in n for n in notes)
+
+
+def test_ten_sessions_report_a_wide_interval_rather_than_silence():
+    """A small sample must say something, clearly labelled, not wait for hundreds."""
+    terms = {t.name: t for t in estimate([_obs(i, calls=1 if i < 4 else 0, chars=8000 if i < 4 else 0)
+                                          for i in range(10)])}
+    p = terms["retrieval_probability"]
+    assert p.known and p.sample_size == 10
+    assert p.method == "empirical-wide"
+    assert p.lower <= p.value <= p.upper
+    assert p.upper - p.lower > 0.2
 
 
 def test_empirical_terms_alone_do_not_admit_a_candidate():
