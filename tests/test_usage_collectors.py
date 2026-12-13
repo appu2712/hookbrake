@@ -155,3 +155,35 @@ def test_codex_jsonl_sums_per_turn_usage_events():
     assert total.fresh_input == 120           # 60 + 60, input already split from cached
     assert total.output == 20
     assert "2 usage records" in note
+
+
+# ------------------------------------------------------------------ the gemini route
+def test_gemini_json_run_file_is_parsed_from_a_redirected_stdout(tmp_path):
+    import json
+    run = tmp_path / "gemini-run.json"
+    run.write_text(json.dumps({"response": "done", "stats": {"models": {
+        "gemini-2.5-pro": {"tokens": {"input": 900, "cached": 100, "output": 250}}}}}))
+    usage, note = uc.from_gemini_run_file(run)
+    assert usage.fresh_input == 800 and usage.cache_read == 100 and usage.output == 250
+    assert "1 model entries" in note
+
+
+def test_gemini_stream_json_finds_the_event_carrying_stats(tmp_path):
+    import json
+    run = tmp_path / "gemini-stream.jsonl"
+    run.write_text("\n".join([
+        json.dumps({"type": "message", "text": "working"}),
+        json.dumps({"type": "result", "stats": {"models": {
+            "gemini-2.5-flash": {"tokens": {"input": 100, "cached": 0, "output": 20}}}}}),
+    ]))
+    usage, _ = uc.from_gemini_run_file(run)
+    assert usage.fresh_input == 100 and usage.output == 20
+
+
+def test_a_gemini_run_without_token_fields_stays_unknown(tmp_path):
+    import json
+    run = tmp_path / "gemini-empty.json"
+    run.write_text(json.dumps({"response": "done", "stats": {}}))
+    usage, note = uc.from_gemini_run_file(run)
+    assert usage.coverage == "unknown" and usage.fresh_input is None
+    assert "stays unknown" in note

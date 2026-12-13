@@ -354,3 +354,41 @@ RECONCILIATION: Dict[str, Reconciliation] = {
                     "API-billed usage, so it stays blocked until one exists"),
     ),
 }
+
+
+def from_gemini_run_file(path) -> Tuple[Usage, str]:
+    """Usage from a `gemini --output-format json` run file, plus a note on what the block did and did not report.
+
+    The stats block is on stdout, so the caller has to redirect it to a file; there is no log we can read afterwards.
+    Per-model token counts are summed. A run that reports no token fields stays unknown rather than zero.
+    """
+    import json as _json
+    from pathlib import Path as _Path
+
+    raw = _Path(path).read_text(encoding="utf-8", errors="replace").strip()
+    if not raw:
+        return UNKNOWN, "empty gemini run file"
+    payload = None
+    # `--output-format json` is one object; `stream-json` is JSONL, where the stats arrive on a later event.
+    try:
+        payload = _json.loads(raw)
+    except ValueError:
+        for line in raw.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                candidate = _json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(candidate, dict) and isinstance(candidate.get("stats"), dict):
+                payload = candidate
+    if not isinstance(payload, dict):
+        return UNKNOWN, "no JSON object in the gemini run file"
+    stats = payload.get("stats") if isinstance(payload.get("stats"), dict) else {}
+    usage = from_gemini_stats(stats)
+    models = stats.get("models") if isinstance(stats.get("models"), dict) else {}
+    note = f"stats block with {len(models)} model entries"
+    if usage.coverage == "unknown":
+        note += "; no token fields found, so usage stays unknown"
+    return usage, note
