@@ -42,7 +42,9 @@ class ArmIsolationTest(unittest.TestCase):
                 self.assertNotIn(word, name, f"{arm} root name leaks {word}: {name}")
             dest = agent_bench.prepare(task, root, arm)
             self.assertEqual(dest, root / "proj")
-            self.assertTrue((dest / "task.json").is_file())
+            self.assertTrue((dest / "package.json").is_file(), "the fixture's own files must be there")
+            self.assertFalse((dest / "task.json").exists(), "the spec must not ship into the project")
+            self.assertFalse((dest / "check.py").exists(), "the check can hold the answer; it must not ship")
         # neither project path contains the other arm's root
         self.assertNotIn(str(roots["hookbrake"]), str(roots["bare"] / "proj"))
         self.assertNotIn(str(roots["bare"]), str(roots["hookbrake"] / "proj"))

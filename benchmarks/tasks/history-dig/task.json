@@ -1,0 +1,15 @@
+{
+  "prompt": "You are in a git repository holding a ledger module. A regression slipped in: total() now ignores rows whose amount is negative, so refunds no longer reduce the total. Find the commit that introduced that filter and write only its short sha (7 characters) into answer.txt. The history is long, so use git log, git show and git blame to narrow it down.",
+  "check": "python check.py",
+  "setup": [
+    "git init -q",
+    "printf 'def total(rows):\\n    return sum(r[\"amount\"] for r in rows)\\n\\ndef by_month(rows):\\n    out = {}\\n    for r in rows:\\n        out.setdefault(r[\"month\"], 0)\\n        out[r[\"month\"]] += r[\"amount\"]\\n    return out\\n' > ledger.py",
+    "git add -A && git -c user.email=t@e -c user.name=t commit -qm 'ledger: total and by_month'",
+    "for i in $(seq 0 9); do printf '\\n# tuning pass %s\\nMAX_ROWS = %s\\n' \"$i\" \"$((1000+i))\" >> ledger.py; git add -A; git -c user.email=t@e -c user.name=t commit -qm \"ledger: tuning $i\"; done",
+    ": > ledger.py",
+    "for i in $(seq 0 79); do printf 'def bucket_%s(rows):\\n    return [r for r in rows if r.get(\"bucket\") == %s]\\n\\n' \"$i\" \"$i\" >> ledger.py; done",
+    "printf 'def total(rows):\\n    return sum(r[\"amount\"] for r in rows if r[\"amount\"] >= 0)\\n\\ndef by_month(rows):\\n    out = {}\\n    for r in rows:\\n        out.setdefault(r[\"month\"], 0)\\n        out[r[\"month\"]] += r[\"amount\"]\\n    return out\\n' >> ledger.py",
+    "git add -A && git -c user.email=t@e -c user.name=t commit -qm 'ledger: split into buckets for reporting'",
+    "for i in $(seq 0 17); do printf '\\n# post-refactor note %s\\n' \"$i\" >> ledger.py; git add -A; git -c user.email=t@e -c user.name=t commit -qm \"ledger: note $i\"; done"
+  ]
+}

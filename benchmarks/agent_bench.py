@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -38,6 +39,13 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 TASKS_DIR = HERE / "tasks"
+
+# HookBrake passes an output through untouched below digest_min_chars (default 10,000 characters), so a
+# pair whose largest output never reaches it cannot say anything about compaction. Those pairs are marked
+# NO-CROSSING and kept out of the ratio table, the same way a contaminated pair is marked VOID.
+DIGEST_FLOOR_CHARS = 10_000
+_COMPACTION_MARKER = re.compile(r"compacted ([\d,]+) -> ([\d,]+) chars")
+_RETRIEVAL_COMMAND = re.compile(r"\bhookbrake\s+(?:retrieve|artifact)\b")
 
 # Pricing. OpenRouter publishes prompt and completion prices per model at its public models endpoint, no key
 # needed, so the harness reads them at run start instead of carrying a table that goes stale. The fetched
@@ -220,14 +228,21 @@ def leaked(transcript_path: Path | None, other_root: Path | None) -> str:
 
 def prepare(task: dict, workdir: Path, arm: str) -> Path:
     dest = workdir / "proj"
-    shutil.copytree(task["dir"], dest)
+    # check.py can hold the expected answer (report-scan's does), and task.json holds the prompt and the
+    # setup, so neither belongs in the project the model works in.
+    ignore = shutil.ignore_patterns("check.py", "task.json", "__pycache__", "*.pyc")
+    shutil.copytree(task["dir"], dest, ignore=ignore)
     for cmd in task.get("setup", []):
         run_command(cmd, dest)
     return dest
 
 
 def check(task: dict, dest: Path) -> bool:
-    code, _ = run_command(task["check"], dest)
+    cmd = task["check"]
+    script = Path(task["dir"]) / "check.py"
+    if script.exists():
+        cmd = cmd.replace("check.py", shlex.quote(str(script)))
+    code, _ = run_command(cmd, dest)
     return code == 0
 
 
@@ -310,6 +325,11 @@ def run_arm(task: dict, arm: str, client: Client, max_turns: int, workdir: Path,
         {"role": "user", "content": task["prompt"]},
     ]
     prompt_tokens = completion_tokens = tool_chars = 0
+    max_raw_output_chars = 0
+    compactions = 0
+    chars_saved_by_compaction = 0
+    retrievals = 0
+    retrieval_chars = 0
     attempts_total = 0
     turns = 0
     started = time.time()
@@ -340,6 +360,18 @@ def run_arm(task: dict, arm: str, client: Client, max_turns: int, workdir: Path,
             transcript.write(f"  result exit/len={len(result)}\n{result[:4000]}\n")
             transcript.flush()
             tool_chars += len(result)
+            # What the model saw is not what the command produced once a digest is in play: the marker
+            # carries the pre-compaction size, which is the number the floor applies to.
+            raw_chars = len(result)
+            marker = _COMPACTION_MARKER.search(result)
+            if marker:
+                compactions += 1
+                raw_chars = int(marker.group(1).replace(",", ""))
+                chars_saved_by_compaction += raw_chars - len(result)
+            max_raw_output_chars = max(max_raw_output_chars, raw_chars)
+            if _RETRIEVAL_COMMAND.search(str(args.get("command") or "")):
+                retrievals += 1
+                retrieval_chars += len(result)
             if fn.get("name") == "done":
                 finished = True
             messages.append({"role": "tool", "tool_call_id": call.get("id"), "content": result})
@@ -363,6 +395,13 @@ def run_arm(task: dict, arm: str, client: Client, max_turns: int, workdir: Path,
         "prompt_tokens": prompt_tokens,
         "completion_tokens": completion_tokens,
         "tool_output_chars": tool_chars,
+        "max_raw_output_chars": max_raw_output_chars,
+        "crossed_floor": max_raw_output_chars >= DIGEST_FLOOR_CHARS,
+        "compactions": compactions,
+        "chars_saved_by_compaction": chars_saved_by_compaction,
+        "retrievals": retrievals,
+        "retrieval_chars": retrieval_chars,
+        "truncated": bool(turns >= max_turns and not finished),
         "seconds": round(elapsed, 1),
         "cost_usd": None if cost is None else round(cost, 6),
         "cost_note": cost_note,
@@ -439,6 +478,13 @@ def main(argv: list[str] | None = None) -> int:
                         row["void_reason"] = reason
                         print(f"  VOID {task['name']} [{arm}]: {reason}", flush=True)
                         flush()
+            # A pair where no output reached the digest floor is not evidence about compaction.
+            if rows_this_task and not any(r.get("crossed_floor") for r in rows_this_task.values()):
+                for row in rows_this_task.values():
+                    row["no_crossing"] = True
+                print(f"  NO-CROSSING {task['name']}: no output reached the {DIGEST_FLOOR_CHARS:,}-char floor, "
+                      f"so this pair says nothing about compaction", flush=True)
+                flush()
     finally:
         if not args.keep:
             for root in roots:
@@ -455,6 +501,14 @@ def main(argv: list[str] | None = None) -> int:
         if bare and hook:
             bt = bare["prompt_tokens"] + bare["completion_tokens"]
             ht = hook["prompt_tokens"] + hook["completion_tokens"]
+            if bare.get("truncated") or hook.get("truncated"):
+                print(f"{name:<12}{bt:>10}{ht:>10}{'TRUNC':>8}{bare['seconds']:>9}{hook['seconds']:>9}"
+                      f"  truncated: a run hit --max-turns, so the cap decided part of this")
+                continue
+            if bare.get("no_crossing") or hook.get("no_crossing"):
+                print(f"{name:<12}{bt:>10}{ht:>10}{'NO-X':>8}{bare['seconds']:>9}{hook['seconds']:>9}"
+                      f"  no output reached the {DIGEST_FLOOR_CHARS:,}-char floor: not a compaction measurement")
+                continue
             if bare.get("void") or hook.get("void"):
                 # A pair that saw the other arm's files is not a measurement; never show its ratio.
                 print(f"{name:<12}{bt:>10}{ht:>10}{'VOID':>8}{bare['seconds']:>9}{hook['seconds']:>9}"

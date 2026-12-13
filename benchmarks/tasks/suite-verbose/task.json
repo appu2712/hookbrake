@@ -1,0 +1,8 @@
+{
+  "prompt": "You are in a small Python shop-pricing repo. `make test` runs the test suite and it is failing: 50 of 150 tests fail, all from one rounding and discount bug in the pricing code. Fix the source so the whole suite passes. Do not edit anything under tests/, do not change the Makefile or pytest.ini, and do not add skip markers.",
+  "check": "python check.py",
+  "setup": [
+    "git init -q",
+    "git add -A && git -c user.email=t@e -c user.name=t commit -qm 'shop pricing and shipping, with tests'"
+  ]
+}

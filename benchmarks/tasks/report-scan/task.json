@@ -1,0 +1,8 @@
+{
+  "prompt": "report.py builds the nightly sales report: it writes sales.csv and prints a per-region summary plus every row. Three rows are refunds that were booked as sales, so their units are negative and they inflate the totals. Find those three row ids and write them into answer.txt, one per line, smallest first.",
+  "check": "python check.py",
+  "setup": [
+    "git init -q",
+    "git add -A && git -c user.email=t@e -c user.name=t commit -qm 'nightly sales report'"
+  ]
+}

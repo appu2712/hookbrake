@@ -102,9 +102,13 @@ ci8               41203     35611   0.864    142.0    131.5  True/True
 - A single run per arm is a data point, not a result. For anything you intend to publish, run each pair several
   times (`--arm both` repeatedly) and compare medians; the published numbers used 3-10 pairs per task.
 
-## The five tasks
+## The tasks
 
-Each fixture is a self-contained project under `benchmarks/tasks/<name>/` with a `task.json`:
+Each fixture is a self-contained project under `benchmarks/tasks/<name>/` with a `task.json`. `check.py` and
+`task.json` are not copied into the project the model works in: a check can hold the expected answer.
+
+Small-output fixtures, where nothing reaches HookBrake's 10,000-character digest floor. They measure the
+guard's own per-turn overhead, not compaction:
 
 | fixture | what the agent has to do | check |
 | :--- | :--- | :--- |
@@ -113,6 +117,23 @@ Each fixture is a self-contained project under `benchmarks/tasks/<name>/` with a
 | `gtf` | find the commit that introduced a regression in a 40-commit history | `python check.py` |
 | `jsbf` | fix a Node build with two unresolved imports | `npm run build` |
 | `flask-wtf` | fix a form-validation comparison bug | `python -m unittest discover -s tests -t . -q` |
+
+Big-output fixtures, built so the output a model naturally asks for crosses the floor on the `run_shell` path.
+The sizes are measured, raw and after HookBrake:
+
+| fixture | what the agent has to do | natural command | raw -> digest |
+| :--- | :--- | :--- | ---: |
+| `suite-verbose` | 150 tests, 50 failing from one discount bug | `make test` (pytest -v) | 40,221 -> 14,552 chars |
+| `history-dig` | find the commit that added a filter, in a 32-commit history with an 80-function refactor | `git log -p --follow -- ledger.py` | 17,340 -> 2,433 chars |
+| `report-scan` | find three refund rows booked as sales in a 1,500-row report | `python report.py` | 61,660 -> 2,454 chars |
+
+## NO-CROSSING: a pair that never reached the floor is not a measurement
+
+A pair where nothing crossed the 10,000-character floor says nothing about compaction and does not enter the
+ratio table, exactly as a pair whose arms saw each other does not. Those rows carry `no_crossing` and the
+summary prints NO-CROSSING instead of a ratio. The same applies to a run that hit `--max-turns` (TRUNC): a
+truncated trajectory is not a measurement. `crossed_floor` is computed from the pre-compaction size in the
+wrapper's marker, so a hook arm that saw a 2 KB digest still counts as having crossed.
 
 Every fixture is checked twice by the harness: it must fail its own check before the run (otherwise the fixture
 is broken and the harness stops) and pass after a correct fix. `ci.log`, `upgrade.log`, `build.log` and
