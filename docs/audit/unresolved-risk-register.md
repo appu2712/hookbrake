@@ -67,10 +67,12 @@ implementation register's matrix, with URLs. `usage` is the one that matters nex
   candidate pipeline, the adapters or the state store.
 - **No end-to-end task-quality harness.** Session-level savings cannot be claimed without one.
 
-## B1 rework in progress (not landed)
+## B1 (PARTIALLY_FIXED)
 
-The review's B1 requirement (build the complete candidate, including every optional addition, before the final
-decision; record signed net savings as five numbers; decide the streaming path independently) is **not** in
-`c16e72d`. A first implementation was written and reverted rather than shipped half-working: the target tests are
-kept at `tests/test_b1_candidates.py` in the audit workspace (`wip_b1_candidates.py`), and the code needs the
-`_choose_payload` helper wired through both paths with `rejected_records` initialised for the no-compaction case.
+The buffered path now meets the review's requirement: complete candidates built before the decision, five numbers
+recorded separately, signed net measured on the emitted bytes, rejected candidates recorded with their negative
+net, and a class-aware admission bound with the guardrail (narrow comparison only when the whole payload stays in
+the baseline's content class). **Open:** the streaming path has the same logic but no passing acceptance test. With
+the cutoff pinned low the addition is still admitted inside the tail's own saving, so the fixture has to make the
+tail's saving smaller than the addition before the test can tell the two behaviours apart. Until that test exists
+the streaming path is untested, which for the wrapper is the half most likely to be silently wrong.

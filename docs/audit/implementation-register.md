@@ -304,7 +304,7 @@ Status vocabulary is the specification's: `OBSERVED_STATIC`, `REPRODUCED`, `FIXE
 
 ### B. Pipeline, streaming and adapters (Phase A)
 
-**B1 — the decision is made before the last appenders, so the final payload is never verified** · P0 · FIXED_TESTED (`e2cd3af`)
+**B1 — the decision is made before the last appenders, so the final payload is never verified** · P0 · PARTIALLY_FIXED (`e2cd3af`, `unreleased`)
 - Evidence: `wrapper.py:607-624` (profit gate and token gate on `combined`), then `wrapper.py:677` (hold path)
   and `wrapper.py:374` (stream path) append the prefetch block afterwards; `rerun_delta` notes are also applied
   after `chars_saved` is computed (`wrapper.py:640-660`).
@@ -321,6 +321,16 @@ Status vocabulary is the specification's: `OBSERVED_STATIC`, `REPRODUCED`, `FIXE
   stubbed to a 1,361-char block, run through `wrapper.run_wrapped_command`): before, recorded 17,410 chars saved
   while 16,049 were actually removed; after, 16,049 = 16,049. Acceptance test:
   `tests/test_phase_a.py::test_phase_a_recorded_chars_saved_equals_the_payload_the_model_got`.
+- **Second stage (unreleased working commit):** every optional addition (rerun-delta note, retrieval nudge,
+  prefetch) is now built into complete candidates before the decision, the record carries the five numbers
+  separately (gross chars, overhead chars, signed net, conservative estimated tokens, provider usage as None), the
+  net is measured on the emitted bytes including the wrapper's newline, a rejected candidate is recorded with its
+  negative net, and the admission bound is class-aware with the guardrail that the narrow comparison is used only
+  when the whole payload stays in the baseline's content class. Tests:
+  `tests/test_b1_candidates.py::test_five_numbers_are_recorded_separately` and
+  `::test_an_addition_that_makes_the_candidate_unprofitable_is_rejected`.
+- **Still open on B1:** the streaming path has the same candidate-and-reject logic but no passing acceptance test
+  (with the cutoff pinned low the addition is still admitted inside the tail's own saving), so it is untested.
 - Remaining risk: the number is now honest but still character-based, so it is not a token or dollar saving
   (findings A1-A5).
 

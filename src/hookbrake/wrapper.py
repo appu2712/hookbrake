@@ -154,6 +154,53 @@ def _wrap_mode() -> str:
     return mode if mode in ("hold", "stream") else "hold"
 
 
+def _choose_payload(base: str, candidates, same_class_ok: bool = False):
+    """Choose the payload to emit from complete, already-built candidates (audit finding B1).
+
+    `base` is the security-processed original, which is always admissible. Each candidate is a complete payload:
+    compaction, recovery pointer, rerun-delta note, prefetch and any other optional addition are already in the
+    string, so nothing can be added after this decision. A candidate is admissible only when it is smaller in
+    characters AND still smaller under the conservative token bound (``tokens.savings_lower``); otherwise the
+    baseline wins.
+
+    Returns (payload, chosen_name, chosen_record, rejected_records). The records carry the five numbers:
+    gross characters removed, characters of optional additions, signed net characters, conservative estimated
+    token saving, and provider usage (None: wrap sees no provider accounting).
+    """
+    from . import tokens as _tokens
+
+    def _record(name: str, payload: str, compacted_len: int) -> dict:
+        return {
+            "candidate": name,
+            "gross_chars": max(0, len(base) - compacted_len),
+            "overhead_chars": len(payload) - compacted_len,
+            "net_chars": len(base) - len(payload),
+            "est_tokens": _tokens.savings_lower(base, payload),
+            "provider_usage_tokens": None,
+        }
+
+    best = None
+    rejected = []
+    for name, payload, compacted_len in candidates:
+        rec = _record(name, payload, compacted_len)
+        if same_class_ok:
+            # Narrow comparison, allowed only when every component of the payload is in the baseline's class, so
+            # the per-character factor cancels. The point estimate decides, as the shipped gate always did.
+            admissible = rec["net_chars"] > 0 and _tokens.is_smaller(base, payload)
+        else:
+            # Wide comparison: the candidate's upper bound must fall below the baseline's lower bound.
+            admissible = rec["net_chars"] > 0 and rec["est_tokens"] > 0
+        if best is None and admissible:
+            best = (payload, name, rec)
+        else:
+            rejected.append(rec)
+    if best is None:
+        base_rec = {"candidate": "baseline", "gross_chars": 0, "overhead_chars": 0, "net_chars": 0,
+                    "est_tokens": 0, "provider_usage_tokens": None}
+        return base, "baseline", base_rec, rejected
+    return best[0], best[1], best[2], rejected
+
+
 def _run_stream(
     cmd: List[str],
     cmd_str: str,
@@ -411,12 +458,23 @@ def _run_stream(
         call_id=loop.call_id,
         output_chars=len(combined),
     )
-    if secrets_count > 0 or chars_saved > 0:
+    # The streaming path keeps its own decision record: the prefix is already visible, so these numbers describe
+    # the tail it chose, not the buffered path's candidate set.
+    rejected_records = []
+    decision_record = {"candidate": "stream" if chars_saved else "baseline",
+                       "gross_chars": max(0, chars_saved), "overhead_chars": 0,
+                       "net_chars": chars_saved, "est_tokens": 0, "provider_usage_tokens": None}
+    if secrets_count > 0 or decision_record["candidate"] != "baseline":
         store.record_metric(
             session_id=session_id,
             event_type="post_processed",
             chars_saved=chars_saved,
             secrets_redacted=secrets_count,
+            gross_chars=decision_record["gross_chars"],
+            overhead_chars=decision_record["overhead_chars"],
+            est_tokens_saved=decision_record["est_tokens"],
+            provider_usage_tokens=decision_record["provider_usage_tokens"],
+            decision="accepted:" + decision_record["candidate"],
             reason=strategy,
         )
 
@@ -638,24 +696,25 @@ def run_wrapped_command(
         )
         if v2_unknown and (comp.original_chars <= 2 * cfg.compact_threshold_chars or comp.final_chars > int(0.6 * comp.original_chars)):
             comp = CompactionResult(text=combined, was_compacted=False, original_chars=len(combined), final_chars=len(combined), strategy="passthrough")
-        combined = comp.text
+        compacted = comp.text
         strategy = comp.strategy
         if cur_sigs and prev_sigs and comp.was_compacted and comp.artifact_path is not None:
             delta = rerun_delta.describe(prev_sigs, cur_sigs)
             if delta is None:
                 pointer = "[hookbrake: " + _pointer_display(comp.artifact_path, cfg.recovery_pointer) + "]"
                 reps = rerun_delta.bump_repeats(state_dir, session_id, resolved_cwd, cmd_str)
-                new_text = rerun_delta.same_failures_note(cur_sigs, pointer, repeats=reps)
-                combined = new_text
+                compacted = rerun_delta.same_failures_note(cur_sigs, pointer, repeats=reps)
                 strategy = strategy + "+rerun-same"
             else:
                 rerun_delta.reset_repeats(state_dir, session_id, resolved_cwd, cmd_str)
-                combined = delta + "\n" + combined
+                compacted = delta + "\n" + compacted
                 strategy = strategy + "+rerun-delta"
     # Rerun-delta state tracks every run of this command, compacted or not: a passing
     # run must reset the previous-failure baseline even when v2 passed it through whole.
     if state_dir is not None:
         rerun_delta.save_current(state_dir, session_id, resolved_cwd, cmd_str, cur_sigs)
+    # ---- candidate construction: every optional addition happens here, before any decision (finding B1) ----
+    additions = []
     # v3b identical-retrieval nudge: a byte-identical read of an artifact log already returned its
     # answer once; repeating it wastes a whole agent turn (~35k cached tokens measured on LV3-typ).
     if state_dir is not None and ".hookbrake/artifacts/" in cmd_str and _re.match(
@@ -666,21 +725,42 @@ def run_wrapped_command(
         except OSError:
             seen = []
         if cmd_str in seen:
-            combined += ("\n[hookbrake: this exact retrieval already ran above and its output is in context; "
-                         "scroll up instead of re-running it]")
+            additions.append("\n[hookbrake: this exact retrieval already ran above and its output is in context; "
+                             "scroll up instead of re-running it]")
         else:
             try:
                 with seenp.open("a") as fh:
                     fh.write(cmd_str + "\n")
             except OSError:
                 pass
-
-    # SO-D (v3e/v3f): definition prefetch - append matched definitions' source blocks to rg/grep results.
-    # Opt-in only (audit finding B2), and applied before the final accounting so the recorded saving is
-    # measured against the payload that is actually printed (audit finding B1).
+    # SO-D definition prefetch: opt-in only (finding B2), and part of the candidate, never appended afterwards.
     if cfg.prefetch_definitions:
-        combined += prefetch.prefetch_block(cmd_str, redact_input, resolved_cwd)
-    chars_saved = max(0, len(redact_input) - len(combined))
+        _pf = prefetch.prefetch_block(cmd_str, redact_input, resolved_cwd)
+        if _pf:
+            additions.append(_pf)
+
+    _compacted = compacted if "compacted" in dir() else combined
+    candidates = []  # most-featured first: the decision takes the first admissible one
+    if _compacted != redact_input:
+        if additions:
+            candidates.append((strategy + "+additions", _compacted + "".join(additions), len(_compacted)))
+        candidates.append((strategy, _compacted, len(_compacted)))
+    elif additions:
+        candidates.append(("additions", redact_input + "".join(additions), len(redact_input)))
+    # The narrow bound is only sound when the whole emitted payload sits in the baseline's content class, so the
+    # per-character factor cancels. A pointer, a warning line or an addition in another script changes the mix, and
+    # then the wide bound comes back (a bound that is wrong in the permissive direction would look like a saving).
+    from . import tokens as _tokens_mod
+    _base_class = _tokens_mod.content_class(redact_input)
+    _same_class = (_tokens_mod.content_class(_compacted) == _base_class
+                   and all(_tokens_mod.content_class(a) == _base_class for a in additions))
+    combined, chosen, decision_record, rejected_records = _choose_payload(
+        redact_input, candidates, same_class_ok=_same_class)
+    # Signed net, measured on the bytes the model receives: the emit below adds a newline when the payload does not
+    # end with one, and that newline is part of what is printed.
+    _emit_extra = 0 if combined.endswith("\n") else 1
+    chars_saved = decision_record["net_chars"] - _emit_extra
+    strategy = chosen if chosen != "baseline" else strategy
 
     store.attach_post_result(
         session_id=session_id,
@@ -692,12 +772,31 @@ def run_wrapped_command(
         call_id=loop.call_id,
         output_chars=len(combined),
     )
-    if secrets_count > 0 or chars_saved > 0:
+    for _rej in rejected_records:
+        # A built-and-rejected candidate is recorded too, so "an addition turned a profitable candidate into an
+        # unprofitable one" is visible rather than silent. Its net is signed: negative means the payload grew.
+        store.record_metric(
+            session_id=session_id,
+            event_type="optimization_rejected",
+            chars_saved=_rej["net_chars"],
+            reason=_rej["candidate"],
+            gross_chars=_rej["gross_chars"],
+            overhead_chars=_rej["overhead_chars"],
+            est_tokens_saved=_rej["est_tokens"],
+            provider_usage_tokens=_rej["provider_usage_tokens"],
+            decision="rejected:" + _rej["candidate"],
+        )
+    if secrets_count > 0 or decision_record["candidate"] != "baseline":
         store.record_metric(
             session_id=session_id,
             event_type="post_processed",
             chars_saved=chars_saved,
             secrets_redacted=secrets_count,
+            gross_chars=decision_record["gross_chars"],
+            overhead_chars=decision_record["overhead_chars"],
+            est_tokens_saved=decision_record["est_tokens"],
+            provider_usage_tokens=decision_record["provider_usage_tokens"],
+            decision="accepted:" + decision_record["candidate"],
             reason=strategy,
         )
 
