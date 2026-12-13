@@ -906,3 +906,25 @@ long text (so the change cannot pass by flagging everything).
 
 **Still open in section 5:** C9 (rate-limit false positives), C10 (latency trim loses concurrent writes), C11 (style
 note delivered twice), C16, C18, C19, C20, and the remaining feature and CLI verification.
+
+## Fourth directive, milestone 6: section 5, C9 and C10
+
+Status: FIXED_TESTED. Three of the four new tests fail at `7fb723a` and all four pass after.
+
+**C9 — the rate-limit warning fired on source text.** `\b429\b` matched `rows = 429`, and `rate.?limit` matched the
+identifier `rate_limit_warning: bool = False`. Both patterns now require the shape of an actual rejection: an HTTP
+status line or a status-code field for 429, `429 Too Many Requests`, and `rate limit` as words rather than inside an
+identifier. Real signals still fire (HTTP/1.1 429, `status code: 429`, "the API rate limit was hit", "being
+rate-limited", "quota exceeded", `retry-after`), which the tests assert so the narrowing cannot pass by going silent.
+
+**C10 — the latency trim lost concurrent writes.** `record` read the log, trimmed it in memory and wrote it back with
+no lock, so a line appended in between was lost, and a writer holding an fd to the replaced file lost its line
+entirely. It now opens the log, takes an exclusive `flock`, trims through a unique temp file and `os.replace`, checks
+whether the trim replaced the inode and reopens if so, and appends under the same lock. A trim failure is swallowed
+and the append still happens, which is the module's existing fail-safe rule.
+
+The test makes the race window explicit: the trim is stubbed to read, pause and rewrite while a second thread appends
+inside the pause. That write must survive; at `7fb723a` it does not.
+
+**Still open in section 5:** C11 (style note delivered twice), C16, C18, C19, C20, and the remaining feature and CLI
+verification.
