@@ -223,24 +223,25 @@ def factor_templates(events: Sequence[DiagnosticEvent]) -> List[str]:
 
 
 def render(text: str, events: Sequence[DiagnosticEvent], *, templates: bool = True) -> str:
-    """A compact, complete rendering of the extracted events."""
-    agg = aggregate(events)
-    by_status: Dict[str, int] = {}
-    paths = set()
-    for ev, count in agg:
-        by_status[ev.status] = by_status.get(ev.status, 0) + count
-        if ev.location.path:
-            paths.add(ev.location.path)
-    counts = ", ".join(f"{n} {s}" for s, n in sorted(by_status.items()))
-    head = (f"[hookbrake diagnostics] {sum(c for _e, c in agg)} events ({counts}) "
-            f"from {len(paths)} file(s), {len(agg)} distinct")
-    body = factor_templates([ev for ev, count in agg for _ in range(count)]) if templates \
-        else [ev.render() + (f"  x{c}" if c > 1 else "") for ev, c in agg]
-    extra = []
-    count, first, last = progress_summary(text)
-    if count:
-        extra.append(f"progress: {count} lines, {first!r} .. {last!r}")
-    return "\n".join([head] + body + extra)
+    """A compact, complete rendering of the extracted events, in the canonical `[hbdiag]` form.
+
+    The form is deliberately parseable by `parsers.hbdiag`, so a rendered candidate can be read back and compared with
+    the original's facts. A rendering that could not be read back could not be verified.
+    """
+    from .parsers.hbdiag import render_group_line, render_line
+
+    groups = group_events(events)
+    lines: List[str] = []
+    for group in groups:
+        if templates and len(group.members) > 1 and group.reliable:
+            lines.append(render_group_line(group.members[0].status, group.members[0].tool,
+                                           group.template, group.members))
+        else:
+            lines.extend(render_line(ev) for ev in group.members)
+    counts = _status_counts(events)
+    head = (f"[hookbrake diagnostics] {len(events)} events ("
+            + ", ".join(f"{n} {s}" for s, n in sorted(counts.items())) + ")")
+    return "\n".join([head] + lines)
 
 
 def candidate_native(text: str, events: Sequence[DiagnosticEvent]) -> Tuple[str, str]:
@@ -250,16 +251,20 @@ def candidate_native(text: str, events: Sequence[DiagnosticEvent]) -> Tuple[str,
 
 def candidate_duplicates(text: str, events: Sequence[DiagnosticEvent]) -> Tuple[str, str]:
     """Exact duplicate aggregation only: identical events collapse with a count, nothing else changes."""
+    from .parsers.hbdiag import render_line
+
     agg = aggregate(events)
     head = f"[hookbrake diagnostics] {len(events)} events, {len(agg)} distinct after exact duplicate aggregation"
-    body = [ev.render() + (f"  x{count}" if count > 1 else "") for ev, count in agg]
+    body = [render_line(ev) + (f"  x{count}" if count > 1 else "") for ev, count in agg]
     return "diagnostics-duplicates", "\n".join([head] + body)
 
 
 def candidate_progress(text: str, events: Sequence[DiagnosticEvent]) -> Tuple[str, str]:
     """Events plus the progress aggregation, with repeated progress lines reduced to first, last and count."""
+    from .parsers.hbdiag import render_line
+
     agg = aggregate(events)
-    body = [ev.render() + (f"  x{count}" if count > 1 else "") for ev, count in agg]
+    body = [render_line(ev) + (f"  x{count}" if count > 1 else "") for ev, count in agg]
     count, first, last = progress_summary(text)
     if count:
         body.append(f"progress: {count} lines, {first!r} .. {last!r}")
@@ -277,10 +282,12 @@ def candidate_templates(text: str, events: Sequence[DiagnosticEvent]) -> Tuple[s
 
 def candidate_summary(text: str, events: Sequence[DiagnosticEvent]) -> Tuple[str, str]:
     """One line per event, no grouping: the compact structured view."""
+    from .parsers.hbdiag import render_line
+
     counts = _status_counts(events)
     head = (f"[hookbrake diagnostics] {len(events)} events: "
             + ", ".join(f"{n} {s}" for s, n in sorted(counts.items())))
-    return "diagnostics-summary", "\n".join([head] + [ev.render() for ev in events])
+    return "diagnostics-summary", "\n".join([head] + [render_line(ev) for ev in events])
 
 
 def candidate_indexed(text: str, events: Sequence[DiagnosticEvent]) -> Tuple[str, str]:
@@ -318,14 +325,12 @@ def candidates(text: str) -> List[Tuple[str, str]]:
 
 
 def facts_preserved(original: str, rendered: str) -> Tuple[bool, str]:
-    """Verification: every failure identity and every expected/actual pair from the original appears in the render."""
-    events = parse(original)
-    if events is None:
-        return False, "no events extracted from the original"
-    missing = [ev.identity for ev in events if ev.identity and ev.identity not in rendered]
-    if missing:
-        return False, f"{len(missing)} identities missing, first {missing[0]!r}"
-    for ev in events:
-        if ev.expected is not None and ev.expected not in rendered:
-            return False, f"expected value {ev.expected!r} missing for {ev.identity!r}"
-    return True, "every identity and expected/actual pair present"
+    """Verification: re-parse the candidate and compare its facts with the original's, as multisets.
+
+    Delegates to `invariants.diagnostic_invariants`, which reads the candidate's own bytes rather than trusting the
+    renderer: a candidate that dropped an event, changed an expected value or invented one fails here.
+    """
+    from .invariants import diagnostic_invariants
+
+    ok, reason, _checks = diagnostic_invariants(original, rendered)
+    return ok, reason

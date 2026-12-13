@@ -1176,3 +1176,36 @@ exists alongside it. That exclusion is a deliberate limitation, not an oversight
 
 Tests: 23 in `tests/test_diagnostics.py`, including structural non-grouping, the refused-group fallback, reconstruction
 order, and a check that every candidate preserves the facts.
+
+## Fifth directive, milestone 3: section 7, independent information-preservation verification
+
+Status: implemented, fixture-tested.
+
+`src/hookbrake/invariants.py` holds one invariant set per optimization engine, each reading the original and the
+candidate by a different route than the engine that produced the candidate:
+
+- **`diagnostic-facts`** re-parses both sides and compares the fact multisets (identity, status, expected, actual,
+  location, code), then checks that nothing was invented and that the order is representable. Counting rather than
+  searching means a value that appears once in the original and twice in the candidate is caught, which a substring
+  search cannot do.
+- **`lexical-lossless`** parses both documents and compares values, then compares the numeric and string lexemes **as
+  written**, because the point of the lexical engine is that `1.5000` stays `1.5000`.
+- **`retrieved-slice`** requires the candidate to be a contiguous slice of the original, for the retrieval views of
+  section 8.
+- An unknown preservation class is a **failed** verification, not a pass.
+
+`candidate.verify` now routes through `invariants.verify`, so the controller's admission decision rests on an
+independent check.
+
+**The canonical rendering.** For the round trip to be real, a rendered candidate has to be readable back, so the
+renderer and a parser for its own output are a matched pair: `parsers/hbdiag.py` renders `[hbdiag] <status> <tool>
+id=.. e=.. a=.. at=.. | <message>` and grouped lines `[hbdiag] <status> <tool> share=<template> :: <member>; <member>`,
+and parses them back into events, expanding a group into one event per member so multiplicity and order survive. Every
+candidate that may replace the output is rendered in that form; the index view is not, and is therefore deliberately
+not verifiable and not replaceable until section 8's retrieval exists.
+
+Three defects this work found, all fixed: the group member regex swallowed the trailing separator into the last
+location; the fact comparison treated a missing expected value and an empty one as different; and the earlier
+`facts_preserved` searched the candidate for substrings, which could not detect an invented fact.
+
+Tests: `tests/test_invariants.py` (7) plus the diagnostics suite (24).

@@ -94,6 +94,13 @@ def _artifact_ok(path: Optional[str], original: str) -> Tuple[bool, str]:
     return True, "artifact readable"
 
 
+def _independent(preservation: str, original: str, payload: str) -> Tuple[bool, str]:
+    """Run the invariant set for this preservation class; a missing verifier is a failed verification."""
+    from .invariants import verify as _verify_invariants
+
+    return _verify_invariants(preservation, original, payload)
+
+
 def verify(candidate: Candidate, original: str) -> Verification:
     """Step 6: information preservation, independently of profitability."""
     if candidate.preservation == LEXICAL:
@@ -108,14 +115,15 @@ def verify(candidate: Candidate, original: str) -> Verification:
             ok = rederived in candidate.payload
         if not ok:
             return Verification(candidate.name, False, "lexical rewrite is not reproducible from the original")
-        return Verification(candidate.name, True, "identical lexemes, re-derived from the original")
+        # Independent check on the payload itself: same values, same numeric lexemes, same string lexemes.
+        body = candidate.body if candidate.body is not None else candidate.payload
+        passed, note = _independent(LEXICAL, original, body)
+        return Verification(candidate.name, passed, note)
     if POINTER_MARKER in candidate.payload and ARTIFACT_MARKER in candidate.payload:
         ok, note = _artifact_ok(candidate.artifact_path, original)
         return Verification(candidate.name, ok, note)
     if candidate.preservation == DIAGNOSTIC:
-        from .diagnostics import facts_preserved
-
-        ok, note = facts_preserved(original, candidate.payload)
+        ok, note = _independent(DIAGNOSTIC, original, candidate.payload)
         if not ok:
             return Verification(candidate.name, False, note)
         if POINTER_MARKER in candidate.payload and ARTIFACT_MARKER in candidate.payload:

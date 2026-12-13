@@ -144,7 +144,7 @@ def test_the_render_is_smaller_and_keeps_every_fact():
     assert len(rendered) < len(PYTEST_LOG)
     ok, note = d.facts_preserved(PYTEST_LOG, rendered)
     assert ok, note
-    for fact in ("test_alpha", "test_gamma", "'4'", "'3'", "tests/test_mod.py:12"):
+    for fact in ("test_alpha", "test_gamma", "e=4", "a=3", "tests/test_mod.py:12"):
         assert fact in rendered
 
 
@@ -222,9 +222,9 @@ def test_grouping_is_structural_and_keeps_every_variable():
     groups = d.group_events(events)
     assert len(groups) == 1 and len(groups[0].members) == 4
     rendered = d.candidate_templates(log, events)[1]
+    assert "share=" in rendered
     for i in range(4):
-        assert "test_case_%d" % i in rendered
-        assert "expected '%d'" % (i + 1) in rendered and "actual '%d'" % i in rendered
+        assert "test_case_%d e=%d a=%d" % (i, i + 1, i) in rendered
 
 
 def test_reconstruction_reproduces_the_event_sequence_in_order():
@@ -268,11 +268,22 @@ def test_all_candidates_include_the_native_baseline():
             "diagnostics-progress", "diagnostics-duplicates"} <= set(names)
 
 
-def test_every_candidate_preserves_the_facts():
+def test_every_replacing_candidate_preserves_the_facts():
+    """Every candidate except the index view, which points at detail it does not carry by design."""
     log = _grouped_log(6)
     for name, text in d.candidates(log):
+        if name == "diagnostics-indexed":
+            continue
         ok, note = d.facts_preserved(log, text)
         assert ok, f"{name}: {note}"
+
+
+def test_the_index_view_is_deliberately_not_fact_complete():
+    """The index carries identities and places only, so it may not replace the output on its own."""
+    log = _grouped_log(6)
+    indexed = dict(d.candidates(log))["diagnostics-indexed"]
+    ok, note = d.facts_preserved(log, indexed)
+    assert not ok and "could not be re-parsed" in note
 
 
 def test_multiplicity_survives_duplicate_aggregation():

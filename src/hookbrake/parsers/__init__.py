@@ -17,6 +17,7 @@ from .events import DiagnosticEvent, Excerpt, Frame, Location
 __all__ = ["DiagnosticEvent", "Excerpt", "Frame", "Location", "ParseResult", "PARSERS", "parse"]
 
 from .gcc import ClangParser, GccParser  # noqa: E402
+from .hbdiag import HbDiagParser  # noqa: E402
 from .generic import GenericParser  # noqa: E402
 from .git import GitParser  # noqa: E402
 from .go import GoParser  # noqa: E402
@@ -27,6 +28,7 @@ from .rustc import RustcParser  # noqa: E402
 from .typescript import TypeScriptParser  # noqa: E402
 
 PARSERS: Sequence[Parser] = (
+    HbDiagParser(),
     PytestParser(),
     JestParser(),
     PythonTracebackParser(),
