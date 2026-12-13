@@ -18,6 +18,7 @@ context.
 from __future__ import annotations
 
 import hashlib
+import os
 import sqlite3
 import time
 from dataclasses import dataclass
@@ -81,13 +82,24 @@ class ArtifactMeta:
 
 
 def index_path(artifacts_dir: Path) -> Path:
-    return Path(artifacts_dir) / "artifact-index.sqlite3"
+    """The index lives beside the artifacts directory, not inside it.
+
+    The artifacts directory holds stored outputs and nothing else: callers enumerate it (the recovery-id command, the
+    redaction tests, retention), and an index file appearing in that listing would be a foreign object in a directory
+    whose contract is "one .log per stored output".
+    """
+    artifacts = Path(artifacts_dir)
+    return artifacts.parent / "artifact-index.sqlite3"
 
 
 def _connect(artifacts_dir: Path) -> sqlite3.Connection:
     artifacts_dir = Path(artifacts_dir)
     artifacts_dir.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(index_path(artifacts_dir)))
+    try:
+        os.chmod(index_path(artifacts_dir), 0o600)
+    except OSError:
+        pass
     conn.row_factory = sqlite3.Row
     conn.executescript(_SCHEMA)
     return conn
