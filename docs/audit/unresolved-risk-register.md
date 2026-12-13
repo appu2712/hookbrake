@@ -202,3 +202,25 @@ carries** (it recorded `is_error=False` and no outcome); its fixture now records
 its assertion is untouched. The other ten failures were caused by the attempted decline rule, not by the defect,
 and disappear with the clause-only fix. New: `B4Consumer::test_boolean_without_an_outcome_no_longer_counts_as_a_proven_success`
 pins the defect itself, blocking at the third repeat instead of crediting the calls as successes.
+
+## Section 4: usage collectors (DOCUMENTED_UNVERIFIED, cumulative counting FIXED_TESTED)
+
+`src/hookbrake/usage_collect.py` adds the cumulative ledger and the per-host parsers.
+
+The trap the review named is closed by test, not by intention: `CumulativeLedger` returns the increment since the
+last reading of the same counter, returns zeros for a re-read of an unchanged record, and counts a counter that went
+backwards as a new record rather than a negative increment. `tests/test_usage_collectors.py` covers the double read,
+the growing read, the reset, two sessions sharing no state, and unknown staying unknown in a delta.
+
+Contract honesty: `HOST_CONTRACTS` records, per host, the surface, the field names, what the contract was checked
+against and what wiring it would need, and every one of the three is `documented-unverified`. No host binary or
+signed-in account was available in this environment, so none has been exercised against a live session. That status
+is a fact the controller must respect: an unverified contract's output is treated as unknown rather than measured.
+
+Open in this area:
+- Wiring the collectors into a real session (status line file for Claude, `codex exec --json` for Codex, headless
+  JSON for Gemini) is not done; only the parsing and counting are.
+- The Claude status line reports the context window, not a billed split, so `fresh_input` stays unknown from that
+  surface. Fresh-versus-cached needs the per-request usage block, which is a different surface.
+- Nothing here has been compared against a provider bill. Until it is, these are per-record numbers, not a
+  reconciliation.
