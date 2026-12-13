@@ -4,8 +4,13 @@ Branch `review/audit-phase-a`, commit `df21b1ca8665ab03904f65c11260aa888d6e2139`
 Full suite at this commit: 1154 passed, 2 skipped, 5357 subtests.
 
 This covers the three Phase A correctness findings the supervisor required before any new optimization engine:
-B3 (failure fingerprint), B4 (stdout/stderr and outcome), B5 (session identity). Each is FIXED_TESTED: a test that
-failed on the baseline now passes, and the tests are in `tests/test_b3_b4_b5.py`.
+B3 (failure fingerprint), B4 (stdout/stderr and outcome), B5 (session identity).
+
+Status: **B3 FIXED_TESTED, B4 PARTIALLY_FIXED, B5 FIXED_TESTED.** B4 is not resolved: the adapter now reports the
+tri-state, but the consumer the review named still reads the old boolean. `circuit_breaker.py:235` decides
+`proven_success = rec.outcome == "success" or (bool(rec.post_git_hash) and not rec.is_error)`, so a call whose
+outcome was never observed is still credited as a success and the repeat loop goes uncounted. The fix, the test
+migration it needs and the three through-the-breaker tests are the next slice; the register records the same.
 
 ## B3 — the failure fingerprint was the summary message only
 
@@ -31,8 +36,8 @@ otherwise go unnoticed), `test_b3_changed_assertion_value_fingerprints_different
 successful command that logged a warning was recorded as a failure and fed the loop breaker and the rerun delta the
 wrong baseline.
 
-**Now.** `HookEvent` gains `stdout`, `stderr`, `exit_code` and a tri-state `outcome` of `success` / `failure` /
-`unknown`. The outcome is set only by host evidence: an explicit error flag, a non-zero exit status, a host success
+**Now (adapter only).** `HookEvent` gains `stdout`, `stderr`, `exit_code` and a tri-state `outcome` of
+`success` / `failure` / `unknown`. The outcome is set only by host evidence: an explicit error flag, a non-zero exit status, a host success
 flag, or a string status. With no evidence it is `unknown`, and `unknown` is not a synonym for success: a caller
 that needs an answer has to handle it. The old `tool_output` (merged) and `is_error` fields remain, but `is_error`
 now follows the host's evidence only, which is the actual fix rather than a second opinion alongside the bug.
