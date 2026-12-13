@@ -323,3 +323,27 @@ local character estimates, not an end-to-end provider saving.
 
 Still open: no arm has been run with a live usage collector attached, so the harness has no reconciled number yet,
 and its task set is a fixture rather than a benchmark of real work.
+
+## Benchmark task set and the reconciled-run wiring (13 Dec)
+
+`src/hookbrake/bench_tasks.py` holds twelve tasks across the section 10 categories (bug fix, feature, repo
+exploration, refactor, test debugging, CI and DevOps, data processing, review, documentation) plus four negative
+controls: a short output, a small log with one decisive error, a task whose success needs the full output, and a
+legitimate retry. Each has a fixed starting state (`materialise`), a stated success criterion, and `score()` decides
+pass/fail from the exit code and required substrings, so nothing is eyeballed. A test runs the controls through both
+arms and asserts compaction changes neither the score nor the byte count meaningfully, because a control that
+compaction alters is not a control.
+
+`harness.run_arm` now takes `usage_collector` and `provider_usage`, so one arm produces a tokens-per-successful-task
+rate and a reconciliation row against the provider's reported usage for the same run. A disagreement is appended to
+the arm's notes rather than swallowed, and an arm with a collector but no provider surface records "reconciliation
+not attempted" instead of implying it passed.
+
+**What a first reconciled run needs, precisely.** The provider side must be a surface that reports usage for a
+session we can point at. Claude Code is the only one of the five where that is a local file readable without API
+billing (the session transcript, `message.usage` per reply). So the first reconciled run needs Claude Code installed
+and signed in on the user's machine; it cannot happen here, because this environment has no host binary, no account
+and no credentials, and signing in needs his browser and his plan. Quota: the pointer samples the estimator needs
+(three for an interval, ten for a comfortable one) cost nothing, because the harness runs shell commands through the
+wrapper with no model calls. Only the reconciliation arm costs quota: one Claude Code session with a single wrapped
+command and a handful of turns.

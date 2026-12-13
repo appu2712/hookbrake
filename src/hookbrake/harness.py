@@ -46,6 +46,8 @@ class ArmResult:
     chars_emitted: int = 0
     provider_usage_tokens: Optional[int] = None   # None: no collector wired into this arm
     notes: List[str] = field(default_factory=list)
+    usage: object = None                          # usage.Usage the collector read, when one is wired in
+    reconciliation: object = None                 # reconcile.Report, when a provider side was available
 
     @property
     def tokens_emitted(self) -> float:
@@ -60,7 +62,10 @@ class ArmResult:
 
 
 def run_arm(tasks: Sequence[Task], *, arm: str, wrap: bool, cwd: str, session_prefix: str,
-            config=None, runner: Optional[Callable[..., int]] = None) -> ArmResult:
+            config=None, runner: Optional[Callable[..., int]] = None,
+            usage_collector: Optional[Callable[[], object]] = None,
+            provider_usage: Optional[Callable[[], object]] = None,
+            session_id: str = "harness") -> ArmResult:
     """Run every task, wrapped or not, and count what the arm cost in total."""
     from . import wrapper as _wrapper
 
@@ -83,6 +88,28 @@ def run_arm(tasks: Sequence[Task], *, arm: str, wrap: bool, cwd: str, session_pr
             result.succeeded += 1
         else:
             result.failed += 1
+
+    # The usage side, wired in the same run so a single arm produces both a rate and a reconciliation row. With no
+    # collector the arm reports None rather than a fabricated figure, and with no provider surface it says the
+    # reconciliation could not be attempted rather than claiming it passed.
+    if usage_collector is not None:
+        try:
+            result.usage = usage_collector()
+            result.provider_usage_tokens = getattr(result.usage, "total", None)
+        except Exception as exc:
+            result.notes.append(f"usage collector failed: {type(exc).__name__}: {exc}")
+    if result.usage is not None and provider_usage is not None:
+        from .reconcile import reconcile
+        try:
+            report = reconcile(result.usage, provider_usage(), session_id=session_id,
+                               source=f"harness arm {arm}, collector vs provider-reported usage")
+            result.reconciliation = report
+            if not report.reconciled:
+                result.notes.append("reconciliation: " + report.notes)
+        except Exception as exc:
+            result.notes.append(f"reconciliation failed: {type(exc).__name__}: {exc}")
+    elif result.usage is not None:
+        result.notes.append("no provider-reported usage surface for this run: reconciliation not attempted")
     return result
 
 
