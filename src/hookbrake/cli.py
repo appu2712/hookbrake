@@ -726,6 +726,30 @@ _ARTIFACT_LINES_MAX_BYTES = 20000       # most bytes --lines will print
 _ARTIFACT_CHUNK = 1 << 16
 
 
+def _artifact_indexed_view(args: argparse.Namespace) -> int:
+    """Serve a bounded, event-indexed view of a stored artifact, integrity-checked and session-scoped."""
+    from .artifacts import ArtifactError, retrieve
+
+    handle = "hb-" + (args.id or "")
+    mode, selector = ("errors", None)
+    if args.event:
+        mode, selector = ("event", args.event)
+    elif args.test:
+        mode, selector = ("test", args.test)
+    elif args.search:
+        mode, selector = ("search", args.search)
+    cfg = load_config()
+    try:
+        text = retrieve(cfg.artifacts_dir, handle, mode=mode, session_id=args.session,
+                        allow_cross_session=args.allow_cross_session, event_id=selector, test_id=selector,
+                        query=selector, context=args.context)
+    except ArtifactError as exc:
+        sys.stderr.write(f"[hookbrake] Error: {exc}\n")
+        return 2
+    sys.stdout.write(text if text.endswith("\n") else text + "\n")
+    return 0
+
+
 def _handle_artifact(args: argparse.Namespace) -> int:
     """Print a saved raw-log artifact by its recovery id.
 
@@ -739,6 +763,10 @@ def _handle_artifact(args: argparse.Namespace) -> int:
     def _deny() -> int:
         sys.stderr.write(_ARTIFACT_ERROR + "\n")
         return 2
+
+    if any((getattr(args, "errors", False), getattr(args, "event", None), getattr(args, "test", None),
+            getattr(args, "search", None))):
+        return _artifact_indexed_view(args)
 
     # usage errors are local and leak nothing; validate before touching the filesystem
     lines_range = None
@@ -1318,6 +1346,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_art.add_argument("id", help="The 12 lowercase hex characters from a compacted output's footer: the file name in the default `raw log: <path>` marker, or the id in the `recover:` marker when recovery_pointer = \"handle\".")
     p_art.add_argument("--full", action="store_true", help="Print the whole artifact byte-exactly.")
     p_art.add_argument("--lines", metavar="A:B", default=None, help="Print only lines A through B (1-based, inclusive).")
+    # Event-indexed views (fifth directive, section 8). The index is written when the artifact is stored; these flags
+    # read it, so a bounded view never needs the whole log. Without one of them the command behaves exactly as before.
+    p_art.add_argument("--errors", action="store_true", help="Only the failing diagnostic events, one line each.")
+    p_art.add_argument("--event", metavar="ID", default=None, help="One diagnostic event by identity, with context.")
+    p_art.add_argument("--test", metavar="TEST", default=None, help="Events whose identity contains this test id.")
+    p_art.add_argument("--search", metavar="TEXT", default=None, help="Lines matching TEXT (case-insensitive).")
+    p_art.add_argument("--context", type=int, default=3, metavar="N", help="Source lines of context (default 3).")
+    p_art.add_argument("--session", default=None, metavar="ID", help="Require the artifact to belong to this session.")
+    p_art.add_argument("--allow-cross-session", action="store_true", help="Serve another session's artifact.")
 
     p_redact = sub.add_parser("redact", help="Scan and scrub secrets from a log file or stdin.", description="Scan and scrub secrets from a log file or stdin.")
     p_redact.add_argument("target", help="File path or '-' for stdin.")

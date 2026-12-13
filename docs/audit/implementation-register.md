@@ -1209,3 +1209,34 @@ location; the fact comparison treated a missing expected value and an empty one 
 `facts_preserved` searched the candidate for substrings, which could not detect an invented fact.
 
 Tests: `tests/test_invariants.py` (7) plus the diagnostics suite (24).
+
+## Fifth directive, milestone 4: section 8, indexed artifact retrieval
+
+Status: implemented, fixture-tested. Reconciles with the retrieval surface that already existed rather than replacing
+it: `hookbrake artifact <id>` and `hookbrake retrieve <handle>` both still behave exactly as before, and the
+event-indexed views are new flags on `artifact`.
+
+`src/hookbrake/artifacts.py` keeps a SQLite index beside the artifacts directory. Per artifact: handle, path, content
+hash, byte length, session identity, workspace identity, command identity, creation time, the parser that indexed it and
+its version. Per diagnostic event: identity, status, kind, code, source location, expected and actual values, and the
+byte range it occupies in the artifact.
+
+Bounded retrieval modes: `--errors` (failing events, one line each), `--event ID` (one event plus its source window),
+`--test TEST` (events whose identity contains the test id), `--search TEXT` (matching lines with line numbers), plus
+`--context N` to size the window. `--full` and `--lines` remain the existing byte-exact paths.
+
+Integrity and isolation are checked rather than assumed. The artifact's bytes are hashed on every retrieval and compared
+with the recorded hash, so a substituted or truncated file is refused instead of served. Retrieval is scoped to the
+session that produced the artifact unless `--allow-cross-session` is passed, so one session's output cannot land in
+another's context by accident.
+
+The compactor indexes what it stores, best effort: an indexing failure never costs the compaction, and the pointer plus
+`hookbrake retrieve` still works without the index.
+
+Tests: `tests/test_artifact_index.py` (12), including a changed artifact refused by hash, another session refused and
+then allowed explicitly, an unknown handle as an error rather than an empty string, bounded output under a lowered cap,
+and the compactor indexing a 400-failure log end to end.
+
+**Not done in section 8:** retrieval frequency, retrieved token volume, additional model calls and repeated retrieval
+are recorded by nothing yet; the artifact index has no retention policy; and the index is not yet consulted by the
+diagnostic engine when it decides between a full view and an index view.

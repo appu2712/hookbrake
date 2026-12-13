@@ -1304,6 +1304,19 @@ def _compact_output_impl(
     )
     # The stored file is named after the content hash, so the handle is stable and free (retrieval.py).
     handle: Optional[str] = handle_for_path(artifact_path) if artifact_path is not None else None
+    if artifact_path is not None and handle is not None:
+        # Index the artifact for bounded retrieval (fifth directive, section 8). Best effort: an indexing failure must
+        # never cost the compaction, and the pointer plus `hookbrake retrieve <handle>` still works without it.
+        try:
+            from .artifacts import index_artifact
+            from .diagnostics import parse_detailed
+
+            parsed = parse_detailed(text)
+            index_artifact(artifacts_dir, handle, artifact_path, text,
+                           events=parsed.events if parsed else (),
+                           parser=parsed.parser if parsed else "")
+        except Exception:  # noqa: BLE001
+            pass
 
     # The documented total bound: body + footer + hint <= min(raw size, 2 x threshold).
     _cap_total = min(orig_len, 2 * threshold_chars)
