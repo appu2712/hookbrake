@@ -1,0 +1,8 @@
+{
+  "prompt": "You are in a small checkout service. A customer was charged twice for order-8812 after the payment provider timed out and the service retried. logs/checkout.log is the incident log. Two of the tests in tests/test_payments.py reproduce it. Fix the retry logic so a retried charge can never bill the customer twice, and keep the suite passing. Do not edit anything under tests/.",
+  "check": "python check.py",
+  "setup": [
+    "git init -q",
+    "git add -A && git -c user.email=t@e -c user.name=t commit -qm 'checkout service with retry logic'"
+  ]
+}

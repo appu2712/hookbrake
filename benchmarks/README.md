@@ -126,6 +126,11 @@ The sizes are measured, raw and after HookBrake:
 | `suite-verbose` | 150 tests, 50 failing from one discount bug | `make test` (pytest -v) | 40,221 -> 14,552 chars |
 | `history-dig` | find the commit that added a filter, in a 32-commit history with an 80-function refactor | `git log -p --follow -- ledger.py` | 17,340 -> 2,433 chars |
 | `report-scan` | find three refund rows booked as sales in a 1,500-row report | `python report.py` | 61,660 -> 2,454 chars |
+| `retry-charge` | fix a double charge after a provider timeout, from a log and two failing tests | `pytest -q`, `cat`, `grep`, `sed` | every output 0.07-3.8 KB, none reaches the floor |
+
+`retry-charge` is the small-output control with real work in it: many moderate outputs, no single command over
+the floor, so its ratio is the guard's cost with nothing compacted. `gtf` is the other control, five turns and
+no exploration.
 
 ## NO-CROSSING: a pair that never reached the floor is not a measurement
 
