@@ -254,6 +254,15 @@ class HookBrakeConfig:
     # experimental=True so it can never be read as verified token reduction.
     admission_allow_character_floor: bool = False
 
+    # Fifth directive, section 10: session deduplication. Deliveries are always recorded so the history exists, but a
+    # reference is only emitted when the host holds all four conditions below. Each defaults to the conservative
+    # answer, because a reference to content the model can no longer see costs a turn to discover.
+    session_dedup: bool = True
+    host_reference_support: bool = False
+    host_recovery_verified: bool = False
+    host_truncation_tolerant: bool = False
+    host_retains_delivered: bool = False
+
     # Longest shell command the firewall will inspect. Above this the call is denied rather than skipped, because
     # the checks are what make the guard; the cost is a linear regex scan (about 0.9 ms per 1,000 characters on one
     # Linux machine), so the cap bounds hook latency. Raise it in the global config, up to MAX_CHECKED_COMMAND_CEILING.

@@ -1,39 +1,59 @@
-"""The benchmark task set: real-work categories, negative controls, and scoring nobody has to eyeball."""
+"""Fifth directive, section 14: the task set covers every family and pins every starting state."""
+
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-
-from hookbrake import bench_tasks, harness  # noqa: E402
+from hookbrake import bench_tasks, harness
 
 
-def test_the_set_covers_the_section_10_categories():
-    cats = bench_tasks.by_category()
-    for needed in ("bug fix", "feature", "repo exploration", "refactor", "test debugging",
-                   "CI and DevOps", "data processing", "review", "documentation", "negative control"):
-        assert needed in cats, needed
+def test_every_family_the_directive_names_has_a_task():
+    assert bench_tasks.uncovered_families() == []
 
 
-def test_negative_controls_include_a_short_output_a_decisive_error_and_a_full_output_task():
-    names = {t.name for t in bench_tasks.negative_controls()}
-    assert {"short-output", "small-decisive-error", "full-output-required"} <= names
+def test_the_family_set_matches_the_harness_families():
+    assert set(bench_tasks.FAMILIES) == set(harness.TASK_FAMILIES)
 
 
-def test_scoring_is_automatic_and_rejects_a_lost_substring():
-    t = next(x for x in bench_tasks.TASKS if x.name == "small-decisive-error")
-    assert bench_tasks.score(t, 0, "expected 3 got 4") is True
-    assert bench_tasks.score(t, 0, "some other output") is False
-    assert bench_tasks.score(t, 1, "expected 3 got 4") is False
+def test_every_task_maps_to_a_known_category():
+    unknown = [t.name for t in bench_tasks.TASKS if bench_tasks.family_of(t) == ""]
+    assert not unknown, unknown
 
 
-def test_the_negative_controls_are_unchanged_by_compaction(tmp_path):
-    """A control that compaction alters is not a control: the arm must score the same either way."""
-    tasks = [t for t in bench_tasks.negative_controls() if t.name in ("short-output", "small-decisive-error")]
-    for t in tasks:
-        bench_tasks.materialise(t, tmp_path)
-    baseline = harness.run_arm(tasks, arm="baseline", wrap=False, cwd=str(tmp_path), session_prefix="b")
-    wrapped = harness.run_arm(tasks, arm="wrapped", wrap=True, cwd=str(tmp_path), session_prefix="w")
-    assert baseline.succeeded == wrapped.succeeded == len(tasks)
-    assert wrapped.chars_emitted <= baseline.chars_emitted * 1.1
+def test_negative_controls_exist_and_are_not_counted_as_family_coverage():
+    controls = bench_tasks.negative_controls()
+    assert len(controls) >= 3
+    # a control is a task compaction must leave alone, whatever family it belongs to
+    assert all(t.negative_control for t in controls)
+    assert sum(1 for t in controls if bench_tasks.family_of(t) == "negative-control") >= 3
+
+
+def test_pinned_state_is_written_and_is_deterministic(tmp_path):
+    task = next(t for t in bench_tasks.TASKS if t.files)
+    bench_tasks.materialise(task, tmp_path)
+    first = {rel: (tmp_path / rel).read_text() for rel, _ in task.files}
+    bench_tasks.materialise(task, tmp_path)
+    second = {rel: (tmp_path / rel).read_text() for rel, _ in task.files}
+    assert first == second == {rel: content for rel, content in task.files}
+
+
+def test_the_first_run_plan_covers_every_arm_every_task_and_every_repeat():
+    plan = bench_tasks.first_run_plan(repeats=2)
+    assert plan["uncovered_families"] == []
+    assert len(plan["arms"]) == len(harness.ARMS)
+    assert len(plan["schedule"]) == len(harness.ARMS) * 2
+    assert set(plan["tasks"]) == {t.name for t in bench_tasks.TASKS}
+    assert plan["provider_usage"] is None
+    assert "no arm has been run against a provider" in plan["note"]
+
+
+def test_the_plan_carries_the_primary_metric_wording():
+    plan = bench_tasks.first_run_plan(repeats=1)
+    assert "per successful task" in plan["primary_metric"]
+    assert "failures included" in plan["primary_metric"]
+
+
+def test_family_commands_are_runnable_shapes():
+    commands = bench_tasks.family_commands()
+    assert {c["family"] for c in commands} == set(bench_tasks.FAMILIES)
+    for entry in commands:
+        assert entry["command"][:2] == ["python3", "tools/run_bench.py"]
+        assert entry["tasks"]

@@ -982,6 +982,10 @@ def run_wrapped_command(
                 reason=strategy,
             )
 
+        # Fifth directive, section 10: a payload already delivered to this session can be replaced by a reference,
+        # but only when the host contract makes a reference safe. Otherwise the original goes out, unchanged.
+        from . import session_dedup as _dedup
+        combined, _dedup_decision = _dedup.apply(combined, session_id, cfg, store, command=cmd_str)
         emit(combined)
 
     _primary = "stdout" if _streams.stdout_text else "stderr"

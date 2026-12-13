@@ -82,6 +82,11 @@ TASKS: Tuple[BenchTask, ...] = (
                   "for i in range(150):\n"
                   "    sys.stdout.write(f'created src/mod_{i}.py\\n')\n"),
               expect_substring="created"),
+    BenchTask("docs-index-build", "documentation",
+              _py("import sys\n"
+                  "for i in range(180):\n"
+                  "    sys.stdout.write(f'indexed section {i}: {i * 3} words\\n')\n"),
+              expect_substring="indexed section 0"),
     BenchTask("refactor-sweep", "refactor",
               _py("import sys\n"
                   "for i in range(200):\n"
@@ -118,3 +123,72 @@ def score(task: BenchTask, code: int, output: str) -> bool:
     if task.expect_absent and task.expect_absent in output:
         return False
     return True
+
+
+# ------------------------------------------------------------------ the nine families and the first run
+
+FAMILY_OF_CATEGORY: Dict[str, str] = {
+    "bug fix": "debugging",
+    "test debugging": "testing",
+    "feature": "implementation",
+    "refactor": "refactoring",
+    "repo exploration": "repository-exploration",
+    "review": "code-review",
+    "documentation": "documentation",
+    "CI and DevOps": "infrastructure",
+    "data processing": "data-processing",
+    "negative control": "negative-control",
+}
+
+FAMILIES: Tuple[str, ...] = ("debugging", "implementation", "refactoring", "testing", "repository-exploration",
+                             "code-review", "documentation", "infrastructure", "data-processing")
+
+
+def family_of(task: BenchTask) -> str:
+    return FAMILY_OF_CATEGORY.get(task.category, "")
+
+
+def uncovered_families() -> List[str]:
+    """Families with no non-negative-control task. This is what must be empty before a run means anything."""
+    covered = {family_of(t) for t in TASKS if not t.negative_control}
+    return [f for f in FAMILIES if f not in covered]
+
+
+def tasks_for(family: str) -> Tuple[BenchTask, ...]:
+    return tuple(t for t in TASKS if family_of(t) == family)
+
+
+def first_run_plan(repeats: int = 3) -> Dict[str, object]:
+    """The first benchmark run as data: every arm, every task, every pinned state, repeated and interleaved.
+
+    It is a plan, not a result. Running it needs a live host for the provider figures; until one is available this
+    function is what makes the run a single command rather than a day of setup.
+    """
+    from .harness import ARMS, NEGATIVE_CONTROLS, interleaved
+
+    schedule = interleaved(TASKS, list(ARMS), repeats=repeats)
+    return {
+        "arms": list(ARMS),
+        "repeats": repeats,
+        "tasks": [t.name for t in TASKS],
+        "families": {f: [t.name for t in tasks_for(f)] for f in FAMILIES},
+        "negative_controls": list(NEGATIVE_CONTROLS),
+        "schedule": [(round_index, arm, [t.name for t in tasks]) for round_index, arm, tasks in schedule],
+        "pinned_state": {t.name: dict(t.files) for t in TASKS},
+        "uncovered_families": uncovered_families(),
+        "primary_metric": "total provider tokens per successful task, failures included in the numerator",
+        "provider_usage": None,
+        "note": "no arm has been run against a provider: there is no token, cost or correctness figure here",
+    }
+
+
+def family_commands() -> List[Dict[str, object]]:
+    """One entry per family with a runnable command, so a reviewer can run a single family by hand."""
+    out = []
+    for family in FAMILIES:
+        tasks = tasks_for(family)
+        if not tasks:
+            continue
+        out.append({"family": family, "tasks": [t.name for t in tasks],
+                    "command": ["python3", "tools/run_bench.py", "--arm", "hookbrake", "--family", family]})
+    return out

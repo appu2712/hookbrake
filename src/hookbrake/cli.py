@@ -571,6 +571,10 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
             if comp.handle:
                 compact_note += f". Retrieve full output: hookbrake retrieve {comp.handle}"
         combined_note = "\n".join(p for p in (secret_warning, compact_note, injection_warning) if p)
+        # Fifth directive, section 10: the same gate as the wrapper, on the payload this hook will hand the host.
+        if modified:
+            from . import session_dedup as _dedup
+            modified, _ = _dedup.apply(modified, event.session_id, config, store, command=_cmd or "")
         if store is not None:
             # Fifth directive, section 4: the hook path is a model-visible surface, so it is accounted the way the
             # wrapper accounts. The recorded saving is what the hook received minus what the model will see, notes

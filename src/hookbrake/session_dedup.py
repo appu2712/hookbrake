@@ -142,6 +142,11 @@ class Decision:
 class SessionStore:
     """What a session has already been given. Not a result cache: it never answers a question, it only remembers."""
 
+    # A session's history is bounded: the last MAX_DELIVERIES payloads, each kept up to TEXT_LIMIT characters for
+    # similarity. Older entries are dropped rather than growing the file without limit.
+    MAX_DELIVERIES = 200
+    TEXT_LIMIT = 20_000
+
     def __init__(self, path: Path):
         self.path = Path(path)
         self._records: Dict[str, List[Tuple[Delivery, str]]] = {}
@@ -179,7 +184,9 @@ class SessionStore:
     def record(self, session_id: str, text: str, command: str = "") -> Delivery:
         existing = self._records.setdefault(session_id, [])
         record = Delivery(session_id, content_hash(text), len(text), command, len(existing) + 1)
-        existing.append((record, text))
+        existing.append((record, text[:self.TEXT_LIMIT]))
+        if len(existing) > self.MAX_DELIVERIES:
+            del existing[:len(existing) - self.MAX_DELIVERIES]
         return record
 
 
@@ -218,3 +225,41 @@ def decide(text: str, session_id: Optional[str], store: Optional[SessionStore], 
                     f"(delivery {earlier.sequence}, {earlier.chars:,} chars)]",
                     reference_for=earlier.content_hash,
                     reason="identical payload already delivered and the host supports references")
+
+
+def apply(payload: str, session_id: str, config, store=None, command: str = "") -> Tuple[str, Decision]:
+    """Record a delivery and return what to emit: a reference when the host contract allows one, else the payload.
+
+    This is the one place the wrapper and the hook path both call, so the gate cannot drift between them. Every
+    failure inside it returns the payload unchanged: deduplication must never be the reason output is lost.
+    """
+    if not payload or not getattr(config, "session_dedup", True):
+        return payload, Decision(CHANGED, EMIT_ORIGINAL, payload, reason="deduplication disabled")
+    try:
+        store_path = Path(getattr(config, "home_dir")) / "session-deliveries.json"
+        deliveries = SessionStore(store_path)
+        contract = HostContract(
+            supports_references=bool(getattr(config, "host_reference_support", False)),
+            recovery_verified=bool(getattr(config, "host_recovery_verified", False)),
+            tolerates_truncation=bool(getattr(config, "host_truncation_tolerant", False)),
+            retains_delivered_content=bool(getattr(config, "host_retains_delivered", False)),
+        )
+        decision = decide(payload, session_id, deliveries, contract, command=command)
+        deliveries.record(session_id, payload, command=command)
+        deliveries.save()
+    except Exception:  # noqa: BLE001 - a dedup failure must cost nothing
+        return payload, Decision(CHANGED, EMIT_ORIGINAL, payload, reason="deduplication unavailable")
+    if store is not None:
+        try:
+            if decision.action == REFERENCE:
+                store.record_metric(session_id=session_id, event_type="session_dedup_reference",
+                                    chars_saved=len(payload) - len(decision.payload),
+                                    reason=f"{decision.kind}: {decision.reason}")
+            elif decision.kind != CHANGED:
+                store.record_metric(session_id=session_id, event_type="session_dedup_declined",
+                                    chars_saved=0, reason=f"{decision.kind}: {decision.reason}")
+        except Exception:  # noqa: BLE001
+            pass
+    if decision.action == REFERENCE:
+        return decision.payload, decision
+    return payload, decision
