@@ -1070,3 +1070,42 @@ guardrail, so it is recorded here rather than quietly improved.
 
 Tests: `tests/test_content_class.py`, six cases including the negligible-minority case (three CJK characters in a
 6,400-character log stay ascii-text) and one asserting the class actually selects the factor.
+
+## Fourth directive, milestone 12: section 6, structured diagnostic extraction
+
+Status: implemented, fixture-tested. This is the first piece of section 6; semantic extraction for more tools, and the
+section 7 retrieval work, are not done.
+
+`src/hookbrake/diagnostics.py` extracts `DiagnosticEvent` records carrying the tool, the execution phase (collect,
+build, test, lint), an identity, a status, a message, expected and actual values, a source location and a chained
+cause. Extractors: pytest (failure blocks, `E` lines, assertion comparisons, short summary, `-v` form), Go test, Jest,
+tsc, rustc, gcc/clang, ESLint and infrastructure errors (docker/kubectl). ANSI escapes are stripped before parsing.
+
+Aggregation and rendering:
+
+- **Exact duplicate aggregation.** Two events collapse only when every field matches.
+- **Semantic de-duplication where the tool prints a failure twice.** pytest emits a block and a summary line for the
+  same test; the block wins because it is the richer record, and the merge only fires when the summary's node id ends
+  with the block's identity.
+- **Repeated progress aggregation.** `[ 42%]` / `Compiling` / `Collecting` lines become a count plus the first and last
+  line, not a silent drop.
+- **Lossless template factoring.** Messages that differ only in an identifier become one template with `{n}` and the
+  varying fragments listed in full. The test reconstructs every original message from the template plus the listed
+  fragments, which is what "lossless" has to mean.
+- **Unknown formats return nothing.** `parse` returns None and `candidates` returns an empty list, so the native output
+  survives untouched. A prose sample is asserted to produce no candidate at all.
+
+Integration: `shapes.compact_diagnostics` is a candidate generator in the shape chain, with a new preservation class,
+`diagnostic-facts`. `candidate.verify` checks it by re-extracting every identity and every expected/actual pair from the
+original and requiring each to appear in the render; a candidate that drops one is rejected as
+`verification-failed`. The compactor's internal token gate no longer vetoes a verified diagnostic candidate, because
+admission belongs to the controller on the complete payload (section 1's rule).
+
+Two candidates are generated (`diagnostics-templated` and `diagnostics-verbatim-events`) and the controller picks; the
+compactor takes the more compact of the two as its own candidate.
+
+Measured on a 60-failure pytest log: the diagnostics shape is selected, the render is smaller than the log, every
+failure identity is present and `facts_preserved` passes (`tests/test_diagnostics.py::test_the_compactor_picks_the_diagnostics_shape_for_a_test_log`).
+
+**Not done in section 6:** extractors for Maven/Gradle, make, Bazel, Terraform, pytest-xdist worker output and
+JUnit XML; causal chains beyond a single chained cause; and any live measurement of how much a real session saves.

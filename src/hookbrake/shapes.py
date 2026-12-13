@@ -151,11 +151,28 @@ def compact_table(text: str) -> Optional[str]:
 
 # What each shape keeps. A lexical rewrite proves its own preservation (identical lexemes); a diff keeps every
 # changed line but elides context, so it is only recoverable through the artifact the compactor writes.
-SHAPE_PRESERVATION = {"json": "lexical-lossless", "diff": "lossy", "table": "lossy"}
+SHAPE_PRESERVATION = {"json": "lexical-lossless", "diff": "lossy", "table": "lossy",
+                      "diagnostics": "diagnostic-facts"}
+
+def compact_diagnostics(text: str) -> Optional[str]:
+    """Extract diagnostic events and render the most compact complete view (fourth directive, section 6).
+
+    Generation only, like every other shape: the controller decides whether the result pays. An unknown format returns
+    None so the native output survives untouched.
+    """
+    from .diagnostics import candidates
+
+    cands = candidates(text)
+    if not cands:
+        return None
+    best = min(cands, key=lambda c: len(c[1]))[1]
+    return best if len(best) < len(text) else None
+
 
 _SHAPES: Tuple[Tuple[str, Any], ...] = (
     ("json", compact_json),
     ("diff", compact_diff),
+    ("diagnostics", compact_diagnostics),
     ("table", compact_table),
 )
 

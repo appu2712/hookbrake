@@ -26,6 +26,7 @@ from typing import List, Optional, Sequence, Tuple
 
 LEXICAL = "lexical-lossless"
 ARTIFACT = "artifact-recoverable"
+DIAGNOSTIC = "diagnostic-facts"
 LOSSY = "lossy"
 
 # A character-only rewrite has to save a real amount before it is worth a different document. This is a generation
@@ -111,6 +112,17 @@ def verify(candidate: Candidate, original: str) -> Verification:
     if POINTER_MARKER in candidate.payload and ARTIFACT_MARKER in candidate.payload:
         ok, note = _artifact_ok(candidate.artifact_path, original)
         return Verification(candidate.name, ok, note)
+    if candidate.preservation == DIAGNOSTIC:
+        from .diagnostics import facts_preserved
+
+        ok, note = facts_preserved(original, candidate.payload)
+        if not ok:
+            return Verification(candidate.name, False, note)
+        if POINTER_MARKER in candidate.payload and ARTIFACT_MARKER in candidate.payload:
+            artifact_ok, artifact_note = _artifact_ok(candidate.artifact_path, original)
+            if not artifact_ok:
+                return Verification(candidate.name, False, artifact_note)
+        return Verification(candidate.name, True, note)
     if candidate.preservation == ARTIFACT:
         ok, note = _artifact_ok(candidate.artifact_path, original)
         return Verification(candidate.name, ok, note)

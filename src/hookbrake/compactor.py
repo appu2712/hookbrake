@@ -1204,9 +1204,16 @@ def _compact_output_impl(
             candidate, shape_name = shape_result
             strategy = shape_name if strategy == "none" else f"{strategy}+{shape_name}"
             shaped = True
-            if shape_preservation(shape_name) == "lexical-lossless":
+            _pres = shape_preservation(shape_name)
+            if _pres == "lexical-lossless":
                 from .tokens import _TOKENISH
                 lexical_shaped = _TOKENISH.findall(candidate) == _TOKENISH.findall(text)
+            elif _pres == "diagnostic-facts":
+                # The diagnostics shape is verified by re-extracting every identity and expected/actual pair from the
+                # original, so the compactor is not the place to veto it on a heuristic count: the controller decides
+                # on the complete payload, as section 1 requires.
+                from .diagnostics import facts_preserved
+                lexical_shaped = facts_preserved(text, candidate)[0]
 
     if not shaped:
         test_compacted = _compact_test_output(candidate)
