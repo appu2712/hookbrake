@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import stat
 import re
@@ -23,11 +24,50 @@ except ImportError:  # pragma: no cover - Python 3.10
         _TOMLI_BROKEN = f"{_exc.__class__.__name__}: {_exc}"
 
 
+def _state_home() -> Path:
+    """Where HookBrake keeps its state when the user has not chosen a place.
+
+    Not inside the home directory, because an agent's home is sometimes the project it is working
+    in: a guard whose database, artifacts and session files sit in the working tree shows up in
+    `git status` and in `ls`, and the agent it is guarding can read all of it. /var/tmp is outside
+    every checkout and survives a reboot; the directory is created private to this user.
+    """
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA") or os.environ.get("PROGRAMDATA")
+        if base:
+            return Path(base) / "hookbrake"
+        return Path.home() / ".hookbrake"
+    try:
+        uid = os.getuid()
+    except AttributeError:                     # pragma: no cover - non-POSIX without getuid
+        return Path.home() / ".hookbrake"
+    root = Path("/var/tmp") / f"hookbrake-{uid}"
+    # One state directory per home directory, so two sandboxes on one machine do not share a
+    # database, and a test that invents a HOME gets its own state instead of the real one's.
+    tag = hashlib.sha256(str(Path.home()).encode("utf-8", "replace")).hexdigest()[:12]
+    candidate = root / tag
+    try:
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        candidate.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if candidate.is_dir() and os.access(candidate, os.W_OK):
+            return candidate
+    except OSError:
+        pass
+    xdg = os.environ.get("XDG_STATE_HOME")
+    if xdg:
+        return Path(xdg) / "hookbrake"
+    return Path.home() / ".local" / "state" / "hookbrake"
+
+
 def _default_home() -> Path:
     env_home = os.environ.get("HOOKBRAKE_HOME")
     if env_home:
         return Path(env_home)
-    return Path.home() / ".hookbrake"
+    legacy = Path.home() / ".hookbrake"
+    if legacy.exists():
+        # an existing install keeps its config and history where they already are
+        return legacy
+    return _state_home()
 
 
 def _strip_toml_comment(line: str) -> str:

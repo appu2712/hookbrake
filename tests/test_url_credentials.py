@@ -131,7 +131,10 @@ class TestWrapIntegration(unittest.TestCase):
             code = ("print('\\n'.join(f'line {i} padding text for the log' for i in range(200))); "
                     "print('remote https://deploy:hunter2pw@git.example.test/o/r.git'); "
                     "print('\\n'.join(f'tail {i} padding text for the log' for i in range(200)))")
-            env = {**os.environ, "HOME": home, "PYTHONPATH": SRC}
+            # HOOKBRAKE_HOME pins the state: the default location is outside the home directory
+            # now, so a test that invents a HOME has to say where its state lives.
+            env = {**os.environ, "HOME": home, "HOOKBRAKE_HOME": str(Path(home, ".hookbrake")),
+                   "PYTHONPATH": SRC}
             p = subprocess.run([sys.executable, "-m", "hookbrake.cli", "wrap", "--", sys.executable, "-c", code],
                                cwd=work, env=env, capture_output=True, text=True)
             logs = [f.read_text() for f in Path(home, ".hookbrake", "artifacts").glob("*.log")]
