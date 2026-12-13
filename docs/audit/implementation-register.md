@@ -928,3 +928,23 @@ inside the pause. That write must survive; at `7fb723a` it does not.
 
 **Still open in section 5:** C11 (style note delivered twice), C16, C18, C19, C20, and the remaining feature and CLI
 verification.
+
+## Fourth directive, milestone 7: section 5, C11
+
+Status: FIXED_TESTED. Three of the four new tests fail at `527522b` and all four pass after.
+
+**C11 — the style note could be delivered twice in one session.** The pre-tool hook delivered it once per session
+through the `style_note_sent` marker; `hookbrake style-note` printed it with no marker at all, so a session running
+both got the note twice. Duplicated model-visible context on a feature whose whole purpose is to save context.
+
+`stylenote.note_once(store, session_id)` is now the single delivery rule and both paths call it: the hook path through
+`style_note_for`, and the CLI path after reading the session id from the hook payload. A state failure still returns
+the note rather than dropping it, and a session with no id is not deduplicated because there is nothing to deduplicate
+against.
+
+Tests: `tests/test_c11_style_note.py` covers the CLI path marking the note sent, a second delivery in the same session
+being suppressed, both orderings of hook-then-CLI and CLI-then-hook, and a different session still getting the note.
+
+**Still open in section 5:** C16 (extended firewall flags quoted text), C18 (legitimate test additions raise the
+tampering notice), C19 (MCP payload sent twice), C20 (Cursor `modified_output` undocumented), and the remaining
+feature and CLI verification.

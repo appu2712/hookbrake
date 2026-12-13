@@ -24,13 +24,27 @@ NOTE = (
 )
 
 
+def note_once(store: Optional[StateStore], session_id: str) -> str:
+    """The note, if this session has not already had it. Marks it as sent.
+
+    Audit finding C11: the hook path and `hookbrake style-note` each had their own delivery rule, so a session using
+    both got the note twice. They share this function and therefore this marker.
+    """
+    if store is None or not session_id:
+        return ""
+    try:
+        if store.has_metric(session_id, EVENT):
+            return ""
+        store.record_metric(session_id, EVENT, reason="sent")
+    except Exception:  # noqa: BLE001 - a state failure must not cost the note or the session
+        return NOTE
+    return NOTE
+
+
 def style_note_for(event: HookEvent, store: Optional[StateStore], config: HookBrakeConfig) -> str:
     """Return the note when it is due for this event, else an empty string. Marks it as sent."""
     if not config.concise_output_note or store is None:
         return ""
     if event.phase != "pre_tool" or event.harness != HarnessType.CLAUDE:
         return ""
-    if store.has_metric(event.session_id, EVENT):
-        return ""
-    store.record_metric(event.session_id, EVENT, reason="sent")
-    return NOTE
+    return note_once(store, event.session_id)

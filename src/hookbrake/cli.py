@@ -1133,9 +1133,28 @@ def _handle_style_note(args: argparse.Namespace) -> int:
 
         if feature_disabled("style"):
             return 0
-        _read_stdin_safe()  # drain the hook payload
+        raw = _read_stdin_safe()
         cfg = load_config()
         if not cfg.concise_output_note:
+            return 0
+        # Audit finding C11: this path used to print the note with no session marker, so a session that also ran the
+        # pre-tool hook got it twice. It now shares the hook path's marker.
+        session_id = ""
+        try:
+            payload = json.loads(raw) if raw.strip() else {}
+            if isinstance(payload, dict):
+                session_id = str(payload.get("session_id") or payload.get("sessionId") or "")
+        except (ValueError, TypeError):
+            session_id = ""
+        from .state import StateStore
+        from .stylenote import note_once
+
+        store = None
+        try:
+            store = StateStore(cfg.db_path)
+        except Exception:  # noqa: BLE001 - no store means no dedup, and the note still goes out
+            store = None
+        if session_id and store is not None and not note_once(store, session_id):
             return 0
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": NOTE}}))
     except Exception as exc:  # noqa: BLE001
