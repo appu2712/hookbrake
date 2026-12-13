@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import uuid
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Dict, Optional, Tuple
@@ -31,6 +32,19 @@ class HookEvent:
     is_error: bool = False
     cwd: str = ""
     raw: Dict[str, Any] = field(default_factory=dict)
+    # B4: the two streams are kept apart instead of being joined and having stderr imply failure. `tool_output`
+    # above stays the joined form so existing callers keep working; these are additive.
+    stdout: str = ""
+    stderr: str = ""
+    exit_code: Optional[int] = None
+    # Tri-state, never defaulted: "success" or "failure" only when the host said so (an explicit error flag, an
+    # exit status, or a host outcome), otherwise "unknown". A caller that needs an answer must handle "unknown"
+    # rather than read a missing error field as success (audit finding B4).
+    outcome: str = "unknown"
+    # B5: where the session identity came from, and whether stateful checks are safe to run for this event.
+    session_identity: str = "host"          # "host" | "none"
+    stateful_allowed: bool = True           # False when the host gave no session identity
+    stateful_reason: str = ""
 
 
 def _extract_output_text(response: Any) -> Tuple[str, bool]:
@@ -62,6 +76,59 @@ def _extract_output_text(response: Any) -> Tuple[str, bool]:
             return "\n".join(parts), is_err
         return json.dumps(response), is_err
     return str(response), False
+
+
+def _extract_streams(response: Any) -> Tuple[str, str, Optional[int], str]:
+    """(stdout, stderr, exit_code, outcome) with the streams kept apart and the outcome never guessed.
+
+    Only evidence from the host sets an outcome: an explicit error flag, a non-zero exit status, a host success
+    flag, or a string `status`. Everything else is "unknown", which is a real answer and not a synonym for
+    success. A command that writes a warning to stderr and exits 0 is a success (finding B4).
+    """
+    if response is None:
+        return "", "", None, "unknown"
+    if isinstance(response, str):
+        return response, "", None, "unknown"
+    if not isinstance(response, dict):
+        return str(response), "", None, "unknown"
+
+    exit_code = response.get("exitCode", response.get("exit_code"))
+    if isinstance(exit_code, bool) or not isinstance(exit_code, int):
+        exit_code = None
+    stdout_parts = []
+    for key in ("stdout", "output", "text", "result"):
+        val = response.get(key)
+        if isinstance(val, str) and val:
+            stdout_parts.append(val)
+    stderr = response.get("stderr")
+    if not isinstance(stderr, str):
+        stderr = ""
+    if not stdout_parts and isinstance(response.get("content"), list):
+        for block in response["content"]:
+            if isinstance(block, dict) and isinstance(block.get("text"), str):
+                stdout_parts.append(block["text"])
+    if not stderr:
+        err_val = response.get("error")
+        if isinstance(err_val, str) and err_val:
+            stderr = err_val
+    stdout = "\n".join(stdout_parts) if stdout_parts else ("" if (stderr or exit_code is not None) else json.dumps(response))
+
+    outcome = "unknown"
+    explicit_err = response.get("isError", response.get("is_error"))
+    if explicit_err is True:
+        outcome = "failure"
+    if response.get("success") is False:
+        outcome = "failure"
+    elif response.get("success") is True and outcome == "unknown":
+        outcome = "success"
+    status = response.get("status")
+    if isinstance(status, str) and status.lower() in ("success", "succeeded", "ok"):
+        outcome = "success"
+    elif isinstance(status, str) and status.lower() in ("failure", "failed", "error"):
+        outcome = "failure"
+    if exit_code is not None:
+        outcome = "success" if exit_code == 0 else "failure"
+    return stdout, stderr, exit_code, outcome
 
 
 def _detect_harness(data: Dict[str, Any], hint: str = "auto") -> HarnessType:
@@ -127,15 +194,30 @@ def parse_hook_event(raw_json: str, harness_hint: str = "auto") -> HookEvent:
         raw_resp = data.get("tool_output")
     if raw_resp is None:
         raw_resp = data.get("output") if "output" in data else data.get("result")
-    output_text, is_err = _extract_output_text(raw_resp)
+    output_text, _legacy_err = _extract_output_text(raw_resp)
+    stdout_text, stderr_text, exit_code, outcome = _extract_streams(raw_resp)
+    # The old inference (any stderr means error) is what recorded a successful command that logged a warning as a
+    # failure, which then fed the loop breaker and the rerun delta the wrong baseline (finding B4). The flag now
+    # follows the host's own evidence only; when there is none, `outcome` says "unknown" and this stays False.
+    is_err = outcome == "failure"
 
-    session_id = str(
-        data.get("session_id")
-        or data.get("conversation_id")
-        or data.get("conversationId")
-        or os.environ.get("HOOKBRAKE_SESSION_ID")
-        or "default"
-    )
+    # B5: the literal "default" made every session without a host identity share one bucket, so one workspace's
+    # repeats blocked another's legitimate calls. A host identity is used when it exists. When it does not, the
+    # stateful checks are declined for this call (each call gets its own scope, so nothing accumulates) and the
+    # refusal is recorded rather than silent.
+    host_session = (data.get("session_id") or data.get("conversation_id") or data.get("conversationId")
+                    or os.environ.get("HOOKBRAKE_SESSION_ID"))
+    if host_session:
+        session_id = str(host_session)
+        session_identity = "host"
+        stateful_allowed = True
+        stateful_reason = ""
+    else:
+        session_id = "unscoped-" + uuid.uuid4().hex
+        session_identity = "none"
+        stateful_allowed = False
+        stateful_reason = ("the host gave no session identity, so stateful checks (loop breaker, session caps) are "
+                           "declined for this call instead of being shared across workspaces")
     cwd = str(data.get("cwd") or os.getcwd())
 
     return HookEvent(
@@ -148,6 +230,13 @@ def parse_hook_event(raw_json: str, harness_hint: str = "auto") -> HookEvent:
         is_error=is_err,
         cwd=cwd,
         raw=data,
+        stdout=stdout_text,
+        stderr=stderr_text,
+        exit_code=exit_code,
+        outcome=outcome,
+        session_identity=session_identity,
+        stateful_allowed=stateful_allowed,
+        stateful_reason=stateful_reason,
     )
 
 

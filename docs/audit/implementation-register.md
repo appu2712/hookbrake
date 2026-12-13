@@ -346,30 +346,36 @@ Status vocabulary is the specification's: `OBSERVED_STATIC`, `REPRODUCED`, `FIXE
   the raw `rg` output. Test: `tests/test_phase_a.py::test_phase_a_prefetch_is_off_by_default`.
 - Remaining risk: when a user does opt in, it still only adds tokens; there is no measured saving for it.
 
-**B3 — identical failure signature is treated as identical output** · P1 · REPRODUCED
+**B3 — identical failure signature is treated as identical output** · P1 · FIXED_TESTED
 - Evidence: `rerun_delta.py:25-37` (hashes the `FAILED id - message` line only), `rerun_delta.py:116-126`
 - Reproduction: two runs, same id and message, different `E assert` values and frames → equal signatures.
 - Fix: fingerprint the complete diagnostic event (statement, expected/actual, frames, phase) plus a hash of the
   safe output; never suppress the rerun itself.
-- Tests: `test_B3_rerun_delta_identical_signature_different_output`. Remaining risk: a changed assertion value is
-  reported as "same failures", which is exactly the information the agent needs.
+- Fixed (13 Dec): the fingerprint is the summary message plus the test's detail block (its `E` assertion
+  lines and stack frames). Tests in `tests/test_b3_b4_b5.py` cover both directions: identical reruns fingerprint
+  equal, a changed assertion value differs, and a changed frame with identical messages differs. The detail block
+  is hashed rather than the whole output, because a whole-output hash would differ on every run for durations and
+  temporary paths and would silently disable the delta.
 
-**B4 — stderr is merged into the text and any stderr marks the call an error** · P1 · REPRODUCED
+**B4 — stderr is merged into the text and any stderr marks the call an error** · P1 · FIXED_TESTED
 - Evidence: `adapters.py:36-70` (`_extract_output_text`)
 - Reproduction: `{"stdout": "a.txt", "stderr": "warning: deprecated"}` → `is_error=True`,
   `tool_output="a.txt\nwarning: deprecated"`.
 - Expected: separate streams, exit code, tri-state outcome. Actual: merged, error inferred from the presence of
   stderr.
 - Fix: keep stdout/stderr separate, carry exit code and outcome, preserve the original envelope.
-- Tests: `test_B4_adapters_merge_stderr_and_infer_error`. Remaining risk: a successful command that logs to
-  stderr is recorded as a failure, which feeds the loop breaker and the rerun delta the wrong baseline.
+- Fixed (13 Dec): `HookEvent` gains `stdout`, `stderr`, `exit_code` and a tri-state `outcome`
+  (success / failure / unknown, never defaulted). `tool_output` and `is_error` remain, but `is_error` now follows
+  the host's own evidence only: a warning on stderr with exit 0 is a success, and with no evidence at all the
+  outcome is `unknown` and `is_error` stays False rather than being read as success.
 
-**B5 — session id falls back to the literal `default`** · P1 · REPRODUCED
+**B5 — session id falls back to the literal `default`** · P1 · FIXED_TESTED
 - Evidence: `adapters.py:130-138`
 - Reproduction: two envelopes with different `cwd` and no session id → both `session_id == "default"`.
 - Fix: derive session scope from host + workspace when the host gives none.
-- Tests: `test_B5_adapters_session_id_falls_back_to_default`. Remaining risk: cross-workspace loop-breaker and
-  cap state collisions; one workspace's repeats block another's legitimate calls.
+- Fixed (13 Dec): a host session id is used as given; with none, the call gets its own scope, `stateful_allowed`
+  is False and `stateful_reason` says the stateful checks were declined, so the refusal is recorded rather than
+  silent. No host-plus-workspace fallback, which is the collision the review named.
 
 **B6 — Codex and Antigravity cannot replace a tool result** · P2 · REPRODUCED (capability absent)
 - Evidence: `adapters.py:275-279`; `installer.py:219-247` (Codex installs PreToolUse only)
@@ -734,3 +740,17 @@ timestamp). No assertion was weakened; the identity-keyed assertions are stricte
 and `failClosed`, and does not document a `modified_output` field, which is what the Cursor adapter emits to replace
 a tool result. Either the field is accepted but undocumented, or Cursor compaction is a no-op there. It needs a live
 check before any Cursor claim; it is recorded in `unresolved-risk-register.md` rather than fixed on a guess.
+
+## Per-module sweep checklist for the set-but-unconsumed flag shape
+
+The `crossed` bug was a flag set in one branch and consumed in another. Swept so far: `wrapper.py` (clean, 13 Dec).
+Each module is swept when it is next touched for its own reasons; a module not listed is unswept, not clean.
+
+- [x] `wrapper.py`
+- [ ] `cli.py`
+- [ ] `state.py`
+- [ ] `adapters.py`
+- [ ] `compactor.py`
+- [ ] `editguard.py`
+- [ ] `installer.py`
+- [ ] `firewall.py`

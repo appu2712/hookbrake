@@ -22,12 +22,47 @@ _COUNTS_KEY = "\0counts"
 _MAX_LISTED = 10
 
 
+_BLOCK_RE = re.compile(r"^_{5,} (.+?) _{5,}$", re.M)
+# Lines that change on every run without saying anything about the failure.
+_VOLATILE_RE = re.compile(r"^(?:=+ .*=+)$")
+
+
+def _detail_blocks(text: str) -> Dict[str, str]:
+    """Per-test detail: the assertion lines and stack frames under each FAILURES heading."""
+    blocks: Dict[str, str] = {}
+    matches = list(_BLOCK_RE.finditer(text))
+    for i, m in enumerate(matches):
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
+        kept = []
+        for line in text[m.end():end].splitlines():
+            line = line.rstrip()
+            if not line or _VOLATILE_RE.match(line):
+                continue
+            kept.append(line)
+        blocks[m.group(1).strip()] = "\n".join(kept)
+    return blocks
+
+
 def failure_signatures(text: str) -> Optional[Dict[str, str]]:
-    """Map test id -> hash of its summary message, or None if this is not pytest-style failing output."""
+    """Map test id -> hash of its complete diagnostic event, or None if this is not pytest-style failing output.
+
+    The event is the summary message plus the detail block for that test (the `E` assertion lines and the stack
+    frames). Hashing only the message made two runs with different assertion values look identical, so the delta
+    said "same failures" exactly when the agent needed to see the change (audit finding B3). The detail block is
+    hashed rather than the whole output: a whole-output hash would differ on every run for reasons that say
+    nothing about the failure (durations, temporary paths), which would silently disable the delta.
+    """
     if "short test summary info" not in text:
         return None
-    sigs = {m.group(1): hashlib.sha256((m.group(2) or "").encode("utf-8", "replace")).hexdigest()[:12]
-            for m in _FAIL_RE.finditer(text)}
+    blocks = _detail_blocks(text)
+    sigs: Dict[str, str] = {}
+    for m in _FAIL_RE.finditer(text):
+        test_id = m.group(1)
+        message = m.group(2) or ""
+        # The FAILURES heading carries the bare test name; the summary line carries the node id.
+        detail = blocks.get(test_id) or next((v for k, v in blocks.items() if test_id.endswith(k)), "")
+        payload = message + "\n\x00\n" + detail
+        sigs[test_id] = hashlib.sha256(payload.encode("utf-8", "replace")).hexdigest()[:12]
     if not sigs:
         return None
     counts = _COUNTS_RE.findall(text)
