@@ -159,8 +159,18 @@ def _read_verified(artifacts_dir: Path, handle: str, *, session_id: Optional[str
         raise ArtifactError(
             f"artifact '{handle}' belongs to a different session; pass --allow-cross-session if that is intended")
     path = Path(m.path)
+    # The stored path is data, not authority: an index row that points outside the artifact store (or at a symlink
+    # leading out of it) would turn retrieval into an arbitrary file read. Resolve first, then require containment.
+    root = Path(artifacts_dir).resolve()
     try:
-        data = path.read_text(encoding="utf-8", errors="replace")
+        resolved = path.resolve(strict=True)
+    except OSError as exc:
+        raise ArtifactError(f"artifact '{handle}' cannot be read: {exc.__class__.__name__}") from exc
+    if resolved != root and root not in resolved.parents:
+        raise ArtifactError(
+            f"artifact '{handle}' resolves outside the artifact store; refusing to serve it")
+    try:
+        data = resolved.read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
         raise ArtifactError(f"artifact '{handle}' cannot be read: {exc.__class__.__name__}") from exc
     if content_hash(data) != m.sha256:

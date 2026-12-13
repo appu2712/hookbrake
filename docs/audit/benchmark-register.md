@@ -57,3 +57,22 @@ the host and model, the number of model calls, the provider's per-request usage 
 reasoning), the HookBrake decisions, and a task outcome grade. None of that exists yet; `usage.py` can hold the
 numbers and the host surfaces in the implementation register can supply them. Until it exists, no session-level
 saving may be claimed.
+
+## Tokenizer calibration, corpus-scale (fifth directive, section 2)
+
+Measured with `tools/calibrate_tokenizer_error.py --model gpt-4o` on the committed tree. Identity:
+`tiktoken` 0.14.0, encoding `o200k_base`, model mapping `gpt-4o`, local payload counts. These are **payload
+measurements against one OpenAI encoding**, not provider session savings, and they say nothing about Claude or Gemini.
+
+| Set | n | signed mean | mean abs | median abs | p90 | p99 | worst |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| all | 170 | +4.7 | 44.6 | 25.0 | 111.0 | 247.0 | 351.0 (`punct-heavy`) |
+| held-out | 30 | +17.9 | 56.1 | 26.0 | 131.0 | 351.0 | 351.0 (`punct-heavy`) |
+
+Worst classes by mean absolute error (all samples): `punctuation_heavy` 166.2 (+194%), `minified_source` 128.2
+(+61%), `indic` 116.8 (+100%), `mixed_tool_response` 90.2 (-18%), `terminal_output` 86.4 (-25%), `python` 84.8
+(+24%), `cjk` 91.2 (+77%). Candidate comparison: n=15, signed mean +82.3, mean absolute 82.3, worst 427.0
+(`json-minify`), 0 sign flips, 67% direction agreement, 100% on the held-out side (n=5).
+
+The earlier 16-sample experiment (median absolute 14.6%, worst 89.5%) is superseded by this table and kept in git
+history only.

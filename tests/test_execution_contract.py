@@ -92,10 +92,18 @@ PRESERVED = {
 def test_stdout_bytes_and_exit_status_are_preserved(name, mode, tmp_path):
     cmd = _script(tmp_path, PRESERVED[name])
     n_rc, n_out, n_err = _native(cmd, tmp_path)
-    w_rc, w_out, _ = _wrapped(cmd, tmp_path, tmp_path, mode)
-    expected = n_out if not n_err else n_out + n_err
+    w_rc, w_out, w_err = _wrapped(cmd, tmp_path, tmp_path, mode)
     assert w_rc == n_rc, f"{name}/{mode}: exit status {w_rc} != {n_rc}"
-    assert w_out == expected, f"{name}/{mode}: bytes differ ({w_out[:40]!r} != {expected[:40]!r})"
+    # The stream mode is a live terminal: it writes both streams to the one window, so only the hold path can promise
+    # that stdout carries stdout and nothing else.
+    if mode == "hold":
+        assert w_out == n_out, f"{name}/{mode}: stdout bytes differ ({w_out[:40]!r} != {n_out[:40]!r})"
+    else:
+        assert (n_out + n_err) in w_out or w_out == n_out, f"{name}/{mode}: bytes lost ({w_out[:40]!r})"
+    # Fifth directive, section 3: each stream goes out on its own channel. The stream mode is a live terminal, which
+    # is a merged surface by nature and is asserted separately below.
+    if mode == "hold":
+        assert w_err == n_err.decode("utf-8", "replace"), f"{name}/{mode}: stderr differs ({w_err[:40]!r})"
 
 
 def test_pipeline_is_preserved(tmp_path):
@@ -108,24 +116,47 @@ def test_pipeline_is_preserved(tmp_path):
 
 # ------------------------------------------------------------------ documented deviations
 
-def test_stderr_is_merged_into_stdout_by_design(tmp_path):
-    """LIMITATION: the wrapper hands the model one stream.
+def test_the_streams_stay_separate_and_merge_only_through_a_named_adapter(tmp_path):
+    """Fifth directive, section 3: separate capture and emission; a merge is a host adapter, not the default.
 
-    Native execution keeps stderr separate; both wrapper paths merge it, because the model reads one tool result.
-    The bytes are not lost (they appear in the merged stream), but the separation is not preserved, and no
-    optimization may be claimed on the strength of a stream it cannot see separately.
+    The hold path emits the child's stdout on stdout and its stderr on stderr, so a caller can tell them apart. A
+    surface that can only carry one string asks `execution.merge_streams` for it by host name, and an unnamed host is
+    refused rather than silently merged.
     """
     cmd = _script(tmp_path, "import sys\nsys.stdout.write('out\\n')\nsys.stderr.write('err\\n')\n")
     n_rc, n_out, n_err = _native(cmd, tmp_path)
     assert n_out == b"out\n" and n_err == b"err\n"
-    for mode in ("hold", "stream"):
-        w_rc, w_out, w_err = _wrapped(cmd, tmp_path, tmp_path, mode)
-        assert w_rc == n_rc
-        # The hold path joins the two streams with one separator newline; the stream path concatenates them in
-        # arrival order. Both are merges, and both are asserted so a change in either stays visible.
-        expected = b"out\n\nerr\n" if mode == "hold" else b"err\nout\n"
-        assert w_out == expected, f"{mode}: merged stream is {w_out!r}"
-        assert w_err == "", f"{mode}: the wrapper wrote to its own stderr: {w_err!r}"
+    w_rc, w_out, w_err = _wrapped(cmd, tmp_path, tmp_path, "hold")
+    assert w_rc == n_rc
+    assert w_out == b"out\n", f"stdout carried {w_out!r}"
+    assert w_err == "err\n", f"stderr carried {w_err!r}"
+
+    from hookbrake import execution
+
+    assert execution.merge_streams("out\n", "err\n", "hook-json") == "out\n\nerr\n"
+    with pytest.raises(ValueError):
+        execution.merge_streams("out\n", "err\n", "some-other-surface")
+
+
+def test_a_live_terminal_is_a_named_merged_surface(tmp_path):
+    """The stream mode writes both streams to one window as they arrive. That is a host contract, and it is named."""
+    cmd = _script(tmp_path, "import sys\nsys.stdout.write('out\\n')\nsys.stderr.write('err\\n')\n")
+    _w_rc, w_out, _w_err = _wrapped(cmd, tmp_path, tmp_path, "stream")
+    assert b"out" in w_out and b"err" in w_out, "a live terminal shows both streams"
+    from hookbrake import execution
+
+    assert "terminal-stream" in execution.MERGED_HOSTS
+
+
+def test_a_command_that_writes_to_stderr_and_exits_zero_succeeded(tmp_path):
+    """Outcome comes from how the process ended. stderr content is not evidence of failure."""
+    cmd = _script(tmp_path, "import sys\nsys.stderr.write('Traceback (most recent call last):\\n')\n")
+    w_rc, w_out, w_err = _wrapped(cmd, tmp_path, tmp_path, "hold")
+    assert w_rc == 0
+    from hookbrake import execution
+
+    assert execution.outcome_state(w_rc) == execution.SUCCESS
+    assert "Traceback" in w_err
 
 
 def test_a_redirected_file_is_inlined_and_that_is_a_deviation(tmp_path):
@@ -169,3 +200,76 @@ def test_an_oversized_output_still_keeps_its_exit_status_and_its_decisions_are_r
         w_rc, w_out, _ = _wrapped(cmd, tmp_path, tmp_path, mode)
         assert w_rc == n_rc == 1
         assert len(w_out) < len(body), f"{mode}: a 25k test log was not compacted at all"
+
+
+# ------------------------------------------------------------------ section 3, the cases the directive names
+
+def test_a_payload_that_is_not_valid_utf8_is_still_scanned_for_secrets(tmp_path):
+    """An undecodable payload keeps its bytes, but not its secrets: protection is not a decode-dependent feature."""
+    secret = "sk-proj-1234567890abcdefABCDEF123456"
+    body = (f"import sys\nsys.stdout.buffer.write(b'a\\xffb {secret}\\n')\n")
+    cmd = _script(tmp_path, body)
+    _w_rc, w_out, w_err = _wrapped(cmd, tmp_path, tmp_path, "hold")
+    assert secret.encode() not in w_out, "the secret went out on a binary payload"
+    assert b"<REDACTED:OPENAI_KEY:" in w_out
+    assert "not valid UTF-8" in w_err, "the loss of byte fidelity has to be stated, not silent"
+
+
+def test_a_binary_payload_without_secrets_keeps_its_exact_bytes(tmp_path):
+    cmd = _script(tmp_path, "import sys\nsys.stdout.buffer.write(bytes(range(256)))\n")
+    n_rc, n_out, _n_err = _native(cmd, tmp_path)
+    w_rc, w_out, _w_err = _wrapped(cmd, tmp_path, tmp_path, "hold")
+    assert (w_rc, w_out) == (n_rc, n_out)
+
+
+def test_a_file_that_was_already_there_is_not_inlined_as_this_runs_output(tmp_path):
+    """Redirect inlining must not hand the model a document the command never produced."""
+    stale = tmp_path / "out.txt"
+    stale.write_text("a document from an earlier session\n", encoding="utf-8")
+    old = os.path.getmtime(stale) - 3600
+    os.utime(stale, (old, old))
+    cmd = ["/bin/sh", "-c", "printf 'line1\\n' > out.txt"]
+    _w_rc, w_out, _w_err = _wrapped(cmd, tmp_path, tmp_path, "hold")
+    assert b"a document from an earlier session" not in w_out
+
+
+def test_a_file_this_run_wrote_is_inlined_and_marked(tmp_path):
+    cmd = ["/bin/sh", "-c", "printf 'line1\\nline2\\n' > out.txt"]
+    _w_rc, w_out, _w_err = _wrapped(cmd, tmp_path, tmp_path, "hold")
+    text = w_out.decode()
+    assert "line1" in text and "output was redirected to out.txt" in text
+
+
+@pytest.mark.parametrize("kwargs, expected", [
+    ({"returncode": 0}, "success"),
+    ({"returncode": 1}, "failure"),
+    ({"returncode": 0, "timed_out": True}, "unknown"),
+    ({"returncode": -9, "killed_by_signal": 9}, "unknown"),
+    ({"returncode": None, "launched": False}, "unknown"),
+    ({"returncode": None}, "unknown"),
+])
+def test_outcome_states_are_explicit(kwargs, expected):
+    from hookbrake import execution
+
+    assert execution.outcome_state(**kwargs) == expected
+
+
+def test_the_outcome_is_not_inferred_from_what_the_command_printed():
+    """A command that prints a traceback and exits zero succeeded; one that prints nothing and exits one failed."""
+    from hookbrake import execution
+
+    noisy_ok = execution.run_native([sys.executable, "-c", "import sys; sys.stderr.write('Traceback: boom\\n')"])
+    quiet_bad = execution.run_native([sys.executable, "-c", "import sys; sys.exit(2)"])
+    assert noisy_ok.outcome == execution.SUCCESS
+    assert quiet_bad.outcome == execution.FAILURE
+    assert noisy_ok.exit_status == 0 and quiet_bad.exit_status == 2
+
+
+def test_both_streams_at_once_keep_their_own_bytes(tmp_path):
+    body = ("import sys\nsys.stdout.write('o1\\no2\\n')\nsys.stderr.write('e1\\ne2\\n')\nsys.exit(4)\n")
+    cmd = _script(tmp_path, body)
+    n_rc, n_out, n_err = _native(cmd, tmp_path)
+    w_rc, w_out, w_err = _wrapped(cmd, tmp_path, tmp_path, "hold")
+    assert w_rc == n_rc == 4
+    assert w_out == n_out
+    assert w_err == n_err.decode()

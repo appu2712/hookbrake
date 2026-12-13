@@ -248,6 +248,12 @@ class HookBrakeConfig:
     # duplicate until a live host shows whether it reads the structured field.
     mcp_duplicate_payload: bool = True
 
+    # Fifth directive, section 1: a character comparison is not evidence about tokens, so character-only admission is
+    # an explicitly experimental policy and off by default. Turning it on admits a lexically identical candidate whose
+    # token-run sequence is unchanged, which is what JSON whitespace removal is; every such decision is recorded with
+    # experimental=True so it can never be read as verified token reduction.
+    admission_allow_character_floor: bool = False
+
     # Longest shell command the firewall will inspect. Above this the call is denied rather than skipped, because
     # the checks are what make the guard; the cost is a linear regex scan (about 0.9 ms per 1,000 characters on one
     # Linux machine), so the cap bounds hook latency. Raise it in the global config, up to MAX_CHECKED_COMMAND_CEILING.

@@ -143,8 +143,18 @@ def _tokens():
     return _t
 
 
+# How much a basis proves about tokens. Used to prefer the strongest evidence when several candidates are admissible,
+# and to keep a character-only saving from ever being ranked alongside a token one.
+BASIS_RANK = {
+    "exact-local": 4,
+    "token-conservative-bound": 3,
+    "token-point-estimate": 2,
+    "character-floor-lossless": 1,
+}
+
+
 def admission_basis(base: str, candidate: Candidate, same_class_ok: bool,
-                    model: str = "") -> Tuple[bool, str, int]:
+                    model: str = "", allow_character_floor: bool = False) -> Tuple[bool, str, int]:
     """Step 7: profitability of the complete payload. Returns (admitted, basis, conservative token saving).
 
     With a model whose local tokenizer is installed, the exact counts decide and the basis says `exact-local`. That
@@ -174,11 +184,15 @@ def admission_basis(base: str, candidate: Candidate, same_class_ok: bool,
     if candidate.preservation == LEXICAL:
         # The heuristic estimate is max(chars/4, token runs). Removing insignificant whitespace leaves the run
         # sequence identical by construction, so the estimate cannot separate the two documents and neither can the
-        # conservative interval. Only here, and only for a payload whose lexemes were proved identical, does the
-        # character comparison decide; the record says so, and the exact-tokenizer path supersedes it when present.
+        # conservative interval. That makes a character comparison the only evidence available, and a character
+        # comparison is not evidence about tokens: it is admitted only under the explicitly experimental policy, and
+        # the record marks it as such so nothing downstream can present it as verified token reduction.
         runs = getattr(t, "_TOKENISH")
-        if runs.findall(candidate.payload) == runs.findall(base) and (len(base) - len(candidate.payload)) >= MIN_CHAR_SAVING:
+        if (allow_character_floor and runs.findall(candidate.payload) == runs.findall(base)
+                and (len(base) - len(candidate.payload)) >= MIN_CHAR_SAVING):
             return True, "character-floor-lossless", saved
+        if runs.findall(candidate.payload) == runs.findall(base):
+            return False, "character-floor-not-admitted", saved
     return False, "unprofitable", saved
 
 
@@ -200,10 +214,17 @@ def _record(name: str, base: str, payload: str, compacted_chars: int, saved: int
 
 
 def select(base: str, candidates: Sequence[Candidate], same_class_ok: bool = False,
-           original: Optional[str] = None, security_chars: int = 0, model: str = "") -> Selection:
-    """Steps 6 to 8 for one decision: verify, admit, select. The first admissible candidate wins."""
+           original: Optional[str] = None, security_chars: int = 0, model: str = "",
+           allow_character_floor: bool = False) -> Selection:
+    """Steps 6 to 8 for one decision: verify every candidate, admit the profitable ones, then choose the best.
+
+    Every candidate is evaluated against the same baseline; none is taken merely because it is shorter or because it
+    came first. The choice is the admissible candidate with the strongest evidence about tokens, and among equals the
+    larger conservative net benefit. A character-only saving ranks below every token-based basis and is only admitted
+    under the experimental policy.
+    """
     original = base if original is None else original
-    best: Optional[Selection] = None
+    admissible: List[Selection] = []
     rejected: List[dict] = []
     checks: List[Verification] = []
     for cand in candidates:
@@ -215,18 +236,27 @@ def select(base: str, candidates: Sequence[Candidate], same_class_ok: bool = Fal
             rec["verification"] = check.note
             rejected.append(rec)
             continue
-        admitted, basis, saved = admission_basis(base, cand, same_class_ok, model=model)
+        admitted, basis, saved = admission_basis(base, cand, same_class_ok, model=model,
+                                                 allow_character_floor=allow_character_floor)
         rec = _record(cand.name, base, cand.payload, cand.compacted_chars, saved, basis, cand.preservation,
                       security_chars)
-        if admitted and best is None:
-            best = Selection(cand.payload, cand.name, rec, rejected, checks)
+        rec["experimental"] = basis == "character-floor-lossless"
+        if admitted:
+            admissible.append(Selection(cand.payload, cand.name, rec, [], checks))
         else:
-            if admitted:
-                rec["admission_basis"] = basis + "-superseded"
             rejected.append(rec)
-    if best is None:
+    if not admissible:
         base_rec = _record("baseline", base, base, len(base), 0, "baseline", LOSSY, security_chars)
+        base_rec["experimental"] = False
         return Selection(base, "baseline", base_rec, rejected, checks)
+    admissible.sort(key=lambda s_: (BASIS_RANK.get(s_.record["admission_basis"], 0), s_.record["est_tokens"]),
+                    reverse=True)
+    best = admissible[0]
+    for other in admissible[1:]:
+        other.record["admission_basis"] = other.record["admission_basis"] + "-superseded"
+        rejected.append(other.record)
+    best.rejected = rejected
+    best.verification = checks
     return best
 
 
@@ -265,9 +295,11 @@ class Pipeline:
         return self
 
     # 6, 7 and 8. verify preservation, evaluate complete-candidate profitability, select
-    def decide(self, same_class_ok: bool = False, model: str = "") -> Selection:
+    def decide(self, same_class_ok: bool = False, model: str = "",
+               allow_character_floor: bool = False) -> Selection:
         self.selection = select(self.base, self.candidates, same_class_ok=same_class_ok,
-                                original=self.original, security_chars=len(self.security_notice), model=model)
+                                original=self.original, security_chars=len(self.security_notice), model=model,
+                                allow_character_floor=allow_character_floor)
         return self.selection
 
     # 9. the payload to emit, unchanged from the selected candidate

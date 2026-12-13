@@ -1266,3 +1266,91 @@ and `stats(root)`.
 across the session, incremental invalidation driven by file-watch events rather than a re-check at retrieval time,
 optional parsers for other languages, and any measurement of how much repeated source injection this avoids. The
 `ast`-based index covers Python only, which is stated rather than implied.
+
+## Fifth directive, milestone 6: sections 1 to 4 together
+
+Status: implemented and suite-tested on the committed tree. These four sections touch the same admission and
+accounting code, so they landed as one block.
+
+### Section 1: admission architecture
+
+`src/hookbrake/candidate.py` now evaluates every candidate and ranks admissible ones by the strength of the evidence
+behind them (`BASIS_RANK`: exact-local, token-conservative-bound, token-point-estimate, character-floor-lossless),
+then by conservative net benefit; the first shorter candidate no longer wins by being shorter. The basis stays in
+telemetry, so a decision records which kind of evidence admitted it.
+
+Character-only admission is an explicit experimental policy: `admission_allow_character_floor` in the config, default
+`False`. With it off, a lexically identical candidate whose token-run sequence is unchanged is not admitted on a
+character comparison alone; the decision records `character-floor-not-admitted` instead. The heuristic point estimate
+cannot outrank a conservative bound under the default policy.
+
+Behaviour change with a test: `tests/test_phase_a.py::test_phase_a_recorded_chars_saved_equals_the_payload_the_model_got`
+asserted that a prefetch addition always reached the model. Under the new rule an addition is included only when it
+pays for itself, so the test now holds the accounting identity (recorded saving equals input minus what the model saw)
+rather than the addition's presence.
+
+### Section 2: tokenizer calibration
+
+`src/hookbrake/calibration.py` is a deterministic, standard-library-only corpus of 170 samples across all 30 classes
+the directive names, split per near-duplicate family into 140 calibration and 30 held-out samples. It measures signed,
+absolute, median, p90, p99 and worst-case error per class, plus candidate-comparison error (the error on the
+*difference* between two payloads, which is what the optimiser decides on) and sign flips.
+
+Measured against `tiktoken 0.14.0`, encoding `o200k_base`, model mapping `gpt-4o`, over the whole corpus:
+n=170, signed mean +4.7 tokens, mean absolute 44.6, median 25.0, p90 111.0, p99 247.0, worst 351.0
+(`punct-heavy`). Held-out (n=30): mean absolute 56.1, p90 131.0, worst 351.0. Worst classes by mean absolute error:
+`punctuation_heavy` 166.2 (+194%), `minified_source` 128.2 (+61%), `indic` 116.8 (+100%), `mixed_tool_response` 90.2
+(-18%), `terminal_output` 86.4 (-25%), `python` 84.8 (+24%). Candidate comparison: n=15, signed mean +82.3, mean
+absolute 82.3, worst 427.0 (`json-minify`), 0 sign flips, 67% direction agreement.
+
+These are payload measurements taken locally against one OpenAI encoding. They are not provider session savings and
+say nothing about Claude or Gemini, which have no local counter here and are reported as unmeasured.
+
+`tools/calibrate_tokenizer_error.py` refuses to print a report for a model with no exact counter (exit 2) rather than
+printing a zero error. Identity (package, version, encoding, model mapping) is recorded with every report.
+
+### Section 3: execution contract
+
+`src/hookbrake/execution.py` holds the contract: `decode_streams` (strict decode, lossy view kept for scanning),
+`merge_streams` (only for a host named in `MERGED_HOSTS`; an unnamed host is refused), `outcome_state`
+(success/failure/unknown, with a signal death and a timeout `unknown`), `shell_exit_status`, and `run_native`.
+
+The wrapper's buffered path now captures stdout and stderr separately and emits each on its own channel, running the
+same optimisation pipeline once per stream (`_process_stream`), so the merge is gone from the default path. A live
+terminal (`HOOKBRAKE_WRAP_MODE=stream`) stays a merged surface and is recorded as `terminal-stream` in `MERGED_HOSTS`.
+
+The outcome recorded for a run is the process's state, not an inference from its output: a command that writes a
+traceback to stderr and exits zero is recorded `success`. Binary and invalid-UTF-8 output is still scanned for secrets
+on the lossy view; if a secret is found the redacted lossy text is emitted with a notice (`binary_redacted`) instead
+of the original bytes, and only a clean payload passes through byte-exact (`binary_passthrough`).
+
+Redirect inlining now requires the target to have been written by this run (`mtime` at or after the run's start), so a
+file that was already on disk is never presented as the command's output.
+
+Three tests that encoded the old merged contract were updated to the new one, with the reason stated in each:
+`test_stdout_bytes_and_exit_status_are_preserved`, `test_wrap_redacts_secrets_compacts_and_preserves_exit_code` (the
+failure detail is now asserted on stderr) and `test_streams_merged_stdout_block_then_stderr` (replaced by
+`test_streams_are_emitted_separately_in_arrival_order_within_each`).
+
+### Section 4: unified model-visible accounting
+
+The native hook path (`cli.py`) now records `hook_accounting`: the signed difference between what the hook received
+and what the model will see, notes charged as overhead, with the admission basis and strategy in the reason. Provider
+usage on that path stays `None`, and no token saving is claimed because none was measured.
+
+MCP tool responses record `mcp_accounting`: the baseline is the duplicated form, so a duplicated payload records a
+zero saving and the single-representation mode records the dropped copy minus the summary line. That is a
+compatibility trade recorded as characters and a conservative token bound, not a provider measurement.
+
+Artifact retrieval refuses a path that resolves outside the artifact store (including through a symlink) as well as one
+whose bytes no longer match the recorded hash, so a substituted artifact or a traversal attempt is an error rather
+than a served file.
+
+Tests: `tests/test_model_visible_accounting.py` (10), `tests/test_calibration.py` (15),
+`tests/test_execution_contract.py` (37).
+
+**Not done in sections 1 to 4:** the MCP response path still duplicates the payload by default because no live host
+has been observed reading only the structured field; buffered and streaming execution are the only execution surfaces
+covered, so a host-specific replacement envelope outside those is unmeasured; the calibration corpus measures the
+heuristic, not the provider's tokenizer for any non-OpenAI model; and candidate-comparison error has only 15 samples,
+which is enough to show the direction but not enough to bound the tail.

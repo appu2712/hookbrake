@@ -197,14 +197,19 @@ class TestDocumentedNonPreservation(unittest.TestCase):
             rc = main(["wrap", "--cmd-file", str(f)])
         return rc, buf.getvalue(), err.getvalue()
 
-    def test_streams_merged_stdout_block_then_stderr(self):
+    def test_streams_are_emitted_separately_in_arrival_order_within_each(self):
+        """Fifth directive, section 3 replaced the merged contract: stdout goes to stdout, stderr to stderr.
+
+        Order within a stream is preserved; order across streams is not, and cannot be, because they are separate
+        channels. A host that needs one string merges through `execution.merge_streams` by name.
+        """
         with tempfile.TemporaryDirectory() as d:
-            rc, out, _ = self._wrap("echo out1; echo err1 >&2; echo out2; echo err2 >&2\n", d)
+            rc, out, err = self._wrap("echo out1; echo err1 >&2; echo out2; echo err2 >&2\n", d)
             self.assertEqual(rc, 0)
-            # interleaved order is NOT preserved: both stdout lines precede both stderr lines
             self.assertLess(out.index("out1"), out.index("out2"))
-            self.assertLess(out.index("out2"), out.index("err1"))
-            self.assertLess(out.index("err1"), out.index("err2"))
+            self.assertLess(err.index("err1"), err.index("err2"))
+            self.assertNotIn("err1", out)
+            self.assertNotIn("out1", err)
 
     def test_no_artificial_trailing_newline(self):
         """The wrapper emits the payload exactly as evaluated, so it does not add a newline the command did not

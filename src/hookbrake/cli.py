@@ -571,6 +571,26 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
             if comp.handle:
                 compact_note += f". Retrieve full output: hookbrake retrieve {comp.handle}"
         combined_note = "\n".join(p for p in (secret_warning, compact_note, injection_warning) if p)
+        if store is not None:
+            # Fifth directive, section 4: the hook path is a model-visible surface, so it is accounted the way the
+            # wrapper accounts. The recorded saving is what the hook received minus what the model will see, notes
+            # included, signed so a payload that grew records a negative. Provider usage is unknown on this path.
+            payload = modified or text
+            basis = ("artifact-recoverable" if comp.artifact_path is not None
+                     else ("lossy" if comp.was_compacted else "passthrough"))
+            try:
+                store.record_metric(
+                    session_id=event.session_id,
+                    event_type="hook_accounting",
+                    chars_saved=len(text) - len(payload) - len(combined_note),
+                    secrets_redacted=secrets_count,
+                    reason=f"basis={basis}; strategy={comp.strategy}",
+                    gross_chars=len(text),
+                    overhead_chars=len(combined_note),
+                    provider_usage_tokens=None,
+                )
+            except Exception:
+                pass
         code, out = format_hook_decision(event, "allow", modified_output=modified, warning=combined_note)
         if out:
             print(out)

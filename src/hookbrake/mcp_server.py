@@ -109,6 +109,38 @@ def _err(rid: Any, code: int, message: str, data: Any = None) -> Dict[str, Any]:
     return {"jsonrpc": "2.0", "id": rid, "error": e}
 
 
+def _record_response_accounting(payload: Dict[str, Any], duplicate: bool, summary: str) -> None:
+    """Fifth directive, section 4: an MCP response is model-visible, so its cost is recorded rather than assumed.
+
+    The baseline is the duplicated form (the payload serialized twice), because that is what a host reading only the
+    text field would receive. With duplication on the recorded saving is therefore zero; with it off the saving is
+    the dropped copy minus the short summary line that replaces it. These are characters on the wire and a
+    conservative token bound, not provider billing: the provider sees the host's own request, which this server does
+    not observe, so provider usage stays None.
+    """
+    try:
+        from .config import load_config
+        from .state import StateStore
+        from . import tokens as _tokens
+
+        cfg = load_config()
+        serialized = json.dumps(payload, ensure_ascii=False)
+        baseline = serialized * 2
+        emitted = serialized * (2 if duplicate else 1) + ("" if duplicate else summary)
+        StateStore(cfg.home_dir / "state.db").record_metric(
+            session_id="mcp",
+            event_type="mcp_accounting",
+            chars_saved=len(baseline) - len(emitted),
+            reason=f"duplicate_payload={str(duplicate).lower()}",
+            gross_chars=len(baseline),
+            overhead_chars=len(emitted) - len(serialized),
+            est_tokens_saved=max(0, _tokens.savings_lower(baseline, emitted)),
+            provider_usage_tokens=None,
+        )
+    except Exception:  # noqa: BLE001 - accounting must never change the wire result
+        pass
+
+
 def _text_result(payload: Dict[str, Any], is_error: bool, modern: bool) -> Dict[str, Any]:
     """One representation of the payload, or two when duplication is switched on (audit finding C19).
 
@@ -129,6 +161,7 @@ def _text_result(payload: Dict[str, Any], is_error: bool, modern: bool) -> Dict[
                            else ("error" if is_error else "ok")}]
     if modern:
         res["resultType"] = "complete"
+    _record_response_accounting(payload, _duplicate_payload(), res["content"][0]["text"])
     return res
 
 

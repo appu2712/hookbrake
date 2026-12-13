@@ -6,6 +6,7 @@ import json as _json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import List, Optional
 
@@ -14,6 +15,7 @@ from .circuit_breaker import check_loop_breaker
 from .state import compute_git_state_hash, stable_output_hash
 import re as _re
 from .profit import gate as profit_gate
+from . import execution
 from .compactor import CompactionResult, _pointer_display, compact_output, command_compaction_class, digestable_log
 
 _TESTLOG_RX = _re.compile(r"test session starts|\d+ (passed|failed)|ERROR collecting|=+ (FAILURES|ERRORS) =+|short test summary|Traceback \(most recent")
@@ -184,7 +186,8 @@ def _record_pointer_event(store, session_id: str, payloads, verdict: str, call_i
         pass
 
 
-def _choose_payload(base: str, candidates, same_class_ok: bool = False, original=None, security_chars: int = 0):
+def _choose_payload(base: str, candidates, same_class_ok: bool = False, original=None, security_chars: int = 0,
+                    allow_character_floor: bool = False):
     """Choose the payload to emit from complete, already-built candidates (audit finding B1).
 
     `base` is the security-processed original, which is always admissible. Each candidate is a complete payload:
@@ -200,7 +203,8 @@ def _choose_payload(base: str, candidates, same_class_ok: bool = False, original
     from . import candidate as _cand
 
     items = [c if isinstance(c, _cand.Candidate) else _cand.Candidate(c[0], c[1], c[2]) for c in candidates]
-    sel = _cand.select(base, items, same_class_ok=same_class_ok, original=original, security_chars=security_chars)
+    sel = _cand.select(base, items, same_class_ok=same_class_ok, original=original, security_chars=security_chars,
+                       allow_character_floor=allow_character_floor)
     return sel.payload, sel.name, sel.record, sel.rejected
 
 
@@ -226,6 +230,7 @@ def _run_stream(
     and exit codes as hold mode, and a mid-stream failure emits what it has.
     """
     cutoff = max(0, cfg.compact_threshold_chars)
+    _stream_started = time.time()
     try:
         proc = subprocess.Popen(
             cmd,
@@ -349,8 +354,12 @@ def _run_stream(
         if _rt:
             _rp = _rt if os.path.isabs(_rt) else os.path.join(resolved_cwd, _rt)
             try:
+                # Only a file this run wrote is this command's output. A file that was already there when the
+                # command started is somebody else's content, and inlining it would hand the model a document the
+                # command never produced.
                 _rok = (os.path.isfile(_rp) and not os.path.islink(_rp)
-                        and os.path.getsize(_rp) <= _REDIRECT_MAX_FILE_CHARS)
+                        and os.path.getsize(_rp) <= _REDIRECT_MAX_FILE_CHARS
+                        and os.path.getmtime(_rp) >= _stream_started - 1.0)
             except OSError:
                 _rok = False
             if _rok:
@@ -662,6 +671,7 @@ def run_wrapped_command(
     if _wrap_mode() == "stream":
         return _run_stream(cmd, cmd_str, session_id, resolved_cwd, compact, redact, cfg, store, loop)
 
+    _run_started = time.time()
     try:
         proc = subprocess.run(
             cmd,
@@ -679,277 +689,306 @@ def run_wrapped_command(
     # wrapper cannot undo after the fact, so it reads bytes and decides.
     _raw_out = proc.stdout or b""
     _raw_err = proc.stderr or b""
-    try:
-        _out_text = _raw_out.decode("utf-8")
-        _err_text = _raw_err.decode("utf-8")
-    except UnicodeDecodeError:
-        # The payload is not valid UTF-8, so nothing downstream (redaction, compaction, accounting) can reproduce
-        # it: decline optimization and emit the child's bytes unchanged, stdout then stderr.
-        _stream_bytes(_raw_out + _raw_err)
-        store.record_metric(session_id, "binary_passthrough", reason="output is not valid utf-8")
-        if os.name == "posix" and proc.returncode < 0:
-            return 128 - proc.returncode
-        return proc.returncode
+    _streams = execution.decode_streams(_raw_out, _raw_err)
+    if _streams.binary:
+        # Not valid UTF-8. Secret protection still runs, on the lossy view, because "we could not decode it" is not a
+        # reason to hand a credential to a model. Only when nothing is found do the child's own bytes go out.
+        _bin_secrets = 0
+        _redacted = _streams.stdout_text + _streams.stderr_text
+        if redact and cfg.redact_secrets:
+            _scan = redact_secrets(_redacted, strict=cfg.strict_policy)
+            _redacted, _bin_secrets = _scan.text, _scan.count
+        if _bin_secrets:
+            execution.emit_text(_redacted, "stdout")
+            execution.emit_text(
+                f"[hookbrake] Redacted {_bin_secrets} secret(s) from output that was not valid UTF-8; it is shown "
+                "decoded lossily because the original bytes could not be protected.\n", "stderr")
+            store.record_metric(session_id, "binary_redacted", secrets_redacted=_bin_secrets,
+                                reason="output is not valid utf-8")
+        else:
+            execution.emit_bytes(_raw_out, "stdout")
+            execution.emit_bytes(_raw_err, "stderr")
+            store.record_metric(session_id, "binary_passthrough", reason="output is not valid utf-8")
+        return execution.shell_exit_status(proc.returncode)
 
-    parts = [p for p in (_out_text, _err_text) if p]
-    combined = "\n".join(parts)
+    def _process_stream(combined: str, emit, allow_redirect: bool, compact: bool, primary: bool) -> None:
+        """Redact, inline, compact and account one stream, then hand the payload to `emit`.
 
-    secrets_count = 0
-    _security_notice = ""
-    if redact and cfg.redact_secrets and combined:
-        red = redact_secrets(combined, strict=cfg.strict_policy)
-        combined = red.text
-        secrets_count = red.count
-        if secrets_count > 0:
-            _security_notice = (
-                f"[hookbrake] Redacted {secrets_count} secret(s) ({', '.join(red.types_found)}) from wrapped output.\n"
-            )
-            sys.stderr.write(_security_notice)
+        One call per stream: the pipeline is the same authority on both, and each payload goes out on the
+        stream it arrived on, so the wrapper stops asserting that a command's stderr is its stdout.
+        """
+        # `compact` arrives as a parameter because it is rebound inside (a "showing" redirect turns it off for this
+        # stream only): one stream's decision must not silently change the other stream's.
+        secrets_count = 0
+        _security_notice = ""
+        if redact and cfg.redact_secrets and combined:
+            red = redact_secrets(combined, strict=cfg.strict_policy)
+            combined = red.text
+            secrets_count = red.count
+            if secrets_count > 0:
+                _security_notice = (
+                    f"[hookbrake] Redacted {secrets_count} secret(s) ({', '.join(red.types_found)}) from wrapped output.\n"
+                )
+                sys.stderr.write(_security_notice)
 
-    if len(combined) < 1500:
-        _rt = _redirect_target(cmd_str)
-        if _rt:
-            _rp = _rt if os.path.isabs(_rt) else os.path.join(resolved_cwd, _rt)
-            try:
-                _rok = (os.path.isfile(_rp) and not os.path.islink(_rp)
-                        and os.path.getsize(_rp) <= _REDIRECT_MAX_FILE_CHARS)
-            except OSError:
-                _rok = False
-            if _rok:
-                with open(_rp, encoding="utf-8", errors="replace") as _fh:
-                    _rc = _fh.read()
-                if _rc:
-                    # v3e: when the operator raises the compaction threshold, the redirect digest
-                    # follows it (small redirected logs are merely pointed to, not inlined).
-                    _red_min = 0 if cfg.compact_threshold_chars <= 2500 else cfg.compact_threshold_chars
-                    _how = "digesting" if len(_rc) > _red_min else "showing"
-                    _marker = (f"[hookbrake: output was redirected to {_rt} ({len(_rc):,} chars); "
-                               f"{_how} it here so it does not need to be re-read. The raw file stays on disk.]" + "\n")
-                    # Recorded v3c firings all had empty captured output (cmd > log 2>&1);
-                    # keep any real captured output ahead of the digest instead of dropping it.
-                    combined = (combined + "\n" + _marker + _rc) if combined else (_marker + _rc)
-                    if _how == "showing":
-                        compact = False
-                    if redact and cfg.redact_secrets:
-                        red = redact_secrets(combined, strict=cfg.strict_policy)
-                        combined = red.text
-                        secrets_count += red.count
+        if len(combined) < 1500:
+            _rt = _redirect_target(cmd_str) if allow_redirect else None
+            if _rt:
+                _rp = _rt if os.path.isabs(_rt) else os.path.join(resolved_cwd, _rt)
+                try:
+                    # Only a file this run wrote is this command's output: a file that was already there when the
+                    # command started is somebody else's content, and inlining it would hand the model a document
+                    # the command never produced.
+                    _rok = (os.path.isfile(_rp) and not os.path.islink(_rp)
+                            and os.path.getsize(_rp) <= _REDIRECT_MAX_FILE_CHARS
+                            and os.path.getmtime(_rp) >= _run_started - 1.0)
+                except OSError:
+                    _rok = False
+                if _rok:
+                    with open(_rp, encoding="utf-8", errors="replace") as _fh:
+                        _rc = _fh.read()
+                    if _rc:
+                        # v3e: when the operator raises the compaction threshold, the redirect digest
+                        # follows it (small redirected logs are merely pointed to, not inlined).
+                        _red_min = 0 if cfg.compact_threshold_chars <= 2500 else cfg.compact_threshold_chars
+                        _how = "digesting" if len(_rc) > _red_min else "showing"
+                        _marker = (f"[hookbrake: output was redirected to {_rt} ({len(_rc):,} chars); "
+                                   f"{_how} it here so it does not need to be re-read. The raw file stays on disk.]" + "\n")
+                        # Recorded v3c firings all had empty captured output (cmd > log 2>&1);
+                        # keep any real captured output ahead of the digest instead of dropping it.
+                        combined = (combined + "\n" + _marker + _rc) if combined else (_marker + _rc)
+                        if _how == "showing":
+                            compact = False
+                        if redact and cfg.redact_secrets:
+                            red = redact_secrets(combined, strict=cfg.strict_policy)
+                            combined = red.text
+                            secrets_count += red.count
 
-    redact_input = combined
-    chars_saved = 0
-    strategy = "passthrough"
-    # Test variant (env HOOKBRAKE_SOURCE_PASSTHROUGH=1): output that is not a test log (source reads, rg, listings, git output)
-    # and is at most 30,000 chars passes through uncut, because a cut source read makes the agent read the same file again.
-    # Test logs and anything larger are compacted as before.
-    if compact and combined and os.environ.get("HOOKBRAKE_SOURCE_PASSTHROUGH") == "1" and len(combined) <= 30000 and not _TESTLOG_RX.search(combined):
-        compact = False
-    # v2 command-aware compaction (default on): file-read/review commands pass byte-identical
-    # (eliding them forces re-reads; measured LV2 ratio 1.181). Content that is a test log still
-    # compacts under any command (e.g. `cat run.log`). Unknown commands compact only when it pays.
-    v2_unknown = False
-    # Rerun delta (wrapper only): compare per-test failure signatures with the previous run
-    # of this same command; failure details are only collapsed when they are identical.
-    state_dir = cfg.db_path.parent / "rerun"
-    cur_sigs = rerun_delta.failure_signatures(redact_input) if proc.returncode != 0 else None
-    prev_sigs = rerun_delta.load_previous(state_dir, session_id, resolved_cwd, cmd_str)
-    if compact and combined and cfg.command_aware_compaction:
-        v2_class = command_compaction_class(cmd_str)
-        if v2_class == "never" and len(combined) <= cfg.command_aware_hard_cap_chars and not digestable_log(combined):
+        redact_input = combined
+        chars_saved = 0
+        strategy = "passthrough"
+        # Test variant (env HOOKBRAKE_SOURCE_PASSTHROUGH=1): output that is not a test log (source reads, rg, listings, git output)
+        # and is at most 30,000 chars passes through uncut, because a cut source read makes the agent read the same file again.
+        # Test logs and anything larger are compacted as before.
+        if compact and combined and os.environ.get("HOOKBRAKE_SOURCE_PASSTHROUGH") == "1" and len(combined) <= 30000 and not _TESTLOG_RX.search(combined):
             compact = False
-        elif v2_class == "unknown" and not digestable_log(combined):
-            v2_unknown = True
-    if compact and combined:
-        # v3 mask-at-birth: replayable bulk logs (test/build/install output) digest from a lower band
-        # (1,500 chars) whatever the command, because their content is reproducible and the digest keeps
-        # every failure id inline. File reads/searches/git output keep the full threshold.
-        eff_threshold = cfg.compact_threshold_chars
-        # The 1500-char low band exists only at the default threshold; when the operator raises the
-        # threshold (v3e HOOKBRAKE_COMPACT_THRESHOLD_CHARS) small digestable logs pass through too.
-        if cfg.compact_threshold_chars <= 2500 and 1500 <= len(combined) <= cfg.compact_threshold_chars and digestable_log(combined):
-            eff_threshold = 1500
-        # v3f digest size floor: below the floor the digest hides more than it saves. The recorded
-        # runs lose at 5,486 and 6,254 chars (tsr 1.336 tokens / 1.264 cost, rbf 1.232 / 1.098: the
-        # agent re-ran because the digest hid the failing assertion) and win from 13,483 chars
-        # (ci8 0.806, dep7 0.822, gtf 0.736), so anything smaller passes through untouched.
-        # The redirected-file digest below is exempt: it inlines output the agent could not see.
-        # v4h per-output profit gate: the counted-run cost model decides whether compacting THIS output is
-        # predicted to save. The probe runs the compactor offline (no artifact, no quota) to learn what it
-        # would leave, then the gate compares the predicted cost ratio with the bar. Not a real saving means
-        # the output passes through untouched, which is what the model says is cheaper.
-        if cfg.profit_gate:
-            probe = compact_output(
+        # v2 command-aware compaction (default on): file-read/review commands pass byte-identical
+        # (eliding them forces re-reads; measured LV2 ratio 1.181). Content that is a test log still
+        # compacts under any command (e.g. `cat run.log`). Unknown commands compact only when it pays.
+        v2_unknown = False
+        # Rerun delta (wrapper only): compare per-test failure signatures with the previous run
+        # of this same command; failure details are only collapsed when they are identical.
+        # Rerun state is per command, so only the primary stream updates it: a second stream's empty signature set
+        # would overwrite the baseline and turn every rerun into a first run.
+        state_dir = cfg.db_path.parent / "rerun" if primary else None
+        cur_sigs = rerun_delta.failure_signatures(redact_input) if (proc.returncode != 0 and primary) else None
+        prev_sigs = rerun_delta.load_previous(state_dir, session_id, resolved_cwd, cmd_str) if primary else None
+        if compact and combined and cfg.command_aware_compaction:
+            v2_class = command_compaction_class(cmd_str)
+            if v2_class == "never" and len(combined) <= cfg.command_aware_hard_cap_chars and not digestable_log(combined):
+                compact = False
+            elif v2_class == "unknown" and not digestable_log(combined):
+                v2_unknown = True
+        if compact and combined:
+            # v3 mask-at-birth: replayable bulk logs (test/build/install output) digest from a lower band
+            # (1,500 chars) whatever the command, because their content is reproducible and the digest keeps
+            # every failure id inline. File reads/searches/git output keep the full threshold.
+            eff_threshold = cfg.compact_threshold_chars
+            # The 1500-char low band exists only at the default threshold; when the operator raises the
+            # threshold (v3e HOOKBRAKE_COMPACT_THRESHOLD_CHARS) small digestable logs pass through too.
+            if cfg.compact_threshold_chars <= 2500 and 1500 <= len(combined) <= cfg.compact_threshold_chars and digestable_log(combined):
+                eff_threshold = 1500
+            # v3f digest size floor: below the floor the digest hides more than it saves. The recorded
+            # runs lose at 5,486 and 6,254 chars (tsr 1.336 tokens / 1.264 cost, rbf 1.232 / 1.098: the
+            # agent re-ran because the digest hid the failing assertion) and win from 13,483 chars
+            # (ci8 0.806, dep7 0.822, gtf 0.736), so anything smaller passes through untouched.
+            # The redirected-file digest below is exempt: it inlines output the agent could not see.
+            # v4h per-output profit gate: the counted-run cost model decides whether compacting THIS output is
+            # predicted to save. The probe runs the compactor offline (no artifact, no quota) to learn what it
+            # would leave, then the gate compares the predicted cost ratio with the bar. Not a real saving means
+            # the output passes through untouched, which is what the model says is cheaper.
+            if cfg.profit_gate:
+                probe = compact_output(
+                    combined,
+                    threshold_chars=eff_threshold,
+                    min_input_chars=cfg.compact_min_input_chars,
+                    artifacts_dir=None,
+                    token_gate=False,
+                    shapes=cfg.compact_shapes,
+                    pointer_mode=cfg.recovery_pointer,
+                    banner=False,
+                )
+                decision = profit_gate(len(combined), len(probe.text), cfg.profit_gate_calls_after,
+                                       cfg.profit_gate_run_tokens, cfg.profit_gate_max_cost_ratio_pct)
+                if not decision.compact:
+                    eff_threshold = max(eff_threshold, len(combined) + 1)
+                if cfg.net_benefit_shadow:
+                    # Shadow only: the controller's verdict is recorded, never acted on, until its unbounded terms
+                    # (extra calls, polling, host capability, calibration) carry values. Its reason names them.
+                    from . import netbenefit as _nb
+                    _nb_decision = _nb.decide(
+                        original_tokens=max(1, len(combined) // 4),
+                        optimized_tokens=max(0, len(probe.text) // 4),
+                        recovery=_nb.Recovery(0.0 if probe.artifact_path is None else _nb.UNKNOWN, 0, 0.0, 0),
+                        estimation_uncertainty=0.5,
+                        information_loss=False,
+                        calibration="heuristic-wide",
+                    )
+                    # The divergence window starts here: every row records what the controller would have done AND what
+                    # the live gate did, so the flip commit can summarise agreements and disagreements from data rather
+                    # than from memory. A row where the controller admits and the live gate passed the payload through
+                    # is a permissive disagreement, which the definition of done requires to be zero.
+                    _live = "compact" if decision.compact else "passthrough"
+                    store.record_metric(
+                        session_id=session_id,
+                        event_type="netbenefit_shadow",
+                        decision="admitted" if _nb_decision.admitted else "rejected",
+                        reason=f"live_gate={_live}; " + _nb_decision.reason[:380],
+                        gross_chars=int(_nb_decision.benefit_lower_tokens or 0),
+                        est_tokens_saved=int(_nb_decision.margin_tokens or 0),
+                    )
+            if cfg.digest_min_chars > 0 and len(combined) < cfg.digest_min_chars:
+                eff_threshold = max(eff_threshold, len(combined) + 1)
+            comp = compact_output(
                 combined,
                 threshold_chars=eff_threshold,
                 min_input_chars=cfg.compact_min_input_chars,
-                artifacts_dir=None,
-                token_gate=False,
+                artifacts_dir=cfg.artifacts_dir,
+                token_gate=cfg.compact_token_gate,
                 shapes=cfg.compact_shapes,
                 pointer_mode=cfg.recovery_pointer,
-                banner=False,
+                banner=_retrieve_banner(),
             )
-            decision = profit_gate(len(combined), len(probe.text), cfg.profit_gate_calls_after,
-                                   cfg.profit_gate_run_tokens, cfg.profit_gate_max_cost_ratio_pct)
-            if not decision.compact:
-                eff_threshold = max(eff_threshold, len(combined) + 1)
-            if cfg.net_benefit_shadow:
-                # Shadow only: the controller's verdict is recorded, never acted on, until its unbounded terms
-                # (extra calls, polling, host capability, calibration) carry values. Its reason names them.
-                from . import netbenefit as _nb
-                _nb_decision = _nb.decide(
-                    original_tokens=max(1, len(combined) // 4),
-                    optimized_tokens=max(0, len(probe.text) // 4),
-                    recovery=_nb.Recovery(0.0 if probe.artifact_path is None else _nb.UNKNOWN, 0, 0.0, 0),
-                    estimation_uncertainty=0.5,
-                    information_loss=False,
-                    calibration="heuristic-wide",
-                )
-                # The divergence window starts here: every row records what the controller would have done AND what
-                # the live gate did, so the flip commit can summarise agreements and disagreements from data rather
-                # than from memory. A row where the controller admits and the live gate passed the payload through
-                # is a permissive disagreement, which the definition of done requires to be zero.
-                _live = "compact" if decision.compact else "passthrough"
-                store.record_metric(
-                    session_id=session_id,
-                    event_type="netbenefit_shadow",
-                    decision="admitted" if _nb_decision.admitted else "rejected",
-                    reason=f"live_gate={_live}; " + _nb_decision.reason[:380],
-                    gross_chars=int(_nb_decision.benefit_lower_tokens or 0),
-                    est_tokens_saved=int(_nb_decision.margin_tokens or 0),
-                )
-        if cfg.digest_min_chars > 0 and len(combined) < cfg.digest_min_chars:
-            eff_threshold = max(eff_threshold, len(combined) + 1)
-        comp = compact_output(
-            combined,
-            threshold_chars=eff_threshold,
-            min_input_chars=cfg.compact_min_input_chars,
-            artifacts_dir=cfg.artifacts_dir,
-            token_gate=cfg.compact_token_gate,
-            shapes=cfg.compact_shapes,
-            pointer_mode=cfg.recovery_pointer,
-            banner=_retrieve_banner(),
-        )
-        if v2_unknown and (comp.original_chars <= 2 * cfg.compact_threshold_chars or comp.final_chars > int(0.6 * comp.original_chars)):
-            comp = CompactionResult(text=combined, was_compacted=False, original_chars=len(combined), final_chars=len(combined), strategy="passthrough")
-        compacted = comp.text
-        strategy = comp.strategy
-        if cur_sigs and prev_sigs and comp.was_compacted and comp.artifact_path is not None:
-            delta = rerun_delta.describe(prev_sigs, cur_sigs)
-            if delta is None:
-                pointer = "[hookbrake: " + _pointer_display(comp.artifact_path, cfg.recovery_pointer) + "]"
-                reps = rerun_delta.bump_repeats(state_dir, session_id, resolved_cwd, cmd_str)
-                compacted = rerun_delta.same_failures_note(cur_sigs, pointer, repeats=reps)
-                strategy = strategy + "+rerun-same"
-            else:
-                rerun_delta.reset_repeats(state_dir, session_id, resolved_cwd, cmd_str)
-                compacted = delta + "\n" + compacted
-                strategy = strategy + "+rerun-delta"
-    # Rerun-delta state tracks every run of this command, compacted or not: a passing
-    # run must reset the previous-failure baseline even when v2 passed it through whole.
-    if state_dir is not None:
-        rerun_delta.save_current(state_dir, session_id, resolved_cwd, cmd_str, cur_sigs)
-    # ---- candidate construction: every optional addition happens here, before any decision (finding B1) ----
-    additions = []
-    # v3b identical-retrieval nudge: a byte-identical read of an artifact log already returned its
-    # answer once; repeating it wastes a whole agent turn (~35k cached tokens measured on LV3-typ).
-    if state_dir is not None and ".hookbrake/artifacts/" in cmd_str and _re.match(
-            r"\s*(rg|grep|sed|cat|head|tail|awk|less|find|strings)\b", cmd_str):
-        seenp = state_dir / (session_id + ".retrieval-seen")
-        try:
-            seen = seenp.read_text().splitlines()
-        except OSError:
-            seen = []
-        if cmd_str in seen:
-            additions.append("\n[hookbrake: this exact retrieval already ran above and its output is in context; "
-                             "scroll up instead of re-running it]")
-        else:
+            if v2_unknown and (comp.original_chars <= 2 * cfg.compact_threshold_chars or comp.final_chars > int(0.6 * comp.original_chars)):
+                comp = CompactionResult(text=combined, was_compacted=False, original_chars=len(combined), final_chars=len(combined), strategy="passthrough")
+            compacted = comp.text
+            strategy = comp.strategy
+            if cur_sigs and prev_sigs and comp.was_compacted and comp.artifact_path is not None:
+                delta = rerun_delta.describe(prev_sigs, cur_sigs)
+                if delta is None:
+                    pointer = "[hookbrake: " + _pointer_display(comp.artifact_path, cfg.recovery_pointer) + "]"
+                    reps = rerun_delta.bump_repeats(state_dir, session_id, resolved_cwd, cmd_str)
+                    compacted = rerun_delta.same_failures_note(cur_sigs, pointer, repeats=reps)
+                    strategy = strategy + "+rerun-same"
+                else:
+                    rerun_delta.reset_repeats(state_dir, session_id, resolved_cwd, cmd_str)
+                    compacted = delta + "\n" + compacted
+                    strategy = strategy + "+rerun-delta"
+        # Rerun-delta state tracks every run of this command, compacted or not: a passing
+        # run must reset the previous-failure baseline even when v2 passed it through whole.
+        if state_dir is not None:
+            rerun_delta.save_current(state_dir, session_id, resolved_cwd, cmd_str, cur_sigs)
+        # ---- candidate construction: every optional addition happens here, before any decision (finding B1) ----
+        additions = []
+        # v3b identical-retrieval nudge: a byte-identical read of an artifact log already returned its
+        # answer once; repeating it wastes a whole agent turn (~35k cached tokens measured on LV3-typ).
+        if state_dir is not None and ".hookbrake/artifacts/" in cmd_str and _re.match(
+                r"\s*(rg|grep|sed|cat|head|tail|awk|less|find|strings)\b", cmd_str):
+            seenp = state_dir / (session_id + ".retrieval-seen")
             try:
-                with seenp.open("a") as fh:
-                    fh.write(cmd_str + "\n")
+                seen = seenp.read_text().splitlines()
             except OSError:
-                pass
-    # SO-D definition prefetch: opt-in only (finding B2), and part of the candidate, never appended afterwards.
-    if cfg.prefetch_definitions:
-        _pf = prefetch.prefetch_block(cmd_str, redact_input, resolved_cwd)
-        if _pf:
-            additions.append(_pf)
+                seen = []
+            if cmd_str in seen:
+                additions.append("\n[hookbrake: this exact retrieval already ran above and its output is in context; "
+                                 "scroll up instead of re-running it]")
+            else:
+                try:
+                    with seenp.open("a") as fh:
+                        fh.write(cmd_str + "\n")
+                except OSError:
+                    pass
+        # SO-D definition prefetch: opt-in only (finding B2), and part of the candidate, never appended afterwards.
+        if cfg.prefetch_definitions:
+            _pf = prefetch.prefetch_block(cmd_str, redact_input, resolved_cwd)
+            if _pf:
+                additions.append(_pf)
 
-    _compacted = compacted if "compacted" in dir() else combined
-    # What the compaction step provably kept, so verification can check it rather than trust the strategy name.
-    from . import candidate as _cand
-    _comp_obj = comp if "comp" in dir() else None
-    _artifact = getattr(_comp_obj, "artifact_path", None)
-    _pres = (_cand.LEXICAL if "json" in strategy.split("+")
-             else (_cand.ARTIFACT if _artifact is not None else _cand.LOSSY))
-    _art_path = str(_artifact) if _artifact is not None else None
-    _body = _compacted if _pres == _cand.LEXICAL else None
-    candidates = []  # most-featured first: the decision takes the first admissible one
-    if _compacted != redact_input:
-        if additions:
-            candidates.append(_cand.Candidate(strategy + "+additions", _compacted + "".join(additions),
-                                              len(_compacted), _pres, _art_path, _body))
-        candidates.append(_cand.Candidate(strategy, _compacted, len(_compacted), _pres, _art_path, _body))
-    elif additions:
-        candidates.append(_cand.Candidate("additions", redact_input + "".join(additions), len(redact_input)))
-    # The narrow bound is only sound when the whole emitted payload sits in the baseline's content class, so the
-    # per-character factor cancels. A pointer, a warning line or an addition in another script changes the mix, and
-    # then the wide bound comes back (a bound that is wrong in the permissive direction would look like a saving).
-    from . import tokens as _tokens_mod
-    _base_class = _tokens_mod.content_class(redact_input)
-    _same_class = (_tokens_mod.content_class(_compacted) == _base_class
-                   and all(_tokens_mod.content_class(a) == _base_class for a in additions))
-    combined, chosen, decision_record, rejected_records = _choose_payload(
-        redact_input, candidates, same_class_ok=_same_class, original=redact_input,
-        security_chars=len(_security_notice))
-    # Signed net, measured on the bytes the model receives: the emit below adds a newline when the payload does not
-    # end with one, and that newline is part of what is printed.
-    # Signed net character savings measured against the final rendered payload. The emitter must not append
-    # additional formatting after selection, so there is no extra character to account for.
-    chars_saved = decision_record["net_chars"]
-    strategy = chosen if chosen != "baseline" else strategy
-    _record_pointer_event(store, session_id, [combined] + [c.payload for c in candidates], chosen, loop.call_id)
+        _compacted = compacted if "compacted" in dir() else combined
+        # What the compaction step provably kept, so verification can check it rather than trust the strategy name.
+        from . import candidate as _cand
+        _comp_obj = comp if "comp" in dir() else None
+        _artifact = getattr(_comp_obj, "artifact_path", None)
+        _pres = (_cand.LEXICAL if "json" in strategy.split("+")
+                 else (_cand.ARTIFACT if _artifact is not None else _cand.LOSSY))
+        _art_path = str(_artifact) if _artifact is not None else None
+        _body = _compacted if _pres == _cand.LEXICAL else None
+        candidates = []  # most-featured first: the decision takes the first admissible one
+        if _compacted != redact_input:
+            if additions:
+                candidates.append(_cand.Candidate(strategy + "+additions", _compacted + "".join(additions),
+                                                  len(_compacted), _pres, _art_path, _body))
+            candidates.append(_cand.Candidate(strategy, _compacted, len(_compacted), _pres, _art_path, _body))
+        elif additions:
+            candidates.append(_cand.Candidate("additions", redact_input + "".join(additions), len(redact_input)))
+        # The narrow bound is only sound when the whole emitted payload sits in the baseline's content class, so the
+        # per-character factor cancels. A pointer, a warning line or an addition in another script changes the mix, and
+        # then the wide bound comes back (a bound that is wrong in the permissive direction would look like a saving).
+        from . import tokens as _tokens_mod
+        _base_class = _tokens_mod.content_class(redact_input)
+        _same_class = (_tokens_mod.content_class(_compacted) == _base_class
+                       and all(_tokens_mod.content_class(a) == _base_class for a in additions))
+        combined, chosen, decision_record, rejected_records = _choose_payload(
+            redact_input, candidates, same_class_ok=_same_class, original=redact_input,
+            security_chars=len(_security_notice),
+            allow_character_floor=getattr(cfg, "admission_allow_character_floor", False))
+        # Signed net, measured on the bytes the model receives: the emit below adds a newline when the payload does not
+        # end with one, and that newline is part of what is printed.
+        # Signed net character savings measured against the final rendered payload. The emitter must not append
+        # additional formatting after selection, so there is no extra character to account for.
+        chars_saved = decision_record["net_chars"]
+        strategy = chosen if chosen != "baseline" else strategy
+        _record_pointer_event(store, session_id, [combined] + [c.payload for c in candidates], chosen, loop.call_id)
 
-    store.attach_post_result(
-        session_id=session_id,
-        tool_name="Bash",
-        output_hash=stable_output_hash(combined),
-        is_error=(proc.returncode != 0),
-        git_hash=compute_git_state_hash(resolved_cwd),
-        outcome="success" if proc.returncode == 0 else "failure",
-        call_id=loop.call_id,
-        output_chars=len(combined),
-    )
-    for _rej in rejected_records:
-        # A built-and-rejected candidate is recorded too, so "an addition turned a profitable candidate into an
-        # unprofitable one" is visible rather than silent. Its net is signed: negative means the payload grew.
-        store.record_metric(
-            session_id=session_id,
-            event_type="optimization_rejected",
-            chars_saved=_rej["net_chars"],
-            reason=_rej["candidate"],
-            gross_chars=_rej["gross_chars"],
-            overhead_chars=_rej["overhead_chars"],
-            est_tokens_saved=_rej["est_tokens"],
-            provider_usage_tokens=_rej["provider_usage_tokens"],
-            decision="rejected:" + _rej["candidate"],
-        )
-    if secrets_count > 0 or decision_record["candidate"] != "baseline":
-        store.record_metric(
-            session_id=session_id,
-            event_type="post_processed",
-            chars_saved=chars_saved,
-            secrets_redacted=secrets_count,
-            gross_chars=decision_record["gross_chars"],
-            overhead_chars=decision_record["overhead_chars"],
-            est_tokens_saved=decision_record["est_tokens"],
-            provider_usage_tokens=decision_record["provider_usage_tokens"],
-            decision="accepted:" + decision_record["candidate"],
-            reason=strategy,
-        )
+        if primary:
+            # One post-result row per call, taken from the stream that carries the tool result (stdout unless the
+            # command wrote only to stderr). The outcome is the process's state, not an inference from the text.
+            _outcome = execution.outcome_state(proc.returncode)
+            store.attach_post_result(
+                session_id=session_id,
+                tool_name="Bash",
+                output_hash=stable_output_hash(combined),
+                is_error=(_outcome == execution.FAILURE),
+                git_hash=compute_git_state_hash(resolved_cwd),
+                outcome=_outcome,
+                call_id=loop.call_id,
+                output_chars=len(combined),
+            )
+        for _rej in rejected_records:
+            # A built-and-rejected candidate is recorded too, so "an addition turned a profitable candidate into an
+            # unprofitable one" is visible rather than silent. Its net is signed: negative means the payload grew.
+            store.record_metric(
+                session_id=session_id,
+                event_type="optimization_rejected",
+                chars_saved=_rej["net_chars"],
+                reason=_rej["candidate"],
+                gross_chars=_rej["gross_chars"],
+                overhead_chars=_rej["overhead_chars"],
+                est_tokens_saved=_rej["est_tokens"],
+                provider_usage_tokens=_rej["provider_usage_tokens"],
+                decision="rejected:" + _rej["candidate"],
+            )
+        if secrets_count > 0 or decision_record["candidate"] != "baseline":
+            store.record_metric(
+                session_id=session_id,
+                event_type="post_processed",
+                chars_saved=chars_saved,
+                secrets_redacted=secrets_count,
+                gross_chars=decision_record["gross_chars"],
+                overhead_chars=decision_record["overhead_chars"],
+                est_tokens_saved=decision_record["est_tokens"],
+                provider_usage_tokens=decision_record["provider_usage_tokens"],
+                decision="accepted:" + decision_record["candidate"],
+                reason=strategy,
+            )
 
-    if combined:
-        sys.stdout.write(combined)
+        emit(combined)
+
+    _primary = "stdout" if _streams.stdout_text else "stderr"
+    _process_stream(_streams.stdout_text, lambda t: execution.emit_text(t, "stdout"), True, compact,
+                    _primary == "stdout")
+    _process_stream(_streams.stderr_text, lambda t: execution.emit_text(t, "stderr"), False, compact,
+                    _primary == "stderr")
 
     # POSIX: a signal-killed child has a negative code; report it as a shell does (128 + signal number).
-    if os.name == "posix" and proc.returncode < 0:
-        return 128 - proc.returncode
-    return proc.returncode
+    return execution.shell_exit_status(proc.returncode)

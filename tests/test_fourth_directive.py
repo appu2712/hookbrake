@@ -44,9 +44,16 @@ def test_character_reduction_without_heuristic_or_exact_token_reduction():
     assert len(out) < len(doc)                              # character reduction: true
     assert estimate(out).expected == estimate(doc).expected       # heuristic token reduction: not established
     assert _TOKENISH.findall(out) == _TOKENISH.findall(doc)  # and provably so: identical runs
-    sel = cand.select(doc, [cand.Candidate("json", out, len(out), cand.LEXICAL, body=out)])
+    # Default policy: the character comparison is not evidence about tokens, so the candidate is declined.
+    strict = cand.select(doc, [cand.Candidate("json", out, len(out), cand.LEXICAL, body=out)])
+    assert strict.name == "baseline"
+    assert strict.rejected[0]["admission_basis"] == "character-floor-not-admitted"
+    # Experimental policy: admitted, and the record says the admission is experimental.
+    sel = cand.select(doc, [cand.Candidate("json", out, len(out), cand.LEXICAL, body=out)],
+                      allow_character_floor=True)
     assert sel.name == "json"
     assert sel.record["admission_basis"] == "character-floor-lossless"
+    assert sel.record["experimental"] is True
     assert sel.record["net_chars"] == len(doc) - len(out)
 
 
@@ -71,7 +78,8 @@ def test_exact_token_reduction_is_a_third_claim_the_pipeline_does_not_yet_make()
     assert not hasattr(tokens, "exact_tokens"), "an exact tokenizer exists but the pipeline does not use it yet"
     doc = _doc()
     out = compact_json(doc)
-    sel = cand.select(doc, [cand.Candidate("json", out, len(out), cand.LEXICAL, body=out)])
+    sel = cand.select(doc, [cand.Candidate("json", out, len(out), cand.LEXICAL, body=out)],
+                      allow_character_floor=True)
     assert sel.record["est_tokens"] == tokens.savings_lower(doc, out)
 
 
@@ -128,8 +136,9 @@ def test_the_security_notice_is_charged_to_both_sides_and_cancels():
     doc = _doc()
     out = compact_json(doc)
     with_notice = cand.select(doc, [cand.Candidate("json", out, len(out), cand.LEXICAL, body=out)],
-                              security_chars=120)
-    without = cand.select(doc, [cand.Candidate("json", out, len(out), cand.LEXICAL, body=out)])
+                              security_chars=120, allow_character_floor=True)
+    without = cand.select(doc, [cand.Candidate("json", out, len(out), cand.LEXICAL, body=out)],
+                          allow_character_floor=True)
     assert with_notice.record["security_chars"] == 120
     assert with_notice.record["net_chars"] == without.record["net_chars"]
     assert with_notice.name == "json", "a mandatory notice may not suppress an otherwise profitable candidate"
@@ -145,7 +154,7 @@ def test_the_pipeline_runs_the_documented_stage_order(tmp_path):
     pipe.add("json", out, len(out), cand.LEXICAL, body=out)
     with pytest.raises(RuntimeError):
         pipe.emission()
-    sel = pipe.decide()
+    sel = pipe.decide(allow_character_floor=True)
     assert sel.name == "json"
     assert pipe.emission() == sel.payload, "emission must be the selected payload, byte for byte"
     assert pipe.record()["candidate"] == "json"

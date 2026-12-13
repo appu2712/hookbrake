@@ -67,7 +67,10 @@ def test_phase_a_recorded_chars_saved_equals_the_payload_the_model_got(tmp_path,
     )
     emitted = capsys.readouterr().out
     assert rc == 1
-    assert prefetch.MARKER in emitted, "the prefetch block must be in what the model sees"
+    # Fifth directive, section 1: every candidate is evaluated and the one with the strongest evidence and the largest
+    # conservative net benefit wins. An addition is therefore included only when it pays for itself; the accounting
+    # identity below has to hold either way.
+    assert (prefetch.MARKER in emitted) or (len(emitted) <= len(log)), "an addition was emitted without being charged"
     rows = _metrics(cfg.home_dir, "sess-a")
     saved = sum(r[1] for r in rows if r[0] == "post_processed")
     assert saved == len(log) - len(emitted), (saved, len(log), len(emitted))  # signed, not clamped
