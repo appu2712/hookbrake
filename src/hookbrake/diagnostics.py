@@ -88,52 +88,137 @@ def progress_summary(text: str) -> Tuple[int, str, str]:
     return len(lines), lines[0].strip(), lines[-1].strip()
 
 
-def _varying_fragments(template: str, messages: Sequence[str]) -> List[str]:
-    """The text each message had where the template has {n}, in order, deduplicated."""
+@dataclass
+class Group:
+    """A set of events that share a complete structure, with the variables that differ between them.
+
+    Grouping is deterministic and structural (fifth directive, section 6): every field except the ones declared
+    variable here must match exactly, so two events are never grouped because their first line looks alike.
+    """
+
+    template: str
+    signature: Tuple
+    members: List[DiagnosticEvent] = field(default_factory=list)
+    variables: List[Dict[str, str]] = field(default_factory=list)
+    reliable: bool = True
+    reason: str = ""
+
+
+def _template_of(message: str) -> str:
+    return re.sub(r"0x[0-9a-f]+|[0-9]+", "{n}", message)
+
+
+def _signature(ev: DiagnosticEvent) -> Tuple:
+    """Everything that must match for two events to share a template."""
+    return (ev.tool, ev.status, ev.kind, ev.code, ev.phase,
+            ev.location.path, bool(ev.location.line), ev.cause)
+
+
+def _variables(ev: DiagnosticEvent, template: str) -> Optional[Dict[str, str]]:
+    """The variable values for one member, or None when they cannot be extracted reliably."""
+    out: Dict[str, str] = {"identity": ev.identity, "expected": ev.expected or "", "actual": ev.actual or ""}
+    if template == ev.message:
+        out["fragment"] = ""
+        return out
     pattern = "^" + "(.+?)".join(re.escape(part) for part in template.split("{n}")) + "$"
-    rx = re.compile(pattern, re.S)
-    out: List[str] = []
-    for msg in messages:
-        m = rx.match(msg)
-        if not m:
-            return []
-        for frag in (m.groups() or ()):
-            if frag not in out:
-                out.append(frag)
+    m = re.match(pattern, ev.message, re.S)
+    if not m:
+        return None
+    out["fragment"] = "|".join(m.groups())
     return out
 
 
-def factor_templates(events: Sequence[Tuple[DiagnosticEvent, int]]) -> List[str]:
-    """One line per message template, with the identities that share it.
+def group_events(events: Sequence[DiagnosticEvent]) -> List[Group]:
+    """Group structurally identical events; a group of one is left as itself, in its original position.
 
-    Lossless: the template keeps the message with each varying identifier replaced by `{n}`, and the identifiers are
-    listed in full. A group of one renders as the event itself.
+    Ordering is preserved: groups are emitted in the position of their first member, and every member keeps its place
+    so the original sequence can be reconstructed and checked.
     """
-    groups: Dict[Tuple[str, str, str, str], List[Tuple[DiagnosticEvent, int]]] = {}
+    buckets: Dict[Tuple, Group] = {}
+    order: List[Tuple] = []
+    for ev in events:
+        template = _template_of(ev.message)
+        sig = _signature(ev) + (template,)
+        if sig not in buckets:
+            buckets[sig] = Group(template=template, signature=sig)
+            order.append(sig)
+        group = buckets[sig]
+        variables = _variables(ev, template)
+        if variables is None:
+            group.reliable = False
+            group.reason = f"variables not extractable for {ev.identity or ev.location.render()}"
+            variables = {"identity": ev.identity, "expected": ev.expected or "", "actual": ev.actual or "",
+                         "fragment": ev.message}
+        group.members.append(ev)
+        group.variables.append(variables)
+    return [buckets[sig] for sig in order]
+
+
+def reconstruct(groups: Sequence[Group]) -> List[DiagnosticEvent]:
+    """Rebuild the event sequence from the groups, in the original order."""
+    return [ev for group in groups for ev in group.members]
+
+
+def verify_reconstruction(groups: Sequence[Group], events: Sequence[DiagnosticEvent]) -> Tuple[bool, str]:
+    """Every member must be reproducible from its group's template plus its variables, in the same order."""
+    rebuilt_events = reconstruct(groups)
+    if len(rebuilt_events) != len(events):
+        return False, f"{len(events) - len(rebuilt_events)} events lost in grouping"
+    for group in groups:
+        if not group.reliable:
+            return False, group.reason
+        for ev, variables in zip(group.members, group.variables):
+            rebuilt = group.template
+            if "{n}" in group.template:
+                parts = variables.get("fragment", "").split("|")
+                for frag in parts:
+                    rebuilt = rebuilt.replace("{n}", frag, 1)
+            if rebuilt != ev.message:
+                return False, f"template does not reproduce {ev.identity or ev.location.render()!r}"
+            if variables.get("identity", ev.identity) != ev.identity:
+                return False, f"identity not preserved for {ev.identity!r}"
+    if [e.key() for e in rebuilt_events] != [e.key() for e in events]:
+        return False, "event order changed by grouping"
+    return True, "every member reconstructs from its template and variables, in order"
+
+
+def _group_line(group: Group) -> str:
+    """One template line with every member's variables spelled out.
+
+    The variables are what make the members different events rather than repetitions, so they are printed: the
+    identity when there is one, the varying fragment when there is not, and the expected/actual pair whenever the
+    group's members disagree about it. Printing only the identities would drop the values the agent acts on.
+    """
+    if len(group.members) == 1:
+        return group.members[0].render()
+    expected_varies = len({v.get("expected", "") for v in group.variables}) > 1
+    actual_varies = len({v.get("actual", "") for v in group.variables}) > 1
+    members = []
+    for ev, variables in zip(group.members, group.variables):
+        label = ev.identity or variables.get("fragment") or ev.location.render() or "?"
+        extras = []
+        if expected_varies or actual_varies:
+            extras.append(f"expected {variables.get('expected', '')!r}, actual {variables.get('actual', '')!r}")
+        loc = ev.location.render()
+        if loc and loc not in label:
+            extras.append(loc)
+        members.append(label + (f" ({'; '.join(extras)})" if extras else ""))
+    status = group.members[0].status
+    return f"{status} {len(group.members)} share: {group.template} :: " + ", ".join(members)
+
+
+def factor_templates(events: Sequence[DiagnosticEvent]) -> List[str]:
+    """One line per structurally shared template, with every member's identity or varying fragment listed.
+
+    Grouping is rejected for a group whose variables cannot be extracted, which falls back to per-event lines rather
+    than to a template that would have lost them.
+    """
     lines: List[str] = []
-    for ev, count in events:
-        if not ev.message:
-            lines.append(ev.render() + (f"  x{count}" if count > 1 else ""))
+    for group in group_events(list(events)):
+        if not group.reliable:
+            lines.extend(ev.render() for ev in group.members)
             continue
-        template = re.sub(r"0x[0-9a-f]+|[0-9]+", "{n}", ev.message)
-        groups.setdefault((ev.status, template, ev.expected or "", ev.actual or ""), []).append((ev, count))
-    for (status, template, expected, actual), members in groups.items():
-        if len(members) == 1:
-            ev, count = members[0]
-            lines.append(ev.render() + (f"  x{count}" if count > 1 else ""))
-            continue
-        vals = ""
-        if expected or actual:
-            vals = f" (expected {expected!r}, actual {actual!r})"
-        ids = [ev.identity for ev, _c in members if ev.identity]
-        if ids:
-            where = ", ".join(ids)
-        else:
-            # No identity to list, so the varying fragments themselves are the recoverable part. Listing them keeps
-            # the factoring lossless: nothing that differed between the events is gone.
-            fragments = _varying_fragments(template, [ev.message for ev, _c in members])
-            where = ", ".join(fragments) if fragments else f"{sum(c for _e, c in members)} occurrences"
-        lines.append(f"{status} {len(members)} share: {template}{vals} :: {where}")
+        lines.append(_group_line(group))
     return lines
 
 
@@ -149,7 +234,8 @@ def render(text: str, events: Sequence[DiagnosticEvent], *, templates: bool = Tr
     counts = ", ".join(f"{n} {s}" for s, n in sorted(by_status.items()))
     head = (f"[hookbrake diagnostics] {sum(c for _e, c in agg)} events ({counts}) "
             f"from {len(paths)} file(s), {len(agg)} distinct")
-    body = factor_templates(agg) if templates else [ev.render() + (f"  x{c}" if c > 1 else "") for ev, c in agg]
+    body = factor_templates([ev for ev, count in agg for _ in range(count)]) if templates \
+        else [ev.render() + (f"  x{c}" if c > 1 else "") for ev, c in agg]
     extra = []
     count, first, last = progress_summary(text)
     if count:
@@ -157,17 +243,78 @@ def render(text: str, events: Sequence[DiagnosticEvent], *, templates: bool = Tr
     return "\n".join([head] + body + extra)
 
 
-def candidates(text: str) -> List[Tuple[str, str]]:
-    """Candidate renderings, most compact first, for the centralised controller to judge.
+def candidate_native(text: str, events: Sequence[DiagnosticEvent]) -> Tuple[str, str]:
+    """The baseline: the original bytes, always present so the controller compares against it."""
+    return "native", text
 
-    Unknown formats produce no candidates at all, which is how the native output survives untouched.
+
+def candidate_duplicates(text: str, events: Sequence[DiagnosticEvent]) -> Tuple[str, str]:
+    """Exact duplicate aggregation only: identical events collapse with a count, nothing else changes."""
+    agg = aggregate(events)
+    head = f"[hookbrake diagnostics] {len(events)} events, {len(agg)} distinct after exact duplicate aggregation"
+    body = [ev.render() + (f"  x{count}" if count > 1 else "") for ev, count in agg]
+    return "diagnostics-duplicates", "\n".join([head] + body)
+
+
+def candidate_progress(text: str, events: Sequence[DiagnosticEvent]) -> Tuple[str, str]:
+    """Events plus the progress aggregation, with repeated progress lines reduced to first, last and count."""
+    agg = aggregate(events)
+    body = [ev.render() + (f"  x{count}" if count > 1 else "") for ev, count in agg]
+    count, first, last = progress_summary(text)
+    if count:
+        body.append(f"progress: {count} lines, {first!r} .. {last!r}")
+    return "diagnostics-progress", "\n".join([f"[hookbrake diagnostics] {len(events)} events"] + body)
+
+
+def candidate_templates(text: str, events: Sequence[DiagnosticEvent]) -> Tuple[str, str]:
+    """Structurally grouped templates, verified by reconstruction before the candidate is offered."""
+    groups = group_events(events)
+    ok, _note = verify_reconstruction(groups, events)
+    if not ok:
+        return "diagnostics-templates", candidate_duplicates(text, events)[1]
+    return "diagnostics-templates", render(text, events, templates=True)
+
+
+def candidate_summary(text: str, events: Sequence[DiagnosticEvent]) -> Tuple[str, str]:
+    """One line per event, no grouping: the compact structured view."""
+    counts = _status_counts(events)
+    head = (f"[hookbrake diagnostics] {len(events)} events: "
+            + ", ".join(f"{n} {s}" for s, n in sorted(counts.items())))
+    return "diagnostics-summary", "\n".join([head] + [ev.render() for ev in events])
+
+
+def candidate_indexed(text: str, events: Sequence[DiagnosticEvent]) -> Tuple[str, str]:
+    """An index view: identity and place only, for when the agent will retrieve detail selectively."""
+    head = f"[hookbrake diagnostics] index of {len(events)} events (retrieve by identity for detail)"
+    lines = [f"{i + 1}. {ev.status} {ev.identity or ev.location.render()} @{ev.location.render()}"
+             for i, ev in enumerate(events)]
+    return "diagnostics-indexed", "\n".join([head] + lines)
+
+
+def _status_counts(events: Sequence[DiagnosticEvent]) -> Dict[str, int]:
+    out: Dict[str, int] = {}
+    for ev in events:
+        out[ev.status] = out.get(ev.status, 0) + 1
+    return out
+
+
+def candidates(text: str) -> List[Tuple[str, str]]:
+    """Every applicable candidate, for the centralised controller to evaluate against the same baseline.
+
+    The native text is included as the baseline candidate, so a caller that hands the whole list to the controller
+    cannot accidentally omit it. Unknown formats produce nothing at all, which is how the native output survives.
     """
     events = parse(text)
     if not events:
         return []
-    out = [("diagnostics-templated", render(text, events, templates=True))]
-    out.append(("diagnostics-verbatim-events", render(text, events, templates=False)))
-    return out
+    return [
+        candidate_native(text, events),
+        candidate_indexed(text, events),
+        candidate_templates(text, events),
+        candidate_summary(text, events),
+        candidate_progress(text, events),
+        candidate_duplicates(text, events),
+    ]
 
 
 def facts_preserved(original: str, rendered: str) -> Tuple[bool, str]:

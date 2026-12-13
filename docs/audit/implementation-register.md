@@ -1146,3 +1146,33 @@ Two defects found while moving the parsers, both fixed: the Go parser crashed on
 path on the last colon instead of using the match groups), and the pytest parser took its expected/actual pair from the
 `>` source line rather than the `E` line, which put `compute(2)` where `3` belonged. Both were caught by the tests
 written for the old module, which is the argument for keeping them.
+
+## Fifth directive, milestone 2: section 6, lossless template factoring and the candidate set
+
+Status: implemented, fixture-tested.
+
+**Structural grouping, not message matching.** `group_events` buckets events by a signature of everything that must
+match for them to share a template (tool, status, kind, code, phase, location path, whether a line is present, cause)
+plus the message template. Two events whose first line looks alike but whose status, code or location shape differs are
+never grouped, and there is a test for exactly that.
+
+**Variables are extracted or the group is refused.** Each member's variables (identity, expected, actual, and the text
+that varied in the message) are captured by re-matching the template against the message. When that match fails the
+group is marked unreliable with the reason, `verify_reconstruction` reports it, and rendering falls back to per-event
+lines rather than to a template that would have lost the values.
+
+**Order and multiplicity survive.** Groups are emitted in the position of their first member, `reconstruct` rebuilds the
+event sequence, and `verify_reconstruction` compares the rebuilt sequence's keys against the original in order.
+
+**The rendered group line carries the variables, not just the identities.** An earlier version printed the identities
+alone, which dropped the expected/actual pair the agent acts on; the verifier caught it and the line now prints each
+member's identity or varying fragment plus its expected/actual and location when those differ across the group.
+
+**Six candidates, all handed to the controller against the same baseline:** `native` (the original bytes, always
+first), `diagnostics-indexed`, `diagnostics-templates`, `diagnostics-summary`, `diagnostics-progress` and
+`diagnostics-duplicates`. `compact_diagnostics` may only use a candidate that passes `facts_preserved`; the index view is
+excluded from replacement because it points at detail it does not carry, which is only safe once section 8's retrieval
+exists alongside it. That exclusion is a deliberate limitation, not an oversight.
+
+Tests: 23 in `tests/test_diagnostics.py`, including structural non-grouping, the refused-group fallback, reconstruction
+order, and a check that every candidate preserves the facts.

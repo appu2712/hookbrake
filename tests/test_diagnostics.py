@@ -130,7 +130,7 @@ def test_progress_lines_are_aggregated_not_dropped():
 def test_template_factoring_is_lossless():
     """Messages that differ only in an identifier become one line, and every identifier is still there."""
     events = [d.DiagnosticEvent("compiler", "build", "", d.ERROR, "undefined symbol s%d" % i) for i in range(5)]
-    lines = d.factor_templates(d.aggregate(events))
+    lines = d.factor_templates(events)
     joined = "\n".join(lines)
     assert "undefined symbol s{n}" in joined
     # Lossless means reconstructable: the template plus the listed fragments reproduces every original message.
@@ -156,7 +156,7 @@ def test_verification_fails_when_a_fact_is_dropped():
 
 def test_the_controller_admits_the_candidate_on_the_complete_payload():
     shape = compact_diagnostics(PYTEST_LOG)
-    assert shape is not None
+    assert shape is not None and len(shape) < len(PYTEST_LOG)
     sel = cand.select(PYTEST_LOG, [cand.Candidate("diagnostics", shape, len(shape), cand.DIAGNOSTIC)],
                       same_class_ok=True)
     assert sel.name == "diagnostics"
@@ -164,7 +164,7 @@ def test_the_controller_admits_the_candidate_on_the_complete_payload():
 
 
 def test_a_candidate_that_drops_a_fact_is_rejected_by_verification():
-    shape = compact_diagnostics(PYTEST_LOG).replace("test_gamma", "x")
+    shape = compact_diagnostics(PYTEST_LOG).replace("test_gamma", "test_other")
     sel = cand.select(PYTEST_LOG, [cand.Candidate("diagnostics", shape, len(shape), cand.DIAGNOSTIC)],
                       same_class_ok=True)
     assert sel.name == "baseline"
@@ -200,3 +200,82 @@ def test_the_compactor_picks_the_diagnostics_shape_for_a_test_log(tmp_path):
         assert "test_case_%d" % i in res.text, "a failure identity was dropped"
     ok, note = d.facts_preserved(log, res.text)
     assert ok, note
+
+
+# ------------------------------------------------------------------ section 6: structural grouping
+
+def _grouped_log(n: int = 4) -> str:
+    body = ["=== test session starts ==="]
+    for i in range(n):
+        body += [
+            "_________________________________ test_case_%d __________________________________" % i,
+            ">       assert compute(%d) == %d" % (i, i + 1),
+            "E       assert %d == %d" % (i, i + 1),
+            "tests/test_mod.py:%d: AssertionError" % (10 + i),
+        ]
+    return "\n".join(body) + "\n"
+
+
+def test_grouping_is_structural_and_keeps_every_variable():
+    log = _grouped_log()
+    events = d.parse(log)
+    groups = d.group_events(events)
+    assert len(groups) == 1 and len(groups[0].members) == 4
+    rendered = d.candidate_templates(log, events)[1]
+    for i in range(4):
+        assert "test_case_%d" % i in rendered
+        assert "expected '%d'" % (i + 1) in rendered and "actual '%d'" % i in rendered
+
+
+def test_reconstruction_reproduces_the_event_sequence_in_order():
+    log = _grouped_log(5)
+    events = d.parse(log)
+    groups = d.group_events(events)
+    ok, note = d.verify_reconstruction(groups, events)
+    assert ok, note
+    assert [e.identity for e in d.reconstruct(groups)] == [e.identity for e in events]
+
+
+def test_events_that_differ_structurally_are_never_grouped():
+    """Different status, code or location shape means different events, whatever the message looks like."""
+    a = d.DiagnosticEvent("compiler", "build", "", d.ERROR, "undefined symbol 1", location=d.Location("a.c", 1))
+    b = d.DiagnosticEvent("compiler", "build", "", d.WARN, "undefined symbol 2", location=d.Location("a.c", 2))
+    c = d.DiagnosticEvent("compiler", "build", "E1", d.ERROR, "undefined symbol 3", location=d.Location("b.c", 1))
+    groups = d.group_events([a, b, c])
+    assert all(len(g.members) == 1 for g in groups)
+
+
+def test_grouping_is_rejected_when_variables_cannot_be_extracted():
+    """A group whose variables cannot be extracted is refused, and per-event lines are used instead."""
+    a = d.DiagnosticEvent("compiler", "build", "", d.ERROR, "value 1 is odd")
+    b = d.DiagnosticEvent("compiler", "build", "", d.ERROR, "value 2 is even")
+    groups = d.group_events([a, b])
+    for group in groups:  # force the unreliable state the guard exists for
+        group.reliable = False
+        group.reason = "variables not extractable for test"
+    ok, note = d.verify_reconstruction(groups, [a, b])
+    assert not ok and "not extractable" in note
+    lines = d.factor_templates([a, b])
+    assert any("value 1 is odd" in line for line in lines)
+    assert any("value 2 is even" in line for line in lines)
+
+
+def test_all_candidates_include_the_native_baseline():
+    log = _grouped_log()
+    names = [n for n, _t in d.candidates(log)]
+    assert names[0] == "native"
+    assert {"native", "diagnostics-indexed", "diagnostics-templates", "diagnostics-summary",
+            "diagnostics-progress", "diagnostics-duplicates"} <= set(names)
+
+
+def test_every_candidate_preserves_the_facts():
+    log = _grouped_log(6)
+    for name, text in d.candidates(log):
+        ok, note = d.facts_preserved(log, text)
+        assert ok, f"{name}: {note}"
+
+
+def test_multiplicity_survives_duplicate_aggregation():
+    log = _grouped_log(3)
+    text = d.candidate_duplicates(log, d.parse(log))[1]
+    assert "3 events" in text

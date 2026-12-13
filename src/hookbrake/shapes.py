@@ -160,12 +160,15 @@ def compact_diagnostics(text: str) -> Optional[str]:
     Generation only, like every other shape: the controller decides whether the result pays. An unknown format returns
     None so the native output survives untouched.
     """
-    from .diagnostics import candidates
+    from .diagnostics import candidates, facts_preserved
 
-    cands = candidates(text)
-    if not cands:
+    # Only fact-complete candidates may replace the output. The index view is deliberately not one of them: it points
+    # at detail it does not carry, which is only safe once the artifact retrieval of section 8 exists alongside it.
+    complete = [(name, rendered) for name, rendered in candidates(text)
+                if name not in ("native", "diagnostics-indexed") and facts_preserved(text, rendered)[0]]
+    if not complete:
         return None
-    best = min(cands, key=lambda c: len(c[1]))[1]
+    best = min(complete, key=lambda c: len(c[1]))[1]
     return best if len(best) < len(text) else None
 
 
