@@ -319,3 +319,38 @@ def ingest_codex_jsonl(lines) -> Tuple[Usage, str]:
             total = piece if total is None else total.merged(piece)
             turns += 1
     return (total if total is not None else UNKNOWN), f"{turns} usage records"
+
+
+@dataclass(frozen=True)
+class Reconciliation:
+    """What "reconciled" means, split so that the absence of a bill cannot block the check that proves a collector.
+
+    `reported_usage`: the collector's total for one recorded session against the provider's own reported usage for
+    that same session, read from a surface that exists (a transcript, a status line, a headless JSON block). This is
+    the check that proves the collector, and it is checkable today.
+    `bill`: the collector's total against the provider's bill. Only meaningful on API-billed usage; on a flat-rate
+    subscription plan there is no per-token bill, so this stays blocked with its requirement stated rather than
+    quietly skipped.
+    """
+
+    name: str
+    status: str          # "checkable" | "blocked"
+    needs: str
+    blocked_by: str = ""
+
+
+RECONCILIATION: Dict[str, Reconciliation] = {
+    "reported_usage": Reconciliation(
+        name="reported_usage",
+        status="checkable",
+        needs=("one recorded session plus the provider's own usage output for that same session; the collector's "
+               "total must equal it, with any difference explained term by term"),
+    ),
+    "bill": Reconciliation(
+        name="bill",
+        status="blocked",
+        needs="an API-billed session and the provider's invoice line for it",
+        blocked_by=("flat-rate subscription usage has no per-token bill to reconcile against; this check needs "
+                    "API-billed usage, so it stays blocked until one exists"),
+    ),
+}

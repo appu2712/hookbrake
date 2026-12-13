@@ -236,3 +236,33 @@ Open in this area:
   because they are already deltas.
 - Nothing here has been compared against a provider bill. Until it is, these are per-record numbers, not a
   reconciliation.
+
+## Host capability matrix (13 Dec)
+
+`src/hookbrake/capabilities.py` records, per host and per capability, the status (`supported` / `absent` /
+`not-yet-investigated`), the surface, what it was checked against, and how. The distinction it exists to keep: a
+capability missing from a hook envelope is not a capability the host lacks. Codex cannot replace a tool result
+through its hook but can inside `hookbrake wrap`, so its `replace_tool_output` is `absent` with that note; Cursor's
+documented hook has no replacement field and no other surface has been checked, so it is `not-yet-investigated`
+rather than `absent`.
+
+`host_capability_term(host)` feeds the net-benefit controller: 0 for a host that can replace output in place (no
+extra retrieval turn), `UNKNOWN` for one that cannot or one nobody has investigated. The test asserts that an
+uninvestigated host is rejected by the controller with `host_capability` named, not assumed free.
+
+Nothing in the matrix was exercised against a live host binary here. `supported` means "supported by a named
+documented surface, version recorded", not "observed working".
+
+## Reconciliation, defined so it can actually close (13 Dec)
+
+Two separate checks, because only one of them needs a bill:
+
+- **`reported_usage` (checkable now).** One recorded session, the provider's own usage output for that same session
+  from a surface that exists (transcript, status line, headless JSON), and the collector's total against it with any
+  difference explained term by term. This is the check that proves a collector.
+- **`bill` (BLOCKED).** The collector's total against a provider invoice. Only meaningful on API-billed usage; on a
+  flat-rate subscription plan there is no per-token bill, so this stays blocked with that requirement stated rather
+  than quietly skipped. Its absence does not block the first check.
+
+Also pinned by test: a transcript missing `cache_creation_input_tokens` (older version) yields `cache_write = None`,
+`coverage = "partial"`, and `priced()` returns None. A session is never priced as if cache creation were free.
