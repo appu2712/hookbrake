@@ -265,7 +265,9 @@ class HookBrakeConfig:
     profit_gate: bool = False
     profit_gate_run_tokens: int = 120000   # estimate of the run's total tokens (the model's T)
     profit_gate_calls_after: int = 1       # estimate of later calls that re-read the output (N_after)
-    profit_gate_min_saving_pct: int = 95   # predicted cost ratio a compaction has to reach to be worth it
+    # Predicted cost ratio a compaction has to come in at or below (95 = a 5% cost saving). Named for what it is:
+    # the 0.5.x name `profit_gate_min_saving_pct` said the opposite of what the number does (audit finding A4).
+    profit_gate_max_cost_ratio_pct: int = 95
     # Fail-closed gate: a replacement is used only when a local token estimate says it is smaller (tokens.py).
     compact_token_gate: bool = True
     # Content-type compaction for JSON, diffs and aligned tables, gated per shape (shapes.py).
@@ -379,7 +381,7 @@ _INT_FIELDS = (
     "digest_min_chars",
     "profit_gate_run_tokens",
     "profit_gate_calls_after",
-    "profit_gate_min_saving_pct",
+    "profit_gate_max_cost_ratio_pct",
     "session_max_steps",
     "session_max_minutes",
     "session_max_same_command",
@@ -496,6 +498,18 @@ def load_config(cwd: str | Path | None = None) -> HookBrakeConfig:
                     f"invalid value for {name} in config '{global_cfg}': {global_flat[name]!r}. "
                     "Fix it; HookBrake will not guess the intended policy."
                 )
+    if "profit_gate_min_saving_pct" in global_flat:
+        # 0.5.x key, same meaning under a misleading name: carry the value over rather than silently resetting it.
+        _legacy = global_flat.pop("profit_gate_min_saving_pct")
+        if _valid("profit_gate_max_cost_ratio_pct", _legacy):
+            baseline["profit_gate_max_cost_ratio_pct"] = _legacy
+            _warn("profit_gate_min_saving_pct is now profit_gate_max_cost_ratio_pct (same value, clearer name); "
+                  "the old key still works and is being read as the new one")
+        else:
+            raise ConfigError(
+                f"invalid value for profit_gate_min_saving_pct in config '{global_cfg}': {_legacy!r}. "
+                "Fix it; HookBrake will not guess the intended policy."
+            )
     if "allow_repo_policy_overrides" in global_flat and not isinstance(global_flat["allow_repo_policy_overrides"], bool):
         raise ConfigError(
             f"invalid value for allow_repo_policy_overrides in config '{global_cfg}': "
@@ -527,7 +541,8 @@ def load_config(cwd: str | Path | None = None) -> HookBrakeConfig:
         cfg.profit_gate = True
     for _env_name, _attr in (("HOOKBRAKE_PROFIT_GATE_RUN_TOKENS", "profit_gate_run_tokens"),
                              ("HOOKBRAKE_PROFIT_GATE_CALLS_AFTER", "profit_gate_calls_after"),
-                             ("HOOKBRAKE_PROFIT_GATE_MIN_SAVING_PCT", "profit_gate_min_saving_pct")):
+                             ("HOOKBRAKE_PROFIT_GATE_MAX_COST_RATIO_PCT", "profit_gate_max_cost_ratio_pct"),
+                             ("HOOKBRAKE_PROFIT_GATE_MIN_SAVING_PCT", "profit_gate_max_cost_ratio_pct")):
         _raw = os.environ.get(_env_name)
         if _raw is None:
             continue

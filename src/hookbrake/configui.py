@@ -238,7 +238,7 @@ SETTING_INFO: Dict[str, str] = {
     "profit_gate": "Decide per output whether compacting it is predicted to save, from the counted-run cost model (off: the size threshold decides)",
     "profit_gate_run_tokens": "The run's total tokens, for the profit model's share-of-run estimate",
     "profit_gate_calls_after": "How many later calls re-read this output, for the profit model",
-    "profit_gate_min_saving_pct": "Predicted cost ratio a compaction has to reach to be worth it (95 = a 5% cost saving)",
+    "profit_gate_max_cost_ratio_pct": "Predicted cost ratio a compaction has to come in at or below (95 = a 5% cost saving)",
     "compact_token_gate": "Keep the original when the local token estimate says the replacement is not smaller",
     "compact_shapes": "Also shrink large JSON, diffs and aligned tables (each gated on the token estimate)",
     "prefetch_definitions": "Append matched definitions to rg/grep output (adds tokens; off until measured)",

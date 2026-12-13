@@ -105,12 +105,15 @@ def test_totals_accumulate_across_sessions(store, tmp_path):
 def test_scan_cache_reused(store, tmp_path):
     logs = tmp_path / "logs"
     _rollout(logs / "r1.jsonl", "/work/proj", 30_000, 5_000)
+    from hookbrake.project_report import project_identity
+
+    ident = project_identity("/work/proj")
     first = project_token_totals(store, 120, [logs])
-    assert first == {"proj": 35_000}
+    assert first == {ident: {"tokens": 35_000, "coverage": "complete"}}
     # Logs vanish: a fresh scan would find nothing, but the cache answers.
     (logs / "r1.jsonl").unlink()
     second = project_token_totals(store, 120, [logs])
-    assert second == {"proj": 35_000}
+    assert second == {ident: {"tokens": 35_000, "coverage": "complete"}}
 
 
 def test_stale_cache_rescanned(store, tmp_path):
@@ -122,7 +125,10 @@ def test_stale_cache_rescanned(store, tmp_path):
     blob["ts"] = time.time() - 10_000  # force stale
     cache.write_text(json.dumps(blob))
     _rollout(logs / "r2.jsonl", "/work/proj", 10_000, 0)
-    assert project_token_totals(store, 120, [logs]) == {"proj": 45_000}
+    from hookbrake.project_report import project_identity
+
+    assert project_token_totals(store, 120, [logs]) == {
+        project_identity("/work/proj"): {"tokens": 45_000, "coverage": "complete"}}
 
 
 def test_garbage_logs_fail_safe(store, tmp_path):
@@ -157,8 +163,14 @@ def test_hook_path_budget_deny(tmp_path, monkeypatch):
     (home / "config.toml").write_text(
         "project_budget_enabled = true\nproject_token_budget = 1\nproject_budget_warn_only = false\n"
     )
-    # seed the budget cache so no session logs are needed for this path test
-    (home / "budget-cache.json").write_text(json.dumps({"ts": 9999999999, "projects": {"proj": 10}}))
+    # seed the budget cache (current shape: canonical identity key, parser version, a real timestamp)
+    from hookbrake.project_report import project_identity
+    from hookbrake.budgets import CACHE_PARSER_VERSION
+
+    (home / "budget-cache.json").write_text(json.dumps({
+        "ts": time.time(), "parser_version": CACHE_PARSER_VERSION,
+        "projects": {project_identity(str(work)): {"tokens": 10, "coverage": "complete"}},
+    }))
     env = dict(os.environ)
     env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
     env["HOOKBRAKE_HOME"] = str(home)

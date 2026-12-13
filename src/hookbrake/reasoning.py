@@ -16,6 +16,8 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from . import usage as usage_mod
+
 
 def _iter(path: Path):
     try:
@@ -61,9 +63,11 @@ def _codex_session(records: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
             info = p.get("info")
             tot = info.get("total_token_usage") if isinstance(info, dict) else None
             if isinstance(tot, dict) and _int(tot.get("total_tokens")) >= (best or {}).get("total_tokens", -1):
-                best = {"input_tokens": _int(tot.get("input_tokens")), "cached_input_tokens": _int(tot.get("cached_input_tokens")),
-                        "output_tokens": _int(tot.get("output_tokens")), "reasoning_tokens": _int(tot.get("reasoning_output_tokens")),
-                        "total_tokens": _int(tot.get("total_tokens"))}
+                u = usage_mod.from_codex_total(tot)
+                best = {"input_tokens": u.fresh_input, "cached_input_tokens": u.cache_read,
+                        "cache_write_tokens": u.cache_write, "output_tokens": u.output,
+                        "reasoning_tokens": u.reasoning, "total_tokens": u.total,
+                        "coverage": u.coverage, "usage": u.as_dict()}
     if best is None:
         return None
     best["agent"] = "codex"
@@ -73,18 +77,17 @@ def _codex_session(records: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
 
 
 def _claude_session(records: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    per_msg: Dict[str, int] = {}
+    per_msg: Dict[str, Any] = {}
     think_chars = 0
     seen_think = set()
-    inp = cached = 0
     for i, r in enumerate(records):
         msg = r.get("message")
         if not isinstance(msg, dict) or r.get("type") != "assistant":
             continue
         mid = str(msg.get("id") or f"row{i}")
-        usage = msg.get("usage")
-        if isinstance(usage, dict):
-            per_msg[mid] = _int(usage.get("output_tokens"))
+        block = msg.get("usage")
+        if isinstance(block, dict):
+            per_msg[mid] = usage_mod.from_claude_usage(block)
         content = msg.get("content")
         if isinstance(content, list):
             for b in content:
@@ -95,10 +98,16 @@ def _claude_session(records: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
                         think_chars += len(b["thinking"])
     if not per_msg:
         return None
-    out = sum(per_msg.values())
-    return {"agent": "claude", "input_tokens": inp, "cached_input_tokens": cached, "output_tokens": out,
-            "reasoning_tokens": min(out, think_chars // 4), "total_tokens": out, "reasoning_basis": "estimated (thinking characters / 4)",
-            "effort": "not recorded"}
+    agg = None
+    for u in per_msg.values():
+        agg = u if agg is None else agg.merged(u)
+    out = agg.output
+    # The thinking-character estimate is only usable when the output count is known; otherwise it is unknown too.
+    reasoning = min(out, think_chars // 4) if out is not None else None
+    return {"agent": "claude", "input_tokens": agg.fresh_input, "cached_input_tokens": agg.cache_read,
+            "cache_write_tokens": agg.cache_write, "output_tokens": out, "reasoning_tokens": reasoning,
+            "total_tokens": agg.total, "coverage": agg.coverage, "usage": agg.as_dict(),
+            "reasoning_basis": "estimated (thinking characters / 4)", "effort": "not recorded"}
 
 
 def scan(paths: List[Path]) -> Dict[str, Any]:
@@ -117,20 +126,52 @@ def scan(paths: List[Path]) -> Dict[str, Any]:
             continue
         s["file"] = str(f)
         s["cwd"] = _cwd(recs)
-        s["reasoning_share"] = round(s["reasoning_tokens"] / s["output_tokens"], 3) if s["output_tokens"] else 0.0
+        s.setdefault("coverage", "unknown")
+        out = s.get("output_tokens")
+        rea = s.get("reasoning_tokens")
+        s["reasoning_share"] = round(rea / out, 3) if (out and rea is not None) else None
         sessions.append(s)
-    out_total = sum(s["output_tokens"] for s in sessions)
-    rea_total = sum(s["reasoning_tokens"] for s in sessions)
-    return {"sessions": sessions, "skipped_files": skipped, "output_tokens": out_total, "reasoning_tokens": rea_total,
-            "reasoning_share": round(rea_total / out_total, 3) if out_total else 0.0}
+
+    def _sum(field: str):
+        vals = [s.get(field) for s in sessions]
+        known = [v for v in vals if v is not None]
+        if not known:
+            return None, ("unknown" if sessions else "complete")
+        return sum(known), ("complete" if len(known) == len(vals) else "partial")
+
+    out_total, out_cov = _sum("output_tokens")
+    rea_total, rea_cov = _sum("reasoning_tokens")
+    in_total, in_cov = _sum("input_tokens")
+    share = round(rea_total / out_total, 3) if (rea_total is not None and out_total) else None
+    return {"sessions": sessions, "skipped_files": skipped,
+            "input_tokens": in_total, "input_coverage": in_cov,
+            "output_tokens": out_total, "output_coverage": out_cov,
+            "reasoning_tokens": rea_total, "reasoning_coverage": rea_cov,
+            "reasoning_share": share,
+            "coverage": "complete" if in_cov == out_cov == "complete" else ("unknown" if in_cov == out_cov == "unknown" else "partial")}
+
+
+def _num(value: Optional[int], coverage: str = "complete") -> str:
+    if value is None:
+        return "unknown"
+    text = f"{value:,}"
+    return text if coverage == "complete" else text + f" ({coverage} coverage)"
 
 
 def format_report(rep: Dict[str, Any]) -> str:
+    share = rep["reasoning_share"]
+    share_txt = f"{share:.0%}" if share is not None else "unknown"
     lines = ["", "=== HookBrake reasoning-token report ===",
              f"  Sessions: {len(rep['sessions'])} (skipped {rep['skipped_files']} unreadable or unknown files)",
-             f"  Output tokens: {rep['output_tokens']:,}, of which reasoning: {rep['reasoning_tokens']:,} ({rep['reasoning_share']:.0%})"]
+             f"  Output tokens: {_num(rep['output_tokens'], rep['output_coverage'])}, of which reasoning: "
+             f"{_num(rep['reasoning_tokens'], rep['reasoning_coverage'])} ({share_txt})",
+             f"  Input tokens: {_num(rep['input_tokens'], rep['input_coverage'])}"]
     for s in rep["sessions"][:20]:
-        lines.append(f"    {s['agent']:<7} output {s['output_tokens']:>9,}  reasoning {s['reasoning_tokens']:>9,} ({s['reasoning_share']:.0%}, {s['reasoning_basis']})  effort: {s['effort']}  {Path(s['file']).name}")
+        out = f"{s['output_tokens']:,}" if s.get("output_tokens") is not None else "unknown"
+        rea = f"{s['reasoning_tokens']:,}" if s.get("reasoning_tokens") is not None else "unknown"
+        share = f"{s['reasoning_share']:.0%}" if s.get("reasoning_share") is not None else "unknown"
+        lines.append(f"    {s['agent']:<7} output {out:>9}  reasoning {rea:>9} ({share}, {s['reasoning_basis']})  "
+                     f"effort: {s['effort']}  coverage: {s.get('coverage', 'unknown')}  {Path(s['file']).name}")
     lines.append("  Measure only. Whether a lower reasoning effort would give the same result is NOT tested here.")
     lines.append("")
     return "\n".join(lines)

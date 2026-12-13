@@ -621,7 +621,7 @@ def run_wrapped_command(
                 banner=False,
             )
             decision = profit_gate(len(combined), len(probe.text), cfg.profit_gate_calls_after,
-                                   cfg.profit_gate_run_tokens, cfg.profit_gate_min_saving_pct)
+                                   cfg.profit_gate_run_tokens, cfg.profit_gate_max_cost_ratio_pct)
             if not decision.compact:
                 eff_threshold = max(eff_threshold, len(combined) + 1)
         if cfg.digest_min_chars > 0 and len(combined) < cfg.digest_min_chars:
