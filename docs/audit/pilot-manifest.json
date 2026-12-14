@@ -153,5 +153,28 @@
     "free_tier": "No published limit. The account hit it after four calls in five minutes; the CLI's error text is 'You've hit your usage limit: Premium gives you more Agent usage, plus Grok Bot, Grok, and X.' So the pool is unknown but small, and any comparison has to be planned one call at a time.",
     "design_lesson": "A replacement that names the raw log's path hands the agent a route back to the full document. The artifact path now stays in the hook log only. The footer the model sees states the compaction and nothing more.",
     "not_proven": "Bare vs hooked token comparison on this host. It needs a reset usage pool and, on the evidence so far, would measure a loss: the model opened the raw log the moment it was pointed at, which costs a call and restores the content."
+  },
+  "grok_build_hook_contract_2026_12_14": {
+    "why": "The `agent` CLI installed from cursor.com is Cursor 2026.12.10 on top of the Grok Build 2.0.21 engine. Its hooks follow Grok's contract, and every fact here was read off the installed build or its shipped docs (docs/user-guide/10-hooks.md), not off a vendor web page.",
+    "config_paths_that_fire": "<project>/.grok/hooks/*.json with PascalCase event names, and ~/.grok/hooks/*.json. Verified: a PostToolUse entry in .grok/hooks fired on a run_terminal_command call.",
+    "config_paths_that_do_not": "<project>/.cursor/hooks.json is read but its entries do not run on this build: `agent inspect` reports 'hook hooks:post_tool_use[0] in <path>/.cursor/hooks.json: this Cursor hook won't run, because [features] cursor_hook_entries is off, so Grok runs none of this file's own entries'.",
+    "trust": "Project hooks need the folder trusted (--trust). A headless run counts the folder as trusted for the user's own hooks but not for project hooks.",
+    "temp_dirs": "No project hooks load when the workspace is under a shared temporary directory such as /tmp, nor in $HOME, nor at a filesystem root. Measured: a workdir under /tmp produced zero hook events; the same workdir under /downloads with --trust produced them.",
+    "event_shape": "camelCase. Common fields: hookEventName, sessionId, cwd, workspaceRoot, timestamp, permissionMode. Tool events add toolName, toolInput, toolUseId, and on PostToolUse toolResult (typed, or the model-facing text as a JSON string when it exceeds 128 KiB, with toolResultTruncated true) plus a snake_case mirror of the same fields.",
+    "mcp_tool_names": "Measured: <server>__<tool>, e.g. spec__read_catalog. Matchers use MCP:<tool_name>.",
+    "replacement_key": "hookSpecificOutput.updatedToolOutput, universal; updatedMCPToolOutput is the MCP-only alias. On an MCP tool a JSON string becomes the model-facing text verbatim. Cursor's updated_mcp_tool_output is the compatibility spelling and is not what this engine reads.",
+    "caps": "A replacement may be up to 64K characters longer than the text it replaces; additionalContext and block reasons are clipped at 10,000 characters.",
+    "measured": "One live pass: hook replaced an MCP result 15,982 -> 5,372 chars; the model then asked to open a path that exists only inside the replacement, which is evidence the replacement is what it read."
+  },
+  "pointer_policy_2026_12_14": {
+    "finding": "A digest that saves characters and then names the raw log invites the agent to read the thing it just removed. A competent agent follows pointers, so the product pays to compress and then pays again for the retrieval it invited. Measured on the free tier: the one hooked pass that produced a replacement ended with the model globbing the artifact directory named in the footer.",
+    "policy": "Default to no pointer: the model gets the compacted text and the compaction facts, never a path or a retrieve command. The artifact stays in the hook log for the operator. If the compacted text cannot answer the question, do not compact at all: compressing and pointing is the worst of both.",
+    "evidence": "pointer_policy.py, offline, no model call. small catalog 15,982 -> 5,265 chars and large spec 109,785 -> 49,289 chars; in both, every aggregate answer recomputes exactly from the compacted text alone with no pointer present. The generic log path strips the package's own footer the same way: a 25,597-character pytest log became 533 characters with all six failures preserved and no path in it."
+  },
+  "gemini_cli_path_2026_12_14": {
+    "installed": "@google/gemini-cli 0.73.0, local, no account needed to install.",
+    "hook_contract": "AfterTool. Input: tool_name, tool_input, tool_response {llmContent, returnDisplay, error}, mcp_context. Replacement is not a field: the hook returns decision 'deny' with reason, and that reason replaces the tool result the model reads. hookSpecificOutput.additionalContext appends instead. Exit 2 with stderr replaces too. MCP tools are named mcp_<server>_<tool>.",
+    "auth_without_browser": "Yes: GEMINI_API_KEY as an environment variable. The CLI's own refusal lists GEMINI_API_KEY, GOOGLE_GENAI_USE_VERTEXAI and GOOGLE_GENAI_USE_GCA as the accepted methods, so a key needs no browser and no interactive login. An AI Studio key is the free-tier route; a paid key or Vertex billing is money and was not proposed.",
+    "status": "Nothing built, nothing run, nothing spent. The Gemini adapter would be the same compactor with a different emission: decision deny plus reason."
   }
 }
