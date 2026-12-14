@@ -176,5 +176,12 @@
     "hook_contract": "AfterTool. Input: tool_name, tool_input, tool_response {llmContent, returnDisplay, error}, mcp_context. Replacement is not a field: the hook returns decision 'deny' with reason, and that reason replaces the tool result the model reads. hookSpecificOutput.additionalContext appends instead. Exit 2 with stderr replaces too. MCP tools are named mcp_<server>_<tool>.",
     "auth_without_browser": "Yes: GEMINI_API_KEY as an environment variable. The CLI's own refusal lists GEMINI_API_KEY, GOOGLE_GENAI_USE_VERTEXAI and GOOGLE_GENAI_USE_GCA as the accepted methods, so a key needs no browser and no interactive login. An AI Studio key is the free-tier route; a paid key or Vertex billing is money and was not proposed.",
     "status": "Nothing built, nothing run, nothing spent. The Gemini adapter would be the same compactor with a different emission: decision deny plus reason."
+  },
+  "decline_gates_2026_12_14": {
+    "rule": "A digest may not silently drop the one line the agent needs. Declining is a legitimate outcome; losing a failure is not.",
+    "log_route": "After the package's digest runs, every line beginning FAILED or ERROR in the original must appear in the compacted text. If one is missing, the original passes through untouched and the decision is logged as declined/would_drop_failures with the first missing line.",
+    "structured_route": "Eliding prose must leave every key, array length, number, boolean and short string identical; long strings must be replaced by the elision marker and nothing else. If any structural fact changes, the original passes through and the decision is logged as declined/structure_not_preserved with the path that differed.",
+    "evidence": "gate_test.py, offline: a healthy 25k log is compacted with all three FAILED/ERROR lines kept; a digest missing one FAILED line is refused with '1 of 3 failure lines would be dropped'; an elision-only change passes the structure gate; a dropped key and a changed number are both refused with the path named. pointer_policy.py still passes on both fixtures afterwards.",
+    "status": "Nothing live has exercised a decline, because no healthy payload has needed one yet. The gates are proven by construction and by the unit checks above, not by a run that declined."
   }
 }
