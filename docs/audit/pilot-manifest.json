@@ -97,5 +97,53 @@
     "limit_stated_plainly": "For single-cause debugging the product has no measured domain: the digest compresses an output the agent did not need to read in full, and one induced re-read costs far more than the characters saved.",
     "transparent_wrapper": "Positive finding, same date: the wrapper does not alter what a command does. Exit codes pass through (3 -> 3), a failing pytest exits 1 through the wrapper with byte-identical output (1,809 characters both arms), the PreToolUse hook returns only the rewritten command, and `codex debug prompt-input` is identical in a bare and a hook-installed copy of the same tree apart from message ids.",
     "why_the_location_line_was_rejected": "A location tells an agent where to look; it does not tell it what differed."
+  },
+  "host_result_replacement_2026_12_14": {
+    "question": "On which hosts can this product see a tool result, and replace what the model sees?",
+    "method": "Generated schema from the installed Codex app-server, the installed Cursor CLI's own bundle, the installed Gemini CLI, and each vendor's published hook documentation. Only the Codex and Cursor entries were checked against a local installation; Claude Code and Gemini rest on documentation.",
+    "table": [
+      {
+        "host": "Codex CLI 0.177.4",
+        "hook": "postToolUse",
+        "sees_the_tool_result": true,
+        "can_replace_it": false,
+        "evidence": "`codex app-server generate-json-schema --experimental` gives postToolUse output fields warning, stop, feedback, context, error and no replacement field. Measured on this box: in the guarded arm a 119,836-character MCP tool result reached the model untouched (runs/codex-mcp-2039, ratio 0.9984, both arms answered the task correctly)."
+      },
+      {
+        "host": "Claude Code",
+        "hook": "PostToolUse",
+        "sees_the_tool_result": true,
+        "can_replace_it": "unverified",
+        "evidence": "docs.claude.com/en/docs/claude-code/hooks: PostToolUse receives tool_response. No documented field replaces it. The page was truncated at 50,000 characters, so an undocumented field cannot be ruled out."
+      },
+      {
+        "host": "Cursor agent CLI 2026.12.10-bbb5732",
+        "hook": "postToolUse",
+        "sees_the_tool_result": true,
+        "can_replace_it": "MCP results only",
+        "evidence": "cursor.com/docs/agent/hooks documents updated_mcp_tool_output as replacing the tool output seen by the model, for MCP tools only. The installed CLI consumes it: in 9816.index.js the MCP path calls firePostToolUse and then, when updated_mcp_tool_output is defined, builds the replacement result; a plain string becomes one text content block. Config lives at <workspace>/.cursor/hooks.json with schema {version:1, hooks:{postToolUse:[{type:'command',command}]}}, which the CLI's own bundle writes at 4175.index.js. HTTP MCP servers are excluded because their postToolUse sees only a redacted placeholder; stdio servers are not."
+      },
+      {
+        "host": "Gemini CLI 0.73.0",
+        "hook": "AfterTool",
+        "sees_the_tool_result": true,
+        "can_replace_it": true,
+        "evidence": "docs/hooks: AfterTool can hide or replace the tool result. Installed 0.73.0 locally; it refuses to run without GEMINI_API_KEY, GOOGLE_GENAI_USE_GCA or Vertex credentials."
+      },
+      {
+        "host": "Antigravity",
+        "hook": "PostToolUse",
+        "sees_the_tool_result": true,
+        "can_replace_it": false,
+        "evidence": "The package's own adapter returns an empty JSON object for this host with the note that its PostToolUse cannot change the tool result (src/hookbrake/adapters.py, format_hook_decision)."
+      }
+    ],
+    "consequence": "Tool-result compaction, as opposed to shell-output compaction, has one host with a verified replacement channel for MCP results (Cursor, code-level) and one documented one (Gemini). On Codex, the host every arm in this manifest was measured on, a tool result cannot be replaced at all, so the measured ratios describe Bash output only."
+  },
+  "cursor_adapter_2026_12_14": {
+    "built": "A postToolUse adapter that emits updated_mcp_tool_output, with parsing from hookbrake.adapters and compaction from hookbrake.compactor. No second digest implementation.",
+    "offline_result": "Fed the live 109,785-character MCP result from the mcp-large-payload fixture, the adapter returns a 2,845-character replacement and logs orig=109,785, final=2,845, strategy=log_dedup+head_tail.",
+    "finding": "On a structured JSON document the pytest-shaped digest misfires. It read 152 lines containing words like failure and error inside description strings as failures, kept 18 of them, deduplicated repeated blocks, and kept the head and tail. The token /advisories, which the fixture's second question needs, does not survive. An agent given only the replacement must open the raw log it points at, which costs a call and restores the full content.",
+    "status": "Nothing about the replacement has been observed end to end: no signed-in run has happened, so whether Cursor reads the field and the model sees the shorter text is still unverified."
   }
 }
