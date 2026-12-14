@@ -86,5 +86,16 @@
     "pass_through_arms": "inert-hooks and wrapper-no-compaction emit the same characters as native by design; on fixtures with no secrets, redaction changes nothing, so three of the five arms measure HookBrake present and deciding nothing",
     "negative_controls_held": "the three control tasks emit 3,584 characters in both native and hookbrake: compaction left all three alone",
     "suite_at_b23469a": "1554 passed, 5 skipped (1548 before the six new tests)"
+  },
+  "domain_finding_2026_12_14": {
+    "statement": "The digest's domain is aggregate and analytical reads, where the answer exists only across the whole output. It is not single-cause debugging, where a real regression usually collapses to one root cause and is therefore greppable by construction.",
+    "evidence": [
+      "Two of the three large-output tasks that cleared the 13,483-character bar are aggregate tasks over real repository history (57,520 and 76,189 characters), where a tail sees only the last commits and a grep cannot produce a count.",
+      "The only debugging task that cleared the bar (145,197 characters, 277 failures) is the weakest of the three on the criterion that matters: 128 distinct first E lines, but a single grep finds a class and the failures share few independent causes.",
+      "A single-cause 205-failure variant was dropped for the same reason: 85,984 characters, one shared error line, so the whole read is never required."
+    ],
+    "limit_stated_plainly": "For single-cause debugging the product has no measured domain: the digest compresses an output the agent did not need to read in full, and one induced re-read costs far more than the characters saved.",
+    "transparent_wrapper": "Positive finding, same date: the wrapper does not alter what a command does. Exit codes pass through (3 -> 3), a failing pytest exits 1 through the wrapper with byte-identical output (1,809 characters both arms), the PreToolUse hook returns only the rewritten command, and `codex debug prompt-input` is identical in a bare and a hook-installed copy of the same tree apart from message ids.",
+    "why_the_location_line_was_rejected": "A location tells an agent where to look; it does not tell it what differed."
   }
 }
