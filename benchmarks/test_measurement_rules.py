@@ -8,6 +8,7 @@ answer, so it must not be copied into the project the model works in.
 
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -107,6 +108,34 @@ class TestMeasurementRules(unittest.TestCase):
         self.assertGreaterEqual(row["max_raw_output_chars"], 58_988)
         self.assertTrue(row["crossed_floor"])
         self.assertGreater(row["chars_saved_by_compaction"], 55_000)
+
+
+class TestReadFilePath(unittest.TestCase):
+    """A real PostToolUse hook sees the Read tool's result, so the hook arm must read through the compactor."""
+
+    def setUp(self):
+        self.t = tempfile.TemporaryDirectory()
+        self.addCleanup(self.t.cleanup)
+        self.task_dir = Path(self.t.name, "task")
+        self.task_dir.mkdir()
+        (self.task_dir / "big.txt").write_text("".join(f"line {i} of a file that is too big to read whole\n" for i in range(2000)))
+        self.task = {"name": "t", "dir": self.task_dir, "prompt": "x", "check": "python -c 'import sys; sys.exit(1)'", "setup": []}
+        self.work = Path(self.t.name, "work")
+        self.work.mkdir()
+        self.dest = ab.prepare(self.task, self.work, "bare")
+
+    def test_bare_arm_reads_the_whole_file(self):
+        out = ab.call_tool("read_file", {"path": "big.txt"}, self.dest, wrap=False)
+        self.assertIn("line 1999", out, "the bare arm is the raw baseline and must see the whole file")
+        self.assertNotIn("hookbrake: compacted", out)
+
+    def test_hook_arm_reads_through_the_compactor(self):
+        if shutil.which("hookbrake") is None:
+            self.skipTest("hookbrake is not on PATH; install it with `pip install -e .`")
+        out = ab.call_tool("read_file", {"path": "big.txt"}, self.dest, wrap=True)
+        self.assertIn("hookbrake: compacted", out, "the hook arm must see the digest, not the raw file")
+        self.assertNotIn("line 1000 ", out, "the middle of the file must not reach the model")
+        self.assertLess(len(out), 10_000, "the whole point is that the model sees far less than the file")
 
 
 class TestSummaryRules(unittest.TestCase):

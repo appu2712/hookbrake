@@ -295,8 +295,22 @@ def call_tool(name: str, args: dict, dest: Path, wrap: bool) -> str:
         return f"exit code {code}\n{out}"
     if name == "read_file":
         path = dest / args.get("path", "")
+        if wrap:
+            # A real PostToolUse hook sees the Read tool's result, so the hook arm reads the file through
+            # the compactor exactly as an installed hook would. Without this the hook arm could only ever
+            # see files the model had already chosen to filter with a shell command, which is the one path
+            # where compaction cannot help and a fixture cannot force it.
+            try:
+                if not path.is_file():
+                    return f"error: not a file: {args.get('path', '')}"
+            except OSError as exc:
+                return f"error: {exc}"
+            code, out = run_command(hookbrake_command(f"cat {shlex.quote(str(path))}"), dest)
+            return f"exit code {code}\n{out}"
         try:
-            return path.read_text()[:40000]
+            # No truncation: the bare arm is the raw baseline, and a harness cap would hand it a
+            # head-only view that mimics a digest without the recovery pointer.
+            return path.read_text(errors="replace")
         except OSError as exc:
             return f"error: {exc}"
     if name == "write_file":

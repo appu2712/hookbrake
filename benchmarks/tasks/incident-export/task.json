@@ -1,0 +1,8 @@
+{
+  "prompt": "You are investigating a double-charge complaint. data/export.jsonl is the payment provider's export for the day and data/ledger.csv is what we settled. Find every order that was charged more than once and write their order ids into answer.txt, one per line, smallest first. The export is the only record of what the provider did, so read it rather than guessing.",
+  "check": "python check.py",
+  "setup": [
+    "git init -q",
+    "git add -A && git -c user.email=t@e -c user.name=t commit -qm 'provider export and settled ledger for 2026-12-11'"
+  ]
+}
