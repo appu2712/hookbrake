@@ -72,3 +72,48 @@ def test_an_arm_with_no_successes_reports_no_rate(tmp_path):
     assert result.succeeded == 0
     assert result.tokens_per_successful_task is None
     assert result.provider_usage_tokens is None
+
+
+def test_each_arm_settings_name_the_switches_it_really_throws():
+    native = harness.settings_for_arm("native")
+    assert native.wrap is False and native.compact is False and native.config_overrides == {}
+
+    inert = harness.settings_for_arm("inert-hooks")
+    assert inert.wrap is True and inert.compact is False and inert.redact is False
+
+    plain = harness.settings_for_arm("wrapper-no-compaction")
+    assert plain.wrap is True and plain.compact is False and plain.redact is True
+
+    existing = harness.settings_for_arm("hookbrake")
+    assert existing.compact is True and existing.config_overrides == {}
+
+    adaptive = harness.settings_for_arm("adaptive")
+    assert adaptive.compact is True
+    assert adaptive.config_overrides == {"compact_shapes": True, "session_dedup": True}
+    assert set(adaptive.unwired) == {"repoindex", "efficiency"}
+    assert "compaction" in adaptive.always_on
+
+
+def test_the_arms_that_only_pass_through_are_declared_as_such():
+    pass_through = [name for name, spec in harness.ARMS.items()
+                    if spec["wrap"] and not harness.settings_for_arm(name).compact]
+    assert pass_through == ["inert-hooks", "wrapper-no-compaction"]
+
+
+def test_an_unknown_arm_has_no_settings():
+    with pytest.raises(ValueError):
+        harness.settings_for_arm("no-such-arm")
+
+
+def test_run_arm_hands_the_arm_settings_to_the_wrapper(tmp_path):
+    seen = {}
+
+    def fake_run(cmd, session_id="", cwd=None, compact=True, redact=True, config=None):
+        seen.update(compact=compact, redact=redact, config=config)
+        print("ok")
+        return 0
+
+    harness.run_arm([harness.Task("t", ["true"], family="testing")], arm="wrapper-no-compaction",
+                    wrap=True, cwd=str(tmp_path), session_prefix="h", runner=fake_run,
+                    compact=False, redact=True, config="CONFIG")
+    assert seen == {"compact": False, "redact": True, "config": "CONFIG"}

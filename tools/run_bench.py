@@ -22,6 +22,19 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from hookbrake import bench_tasks, harness  # noqa: E402
+from hookbrake.config import HookBrakeConfig  # noqa: E402
+
+
+def _config_for(settings: harness.ArmSettings) -> HookBrakeConfig:
+    """A fresh default config with only the arm's switched features changed.
+
+    Built from HookBrakeConfig() rather than load_config() so a developer's own ~/.hookbrake/config.toml cannot leak
+    into one arm and not another.
+    """
+    cfg = HookBrakeConfig()
+    for field_name, value in settings.config_overrides.items():
+        setattr(cfg, field_name, value)
+    return cfg
 
 
 def main(argv=None) -> int:
@@ -56,6 +69,8 @@ def main(argv=None) -> int:
         return 2
     results = []
     for arm in harness.arm_plan(args.arm or None):
+        settings = harness.settings_for_arm(str(arm["name"]))
+        config = _config_for(settings)
         for round_index in range(max(1, args.repeats)):
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
@@ -64,9 +79,15 @@ def main(argv=None) -> int:
                 res = harness.run_arm([harness.Task(name=t.name, command=list(t.command), expect_exit=t.expect_exit,
                                                     expect_substring=t.expect_substring,
                                                     family=bench_tasks.family_of(t)) for t in tasks],
-                                      arm=str(arm["name"]), wrap=bool(arm["wrap"]), cwd=str(root),
+                                      arm=str(arm["name"]), wrap=settings.wrap, cwd=str(root),
+                                      compact=settings.compact, redact=settings.redact, config=config,
                                       session_prefix=f"bench-{arm['name']}-{round_index}")
             results.append({"arm": arm["name"], "round": round_index, "tasks": res.tasks,
+                            "settings": {"wrap": settings.wrap, "compact": settings.compact,
+                                         "redact": settings.redact,
+                                         "config_overrides": dict(settings.config_overrides),
+                                         "always_on": list(settings.always_on),
+                                         "unwired": list(settings.unwired)},
                             "succeeded": res.succeeded, "failed": res.failed,
                             "chars_emitted": res.chars_emitted,
                             "tokens_emitted_local_estimate": round(res.tokens_emitted, 1),
@@ -80,10 +101,14 @@ def main(argv=None) -> int:
                           "note": "local character counts only; no provider usage was measured"}, indent=2))
     else:
         for row in results:
+            s = row["settings"]
             print(f"{row['arm']:<24} round {row['round']} tasks {row['tasks']} ok {row['succeeded']} "
                   f"failed {row['failed']} chars {row['chars_emitted']} "
                   f"local tokens/task {row['tokens_per_successful_task_local_estimate']} "
-                  f"provider_usage {row['provider_usage_tokens']}")
+                  f"provider_usage {row['provider_usage_tokens']} "
+                  f"wrap={s['wrap']} compact={s['compact']} redact={s['redact']} "
+                  f"config={s['config_overrides'] or '{}'} always_on={s['always_on'] or '()'} "
+                  f"unwired={s['unwired'] or '()'}")
         print("local estimates only: no provider usage was measured, so no session-level saving is claimed")
     return 0
 

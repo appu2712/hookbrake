@@ -57,3 +57,15 @@ def test_family_commands_are_runnable_shapes():
     for entry in commands:
         assert entry["command"][:2] == ["python3", "tools/run_bench.py"]
         assert entry["tasks"]
+
+
+def test_the_negative_control_family_is_a_family_the_runner_accepts():
+    assert "negative-control" in bench_tasks.FAMILIES
+    assert "negative-control" in harness.TASK_FAMILIES
+    assert len(bench_tasks.tasks_for("negative-control")) >= 3
+    assert bench_tasks.uncovered_families() == []
+
+
+def test_every_family_has_a_runnable_command_including_the_controls():
+    commands = bench_tasks.family_commands()
+    assert "negative-control" in {c["family"] for c in commands}

@@ -29,6 +29,67 @@ CHARS_PER_TOKEN = 4.0
 
 
 @dataclass(frozen=True)
+class ArmSettings:
+    """What an arm actually changes in the wrapper, as opposed to what its name claims.
+
+    A feature whose mechanism is always on cannot distinguish two arms, and a feature with no call site cannot be
+    measured at all. Both are recorded per arm so a row can never be read as a comparison of something that was never
+    switched on.
+    """
+    wrap: bool
+    compact: bool
+    redact: bool
+    config_overrides: Dict[str, object] = field(default_factory=dict)
+    always_on: Tuple[str, ...] = ()
+    unwired: Tuple[str, ...] = ()
+
+
+# Feature name -> how this tree can switch it.
+#   a string: the HookBrakeConfig field to set
+#   "always-on": the mechanism is in every wrapped arm, so it cannot separate two of them
+#   "unwired": no call site in the wrapper's path at this commit, so the feature cannot be measured here
+FEATURE_SWITCHES: Dict[str, str] = {
+    "compaction-off": "compact",           # the wrapper's compact flag, not a config field
+    "compaction": "always-on",
+    "candidate-pipeline": "always-on",
+    "parsers": "compact_shapes",           # diagnostics candidates are reached through the shape compactor
+    "templates": "compact_shapes",         # diagnostics.candidate_templates, same path
+    "artifact-index": "always-on",         # artifacts_dir is written whenever compaction runs
+    "repoindex": "unwired",                # nothing in the wrapper path imports it
+    "efficiency": "unwired",               # no switch and no wrapper call site at this commit
+    "dedup": "session_dedup",              # on by default; emits nothing until the four host flags are set
+}
+
+
+def settings_for_arm(name: str) -> ArmSettings:
+    """The wrapper settings an arm's declared features actually amount to, refusing an unknown arm."""
+    if name not in ARMS:
+        raise ValueError(f"unknown arm: {name}")
+    spec = ARMS[name]
+    features = tuple(spec.get("features") or ())
+    wrap = bool(spec["wrap"])
+    # `inert-hooks` means the machinery is present and every decision passes through, so it does not compact either.
+    compact = wrap and name != "inert-hooks" and "compaction-off" not in features
+    # `inert-hooks` means every decision passes through, so redaction is off as well as compaction.
+    redact = wrap and name != "inert-hooks"
+    overrides: Dict[str, object] = {}
+    always_on: List[str] = []
+    unwired: List[str] = []
+    for feature in features:
+        switch = FEATURE_SWITCHES.get(feature, "unwired")
+        if switch == "always-on":
+            always_on.append(feature)
+        elif switch == "unwired":
+            unwired.append(feature)
+        elif switch == "compact":
+            continue
+        else:
+            overrides[switch] = True
+    return ArmSettings(wrap=wrap, compact=compact, redact=redact, config_overrides=overrides,
+                       always_on=tuple(always_on), unwired=tuple(unwired))
+
+
+@dataclass(frozen=True)
 class Task:
     name: str
     command: Sequence[str]
@@ -67,7 +128,8 @@ def run_arm(tasks: Sequence[Task], *, arm: str, wrap: bool, cwd: str, session_pr
             config=None, runner: Optional[Callable[..., int]] = None,
             usage_collector: Optional[Callable[[], object]] = None,
             provider_usage: Optional[Callable[[], object]] = None,
-            session_id: str = "harness") -> ArmResult:
+            session_id: str = "harness", compact: Optional[bool] = None,
+            redact: bool = True) -> ArmResult:
     """Run every task, wrapped or not, and count what the arm cost in total."""
     from . import wrapper as _wrapper
 
@@ -77,8 +139,8 @@ def run_arm(tasks: Sequence[Task], *, arm: str, wrap: bool, cwd: str, session_pr
         buf = io.StringIO()
         try:
             with redirect_stdout(buf):
-                code = run(list(task.command), session_id=f"{session_prefix}-{i}", cwd=cwd, compact=wrap,
-                           config=config)
+                code = run(list(task.command), session_id=f"{session_prefix}-{i}", cwd=cwd,
+                           compact=wrap if compact is None else compact, redact=redact, config=config)
         except Exception as exc:  # a harness task must never abort the arm
             result.notes.append(f"{task.name}: {type(exc).__name__}: {exc}")
             code = 1
@@ -170,7 +232,7 @@ NEGATIVE_CONTROLS: List[str] = [
 # reports what a given task list does not cover rather than letting a partial run look complete.
 TASK_FAMILIES: List[str] = [
     "debugging", "implementation", "refactoring", "testing", "repository-exploration", "code-review",
-    "documentation", "infrastructure", "data-processing",
+    "documentation", "infrastructure", "data-processing", "negative-control",
 ]
 
 

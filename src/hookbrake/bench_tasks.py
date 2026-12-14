@@ -141,7 +141,8 @@ FAMILY_OF_CATEGORY: Dict[str, str] = {
 }
 
 FAMILIES: Tuple[str, ...] = ("debugging", "implementation", "refactoring", "testing", "repository-exploration",
-                             "code-review", "documentation", "infrastructure", "data-processing")
+                             "code-review", "documentation", "infrastructure", "data-processing",
+                             "negative-control")
 
 
 def family_of(task: BenchTask) -> str:
@@ -149,8 +150,15 @@ def family_of(task: BenchTask) -> str:
 
 
 def uncovered_families() -> List[str]:
-    """Families with no non-negative-control task. This is what must be empty before a run means anything."""
+    """Families with no task that can cover them. This is what must be empty before a run means anything.
+
+    A family is covered by a task that is not a negative control, except `negative-control` itself, which only a
+    negative-control task can cover. Counting controls towards ordinary families would let a family look covered by a
+    task that is designed to prove nothing was changed.
+    """
     covered = {family_of(t) for t in TASKS if not t.negative_control}
+    if any(t.negative_control for t in TASKS):
+        covered.add("negative-control")
     return [f for f in FAMILIES if f not in covered]
 
 
