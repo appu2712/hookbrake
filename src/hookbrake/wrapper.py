@@ -311,6 +311,8 @@ def _run_stream(
             artifacts_dir=cfg.artifacts_dir,
             pointer_mode=cfg.recovery_pointer,
             banner=_retrieve_banner(),
+            command=cmd_str,
+            exit_code=rc,
         )
         v2_class = command_compaction_class(cmd_str)
         if v2_class == "never" and len(combined) <= cfg.command_aware_hard_cap_chars and not digestable_log(combined):
@@ -625,6 +627,8 @@ def run_wrapped_command(
                 shapes=cfg.compact_shapes,
                 pointer_mode=cfg.recovery_pointer,
                 banner=False,
+                command=cmd_str,
+                exit_code=proc.returncode,
             )
             decision = profit_gate(len(combined), len(probe.text), cfg.profit_gate_calls_after,
                                    cfg.profit_gate_run_tokens, cfg.profit_gate_min_saving_pct)
@@ -641,6 +645,8 @@ def run_wrapped_command(
             shapes=cfg.compact_shapes,
             pointer_mode=cfg.recovery_pointer,
             banner=_retrieve_banner(),
+            command=cmd_str,
+            exit_code=proc.returncode,
         )
         if v2_unknown and (comp.original_chars <= 2 * cfg.compact_threshold_chars or comp.final_chars > int(0.6 * comp.original_chars)):
             comp = CompactionResult(text=combined, was_compacted=False, original_chars=len(combined), final_chars=len(combined), strategy="passthrough")
