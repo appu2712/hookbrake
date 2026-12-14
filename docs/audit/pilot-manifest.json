@@ -117,11 +117,11 @@
         "evidence": "docs.claude.com/en/docs/claude-code/hooks: PostToolUse receives tool_response. No documented field replaces it. The page was truncated at 50,000 characters, so an undocumented field cannot be ruled out."
       },
       {
-        "host": "Cursor agent CLI 2026.12.10-bbb5732",
-        "hook": "postToolUse",
+        "host": "Cursor agent CLI 2026.12.10-bbb5732 (engine: Grok Build 2.0.21 unified)",
+        "hook": "PostToolUse",
         "sees_the_tool_result": true,
-        "can_replace_it": "MCP results only",
-        "evidence": "cursor.com/docs/agent/hooks documents updated_mcp_tool_output as replacing the tool output seen by the model, for MCP tools only. The installed CLI consumes it: in 9816.index.js the MCP path calls firePostToolUse and then, when updated_mcp_tool_output is defined, builds the replacement result; a plain string becomes one text content block. Config lives at <workspace>/.cursor/hooks.json with schema {version:1, hooks:{postToolUse:[{type:'command',command}]}}, which the CLI's own bundle writes at 4175.index.js. HTTP MCP servers are excluded because their postToolUse sees only a redacted placeholder; stdio servers are not."
+        "can_replace_it": "MCP results, verified end to end in one direction",
+        "evidence": "Measured, not documented. Native hook files are <project>/.grok/hooks/*.json with PascalCase PostToolUse; the replacement key is hookSpecificOutput.updatedToolOutput, with updatedMCPToolOutput as its MCP alias. A .cursor/hooks.json entry does not run on this build: `agent inspect` reports 'this Cursor hook won't run, because [features] cursor_hook_entries is off, so Grok runs none of this file's own entries'. Project hooks do not load at all in a shared temp dir such as /tmp, and need the folder trusted (--trust). Measured on the mcp-small-catalog fixture: hook replaced one MCP result, 15,982 -> 5,372 chars, and the model's next action was to open a path that appears only inside the replacement text, which is direct evidence that the replacement is what the model read."
       },
       {
         "host": "Gemini CLI 0.73.0",
@@ -144,6 +144,14 @@
     "built": "A postToolUse adapter that emits updated_mcp_tool_output, with parsing from hookbrake.adapters and compaction from hookbrake.compactor. No second digest implementation.",
     "offline_result": "Fed the live 109,785-character MCP result from the mcp-large-payload fixture, the adapter returns a 2,845-character replacement and logs orig=109,785, final=2,845, strategy=log_dedup+head_tail.",
     "finding": "On a structured JSON document the pytest-shaped digest misfires. It read 152 lines containing words like failure and error inside description strings as failures, kept 18 of them, deduplicated repeated blocks, and kept the head and tail. The token /advisories, which the fixture's second question needs, does not survive. An agent given only the replacement must open the raw log it points at, which costs a call and restores the full content.",
-    "status": "Nothing about the replacement has been observed end to end: no signed-in run has happened, so whether Cursor reads the field and the model sees the shorter text is still unverified."
+    "status": "Offline checks pass: 15,982 -> 5,265 chars, all 40 records kept, all three aggregate answers recompute exactly, and compact_output alone still fails on the same payload (637 chars, 0 of 40 paths). One live pass confirmed the hook fires and the replacement reaches the model. The bare-vs-hooked comparison has not run.",
+    "emission": "hookSpecificOutput.updatedToolOutput (Grok native) plus updated_mcp_tool_output (Cursor compatibility). Both keys are sent; on MCP tools the native one is what the engine reads."
+  },
+  "cursor_host_2026_12_14_measured": {
+    "what_was_run": "One hooked print-mode pass on mcp-small-catalog (40 records, 15,982 characters) through a local stdio MCP tool, after the account was signed in on the free tier.",
+    "result": "Hook fired once: orig 15,982, final 5,372, strategy json_structure. The run then ended on the free tier's usage limit before the model produced its answer, so the model's own character count was not collected. The replacement's delivery to the model is still evidenced: the model asked to glob a path that exists only in the replacement's footer.",
+    "free_tier": "No published limit. The account hit it after four calls in five minutes; the CLI's error text is 'You've hit your usage limit: Premium gives you more Agent usage, plus Grok Bot, Grok, and X.' So the pool is unknown but small, and any comparison has to be planned one call at a time.",
+    "design_lesson": "A replacement that names the raw log's path hands the agent a route back to the full document. The artifact path now stays in the hook log only. The footer the model sees states the compaction and nothing more.",
+    "not_proven": "Bare vs hooked token comparison on this host. It needs a reset usage pool and, on the evidence so far, would measure a loss: the model opened the raw log the moment it was pointed at, which costs a call and restores the content."
   }
 }
