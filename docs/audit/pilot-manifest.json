@@ -2,20 +2,89 @@
   "pilot": "first authenticated five-arm pilot",
   "status": "not run: no authenticated usage has been spent",
   "pinned": {
-    "host": {"name": "codex", "version": "RECORD BEFORE THE FIRST TRIAL: codex --version"},
+    "host": {
+      "name": "codex",
+      "version": "codex-cli 0.177.4 (recorded 2026-12-14; the model id and reasoning setting stay unrecorded until an authenticated session exists)"
+    },
     "model": "RECORD BEFORE THE FIRST TRIAL: the model id the host reports, not a guessed name",
     "reasoning_setting": "RECORD BEFORE THE FIRST TRIAL: the host's own reasoning/effort setting",
     "repository_state": "RECORD BEFORE THE FIRST TRIAL: git rev-parse HEAD of the tree under test, plus the hookbrake commit",
     "task_instructions": "the per-family task text in src/hookbrake/bench_tasks.py, pinned by content hash before the first trial"
   },
   "arms": {
-    "A": {"name": "native", "hookbrake": "none: no hooks installed, no wrapper", "harness_arm": "native"},
-    "B": {"name": "inert hooks", "hookbrake": "hooks installed, every decision passes through", "harness_arm": "inert-hooks"},
-    "C": {"name": "wrapper without optimisation", "hookbrake": "hookbrake wrap, compaction disabled", "harness_arm": "wrapper-no-compaction"},
-    "D": {"name": "existing compaction", "hookbrake": "hookbrake wrap with compaction and the candidate pipeline", "harness_arm": "hookbrake"},
-    "E": {"name": "adaptive architecture", "hookbrake": "parsers, templates, artifact index, repoindex, efficiency, dedup", "harness_arm": "adaptive"}
+    "A": {
+      "name": "native",
+      "hookbrake": "none: no hooks installed, no wrapper",
+      "harness_arm": "native"
+    },
+    "B": {
+      "name": "inert hooks",
+      "hookbrake": "hooks installed, every decision passes through",
+      "harness_arm": "inert-hooks"
+    },
+    "C": {
+      "name": "wrapper without optimisation",
+      "hookbrake": "hookbrake wrap, compaction disabled",
+      "harness_arm": "wrapper-no-compaction"
+    },
+    "D": {
+      "name": "existing compaction",
+      "hookbrake": "hookbrake wrap with compaction and the candidate pipeline",
+      "harness_arm": "hookbrake"
+    },
+    "E": {
+      "name": "adaptive architecture",
+      "hookbrake": "parsers, templates, artifact index, repoindex, efficiency, dedup",
+      "harness_arm": "adaptive"
+    }
   },
-  "trials": {"repeats": 3, "order": "interleaved and rotated per round (harness.interleaved)", "families": ["debugging", "repository-exploration", "negative-control"]},
-  "measurements": ["total provider tokens per successful task (failed attempts included)", "fresh input tokens", "cached input tokens", "output tokens", "model calls", "tool calls", "polling", "retrieval", "runtime", "task correctness"],
-  "prohibited": ["quoting local payload compression as session-level savings", "borrowing OpenAI tokenizer measurements as evidence about Claude or Gemini", "running any arm before this manifest is filled in"]
+  "trials": {
+    "repeats": 3,
+    "order": "interleaved and rotated per round (harness.interleaved)",
+    "families": [
+      "debugging",
+      "repository-exploration",
+      "negative-control"
+    ]
+  },
+  "measurements": [
+    "total provider tokens per successful task (failed attempts included)",
+    "fresh input tokens",
+    "cached input tokens",
+    "output tokens",
+    "model calls",
+    "tool calls",
+    "polling",
+    "retrieval",
+    "runtime",
+    "task correctness"
+  ],
+  "prohibited": [
+    "quoting local payload compression as session-level savings",
+    "borrowing OpenAI tokenizer measurements as evidence about Claude or Gemini",
+    "running any arm before this manifest is filled in"
+  ],
+  "findings_before_the_first_trial": {
+    "recorded": "2026-12-14, offline, no provider usage spent",
+    "scope": "findings about the instrument, not results: none of these is a token, cost or correctness figure",
+    "arm_collapse_before_b23469a": "tools/run_bench.py passed only wrap=bool(arm['wrap']) and never applied ARMS' features, so inert-hooks, wrapper-no-compaction, hookbrake and adaptive all ran the default wrapper and emitted identical characters (46,308 each over the 10 tasks reachable then)",
+    "arm_wiring_in_b23469a": "each feature is mapped to a switch this tree has (compaction-off to the wrapper's compact flag, parsers/templates to compact_shapes, dedup to session_dedup); features that are in every wrapped arm are recorded as always_on, and features with no call site in the wrapper path as unwired",
+    "negative_controls_were_unreachable": "the negative-control family was absent from bench_tasks.FAMILIES, so --all-families silently dropped the three control tasks and --family negative-control was rejected as unknown; b23469a makes it a family",
+    "local_characters_after_b23469a": {
+      "measure": "local characters emitted over 13 tasks, one repeat; provider_usage is None on every row; this is local payload, not tokens and not savings",
+      "native": 81971,
+      "inert-hooks": 81971,
+      "wrapper-no-compaction": 81971,
+      "hookbrake": 49892,
+      "adaptive": 62755
+    },
+    "adaptive_is_worse_than_hookbrake_locally": "the adaptive arm emits more local characters than the existing compaction arm (62,755 against 49,892), because the shape compactor is the only reachable path for the parsers and templates features",
+    "unwired_in_the_wrapper_path": [
+      "repoindex",
+      "efficiency"
+    ],
+    "pass_through_arms": "inert-hooks and wrapper-no-compaction emit the same characters as native by design; on fixtures with no secrets, redaction changes nothing, so three of the five arms measure HookBrake present and deciding nothing",
+    "negative_controls_held": "the three control tasks emit 3,584 characters in both native and hookbrake: compaction left all three alone",
+    "suite_at_b23469a": "1554 passed, 5 skipped (1548 before the six new tests)"
+  }
 }
