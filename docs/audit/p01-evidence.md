@@ -157,6 +157,21 @@ The no-op control is asserted, not assumed: with compaction and redaction off, t
 the unwrapped command on stdout, stderr and exit status.
 Tests: `tests/test_p02_arm_differentiation.py` (9).
 
+## P04 (started): D1 and the bounded recovery route
+
+**D1 — `retrieve` was unbounded while the artifact store was bounded · FIXED_TESTED.** The pointer a compacted output
+offers is the model-facing recovery route, and it printed the entire raw log. `retrieval.read_window` plus
+`retrieve --offset/--limit` bound it to 20,000 characters by default, always report the total, and continue exactly
+(`offset + len(window)`); `--full` is the explicit operator export, and `--out` still writes the whole file.
+Tests: `tests/test_p04_bounded_retrieval.py` (10): bounded default with total, exact pagination reconstructing the
+stored text, explicit `--full`, JSON window fields, traversal-shaped handles refused, a symlink in the store not
+followed, missing artifact, non-UTF-8 artifact, redaction persistence (the store returns the redacted text, never the
+secret), invalid window refused.
+Not covered by this file, and where they live instead: cross-session refusal, private file modes and store-integrity
+checks are in `tests/test_artifact_security_current.py` (9); atomic write and retention in
+`tests/test_artifact_writer.py`. Cancellation and resource caps on the retrieve path are **not** covered and remain
+open.
+
 ## Still open in P01
 
 - **DecisionRecord field set** (directive 5.3). The hook path records `action`, `channel`, `delivery`, `gross_chars`,

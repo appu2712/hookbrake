@@ -23,7 +23,8 @@ from .config import ConfigError, HookBrakeConfig, _default_home, load_config
 from .firewall import check_pre_tool_firewall
 from .state import StateStore, compute_git_state_hash, stable_output_hash
 from .ledger import build_ledger, format_ledger
-from .retrieval import HandleError, read as read_handle, search_dirs as retrieval_dirs
+from .retrieval import (DEFAULT_LIMIT_CHARS, HandleError, read as read_handle, read_window as read_handle_window,
+                        search_dirs as retrieval_dirs)
 
 
 def audit_sessions(*a, **k):
@@ -1121,7 +1122,14 @@ def _handle_retrieve(args: argparse.Namespace) -> int:
     cfg = load_config()
     dirs = retrieval_dirs(cfg.artifacts_dir)
     try:
-        text = read_handle(args.handle, dirs)
+        if getattr(args, "full", False) or args.out:
+            text = read_handle(args.handle, dirs)
+            window = None
+        else:
+            _limit = getattr(args, "limit", None)
+            window = read_handle_window(args.handle, dirs, offset=getattr(args, "offset", 0),
+                                        limit=(DEFAULT_LIMIT_CHARS if _limit is None else _limit))
+            text = None if window is None else window[0]
     except HandleError as exc:
         sys.stderr.write(f"[hookbrake] Error: {exc}\n")
         return 2
@@ -1142,6 +1150,20 @@ def _handle_retrieve(args: argparse.Namespace) -> int:
             sys.stderr.write(f"[hookbrake] Error: cannot write '{target}': {exc}\n")
             return 1
         print(str(target))
+        return 0
+    if window is not None:
+        body, total, nxt = window
+        if nxt is not None:
+            sys.stderr.write(
+                f"[hookbrake] Showing characters {getattr(args, 'offset', 0):,}-"
+                f"{getattr(args, 'offset', 0) + len(body):,} of {total:,}. Continue with: "
+                f"hookbrake retrieve {args.handle} --offset {nxt}. "
+                f"Whole file (operator): hookbrake retrieve {args.handle} --full.\n")
+        if args.json:
+            print(json.dumps({"handle": args.handle, "chars": total, "offset": getattr(args, "offset", 0),
+                              "next_offset": nxt, "text": body}, indent=2))
+            return 0
+        sys.stdout.write(body)
         return 0
     if args.json:
         print(json.dumps({"handle": args.handle, "chars": len(text), "text": text}, indent=2))
@@ -1458,6 +1480,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_stats.add_argument("--json", action="store_true")
 
     p_ret = sub.add_parser("retrieve", help="Print the full original of a compacted output from its retrieve handle.", description="Print the full original of a compacted output from its retrieve handle.")
+    p_ret.add_argument("--offset", type=int, default=0, help="Start character of the window (default 0).")
+    p_ret.add_argument("--limit", type=int, default=DEFAULT_LIMIT_CHARS,
+                       help=f"Characters to show (default {DEFAULT_LIMIT_CHARS}). The whole file needs --full.")
+    p_ret.add_argument("--full", action="store_true",
+                       help="Print the whole stored output. This is the operator path: it puts the raw log in the "
+                            "model's context, which is what the compaction existed to avoid.")
     p_ret.add_argument("handle", help="Handle printed by a compacted output (hb-...).")
     p_ret.add_argument("--out", default=None, help="Write the original to this file (mode 0600) instead of stdout.")
     p_ret.add_argument("--json", action="store_true")

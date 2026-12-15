@@ -134,7 +134,7 @@ class RetrieveCliTests(Base):
 
     def test_retrieve_prints_original(self):
         handle = self._compact()
-        r = _run_cli(["retrieve", handle], self.home)
+        r = _run_cli(["retrieve", handle, "--full"], self.home)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout, LOG)
 
@@ -170,7 +170,8 @@ class HookPathTests(Base):
         note = payload["additionalContext"]
         self.assertIn("hookbrake retrieve hb-", note)
         handle = note.split("hookbrake retrieve ")[-1].strip().rstrip(".")
-        got = _run_cli(["retrieve", handle], self.home)
+        # Bounded by default since D1: a whole-document assertion is the operator export.
+        got = _run_cli(["retrieve", handle, "--full"], self.home)
         self.assertEqual(got.stdout, LOG)
 
     def test_shapes_switch_off_by_disable_env(self):
@@ -318,7 +319,8 @@ class CrossFeatureTests(Base):
         payload = json.loads(r.stdout)["hookSpecificOutput"]
         self.assertIn("hookbrake retrieve hb-", payload["additionalContext"])
         handle = payload["additionalContext"].split("hookbrake retrieve ")[-1].split()[0].rstrip(".")
-        got = _run_cli(["retrieve", handle], self.home)
+        # Bounded by default since D1: a whole-document assertion is the operator export.
+        got = _run_cli(["retrieve", handle, "--full"], self.home)
         self.assertEqual(got.stdout, doc)
         # a second, unrelated feature still behaves
         pre = {"hook_event_name": "PreToolUse", "session_id": "s2", "tool_name": "Bash",

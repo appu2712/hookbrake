@@ -61,6 +61,27 @@ def resolve(handle: str, dirs: Iterable[Path]) -> Optional[Path]:
     return None
 
 
+DEFAULT_LIMIT_CHARS = 20000
+
+
+def read_window(handle: str, dirs: Iterable[Path], offset: int = 0, limit: int = DEFAULT_LIMIT_CHARS):
+    """A bounded window of the stored text: (text, total_chars, next_offset or None), or None when unknown.
+
+    The model-facing default. A whole raw log in the model's context is the cost the compaction existed to avoid, so
+    the window is bounded, the total is always reported, and the continuation is exact: `offset + len(text)` reads
+    the next window with nothing skipped or repeated.
+    """
+    if offset < 0 or limit <= 0:
+        raise HandleError(f"invalid window: offset={offset}, limit={limit}")
+    full = read(handle, dirs)
+    if full is None:
+        return None
+    total = len(full)
+    window = full[offset:offset + limit]
+    nxt = offset + len(window)
+    return window, total, (nxt if nxt < total else None)
+
+
 def read(handle: str, dirs: Iterable[Path]) -> Optional[str]:
     """Full stored text for a handle, or None when it is unknown or unreadable."""
     path = resolve(handle, dirs)

@@ -62,6 +62,12 @@ mechanism from the shape gate it used to share. The benchmark harness turns it o
 declare it, which is what makes `template-factoring` a different arm from `diagnostic-engine` rather than the same
 arm under two names. The product default is unchanged.
 
+### `hookbrake retrieve` is bounded by default (register finding D1)
+The recovery route handed the model the whole stored log, which is the cost the compaction existed to avoid. It now
+prints a 20,000-character window, always reports the total, and continues exactly with `--offset`; `--limit` sets the
+window and `--full` is the operator export that prints everything. `--out` and `--json` keep working, with `--json`
+reporting `chars`, `offset` and `next_offset` for a window.
+
 ### Evidence
 Full suite at this change: 1,566 passed, 5 skipped, 5,357 subtests (Python 3.10.12, Linux). Before/after measured with
 `HB_SRC=<tree>/src python3 tools/p01_measure.py`, which prints each host's post-tool response and the accounting row:
