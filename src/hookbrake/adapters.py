@@ -292,6 +292,41 @@ def deny_reason_with_allow_hint(reason: str) -> str:
     return reason + " To allow it, run the command yourself, or review the rules with `hookbrake config list`."
 
 
+# Which post-tool replacement channel a host actually has, and for what purpose. The distinction is not cosmetic:
+# on a host with no channel the model keeps the original output, so nothing may be recorded as saved (directive
+# 5.1.3), and on Gemini the only way to change the result is a `decision: deny` that reports the tool as failed,
+# which the directive forbids for compression and permits only as a mandatory security action (03.8, 5.1).
+REPLACEMENT_EVIDENCE = {
+    HarnessType.CLAUDE: "documented",
+    HarnessType.CURSOR: "unverified",
+    HarnessType.GENERIC: "unverified",
+    HarnessType.GEMINI: "documented-deny",
+    HarnessType.CODEX: "none",
+    HarnessType.ANTIGRAVITY: "none",
+}
+
+
+def replacement_channel(event: HookEvent, purpose: str = "optimization") -> str:
+    """The post-tool replacement channel this host has for that purpose, or "" when it has none."""
+    if event.phase != "post_tool":
+        return ""
+    if event.harness in (HarnessType.CODEX, HarnessType.ANTIGRAVITY):
+        return ""
+    if event.harness == HarnessType.GEMINI:
+        return "deny-security" if purpose == "security" else ""
+    if event.harness == HarnessType.CLAUDE:
+        return "updatedToolOutput"
+    return "modified_output"
+
+
+def replacement_evidence(event: HookEvent) -> str:
+    """How well delivery of a replacement is established for this host: documented, unverified, or none.
+
+    None of these is `live`: no host has been asked whether the field arrives, so no record may say it did.
+    """
+    return REPLACEMENT_EVIDENCE.get(event.harness, "unverified")
+
+
 def format_hook_decision(
     event: HookEvent,
     decision: str,
@@ -299,6 +334,7 @@ def format_hook_decision(
     modified_output: Optional[str] = None,
     warning: str = "",
     rewritten_args: Optional[Dict[str, Any]] = None,
+    replacement_purpose: str = "optimization",
 ) -> Tuple[int, str]:
     """
     Format a normalized decision ('allow', 'deny', 'warn') into the target harness JSON contract.
@@ -382,10 +418,11 @@ def format_hook_decision(
                 payload["updatedMCPToolOutput"] = modified_output
         payload["hookSpecificOutput"] = hook_out
     elif event.harness == HarnessType.GEMINI:
-        # Gemini CLI AfterTool has no output-replacement field. The documented way to replace what
-        # the model sees is decision "deny" + reason ("This text replaces the tool result").
-        # https://geminicli.com/docs/hooks/reference/
-        if modified_output is not None:
+        # Gemini CLI AfterTool has no output-replacement field. The documented `decision: deny` + reason route
+        # does replace what the model sees, but it reports the tool as failed, so it is used only for a mandatory
+        # security action and never to deliver a compressed result (directive 03.8, 5.1). The optimisation route
+        # is the tail-call channel (`hookSpecificOutput.tailToolCallRequest`), which is not wired here.
+        if modified_output is not None and replacement_purpose == "security":
             payload["decision"] = "deny"
             payload["reason"] = modified_output
         if notes:

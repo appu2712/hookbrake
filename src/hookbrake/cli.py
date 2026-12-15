@@ -13,7 +13,8 @@ from pathlib import Path
 from typing import List, Optional
 
 from . import __version__
-from .adapters import HarnessType, format_hook_decision, parse_hook_event
+from .adapters import (HarnessType, format_hook_decision, parse_hook_event, replacement_channel,
+                      replacement_evidence)
 from .ceiling import CeilingReport, analyze_transcript
 from .circuit_breaker import _hash_args, check_loop_breaker
 from .caps import check_caps
@@ -54,7 +55,7 @@ def run_wrapped_command(*a, **k):
 
     return f(*a, **k)
 from .autowrap import rewrite_run_command
-from .compactor import CompactionResult, command_compaction_class, digestable_log
+from .compactor import CompactionResult, _pointer_display, command_compaction_class, digestable_log
 
 def _tool_input_command(tool_input):
     """Best-effort shell command string from a tool call's input (Bash/shell tools)."""
@@ -561,41 +562,62 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                 )
             except Exception:
                 pass
-        modified = comp.text if (comp.was_compacted or secrets_count > 0) else None
+        # What this host can actually deliver decides what may be recorded (directive 5.1.3). On a host with no
+        # post-tool replacement channel the model keeps the original output, so a compaction is not delivered and
+        # the note describing it would describe something the model cannot see. A secret is different: redaction is
+        # a mandatory security action, so on Gemini the documented deny+reason route is used for it and for nothing
+        # else (directive 03.8, 5.1).
+        purpose = "security" if secrets_count > 0 else "optimization"
+        channel = replacement_channel(event, purpose)
+        modified = comp.text if (channel and (comp.was_compacted or secrets_count > 0)) else None
         compact_note = ""
-        if comp.was_compacted and comp.artifact_path is not None:
+        if channel and comp.was_compacted and comp.artifact_path is not None:
             compact_note = (
                 f"[hookbrake] Compacted output {comp.original_chars:,} -> {comp.final_chars:,} chars "
-                f"({comp.strategy}). Raw log saved at {comp.artifact_path}"
+                f"({comp.strategy}). {_pointer_display(comp.artifact_path, config.recovery_pointer)}"
             )
             if comp.handle:
                 compact_note += f". Retrieve full output: hookbrake retrieve {comp.handle}"
         combined_note = "\n".join(p for p in (secret_warning, compact_note, injection_warning) if p)
+        if secrets_count > 0 and not channel:
+            # The secret is in the output the model is about to see and this host's post-tool hook cannot replace
+            # it. Say so on the operator's stream rather than recording a redaction that never happened.
+            sys.stderr.write(
+                f"[hookbrake] {secrets_count} secret(s) found in tool output, but this host's post-tool hook cannot "
+                "replace the result; the output was passed through unchanged. Rotate the credential.\n"
+            )
         # Fifth directive, section 10: the same gate as the wrapper, on the payload this hook will hand the host.
         if modified:
             from . import session_dedup as _dedup
             modified, _ = _dedup.apply(modified, event.session_id, config, store, command=_cmd or "")
         if store is not None:
-            # Fifth directive, section 4: the hook path is a model-visible surface, so it is accounted the way the
-            # wrapper accounts. The recorded saving is what the hook received minus what the model will see, notes
-            # included, signed so a payload that grew records a negative. Provider usage is unknown on this path.
-            payload = modified or text
-            basis = ("artifact-recoverable" if comp.artifact_path is not None
-                     else ("lossy" if comp.was_compacted else "passthrough"))
+            # Fifth directive, section 4, corrected by the sixth: the hook path is accounted on what the model will
+            # actually see, not on what the adapter generated. A payload the host ignores is a passthrough, and the
+            # note text is charged on the side it lands on: model-visible context on Claude, Cursor and generic
+            # hosts, the user's own screen on Gemini's systemMessage, nowhere at all where nothing is emitted.
+            visible = len(modified) if modified is not None else len(text)
+            model_notice = len(combined_note) if event.harness in (
+                HarnessType.CLAUDE, HarnessType.CURSOR, HarnessType.GENERIC) else 0
+            action = ("deny-for-security" if channel == "deny-security"
+                      else ("replace" if modified is not None else "passthrough"))
+            basis = ("artifact-recoverable" if (modified is not None and comp.artifact_path is not None)
+                     else ("lossy" if modified is not None else "passthrough"))
             try:
                 store.record_metric(
                     session_id=event.session_id,
                     event_type="hook_accounting",
-                    chars_saved=len(text) - len(payload) - len(combined_note),
-                    secrets_redacted=secrets_count,
-                    reason=f"basis={basis}; strategy={comp.strategy}",
+                    chars_saved=len(text) - visible - model_notice,
+                    secrets_redacted=secrets_count if modified is not None else 0,
+                    reason=(f"basis={basis}; strategy={comp.strategy}; action={action}; "
+                            f"channel={channel or 'none'}; delivery={replacement_evidence(event)}"),
                     gross_chars=len(text),
-                    overhead_chars=len(combined_note),
+                    overhead_chars=model_notice,
                     provider_usage_tokens=None,
                 )
             except Exception:
                 pass
-        code, out = format_hook_decision(event, "allow", modified_output=modified, warning=combined_note)
+        code, out = format_hook_decision(event, "allow", modified_output=modified, warning=combined_note,
+                                         replacement_purpose=purpose)
         if out:
             print(out)
         return code
