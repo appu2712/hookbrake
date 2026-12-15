@@ -1,8 +1,9 @@
 HOOKBRAKE - SUPERVISOR HANDOVER PACKAGE
 Prepared 15 December 2026
 
-Repository:   local branch directive6/p01. The figures below were measured at commit 5fba00a, which is this
-              package's own commit; adding the package changes only this text file.
+Repository:   local branch directive6/p01, tip of that branch when this package was written. Figures are
+              quoted from `git log` and `git diff --stat` against the baseline and move by a line or two as
+              documentation is edited; those two commands are authoritative, not this text.
 Baseline:     bf55aa8c37cc9f637d27f5382a3ab8cdaaa6ba69, restored from a Drive bundle and verified
 Platform:     Linux, Python 3.10.12. Windows and macOS have NOT been exercised.
 Distribution: every version was zipped to Google Drive, downloaded back and hash-verified before any run used it.
@@ -21,7 +22,7 @@ Each item is marked PRESENT, PARTIAL or ABSENT, with what exists, where it is, a
 
 1. SOURCE DIFF - PARTIAL
    What exists: 29 local commits on branch directive6/p01 since the pinned baseline, 63 files changed,
-   11,230 insertions, 54 deletions. `git diff bf55aa8..HEAD` is the complete diff; `git log --oneline
+   about 11,230 insertions and 54 deletions (the exact count moves as documentation is edited). `git diff bf55aa8..HEAD` is the complete diff; `git log --oneline
    bf55aa8..HEAD` is the commit list. Intentional deviations from the directive are recorded per phase in
    docs/audit/ (p01-evidence.md, p09-mediation.md, p11-result.md, p12-threat-model.md).
    What is absent: a remote branch or pull request for review, because no GitHub credential survived the
@@ -201,7 +202,7 @@ PART 3 - EXACT REPRODUCTION
 ====================================================================================================
 
   git log --oneline bf55aa8..HEAD                     # the 29 commits
-  git diff --stat bf55aa8..HEAD                       # 63 files, 11,230 insertions, 54 deletions
+  git diff --stat bf55aa8..HEAD                       # 63 files, ~11,230 insertions, 54 deletions
   python -m pytest -q                                 # 1700 passed, 2 skipped, 5,357 subtests, ~85s
   python tools/measure_strategies.py                  # local characters per strategy per fixture
   python tools/p11_eval.py --split dev                # controller vs best simple strategy, dev split
