@@ -14,7 +14,7 @@ from typing import List, Optional
 
 from . import __version__
 from .adapters import (HarnessType, format_hook_decision, parse_hook_event, replacement_channel,
-                      replacement_evidence)
+                      replacement_evidence, replacement_observed)
 from .ceiling import CeilingReport, analyze_transcript
 from .circuit_breaker import _hash_args, check_loop_breaker
 from .caps import check_caps
@@ -609,7 +609,8 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                     chars_saved=len(text) - visible - model_notice,
                     secrets_redacted=secrets_count if modified is not None else 0,
                     reason=(f"basis={basis}; strategy={comp.strategy}; action={action}; "
-                            f"channel={channel or 'none'}; delivery={replacement_evidence(event)}"),
+                            f"channel={channel or 'none'}; delivery={replacement_evidence(event)}"
+                            + (f"; observed={replacement_observed(event)}" if replacement_observed(event) else "")),
                     gross_chars=len(text),
                     overhead_chars=model_notice,
                     provider_usage_tokens=None,

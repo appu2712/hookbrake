@@ -39,6 +39,12 @@ this platform.
 - Tests: `tests/test_p01_replacement_channels.py` (11), plus the Gemini contract pair in
   `tests/test_adapter_contracts.py`. The new tests cannot run at `bf55aa8` because the helper they import did not
   exist there; the probe output above is the RED fixture for that revision.
+- **The security exception is a deliberate trade, not a workaround.** On Gemini, redaction still uses the deny route
+  because there is no other way to change the result on that host. Its cost, named: the tool is reported as failed
+  even though it succeeded, so the agent may retry a command that worked, and the user sees a failed tool call. That
+  costs one call. The alternative costs a credential in the model's context and the provider's logs, which cannot be
+  undone. The record distinguishes the two uses (`action=deny-for-security` versus `action=passthrough`) so nothing
+  downstream can mistake a security deny for an optimisation.
 
 ### P01-2 · The recovery pointer printed the artifact's absolute path into model context · FIXED_TESTED
 - Baseline evidence: same probe — `recovery_pointer` default `'path'`, and every host's model-visible note carried
@@ -59,6 +65,19 @@ this platform.
 - Fix (`8353357`): two pipes, a reader thread for stderr, redacted in place, never digested or held, nothing claimed
   for it; `terminal-stream` removed from `MERGED_HOSTS` because that merge no longer happens.
 - Tests: `tests/test_p01_stream_separation.py` (3), `tests/test_execution_contract.py::test_stream_mode_no_longer_merges_the_two_streams`.
+
+### P01-3b · Cursor: one channel observed once, a different channel emitted · OBSERVED_STATIC
+- What is emitted: `modified_output`, the field Cursor's hooks documentation implies but does not list (C20).
+- What was observed live, once (14 Dec 2026): Grok Build's own contract,
+  `hookSpecificOutput.updatedToolOutput` written to `.grok/hooks`, with `updatedMCPToolOutput` as the MCP alias. A
+  15,982-character MCP result came back as 5,372 and the model then globbed an artifact path that exists only in the
+  replacement's footer, so it can only have read the replacement.
+- What was never observed: the Cursor-branded `updated_mcp_tool_output` in `.cursor/hooks.json`. On that build the
+  engine refused `.cursor/hooks.json` outright because `cursor_hook_entries` was off.
+- Consequence for the record: `adapters.OBSERVED_DELIVERY` holds the observation keyed by channel, and
+  `replacement_observed()` names it next to the emitted field's own `delivery=unverified`. A live observation of one
+  channel is not evidence for another, so the emitted field is not upgraded by it.
+- Test: `tests/test_p01_replacement_channels.py::test_cursor_delivers_but_the_record_says_the_delivery_is_unverified`.
 
 ### P01-4 · The fitted profit curve was cited as evidence · CONTAINED
 - Two reported variants (`0.978·e^(−0.64X)`, `0.975·e^(−0.70X)`), no training rows in the repository, so neither can

@@ -188,7 +188,10 @@ def test_cursor_delivers_but_the_record_says_the_delivery_is_unverified(tmp_path
     assert "modified_output" in out
     rec = _accounting(tmp_path)
     assert "action=replace" in rec["reason"]
-    assert "delivery=unverified" in rec["reason"], "C20 is open: the Cursor field's delivery is not established"
+    # C20 is open for the field this adapter emits. The one live observation was Grok Build's own channel, which is
+    # not this field, so the record names both rather than lending one channel's evidence to the other.
+    assert "delivery=unverified" in rec["reason"], "the emitted Cursor field's delivery is still not established"
+    assert "observed=grok-build:hookSpecificOutput.updatedToolOutput" in rec["reason"]
 
 
 # ---------------------------------------------------------------- the pointer policy

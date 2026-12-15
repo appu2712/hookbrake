@@ -305,6 +305,23 @@ REPLACEMENT_EVIDENCE = {
     HarnessType.ANTIGRAVITY: "none",
 }
 
+# A live observation belongs to a channel, not to a host family. The one observation that exists was made on Grok
+# Build's own contract (`hookSpecificOutput.updatedToolOutput` written to `.grok/hooks`, with `updatedMCPToolOutput`
+# as the MCP alias): a 15,982-character MCP result came back as 5,372 and the model then globbed an artifact path
+# that appears only in the replacement's footer, so it can only have read the replacement. The field this adapter
+# emits for Cursor (`modified_output`) is not that channel, and the Cursor-branded `updated_mcp_tool_output` in
+# `.cursor/hooks.json` was never observed either: on that build the engine refused `.cursor/hooks.json` outright
+# because `cursor_hook_entries` was off. So a host may have an observed channel and an unverified one at once, and
+# the record says which is which rather than lending one channel's evidence to the other.
+OBSERVED_DELIVERY = {
+    "grok-build": {
+        "channel": "hookSpecificOutput.updatedToolOutput (+ updatedMCPToolOutput) via .grok/hooks",
+        "observation": "observed live once, 14 Dec 2026: 15,982 -> 5,372 characters, and the model read a path "
+                       "that exists only in the replacement's footer",
+        "host_family": HarnessType.CURSOR,
+    },
+}
+
 
 def replacement_channel(event: HookEvent, purpose: str = "optimization") -> str:
     """The post-tool replacement channel this host has for that purpose, or "" when it has none."""
@@ -317,6 +334,18 @@ def replacement_channel(event: HookEvent, purpose: str = "optimization") -> str:
     if event.harness == HarnessType.CLAUDE:
         return "updatedToolOutput"
     return "modified_output"
+
+
+def replacement_observed(event: HookEvent) -> str:
+    """The live observation that covers a channel in this host family, if one exists, named by channel.
+
+    Empty when no observation covers any channel this host uses. It never upgrades the emitted field's own evidence:
+    a channel that was seen is a different channel from the one being emitted unless the names match.
+    """
+    for name, obs in OBSERVED_DELIVERY.items():
+        if obs["host_family"] == event.harness:
+            return f"{name}:{obs['channel']}"
+    return ""
 
 
 def replacement_evidence(event: HookEvent) -> str:
