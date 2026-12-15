@@ -89,3 +89,28 @@ The table now carries the coverage column, and every row reads "kept":
 
 The gate is not a licence to switch: the switches stay withdrawn until the wrap-path rows are re-reviewed against this
 column, which is the next piece of work.
+
+## Round 2: the hook path is switched; the wrap path stays withdrawn, with reasons
+
+### Hook path - switched and green
+
+With the coverage gate in place, the hook path runs the verified candidate list and the suite is green. The two rows that
+moved last round were re-checked: both now assert the contract (a partial-view note and a recovery route, in either
+mechanism's wording) and both pass. Nothing else on the hook path moved.
+
+### Wrap path - still withdrawn, and here is what each row actually says
+
+Re-running the fifteen with the coverage gate active leaves twenty failures. Their messages group into four kinds, and
+only one of them looks like a real loss:
+
+| Group | What the diff shows | Why it is not switched |
+| --- | --- | --- |
+| Vocabulary: `hookbrake: compacted` marker (3 rows) | the render's note reads `this view is a summary ...` instead | not a loss - the note and the route are both present, but the test pins one mechanism's spelling; re-expressing it is a decision to take deliberately, not inside a switch |
+| Vocabulary: `FAILED <id>` line form (3 rows) | the render names the ids inside its share lines, not as `FAILED tests/...` | the identity survives; the canonical summary form does not. A reader can still find the id, so this is a wording change, but the wrap path is where tools that grep `FAILED` run |
+| Golden files (2 rows) | wrap stdout differs from `golden_wrap_stdout_*.txt` by ~1,910 characters | the goldens are the wrap path's pinned contract; they get regenerated with a reviewed before/after, not as a side effect of a switch |
+| **Recovery pointer missing (1 row)** | `recovery pointer missing from model-visible output` | **this one is a real regression**: on that payload the emitted view carries no pointer, so the original cannot be recovered from it. Not defensible, and it is the reason the wrap switch stays out until it is understood |
+
+The remaining rows are the profit-gate and rerun-delta assertions, which follow from the same four groups.
+
+So: the hook path is switched because every row on it is green and defended; the wrap path is not, because one row shows
+a real loss of the recovery route and the rest need deliberate re-expression rather than a bulk update.
