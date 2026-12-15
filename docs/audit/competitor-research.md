@@ -89,7 +89,21 @@ runs gamed the tests. A benchmark without a grader that can detect that measures
 Standing rule this table enforces: a hook being installed is not proof of replacement, a live replacement is not proof
 of economics, and one host's live result is not evidence for another host or another tool class.
 
-## 5. Where I think the directive is wrong
+## 5. Stated deviation from the directive (approved 15 Dec 2026)
+
+The maintainer overruled P03 on one point, and this register records it as a deviation rather than quietly reordering
+the columns:
+
+- **Deviation.** The directive orders each competitor row as identity and licence first, evaluation evidence second.
+  This register leads with mechanism and evidence and records licence as a reuse gate.
+- **Reason.** For every competitor examined here, the licence had no bearing on whether the claim could be trusted,
+  and the grader was decisive: the one batch with a trap task separated the arms by how they cheated, not by how many
+  tokens they saved. A register that leads with licence invites a reader to treat "MIT, pinned" as "credible".
+- **Consequence for P02.** The `COMPETITOR_*` arm is **UNSUPPORTED-by-construction**, not pending: on every host
+  reachable here a competitor can only be represented by its rules text, and a rules-text arm is not a mechanism arm,
+  so no ratio from it would measure the competitor's mechanism.
+
+## 5b. Where I think the directive is wrong
 
 One place. **P03's competitor list treats "verified licence" as a research output, but for this project's purpose the
 decisive question about a competitor is whether its published number has a denominator and a grader.** The directive
