@@ -294,10 +294,9 @@ def coverage_rejections() -> List[Dict[str, Any]]:
 #: The pointer a rendered candidate carries. A handle, never a filesystem path: a path in model context is the leak P01
 #: closed. The retrieval behind it is the bounded window from P04, which reports the total and pages exactly.
 RENDER_POINTER_HANDLE = ("[hookbrake: compacted {before} -> {after} chars (summary view) | retrieve full output: "
-                         "hookbrake retrieve {handle} | recover: hookbrake artifact {artifact_id} "
-                         "(bounded window; --full for the whole text)]")
-RENDER_POINTER_PATH = ("[hookbrake: compacted {before} -> {after} chars (summary view) | raw log: {path} | "
-                       "recover: hookbrake artifact {artifact_id}]")
+                         "hookbrake retrieve {handle} | recover: hookbrake artifact {artifact_id}]")
+RENDER_POINTER_PATH = ("[hookbrake: compacted {before} -> {after} chars (summary view) | "
+                       "recover: hookbrake artifact {artifact_id} | raw log: {path}]")
 
 
 def render_pointer(handle: str, *, pointer_mode: str = "handle", artifact_path: Optional[str] = None,
@@ -365,7 +364,9 @@ def diagnostics_candidates(original: str, *, artifact_path: Optional[str] = None
                                  before=len(original), after=len(body) + 1)
         pointer = render_pointer(handle, pointer_mode=pointer_mode, artifact_path=artifact_path,
                                  before=len(original), after=len(body) + 1 + len(pointer))
-        payload = body + "\n" + pointer + "\n"
+        # No trailing newline: the pointer ends the view, exactly as the digest's marker does, so the emitter does not
+        # have to guess whether one belongs and the emitted bytes end where the route does.
+        payload = body + "\n" + pointer
         preservation = ARTIFACT
         if len(payload) >= len(original):
             continue

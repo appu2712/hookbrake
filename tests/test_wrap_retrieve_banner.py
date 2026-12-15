@@ -33,15 +33,36 @@ def _wrap(env_extra, d):
 
 
 class TestWrapRetrieveBanner(unittest.TestCase):
-    def test_banner_is_first_line_on_wrap_path(self):
+    def test_the_route_appears_once_on_whichever_view_is_emitted(self):
+        """The banner exists for the digest; the render carries the route in its own last line.
+
+        Supervisor decision: the banner goes where the digest is the view, and where the render is the view its last
+        line is the route, so a second banner would be duplicated information costing characters. What must hold either
+        way is that the emitted view names the recovery route exactly once, and the handle is in it.
+        """
         with tempfile.TemporaryDirectory() as d:
             p, home = _wrap({"HOOKBRAKE_RETRIEVE_BANNER": "1"}, d)
             self.assertEqual(p.returncode, 0, p.stderr[:500])
-            first = p.stdout.splitlines()[0]
-            self.assertTrue(first.startswith("[hookbrake: this output was trimmed from "), first[:120])
-            m = re.search(r"hookbrake retrieve (hb-[0-9a-f]+)", first)
-            self.assertIsNotNone(m, "handle missing from the banner")
-            self.assertIn("Do not re-run the command", first)
+            out = p.stdout
+            lines = out.splitlines()
+            first, last = lines[0], lines[-1]
+            banner = "[hookbrake: this output was trimmed from "
+            if first.startswith(banner):
+                # Digest view: the banner is first, carries the handle, and is the only route statement.
+                self.assertIn("Do not re-run the command", first)
+                m = re.search(r"hookbrake retrieve (hb-[0-9a-f]+)", first)
+                self.assertIsNotNone(m, "handle missing from the banner")
+                self.assertEqual(out.count("hookbrake: this output was trimmed from "), 1,
+                                 "the banner is duplicated in the digest view")
+            else:
+                # Render view: the route is its last line, and no banner was bolted on as well.
+                self.assertTrue(last.startswith("[hookbrake: "), last[:160])
+                self.assertNotIn("this output was trimmed from", out,
+                                 "a banner was added on top of a view that already carries the route")
+                m = re.search(r"hookbrake retrieve (hb-[0-9a-f]+)", last)
+                self.assertIsNotNone(m, "handle missing from the render's route line")
+            self.assertEqual(len(re.findall(r"hookbrake retrieve hb-[0-9a-f]+", out)), 1,
+                             "the route must be stated once, not once per view")
             self.assertTrue(any(home.joinpath("artifacts").glob("*.log")))
 
     def test_no_banner_without_the_switch(self):

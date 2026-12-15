@@ -581,6 +581,14 @@ def _run_stream(
         _tail_cands.append(_cand.Candidate(strategy, _mandatory_tail + emit_text, len(emit_text), _pres, _art))
     if additions:
         _tail_cands.append(_cand.Candidate("additions", _tail_base + "".join(additions), len(_tail_base)))
+    if not _mandatory_tail:
+        # The renderer competes on the streamed tail too, under the same rules as the buffered path. Only when there is
+        # no mandatory prefix: a redirect marker is information the model could not otherwise see, and a candidate that
+        # dropped it would not be comparable.
+        _tail_cands.extend(_cand.diagnostics_candidates(
+            _raw_remainder or combined,
+            artifact_path=str(_tail_comp.artifact_path) if getattr(_tail_comp, "artifact_path", None) is not None else None,
+            handle=getattr(_tail_comp, "handle", None), pointer_mode=cfg.recovery_pointer))
     # The same narrow-comparison rule as the buffered path: it is only sound when every part of the payload sits in
     # the baseline's content class, so the per-character factor cancels. Otherwise the wide bound comes back.
     from . import tokens as _tokens_tail
@@ -1002,6 +1010,15 @@ def run_wrapped_command(
             candidates.append(_cand.Candidate(strategy, _compacted, len(_compacted), _pres, _art_path, _body))
         elif additions:
             candidates.append(_cand.Candidate("additions", redact_input + "".join(additions), len(redact_input)))
+        # The verified event renderer competes here on the same terms as the hook path: the same coverage gate, the
+        # same eligibility rule (a render with no recovery route is never offered), and the same pointer mode the user
+        # configured. It is offered, not appended, so the independent verifier decides whether it may win.
+        if "+rerun-delta" not in strategy:
+            # Not offered when the view carries a rerun delta: the delta says what changed since the last run and the
+            # model could not otherwise see it, so a candidate without it is not comparable to the baseline.
+            candidates.extend(_cand.diagnostics_candidates(
+                redact_input, artifact_path=_art_path, handle=getattr(_comp_obj, "handle", None),
+                pointer_mode=cfg.recovery_pointer))
         # The narrow bound is only sound when the whole emitted payload sits in the baseline's content class, so the
         # per-character factor cancels. A pointer, a warning line or an addition in another script changes the mix, and
         # then the wide bound comes back (a bound that is wrong in the permissive direction would look like a saving).

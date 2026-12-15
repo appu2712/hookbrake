@@ -241,18 +241,90 @@ def render(text: str, events: Sequence[DiagnosticEvent], *, templates: bool = Tr
     counts = _status_counts(events)
     head = (f"[hookbrake diagnostics] {len(events)} events ("
             + ", ".join(f"{n} {s}" for s, n in sorted(counts.items())) + ")")
-    return "\n".join([head] + lines + _failed_lines(events))
+    return "\n".join([head] + lines + _failed_lines(events) + _detail_lines(text) + _location_lines(text)
+                      + _summary_lines(text))
 
 
-#: How many canonical `FAILED <identity>` lines a render carries before it says how many it left out.
-MAX_FAILED_LINES = 50
+#: pytest's failure location line, e.g. `tests/test_blueprints.py:260: Failed`.
+_LOCATION_RE = re.compile(r"^[\w./\\-]+\.\w{1,5}:\d+: ")
+
+
+def _location_lines(text: str) -> List[str]:
+    """The original's `file:line: status` failure locations, verbatim, because that is where a reader goes next.
+
+    The event fields carry `at=` only when the extractor found a location; when it did not, the view would otherwise
+    drop the one thing a reader needs to open the failure. Copied unchanged rather than reconstructed.
+    """
+    seen = set()
+    out: List[str] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not _LOCATION_RE.match(stripped) or stripped in seen:
+            continue
+        seen.add(stripped)
+        out.append(stripped)
+    if not out:
+        return []
+    return ["", "failure locations (verbatim, from the original):"] + out
+
+
+#: pytest's outcome tally, e.g. `===== 1 failed, 59 passed in 0.36s =====` or `59 passed in 0.36s`.
+_SUMMARY_RE = re.compile(r"^[=\s]*\d+ (?:passed|failed|error|skipped|xfailed|xpassed|warning)", re.IGNORECASE)
+
+
+def _summary_lines(text: str) -> List[str]:
+    """The original's pytest outcome tally, verbatim: how many passed, not only how many failed.
+
+    The render's head counts the events the parser extracted, which are failures. Without the tally the view answers
+    "what failed" and not "did the rest pass", and that second question is what a reader asks next. Copied unchanged
+    from the original rather than recomputed, because the pass count is not something the parser extracted.
+    """
+    seen = set()
+    out: List[str] = []
+    for line in text.splitlines():
+        stripped = line.rstrip()
+        if not _SUMMARY_RE.match(stripped) or stripped in seen:
+            continue
+        seen.add(stripped)
+        out.append(stripped)
+    if not out:
+        return []
+    return ["", "outcome tally (verbatim, from the original):"] + out
+
+
+def _detail_lines(text: str) -> List[str]:
+    """The original's pytest detail lines, verbatim, because they are what a reader and a grep reach for.
+
+    `E   ` lines are pytest's canonical detail form - the expected/actual text, the assertion, the exception - and the
+    event fields (`e=`, `a=`, `at=`) carry their values in a compact form the reader cannot grep for. Reconstructing
+    them from the fields would be inventing text, so they are copied from the original unchanged, deduplicated in
+    order. No cap: a cap would make the anchor disappear for whatever fell past it, and the size bound is enforced
+    where it belongs - a render that is not smaller than the text it replaces is not offered.
+    """
+    seen = set()
+    out: List[str] = []
+    for line in text.splitlines():
+        if not line.lstrip().startswith("E   "):
+            continue
+        line = line.rstrip()
+        if line in seen:
+            continue
+        seen.add(line)
+        out.append(line)
+    if not out:
+        return []
+    return ["", "E lines (verbatim, for grep):"] + out
 
 
 def _failed_lines(events: Sequence[DiagnosticEvent]) -> List[str]:
-    """The canonical `FAILED <identity>` lines, because tools and people grep for exactly that.
+    """Every distinct failing identity as a canonical `FAILED <identity>` line, because tools and people grep for it.
 
     A render that named failing tests only inside its own grouped form would drop the anchor every pytest user and every
     grep expression relies on. The identities are the parser's, unchanged; only the line form is canonical.
+
+    Every identity is emitted, with no cap. A cap would mean that past some number of failures the anchor silently stops
+    existing for the ones past the line - exactly the class of loss this directive exists to prevent - and the size
+    bound is already enforced elsewhere: a render that is not smaller than the text it replaces is not offered at all.
     """
     ids: List[str] = []
     seen = set()
@@ -263,11 +335,7 @@ def _failed_lines(events: Sequence[DiagnosticEvent]) -> List[str]:
         ids.append(ev.identity)
     if not ids:
         return []
-    shown = ids[:MAX_FAILED_LINES]
-    out = ["", "FAILED (canonical form, for grep):"] + ["FAILED " + i for i in shown]
-    if len(ids) > len(shown):
-        out.append("FAILED ... and %d more, listed in the view above" % (len(ids) - len(shown)))
-    return out
+    return ["", "FAILED (canonical form, for grep):"] + ["FAILED " + i for i in ids]
 
 
 def candidate_native(text: str, events: Sequence[DiagnosticEvent]) -> Tuple[str, str]:

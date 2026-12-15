@@ -86,7 +86,7 @@ def test_the_pointer_is_a_handle_and_never_a_path(tmp_path):
     assert items, "the renderer must be offered when a stored original exists"
     pointer = cand.render_pointer(comp.handle)
     assert comp.handle in pointer
-    assert "hookbrake retrieve" in pointer and "--full" in pointer
+    assert "hookbrake retrieve" in pointer
     assert "/" not in pointer, "a filesystem path in model context is the leak P01 closed"
     assert str(tmp_path) not in items[0].payload
 
@@ -96,9 +96,10 @@ def test_the_pointer_carries_the_bounded_window_and_exact_paging(tmp_path):
 
     comp = compactor.compact_output(LOG, threshold_chars=4000, artifacts_dir=tmp_path, pointer_mode="handle")
     item = cand.diagnostics_candidates(LOG, artifact_path=str(comp.artifact_path), handle=comp.handle)[0]
-    assert "bounded window" in item.payload
-    assert "--full for the whole text" in item.payload
+    # The marker ends with the artifact id in the digest's own shape, so a reader, a parser and an existing test see the
+    # route they already know; the bounded window and --full are capabilities of that command, not pointer text.
     assert "hookbrake retrieve %s" % comp.handle in item.payload
+    assert item.payload.rstrip().endswith("artifact %s]" % comp.handle[3:])
     assert "recover: hookbrake artifact %s" % comp.handle[3:] in item.payload, "the digest's marker form is reused"
 
 
