@@ -262,7 +262,7 @@ def select(base: str, candidates: Sequence[Candidate], same_class_ok: bool = Fal
 
 def post_tool_candidates(original: str, compacted_name: str, compacted_text: str, preservation: str,
                          artifact_path: Optional[str] = None, include_diagnostics: bool = True,
-                         handle: Optional[str] = None) -> List[Candidate]:
+                         handle: Optional[str] = None, pointer_mode: str = "handle") -> List[Candidate]:
     """Every candidate a PostToolUse path may emit, for `select` to verify and admit.
 
     This is what makes the diagnostics engine and the independent verifier part of a supported execution path rather
@@ -277,7 +277,8 @@ def post_tool_candidates(original: str, compacted_name: str, compacted_text: str
     if compacted_text and compacted_text != original:
         out.append(Candidate(compacted_name, compacted_text, len(compacted_text), preservation, artifact_path))
     if include_diagnostics:
-        out.extend(diagnostics_candidates(original, artifact_path=artifact_path, handle=handle))
+        out.extend(diagnostics_candidates(original, artifact_path=artifact_path, handle=handle,
+                                          pointer_mode=pointer_mode))
     return out
 
 
@@ -292,29 +293,42 @@ def coverage_rejections() -> List[Dict[str, Any]]:
 
 #: The pointer a rendered candidate carries. A handle, never a filesystem path: a path in model context is the leak P01
 #: closed. The retrieval behind it is the bounded window from P04, which reports the total and pages exactly.
-RENDER_POINTER = ("[hookbrake: this view is a summary | retrieve full output: hookbrake retrieve {handle} | "
-                  "recover: hookbrake artifact {artifact_id} (bounded window; --full for the whole text)]")
+RENDER_POINTER_HANDLE = ("[hookbrake: compacted {before} -> {after} chars (summary view) | retrieve full output: "
+                         "hookbrake retrieve {handle} | recover: hookbrake artifact {artifact_id} "
+                         "(bounded window; --full for the whole text)]")
+RENDER_POINTER_PATH = ("[hookbrake: compacted {before} -> {after} chars (summary view) | raw log: {path} | "
+                       "recover: hookbrake artifact {artifact_id}]")
 
 
-def render_pointer(handle: str) -> str:
+def render_pointer(handle: str, *, pointer_mode: str = "handle", artifact_path: Optional[str] = None,
+                   before: Optional[int] = None, after: Optional[int] = None) -> str:
     """The recovery line for a rendered candidate, in the product's existing marker form.
 
-    Handle only, never a path (P01), and the retrieval behind it is the bounded P04 window with the total reported and
-    exact paging available. Both markers the digest uses are kept - the retrieve command and the artifact id - so a
-    reader, a test and a parser see the same route they already know.
+    The pointer follows the configured mode. In the default handle mode it names the handle and never a path (P01), and
+    the retrieval behind it is the bounded P04 window with the total reported and exact paging available. In path mode -
+    an explicit opt-in - it prints `raw log: <path>` exactly as the digest does, because a user who asked for paths in
+    model context asked for that marker, and a renderer that silently substituted a handle would be changing their
+    configuration. Both markers the digest uses are kept in both modes.
     """
     artifact_id = handle[3:] if handle.startswith("hb-") else handle
-    return RENDER_POINTER.format(handle=handle, artifact_id=artifact_id)
+    before = before if before is not None else 0
+    after = after if after is not None else 0
+    if pointer_mode == "path" and artifact_path:
+        return RENDER_POINTER_PATH.format(before=f"{before:,}", after=f"{after:,}", path=artifact_path,
+                                          artifact_id=artifact_id)
+    return RENDER_POINTER_HANDLE.format(before=f"{before:,}", after=f"{after:,}", handle=handle,
+                                        artifact_id=artifact_id)
 
 
 def diagnostics_candidates(original: str, *, artifact_path: Optional[str] = None,
-                           handle: Optional[str] = None) -> List[Candidate]:
+                           handle: Optional[str] = None,
+                           pointer_mode: str = "handle") -> List[Candidate]:
     """The diagnostics engine's candidates for one payload, for `select` to verify and admit.
 
     The event renderer is offered with the same recovery route the digest carries when a stored original exists: a
     handle-only pointer whose retrieval is the bounded P04 window with the total reported. That is what makes the two
     candidates comparable - same capability, different size - so the smaller one can win without losing anything. With
-    no stored original the renderer is offered as fact-only, and a caller that needs recovery will reject it.
+    no stored original there is no route back, so the renderer is not offered at all and the reason is recorded.
 
     A candidate that is not smaller than the original is not offered at all: pointer plus render must beat the text it
     replaces, or the original stands.
@@ -329,6 +343,13 @@ def diagnostics_candidates(original: str, *, artifact_path: Optional[str] = None
         rendered = [p for n, p in diagnostics.candidates(original) if n == "diagnostics-events" and p]
     except Exception:  # noqa: BLE001
         return []
+    if rendered and not handle:
+        # No recovery route, no render. The defect this closes: a rendered view that drops the raw text and names no
+        # handle leaves the original unreachable from what the model sees. The digest always ships a pointer, and so
+        # must anything that replaces it. A payload with no render at all is not consulted, so nothing is recorded.
+        _COVERAGE_REJECTIONS.append({"name": "diagnostics-events",
+                                     "reason": "no stored original, so a render would drop the raw text with no way back"})
+        return out
     from .coverage import gate as coverage_gate
 
     for payload in rendered:
@@ -338,11 +359,14 @@ def diagnostics_candidates(original: str, *, artifact_path: Optional[str] = None
             # the original stands, because a smaller view that hides what went wrong is not smaller, it is less.
             _COVERAGE_REJECTIONS.append({"name": "diagnostics-events", "reason": why})
             continue
-        if handle:
-            payload = payload.rstrip("\n") + "\n" + render_pointer(handle) + "\n"
-            preservation = ARTIFACT
-        else:
-            preservation = DIAGNOSTIC
+        body = payload.rstrip("\n")
+        # Two passes so the pointer can state the real before/after sizes it is part of.
+        pointer = render_pointer(handle, pointer_mode=pointer_mode, artifact_path=artifact_path,
+                                 before=len(original), after=len(body) + 1)
+        pointer = render_pointer(handle, pointer_mode=pointer_mode, artifact_path=artifact_path,
+                                 before=len(original), after=len(body) + 1 + len(pointer))
+        payload = body + "\n" + pointer + "\n"
+        preservation = ARTIFACT
         if len(payload) >= len(original):
             continue
         out.append(Candidate("diagnostics-events", payload, len(payload), preservation, artifact_path))

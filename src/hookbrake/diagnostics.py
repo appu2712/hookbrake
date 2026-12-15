@@ -241,7 +241,33 @@ def render(text: str, events: Sequence[DiagnosticEvent], *, templates: bool = Tr
     counts = _status_counts(events)
     head = (f"[hookbrake diagnostics] {len(events)} events ("
             + ", ".join(f"{n} {s}" for s, n in sorted(counts.items())) + ")")
-    return "\n".join([head] + lines)
+    return "\n".join([head] + lines + _failed_lines(events))
+
+
+#: How many canonical `FAILED <identity>` lines a render carries before it says how many it left out.
+MAX_FAILED_LINES = 50
+
+
+def _failed_lines(events: Sequence[DiagnosticEvent]) -> List[str]:
+    """The canonical `FAILED <identity>` lines, because tools and people grep for exactly that.
+
+    A render that named failing tests only inside its own grouped form would drop the anchor every pytest user and every
+    grep expression relies on. The identities are the parser's, unchanged; only the line form is canonical.
+    """
+    ids: List[str] = []
+    seen = set()
+    for ev in events:
+        if ev.status not in ("fail", "error") or not ev.identity or ev.identity in seen:
+            continue
+        seen.add(ev.identity)
+        ids.append(ev.identity)
+    if not ids:
+        return []
+    shown = ids[:MAX_FAILED_LINES]
+    out = ["", "FAILED (canonical form, for grep):"] + ["FAILED " + i for i in shown]
+    if len(ids) > len(shown):
+        out.append("FAILED ... and %d more, listed in the view above" % (len(ids) - len(shown)))
+    return out
 
 
 def candidate_native(text: str, events: Sequence[DiagnosticEvent]) -> Tuple[str, str]:

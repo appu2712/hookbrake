@@ -563,6 +563,22 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                                         artifact_path=comp.artifact_path, handle=comp.handle,
                                         preservation=comp.preservation)
 
+    if comp.was_compacted or comp.preservation:
+        from . import candidate as _cand
+
+        _pres = (_cand.LEXICAL if "json" in comp.strategy.split("+")
+                 else (_cand.ARTIFACT if (comp.artifact_path is not None or comp.preservation) else _cand.LOSSY))
+        _cands = _cand.post_tool_candidates(text, comp.strategy, comp.text, _pres,
+                                            str(comp.artifact_path) if comp.artifact_path else None,
+                                            True, comp.handle, config.recovery_pointer)
+        if _cands:
+            _sel = _cand.select(text, _cands, original=text)
+            if _sel.name != "baseline" and _sel.payload != comp.text:
+                comp = CompactionResult(text=_sel.payload, was_compacted=True, original_chars=len(text),
+                                        final_chars=len(_sel.payload), strategy=_sel.name,
+                                        artifact_path=comp.artifact_path, handle=comp.handle,
+                                        preservation=comp.preservation)
+
     if store is not None:
         try:
             store.attach_post_result(

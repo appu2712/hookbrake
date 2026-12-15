@@ -17,12 +17,28 @@ FIXTURES = ROOT / "tests" / "fixtures"
 LOG = (FIXTURES / "noisy_pytest_1fail59pass.txt").read_text(encoding="utf-8")
 
 
-def test_the_events_renderer_is_offered_and_verified():
-    items = cand.diagnostics_candidates(LOG)
+def _stored(tmp_path):
+    from hookbrake import compactor
+
+    return compactor.compact_output(LOG, threshold_chars=4000, artifacts_dir=tmp_path, pointer_mode="handle")
+
+
+def test_the_events_renderer_is_offered_and_verified(tmp_path):
+    comp = _stored(tmp_path)
+    items = cand.diagnostics_candidates(LOG, artifact_path=str(comp.artifact_path), handle=comp.handle)
     assert [i.name for i in items] == ["diagnostics-events"]
-    assert items[0].preservation == cand.DIAGNOSTIC
+    assert items[0].preservation == cand.ARTIFACT
+    assert comp.handle in items[0].payload, "a render without its recovery route is not offered"
     check = cand.verify(items[0], LOG)
     assert check.ok, check.note
+
+
+def test_a_handle_with_no_stored_artifact_is_not_a_recovery_route(tmp_path):
+    """The verifier refuses a pointer that names a handle but ships no artifact - a route back to nothing."""
+    comp = _stored(tmp_path)
+    item = cand.diagnostics_candidates(LOG, handle=comp.handle)[0]
+    check = cand.verify(item, LOG)
+    assert not check.ok and "pointer without an artifact" in check.note
 
 
 def test_the_index_is_not_offered_and_the_reason_is_recorded():
@@ -37,17 +53,21 @@ def test_a_payload_with_no_diagnostics_contributes_nothing():
     assert cand.diagnostics_candidates("") == []
 
 
-def test_the_compacted_candidate_is_included_once():
-    items = cand.post_tool_candidates(LOG, "digest", LOG[:1000], cand.LOSSY)
-    assert [i.name for i in items][0] == "digest"
+def test_the_compacted_candidate_is_included_once(tmp_path):
+    comp = _stored(tmp_path)
+    items = cand.post_tool_candidates(LOG, comp.strategy, LOG[:1000], cand.LOSSY, str(comp.artifact_path),
+                                      True, comp.handle)
+    assert [i.name for i in items][0] == comp.strategy
     assert sum(1 for i in items if i.name == "diagnostics-events") == 1
 
 
-def test_a_selection_prefers_the_verified_event_renderer_when_it_is_smaller():
-    items = cand.post_tool_candidates(LOG, "digest", LOG[:2000], cand.LOSSY)
+def test_a_selection_prefers_the_verified_event_renderer_when_it_is_smaller(tmp_path):
+    comp = _stored(tmp_path)
+    items = cand.post_tool_candidates(LOG, comp.strategy, comp.text, cand.ARTIFACT, str(comp.artifact_path),
+                                      True, comp.handle)
     sel = cand.select(LOG, items, original=LOG)
     assert sel.name == "diagnostics-events", (sel.name, sel.rejected)
-    assert len(sel.payload) < 2000
+    assert len(sel.payload) < len(comp.text)
 
 
 def test_an_events_candidate_that_loses_a_fact_is_rejected():
@@ -93,9 +113,18 @@ def test_the_render_plus_pointer_verifies_through_the_artifact(tmp_path):
     assert len(item.payload) < len(comp.text), "the render must beat the digest it competes with"
 
 
-def test_without_a_stored_original_the_renderer_is_fact_only():
-    item = cand.diagnostics_candidates(LOG)[0]
-    assert item.preservation == cand.DIAGNOSTIC and item.artifact_path is None
+def test_without_a_stored_original_the_renderer_is_not_offered_and_the_reason_is_recorded():
+    """The recovery-pointer defect, at its cause: with no stored original there is no route back.
+
+    The renderer used to be offered as fact-only in this state, and the emitted view then dropped the raw text while
+    naming no handle - the original was unreachable from anything the model could see. A view that cannot be reversed
+    is not smaller than the text it replaces. Now no route means no render, and the omission is recorded like any
+    other withheld candidate rather than passing silently.
+    """
+    assert cand.diagnostics_candidates(LOG) == []
+    reasons = cand.coverage_rejections()
+    assert [r["name"] for r in reasons] == ["diagnostics-events"]
+    assert "no way back" in reasons[0]["reason"]
 
 
 def test_a_render_that_is_not_smaller_than_the_original_is_not_offered():
