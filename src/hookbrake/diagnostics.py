@@ -321,18 +321,17 @@ def candidates(text: str, templates: Optional[bool] = None) -> List[Tuple[str, s
     events = parse(text)
     if not events:
         return []
-    out = [
+    # Two mechanisms, two names. The four renderers this used to return (templates, summary, progress, duplicates)
+    # produced byte-identical bodies on both fixtures in the corpus and differed only in a header line of 29 to 48
+    # characters, so four rows would have measured the header. Named for what they do: one indexed candidate, one
+    # event renderer. The event renderer states the counts in its header, which is the header that carried the most.
+    use_templates = TEMPLATES_ENABLED if templates is None else templates
+    events_candidate = (candidate_templates(text, events) if use_templates else candidate_summary(text, events))
+    return [
         candidate_native(text, events),
         candidate_indexed(text, events),
+        ("diagnostics-events", events_candidate[1]),
     ]
-    if (TEMPLATES_ENABLED if templates is None else templates):
-        out.append(candidate_templates(text, events))
-    out += [
-        candidate_summary(text, events),
-        candidate_progress(text, events),
-        candidate_duplicates(text, events),
-    ]
-    return out
 
 
 def facts_preserved(original: str, rendered: str) -> Tuple[bool, str]:

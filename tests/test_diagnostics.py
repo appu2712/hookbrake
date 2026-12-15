@@ -264,8 +264,9 @@ def test_all_candidates_include_the_native_baseline():
     log = _grouped_log()
     names = [n for n, _t in d.candidates(log)]
     assert names[0] == "native"
-    assert {"native", "diagnostics-indexed", "diagnostics-templates", "diagnostics-summary",
-            "diagnostics-progress", "diagnostics-duplicates"} <= set(names)
+    # Two mechanisms, not five: the four renderers this used to return had byte-identical bodies and differed only in
+    # a header line, so they are one candidate named for what it does (see diagnostics.candidates).
+    assert {"native", "diagnostics-indexed", "diagnostics-events"} <= set(names)
 
 
 def test_every_replacing_candidate_preserves_the_facts():
