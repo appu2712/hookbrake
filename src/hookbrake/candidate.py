@@ -260,6 +260,45 @@ def select(base: str, candidates: Sequence[Candidate], same_class_ok: bool = Fal
     return best
 
 
+def post_tool_candidates(original: str, compacted_name: str, compacted_text: str, preservation: str,
+                         artifact_path: Optional[str] = None, include_diagnostics: bool = True) -> List[Candidate]:
+    """Every candidate a PostToolUse path may emit, for `select` to verify and admit.
+
+    This is what makes the diagnostics engine and the independent verifier part of a supported execution path rather
+    than a candidate-only experiment: the hook builds this list, `select` verifies each entry against the original, and
+    only an admitted entry is emitted. A candidate whose facts do not survive is rejected with its reason recorded.
+
+    The diagnostics index is deliberately absent. It lost on every fixture measured (2,746 characters against 1,399 for
+    the event renderer on a 6,697-character log) and enabling it would add a pointer the model acts on for no measured
+    gain; the loss is recorded in docs/audit/preservation-levels.md rather than reversed by wiring it here.
+    """
+    out: List[Candidate] = []
+    if compacted_text and compacted_text != original:
+        out.append(Candidate(compacted_name, compacted_text, len(compacted_text), preservation, artifact_path))
+    if include_diagnostics:
+        out.extend(diagnostics_candidates(original))
+    return out
+
+
+def diagnostics_candidates(original: str) -> List[Candidate]:
+    """The diagnostics engine's candidates for one payload, for `select` to verify and admit.
+
+    The event renderer is offered; the index is not (see `post_tool_candidates`). An unparseable payload contributes
+    nothing rather than an error, because a payload the engine cannot read is simply not a diagnostic payload.
+    """
+    from . import diagnostics
+
+    out: List[Candidate] = []
+    try:
+        for name, payload in diagnostics.candidates(original):
+            if name != "diagnostics-events" or not payload or len(payload) >= len(original):
+                continue
+            out.append(Candidate(name, payload, len(payload), DIAGNOSTIC))
+    except Exception:  # noqa: BLE001
+        return []
+    return out
+
+
 class Pipeline:
     """The ten-step sequence, one method per step, shared by the buffered and streaming paths."""
 
