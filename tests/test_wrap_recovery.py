@@ -35,6 +35,9 @@ class TestWrapRecovery(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             home = Path(d) / "hb-home"
             home.mkdir()
+            # Pinned: this test reads the pointer's filesystem path, which only the path mode prints. The default is
+            # "handle" since the sixth directive; the handle route has its own coverage in test_artifact_retrieval.
+            (home / "config.toml").write_text('recovery_pointer = "path"\n', encoding="utf-8")
             fixture = FIX / "noisy_pytest_1fail59pass.txt"
             expected_raw = fixture.read_text(encoding="utf-8") + f"export key={CANARY}\n"
             self.assertGreater(len(expected_raw), 4_000)  # compaction must fire

@@ -308,9 +308,11 @@ class HookBrakeConfig:
     strict_tests: bool = False
     strict_policy: bool = False
     check_test_tampering: bool = True
-    # Model-visible recovery pointer style: "path" prints the artifact's absolute path (today's
-    # behavior); "handle" prints `hookbrake artifact <id>` instead (no local path disclosure).
-    recovery_pointer: str = "path"
+    # Model-visible recovery pointer style. "handle" (the default since the sixth directive) prints
+    # `hookbrake artifact <id>`, so no local filesystem path reaches model context; "path" prints the
+    # artifact's absolute path and is kept for users who set it explicitly. A repo config may tighten
+    # path -> handle but never loosen it back.
+    recovery_pointer: str = "handle"
     home_dir: Path = field(default_factory=_default_home)
     custom_block_patterns: List[str] = field(default_factory=list)
     # Paths and data stores the agent may never delete or overwrite (fs prefixes, ~ ok, or glob/URI patterns).

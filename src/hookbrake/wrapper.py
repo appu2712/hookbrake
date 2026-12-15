@@ -167,7 +167,10 @@ def _wrap_mode() -> str:
     return mode if mode in ("hold", "stream") else "hold"
 
 
-_POINTER_RX = _re.compile(r"artifacts/|hookbrake retrieve")
+# Both pointer forms count: the path form ("artifacts/...", "hookbrake retrieve") and the handle form
+# ("recover: hookbrake artifact <id>"), which became the default in the sixth directive. Matching only the path
+# form silently dropped every handle-mode session from the P(retrieval) denominator.
+_POINTER_RX = _re.compile(r"artifacts/|hookbrake retrieve|hookbrake artifact")
 
 
 def _record_pointer_event(store, session_id: str, payloads, verdict: str, call_id) -> None:

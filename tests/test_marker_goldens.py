@@ -178,6 +178,9 @@ class TestRealWrapStdoutGoldens(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             home = _padded_dir(d, len("/artifacts") + 1)
             home.mkdir()
+            # Pinned: this golden is the path-mode contract. The default is "handle" since the sixth directive, so
+            # the mode this file asserts has to be asked for rather than inherited.
+            (home / "config.toml").write_text('recovery_pointer = "path"\n', encoding="utf-8")
             self.assertEqual(len(str(home / "artifacts")), FIXED_ART_LEN)
             p = self._run_wrap(home, Path(d))
             self.assertEqual(p.returncode, 0, p.stderr[:500])

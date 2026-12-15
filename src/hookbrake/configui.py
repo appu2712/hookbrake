@@ -246,7 +246,7 @@ SETTING_INFO: Dict[str, str] = {
     "command_aware_compaction": "Never elide file-read/review output; compact bulk and test output only",
     "command_aware_hard_cap_chars": "Even never-elide output is head+tail capped above this many characters",
     "latency_log": "Log how long each hook call takes to ~/.hookbrake/latency.log (read with `hookbrake latency`); off by default",
-    "recovery_pointer": "How compacted output points back to the original: 'path' prints the raw-log path, 'handle' prints the retrieve command",
+    "recovery_pointer": "How compacted output points back to the original: 'handle' prints the retrieve command (default; no local path), 'path' prints the raw-log path",
     "session_max_steps": "Session cap: maximum tool calls (0 = no cap)",
     "session_max_minutes": "Session cap: maximum minutes (0 = no cap)",
     "session_max_same_command": "Session cap: maximum repeats of one command (0 = no cap)",

@@ -1,5 +1,46 @@
 # Changelog
 
+## Unreleased (sixth directive, P01)
+
+Three corrections to what HookBrake claims and to what it prints. Read the first two before upgrading: they change
+what the hook does on Gemini and what a compacted output says.
+
+### A host that cannot deliver a replacement no longer gets credited for one
+The hook recorded the compaction's character saving on every host, including hosts where the adapter emits nothing the
+host can use, so `stats` credited bytes the model kept. The record is now written against what the model will
+actually see: `action` (`replace`, `passthrough`, `deny-for-security`), `channel` and `delivery`
+(`documented`, `unverified`, `none`, never `live`), and a payload the host ignores records a passthrough with a
+non-positive net. Codex and Antigravity already returned before the pipeline ran; they still do, and the test pins
+that they record nothing at all.
+
+### Gemini's deny is a security channel only
+Gemini CLI's AfterTool has no output-replacement field. Its documented `decision: deny` + reason route does replace
+what the model sees, but it reports the tool as failed, so using it to deliver a compressed result marks a successful
+command as failed. The sixth directive forbids that (03.8, 5.1). Compaction on Gemini is now a passthrough: the hook
+emits nothing and claims nothing. Redaction still uses the deny route, because a credential reaching the model is
+worse than a false failure mark, and the record says `action=deny-for-security` when it does. The optimisation route
+on that host is the tail-call channel (`hookSpecificOutput.tailToolCallRequest`), which is not wired here.
+
+### The recovery pointer defaults to a handle, not a filesystem path
+`recovery_pointer` now defaults to `"handle"`: a compacted output says `recover: hookbrake artifact <id>` instead of
+printing the artifact's absolute path into model context. The artifact is unchanged and still under the HookBrake home
+directory; only the pointer text changes. `hookbrake config set recovery_pointer path` restores the old text, and a
+repo-local `hookbrake.toml` may still tighten `path` to `handle` but not loosen it back. The pointer detector that
+feeds the `P(retrieval)` denominator now recognises both forms; before, a handle-mode session was silently dropped
+from it.
+
+### The profit curve is recorded as unsupported
+`profit.py` carries 0.978 * exp(-0.64 X); an earlier report carries 0.975 * exp(-0.70 X). The counted rows that
+produced either are not in the repository, so neither can be reproduced. The module now says so in `FIT_PROVENANCE`,
+`profit_gate` stays off by default, and no admission or document may cite the curve as evidence.
+
+### Evidence
+Full suite at this change: 1,566 passed, 5 skipped, 5,357 subtests (Python 3.10.12, Linux). Before/after measured with
+`HB_SRC=<tree>/src python3 tools/p01_measure.py`, which prints each host's post-tool response and the accounting row:
+before, Gemini delivered a 25,377-character replacement through `deny` and recorded 29,255 characters saved, and every
+model-visible note carried the artifact's absolute path; after, Gemini records a 0-character passthrough and no note
+carries a path. These are local characters and record fields, not provider tokens.
+
 ## 0.5.3 (2026-12-11)
 
 A behaviour fix, a feature switch that finally matches its documentation, and the page corrected against a full audit. Read the first section before upgrading: it changes what the hooks do with small outputs.

@@ -76,6 +76,8 @@ class TestRealOutputInterleavedSecret(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             home = Path(d) / "hb-home"
             home.mkdir()
+            # Pinned: this test reads the artifact by its filesystem path, so it asks for the path mode explicitly.
+            (home / "config.toml").write_text('recovery_pointer = "path"\n', encoding="utf-8")
             cmdfile = Path(d) / "cmd.sh"
             cmdfile.write_text(f"cat '{self.FIXTURE}'" + chr(10), encoding="utf-8")
             env = dict(os.environ, PYTHONPATH=SRC, HOOKBRAKE_HOME=str(home))
