@@ -155,3 +155,70 @@ def test_the_two_safety_standards_disagree_only_where_facts_were_dropped(tmp_pat
     row = next(r for r in loose.candidates if r["strategy"] == "compactor")
     assert row["facts_verified"] is False, "this fixture must be the one that drops facts, or the test is inert"
     assert strict.strategy != "compactor", "the stricter standard must reject the artifact-only route here"
+
+
+# -- the third standard, candidate only --------------------------------------------------------------------------
+def test_the_default_standard_is_unchanged_and_states_nothing(tmp_path):
+    assert ctl.SAFETY_STANDARDS[0] == "declared-class"
+    text = (FIXTURES / "build_gcc_errors.txt").read_text(encoding="utf-8")
+    out = ctl.decide(text, artifacts_dir=tmp_path)
+    assert out.stated_count is None
+    assert "left out of this view" not in out.payload
+
+
+def test_declared_class_with_count_states_the_omission_and_the_route(tmp_path):
+    text = (FIXTURES / "build_gcc_errors.txt").read_text(encoding="utf-8")
+    silent = ctl.decide(text, artifacts_dir=tmp_path, safety_standard="declared-class")
+    stated = ctl.decide(text, artifacts_dir=tmp_path, safety_standard="declared-class-with-count")
+    assert stated.action == "choose" and stated.strategy == "compactor"
+    assert stated.stated_count == 139, stated.reasons
+    assert "139 diagnostic facts left out of this view" in stated.payload
+    assert "recoverable" in stated.payload
+    assert stated.chosen_chars > silent.chosen_chars, "a stated omission costs characters; that cost is counted"
+    assert stated.emitted == text, "still shadow: nothing different is emitted"
+
+
+def test_declared_class_with_count_leaves_a_clean_candidate_alone(tmp_path):
+    out = ctl.decide(PYTEST_LOG, artifacts_dir=tmp_path, safety_standard="declared-class-with-count")
+    assert out.action == "choose" and out.stated_count is None
+    assert "left out of this view" not in out.payload
+
+
+def test_declared_class_with_count_declines_when_it_cannot_read_the_count(monkeypatch, tmp_path):
+    text = (FIXTURES / "build_gcc_errors.txt").read_text(encoding="utf-8")
+    real = ctl._verify
+
+    def no_count(payload, original, strategy, handle, artifacts_dir, standard="declared-class"):
+        row = real(payload, original, strategy, handle, artifacts_dir, standard)
+        if strategy != "native" and row.get("facts_verified") is False:
+            row = {**row, "note": "the render left facts out"}   # no count to read
+        return row
+
+    monkeypatch.setattr(ctl, "_verify", no_count)
+    out = ctl.decide(text, artifacts_dir=tmp_path, safety_standard="declared-class-with-count")
+    assert out.action == "decline" and out.reasons[0] == "cannot_state_the_omission_count"
+    assert out.emitted == text
+
+
+# -- the fresh cohort: prepared and preregistered, deliberately not run ------------------------------------------
+def test_the_holdout2_cohort_regenerates_byte_for_byte():
+    import make_holdout_cohort as gen
+
+    for name, fn in gen.FILES.items():
+        on_disk = (gen.OUT / name).read_text(encoding="utf-8")
+        assert on_disk == fn(), f"{name} does not regenerate identically; the cohort would drift"
+
+
+def test_the_holdout2_cohort_is_not_reachable_from_the_evaluation_yet():
+    """The cohort must not be run until the standard is settled: the eval script must not know about it."""
+    source = (ROOT / "tools" / "p11_eval.py").read_text(encoding="utf-8")
+    assert "holdout2" not in source
+    for name in ("json_github_issues.json", "json_npm_audit.json", "table_ps_aux.txt", "table_kubectl_pods.txt"):
+        assert name not in source, "the fresh cohort must not be wired into the evaluation yet"
+
+
+def test_the_holdout2_preregistration_names_the_cohort_and_the_open_parameter():
+    doc = (ROOT / "docs" / "audit" / "p11-holdout2-preregistration.md").read_text(encoding="utf-8")
+    for needle in ("json_github_issues.json", "json_npm_audit.json", "table_ps_aux.txt", "table_kubectl_pods.txt",
+                   "NOT YET RUN", "declared-class-with-count", "run once"):
+        assert needle in doc, f"the fresh preregistration must name {needle}"

@@ -27,6 +27,7 @@ stricter numbers are a finding about what that standard lets through, not a sile
 """
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -105,6 +106,7 @@ class Choice:
     rejected: List[Dict[str, Any]] = field(default_factory=list)
     candidates: List[Dict[str, Any]] = field(default_factory=list)
     overhead_chars: int = 0
+    stated_count: Optional[int] = None
     shadow: bool = True
     mode: str = "shadow"
     elapsed_ms: float = 0.0
@@ -174,7 +176,7 @@ def _build(name: str, text: str, artifacts_dir: Optional[Path],
     return None, None
 
 
-SAFETY_STANDARDS = ("declared-class", "facts-preserved")
+SAFETY_STANDARDS = ("declared-class", "declared-class-with-count", "facts-preserved")
 
 
 def _verify(payload: str, original: str, strategy: str, handle: Optional[str],
@@ -218,6 +220,24 @@ def _verify(payload: str, original: str, strategy: str, handle: Optional[str],
                 "note": artifact_note}
     return {"verified": False, "route": "none", "artifact_verified": artifact_ok, "facts_verified": facts_ok,
             "note": facts_note or "no recovery route and no fact-level verifier for this payload"}
+
+
+_MISSING_RE = re.compile(r"(\d+) fact\(s\) missing")
+
+
+def _missing_fact_count(note: str) -> Optional[int]:
+    """How many facts the render left out, taken from the invariant's own report. None when it cannot be read."""
+    m = _MISSING_RE.search(note or "")
+    return int(m.group(1)) if m else None
+
+
+def _omission_statement(count: int, handle: str, payload: str) -> str:
+    """The stated omission: how many facts were left out, and that they are recoverable."""
+    if handle and handle in payload:
+        return ("[hookbrake: %d diagnostic facts left out of this view; all recoverable from the stored original "
+                "named above]" % count)
+    return ("[hookbrake: %d diagnostic facts left out of this view; the full original is recoverable with handle %s]"
+            % (count, handle))
 
 
 def _post_gates(row: Dict[str, Any], strategy: Strategy) -> List[Gate]:
@@ -333,9 +353,20 @@ def decide(
         strategy = next(s for s in STRATEGIES if s.name == best["strategy"])
         payload, _handle = _build(best["strategy"], original, artifacts_dir, threshold_chars)
         gates = caller_gates(ctx, strategy) + _post_gates(best, strategy)
+        stated: Optional[int] = None
+        reasons = ["verified_saving:%d_chars_via_%s" % (best["saving_chars"], best["route"])]
+        if safety_standard == "declared-class-with-count" and best.get("facts_verified") is False:
+            # The omission must be stated, not silent: a count and the recovery route travel with the payload.
+            count = _missing_fact_count(str(best.get("note", "")))
+            if count is None or not best.get("handle"):
+                return decline("cannot_state_the_omission_count", rejected=rejected, candidates=candidates)
+            statement = _omission_statement(count, str(best["handle"]), payload)
+            payload = payload.rstrip("\n") + "\n" + statement + "\n"
+            stated = count
+            reasons.append("stated_omission:%d_facts" % count)
         return Choice(action="choose", strategy=best["strategy"], payload=payload, emitted=original,
-                      reasons=["verified_saving:%d_chars_via_%s" % (best["saving_chars"], best["route"])],
-                      gates=gates, rejected=rejected, candidates=candidates, shadow=True, mode=mode,
+                      reasons=reasons, gates=gates, rejected=rejected, candidates=candidates, shadow=True, mode=mode,
+                      stated_count=stated,
                       elapsed_ms=round((time.perf_counter() - started) * 1000, 3))
     except Exception as exc:  # noqa: BLE001 - a controller fault must fall back, not propagate
         return decline("controller_exception:" + type(exc).__name__)
