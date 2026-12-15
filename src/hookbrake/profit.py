@@ -18,6 +18,14 @@ left untouched, because a digest that saves little still costs the agent a turn 
 The model is honest about its limits: leave-one-task-out mean absolute error 0.088, worst 0.356, and its two
 largest misses were both cases where the digest changed what the agent did next, which nothing here can predict.
 So the gate is a floor on expected value, not a promise about any single run.
+
+PROVENANCE, and why nothing may lean on this curve (sixth directive, section 5.2). Two versions of the fit have
+been reported: 0.978 * exp(-0.64 X), which is what the constants below implement, and 0.975 * exp(-0.70 X), which
+appears in an earlier report. The training rows are not in the repository, so neither can be reproduced, and the
+difference between them cannot be resolved by inspection. Per the directive the curve is therefore recorded as
+UNSUPPORTED rather than re-fitted or preferred, `profit_gate` stays off by default (the size threshold decides),
+and no admission, benchmark or README number may cite it as evidence. Re-fitting requires the counted rows; until
+they exist, this module is arithmetic on an unverified curve and says so.
 """
 import math
 from dataclasses import dataclass
@@ -26,6 +34,10 @@ from dataclasses import dataclass
 FRESH_INPUT_USD_PER_M = 2.00
 CACHED_INPUT_USD_PER_M = 0.10
 OUTPUT_USD_PER_M = 10.00
+
+# The fit's provenance: the counted rows that produced it are not in the repository, and a second reported variant
+# (0.975 * exp(-0.70 X)) cannot be reconciled with this one. Recorded, not hidden (see the module docstring).
+FIT_PROVENANCE = "unsupported: training rows absent, two reported variants unreconciled"
 
 CHARS_PER_TOKEN = 4.0
 # Fit on the 28 Codex comparisons.
