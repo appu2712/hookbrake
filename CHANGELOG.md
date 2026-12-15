@@ -56,6 +56,12 @@ unknown values null and named in `unknown_fields`. The benchmark harness resolve
 one pair that still collapses (`diagnostic-engine` and `template-factoring`, both reaching the diagnostics path
 through `compact_shapes`), and refuses to report a ratio between two arms that resolve identically.
 
+### Template factoring gets a switch of its own
+`diagnostics.TEMPLATES_ENABLED` (and a `templates=` argument on `diagnostics.candidates`) separates the template
+mechanism from the shape gate it used to share. The benchmark harness turns it off for every arm that does not
+declare it, which is what makes `template-factoring` a different arm from `diagnostic-engine` rather than the same
+arm under two names. The product default is unchanged.
+
 ### Evidence
 Full suite at this change: 1,566 passed, 5 skipped, 5,357 subtests (Python 3.10.12, Linux). Before/after measured with
 `HB_SRC=<tree>/src python3 tools/p01_measure.py`, which prints each host's post-tool response and the accounting row:

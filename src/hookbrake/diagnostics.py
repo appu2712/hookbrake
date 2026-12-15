@@ -305,7 +305,14 @@ def _status_counts(events: Sequence[DiagnosticEvent]) -> Dict[str, int]:
     return out
 
 
-def candidates(text: str) -> List[Tuple[str, str]]:
+# Template factoring is a mechanism of its own, and the sixth directive requires each mechanism to be evaluated
+# separately. Before this flag existed, the `template-factoring` arm and the `diagnostic-engine` arm both reached the
+# templates through `compact_shapes` and were therefore the same arm. The harness turns this off for every arm that
+# does not declare template factoring, so the arm is now a real configuration rather than a label.
+TEMPLATES_ENABLED = True
+
+
+def candidates(text: str, templates: Optional[bool] = None) -> List[Tuple[str, str]]:
     """Every applicable candidate, for the centralised controller to evaluate against the same baseline.
 
     The native text is included as the baseline candidate, so a caller that hands the whole list to the controller
@@ -314,14 +321,18 @@ def candidates(text: str) -> List[Tuple[str, str]]:
     events = parse(text)
     if not events:
         return []
-    return [
+    out = [
         candidate_native(text, events),
         candidate_indexed(text, events),
-        candidate_templates(text, events),
+    ]
+    if (TEMPLATES_ENABLED if templates is None else templates):
+        out.append(candidate_templates(text, events))
+    out += [
         candidate_summary(text, events),
         candidate_progress(text, events),
         candidate_duplicates(text, events),
     ]
+    return out
 
 
 def facts_preserved(original: str, rendered: str) -> Tuple[bool, str]:

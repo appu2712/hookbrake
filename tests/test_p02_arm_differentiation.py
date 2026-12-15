@@ -26,7 +26,7 @@ CHILD = "import sys; sys.stdout.write('out\\n'); sys.stderr.write('err\\n'); sys
 def test_every_arm_resolves_to_settings():
     for name in harness.ARMS:
         sig = harness.arm_signature(name)
-        assert isinstance(sig, tuple) and len(sig) == 6, f"{name} did not resolve to a settings signature"
+        assert isinstance(sig, tuple) and len(sig) == 7, f"{name} did not resolve to a settings signature"
 
 
 def test_no_arm_pair_collapses_without_a_declared_reason():
@@ -35,12 +35,12 @@ def test_no_arm_pair_collapses_without_a_declared_reason():
     assert undeclared == [], f"arms that resolve identically and are not declared: {undeclared}"
 
 
-def test_the_declared_collapse_is_the_only_one_and_it_is_still_real():
-    """The declared pair must still actually collapse. If it stops collapsing, the declaration is stale and must go."""
+def test_no_pair_collapses_at_all_since_template_factoring_got_its_own_switch():
+    """The pair that used to collapse now differs for a real reason: one arm runs with template factoring, one without."""
     pairs = {tuple(sorted(p)) for p in harness.collapsed_pairs()}
-    declared = {tuple(sorted(p)) for p in harness.KNOWN_COLLAPSES}
-    assert pairs == declared, f"collapses {pairs} versus declared {declared}"
-    assert ("diagnostic-engine", "template-factoring") in pairs
+    assert pairs == set(), f"arms that still resolve identically: {pairs}"
+    assert harness.KNOWN_COLLAPSES == {}, "a declaration with nothing left to declare is stale"
+    assert ("diagnostic-engine", "template-factoring") not in pairs
 
 
 def test_every_declared_collapse_carries_a_reason():
@@ -49,8 +49,9 @@ def test_every_declared_collapse_carries_a_reason():
 
 
 def test_compare_refuses_two_arms_that_resolve_identically():
-    a = harness.ArmResult(arm="diagnostic-engine", tasks=3, succeeded=3)
-    b = harness.ArmResult(arm="template-factoring", tasks=3, succeeded=3)
+    """The refusal still exists; the only pair that triggers it now is an arm compared with itself."""
+    a = harness.ArmResult(arm="hookbrake", tasks=3, succeeded=3)
+    b = harness.ArmResult(arm="hookbrake", tasks=3, succeeded=3)
     result = harness.compare(a, b)
     assert result["comparable"] is False
     assert "same settings" in result["reason"]
@@ -99,3 +100,33 @@ def test_the_no_op_arm_is_byte_identical_to_native(tmp_path):
     assert rc == native.returncode
     assert out.getvalue() == native.stdout.decode(), "the no-op arm changed stdout"
     assert err.getvalue() == native.stderr.decode(), "the no-op arm changed stderr"
+
+
+# ---------------------------------------------------------------- the template-factoring switch
+
+def test_template_factoring_has_its_own_switch_and_the_arms_differ_because_of_it():
+    from hookbrake import diagnostics
+
+    with_templates = harness.settings_for_arm("template-factoring").module_flags
+    without = harness.settings_for_arm("hookbrake").module_flags
+    assert with_templates.get("diagnostics.TEMPLATES_ENABLED") is True
+    assert without.get("diagnostics.TEMPLATES_ENABLED") is False
+    assert harness.arm_signature("template-factoring") != harness.arm_signature("diagnostic-engine")
+
+
+def test_the_switch_actually_removes_the_template_candidate():
+    """Not just a different signature: with the flag off the template candidate is not generated at all."""
+    from hookbrake import diagnostics
+
+    log = "============================= test session starts =============================\n" + "\n".join(
+        f"tests/test_m.py::test_{i} ____\n    def test_{i}():\nE   assert {i} == {i + 1}\n"
+        f"tests/test_m.py:{100 + i}: AssertionError" for i in range(4)) + \
+        "\n=========================== short test summary info ===========================\n" + \
+        "\n".join(f"FAILED tests/test_m.py::test_{i} - AssertionError" for i in range(4)) + \
+        "\n4 failed in 0.12s\n"
+    names_on = [n for n, _ in diagnostics.candidates(log, templates=True)]
+    names_off = [n for n, _ in diagnostics.candidates(log, templates=False)]
+    assert names_on != names_off, "the switch changed no candidate"
+    removed = set(names_on) - set(names_off)
+    assert len(removed) == 1, f"the switch removed {removed}"
+    assert set(names_off) <= set(names_on)

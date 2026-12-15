@@ -113,7 +113,17 @@ verification status, provider usage) are null, and `unknown_fields` names them. 
 `characters-only` on this path: a character count is never written as a token count.
 Tests: `tests/test_decision_record.py` (6), including one that drives the real hook and reads the stored record.
 
-### Tokenizer calibration · BLOCKED
+### Tokenizer calibration · REPRODUCED (was BLOCKED, authorized 15 Dec 2026)
+With `tiktoken` 0.14.0 installed and its encoding files fetched once (3.5 MB cached under `/tmp/data-gym-cache`),
+`python tools/measure_tokenizer_error.py gpt-4o` reproduces the fourth directive's table exactly: n=16, median
+absolute error 14.6%, worst 89.5%, signed range -43.5% to +89.5%, per-class medians cjk 89.5%, emoji 41.7%,
+source_code 6.6%, structured 14.7%, unicode 18.6%. The bias is content-class dependent, structured data is the one
+class the heuristic understates, and CJK is overestimated by nearly 2x. Nothing here is a provider token count: it is
+the heuristic versus one exact local tokenizer on a payload.
+Side effect worth knowing: with the extra installed, three tests that skip without it now run (suite skips went from
+5 to 2).
+
+### Tokenizer calibration, earlier state · BLOCKED
 Reproducing the fourth directive's error table needs `tiktoken` and its encoding files (about 3.6 MB fetched from
 OpenAI's public blob storage on first use). The directive requires an optional tokenizer install and its asset fetch
 to be explicitly authorized, and no such authorization exists in this task, so the table in
@@ -124,7 +134,17 @@ to be explicitly authorized, and no such authorization exists in this task, so t
 `python -m build --sdist` → `hookbrake-0.5.3.tar.gz` (560,617 bytes); installed into a fresh venv from the sdist;
 `hookbrake --version` 0.5.3; `install --grok` refused with the experimental message, as designed.
 
-### P02 offline arm differentiation · DONE for the check, one collapse declared
+### P02 offline arm differentiation · DONE, and the collapse is closed
+Template factoring now has its own switch (`diagnostics.TEMPLATES_ENABLED`, plus a `templates=` argument on
+`diagnostics.candidates`). The harness turns it **off** for every arm that does not declare it, so
+`template-factoring` is a real configuration rather than a label, and `diagnostic-engine` differs from it because of
+the mechanism, not because of a threshold. `harness.KNOWN_COLLAPSES` is now empty and a test asserts no pair
+collapses at all. The product default is unchanged (`TEMPLATES_ENABLED = True`); only the arm's configuration
+differs.
+Whether the two mechanisms *pay* differently is a separate question this phase does not answer: that needs the live
+harness, and the offline check only proves the arms are now different mechanisms.
+
+### P02 offline arm differentiation, first pass
 `harness.arm_signature()` resolves every arm to the settings it actually produces; `collapsed_pairs()` and
 `undeclared_collapses()` make the harness self-checking, and `compare()` now refuses a ratio between two arms that
 resolve identically instead of printing a number that measures nothing.

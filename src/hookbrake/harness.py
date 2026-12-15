@@ -42,6 +42,7 @@ class ArmSettings:
     config_overrides: Dict[str, object] = field(default_factory=dict)
     always_on: Tuple[str, ...] = ()
     unwired: Tuple[str, ...] = ()
+    module_flags: Dict[str, bool] = field(default_factory=dict)
 
 
 # Feature name -> how this tree can switch it.
@@ -53,7 +54,7 @@ FEATURE_SWITCHES: Dict[str, str] = {
     "compaction": "always-on",
     "candidate-pipeline": "always-on",
     "parsers": "compact_shapes",           # diagnostics candidates are reached through the shape compactor
-    "templates": "compact_shapes",         # diagnostics.candidate_templates, same path
+    "templates": "module:diagnostics.TEMPLATES_ENABLED",  # a mechanism with its own switch, not the shape gate
     "artifact-index": "always-on",         # artifacts_dir is written whenever compaction runs
     "repoindex": "unwired",                # nothing in the wrapper path imports it
     "efficiency": "unwired",               # no switch and no wrapper call site at this commit
@@ -75,6 +76,7 @@ def settings_for_arm(name: str) -> ArmSettings:
     overrides: Dict[str, object] = {}
     always_on: List[str] = []
     unwired: List[str] = []
+    module_flags: Dict[str, bool] = {}
     for feature in features:
         switch = FEATURE_SWITCHES.get(feature, "unwired")
         if switch == "always-on":
@@ -83,25 +85,31 @@ def settings_for_arm(name: str) -> ArmSettings:
             unwired.append(feature)
         elif switch == "compact":
             continue
+        elif switch.startswith("module:"):
+            module_flags[switch[len("module:"):]] = True
         else:
             overrides[switch] = True
+    if wrap and "templates" not in features:
+        # Every arm that does not declare template factoring runs without it, so the declaring arm is genuinely
+        # different rather than differently labelled. The product default stays on; this is the arm's configuration.
+        module_flags.setdefault("diagnostics.TEMPLATES_ENABLED", False)
     return ArmSettings(wrap=wrap, compact=compact, redact=redact, config_overrides=overrides,
-                       always_on=tuple(always_on), unwired=tuple(unwired))
+                       always_on=tuple(always_on), unwired=tuple(unwired), module_flags=module_flags)
 
 
 def arm_signature(name: str) -> tuple:
     """What an arm actually resolves to. Two arms with the same signature are the same arm, whatever they are called."""
     s = settings_for_arm(name)
-    return (s.wrap, s.compact, s.redact, tuple(sorted(s.config_overrides.items())), s.always_on, s.unwired)
+    return (s.wrap, s.compact, s.redact, tuple(sorted(s.config_overrides.items())), s.always_on, s.unwired,
+            tuple(sorted(s.module_flags.items())))
 
 
 # Pairs that resolve identically at this commit, with the reason. Declared rather than hidden: an arm that claims to
 # differ and does not is the defect the fifth directive's harness correction was about, so the pair is named here and
 # `compare` refuses to treat it as a comparison. Removing an entry is only honest once the pair actually differs.
 KNOWN_COLLAPSES: Dict[tuple, str] = {
-    ("diagnostic-engine", "template-factoring"):
-        "both declare a feature that reaches the diagnostics path through the same switch (compact_shapes), so at "
-        "this commit they are one arm; separating them needs a switch for the template factoring on its own",
+    # Empty at this commit. The one entry was ("diagnostic-engine", "template-factoring"), which both reached the
+    # diagnostics path through compact_shapes; template factoring now has its own switch and the pair differs.
 }
 
 
@@ -157,6 +165,18 @@ class ArmResult:
         return self.tokens_emitted / self.succeeded
 
 
+def apply_arm_flags(arm: str) -> None:
+    """Set the module-level switches an arm's features name, so the arm runs what it says it runs."""
+    from . import diagnostics
+
+    if arm not in ARMS:  # an ad-hoc arm name in a test or a runner script sets no flags
+        return
+    for flag, value in settings_for_arm(arm).module_flags.items():
+        module_name, _, attr = flag.partition(".")
+        if module_name == "diagnostics" and attr == "TEMPLATES_ENABLED":
+            diagnostics.TEMPLATES_ENABLED = bool(value)
+
+
 def run_arm(tasks: Sequence[Task], *, arm: str, wrap: bool, cwd: str, session_prefix: str,
             config=None, runner: Optional[Callable[..., int]] = None,
             usage_collector: Optional[Callable[[], object]] = None,
@@ -166,6 +186,7 @@ def run_arm(tasks: Sequence[Task], *, arm: str, wrap: bool, cwd: str, session_pr
     """Run every task, wrapped or not, and count what the arm cost in total."""
     from . import wrapper as _wrapper
 
+    apply_arm_flags(arm)
     run = runner or _wrapper.run_wrapped_command
     result = ArmResult(arm=arm)
     for i, task in enumerate(tasks):
