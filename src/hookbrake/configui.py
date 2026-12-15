@@ -210,6 +210,8 @@ def enable_feature(cfg: HookBrakeConfig, name: str, on: bool) -> str:
 
 # One plain-English line per setting, shown by `config list` / `config get` / `setup`.
 SETTING_INFO: Dict[str, str] = {
+    "controller_enabled": ("Turn on the unified controller in shadow mode: it records which safe strategy it would "
+                           "pick and emits nothing different"),
     "redact_secrets": "Hide API keys and tokens before tool output reaches the model",
     "block_destructive_commands": "Block destructive shell commands (rm -rf of system paths, dd, fork bombs)",
     "block_exfiltration": "Block commands that would send credential files to the network",

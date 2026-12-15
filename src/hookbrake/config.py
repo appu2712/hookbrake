@@ -254,6 +254,10 @@ class HookBrakeConfig:
     # experimental=True so it can never be read as verified token reduction.
     admission_allow_character_floor: bool = False
 
+    # Sixth directive P11: the unified controller. Off by default and shadow-only: even when on, it records the
+    # decision it would have made and emits the baseline payload unchanged. There is no live mode to enable.
+    controller_enabled: bool = False
+
     # Fifth directive, section 10: session deduplication. Deliveries are always recorded so the history exists, but a
     # reference is only emitted when the host holds all four conditions below. Each defaults to the conservative
     # answer, because a reference to content the model can no longer see costs a turn to discover.
@@ -395,6 +399,7 @@ _BOOL_FIELDS = (
     "profit_gate",
     "compact_shapes",
     "command_aware_compaction",
+    "controller_enabled",
 )
 _INT_FIELDS = (
     "max_checked_command_chars",

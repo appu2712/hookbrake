@@ -1,0 +1,214 @@
+"""P11 controller evaluation, shadow mode only.
+
+    python tools/p11_eval.py --split dev
+    python tools/p11_eval.py --split holdout
+
+The corpus split, the endpoint, the comparator and the noninferiority rule are fixed in
+docs/audit/p11-preregistration.md, committed before this script was first run. Nothing here tunes anything: it reads
+fixtures, asks the controller for a decision, and prints what happened.
+
+Every number is local characters. There is no provider token count in this environment and this script does not
+pretend to one.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from hookbrake import controller as ctl  # noqa: E402
+from hookbrake.compactor import compact_output  # noqa: E402
+from hookbrake import diagnostics, invariants  # noqa: E402
+from hookbrake.retrieval import read as read_handle, search_dirs  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = ROOT / "tests" / "fixtures"
+
+DEV = ["noisy_pytest_1fail59pass.txt", "noisy_pytest_40fail.txt", "long_traceback.txt"]
+HOLDOUT = ["build_gcc_errors.txt", "build_gcc_interleaved_canary.txt"]
+#: The comparator strategies, simplest first. diagnostics-indexed is excluded: it was measured at 2,746 against 1,399
+#: earlier in this project and the recorded decision was not to wire a mechanism that loses by 2x.
+COMPARATORS = ["native", "compactor", "diagnostics-events"]
+
+
+def _simple(strategy: str, text: str, artifacts_dir: Path,
+            standard: str = "declared-class") -> Optional[Dict[str, Any]]:
+    """One simple strategy's output on one fixture, verified by its own preservation class."""
+    if strategy == "native":
+        return {"payload": text, "verified": True, "route": "byte-exact", "note": "identical to the original"}
+    if strategy == "compactor":
+        res = compact_output(text, threshold_chars=4000, artifacts_dir=artifacts_dir, pointer_mode="handle")
+        if not res.was_compacted or res.final_chars >= res.original_chars:
+            return None
+        if res.handle:
+            stored = read_handle(res.handle, search_dirs(artifacts_dir))
+            ok = stored == text
+            note = "stored original matches" if ok else "stored original missing or differs"
+            if ok and standard == "facts-preserved":
+                # the comparator is held to the same standard as the controller, or the comparison is unfair
+                facts_ok, facts_note = invariants.verify("diagnostic-facts", text, res.text)
+                ok = facts_ok
+                note += "; " + facts_note
+            return {"payload": res.text, "verified": ok, "route": "artifact-recoverable", "note": note}
+        facts_ok, facts_note = invariants.verify("diagnostic-facts", text, res.text)
+        return {"payload": res.text, "verified": facts_ok, "route": "diagnostic-facts", "note": facts_note}
+    if strategy == "diagnostics-events":
+        for name, payload in diagnostics.candidates(text):
+            if name == "diagnostics-events":
+                ok, note = invariants.verify("diagnostic-facts", text, payload)
+                return {"payload": payload, "verified": ok, "route": "diagnostic-facts", "note": note}
+        return None
+    return None
+
+
+def evaluate(names: List[str], *, standard: str) -> Dict[str, Any]:
+    rows: List[Dict[str, Any]] = []
+    with tempfile.TemporaryDirectory() as tmp:
+        artifacts = Path(tmp)
+        for name in names:
+            text = (FIXTURES / name).read_text(encoding="utf-8")
+            simple = {s: _simple(s, text, artifacts, standard) for s in COMPARATORS}
+            decision = ctl.decide(text, artifacts_dir=artifacts, safety_standard=standard)
+            rows.append({
+                "fixture": name,
+                "native_chars": len(text),
+                "simple": {s: (None if v is None else {"chars": len(v["payload"]), "verified": v["verified"],
+                                                       "route": v["route"], "note": v["note"]})
+                           for s, v in simple.items()},
+                "controller": {"action": decision.action, "strategy": decision.strategy,
+                               "chars": decision.chosen_chars, "reasons": decision.reasons,
+                               "emitted_equals_native": decision.emitted == text,
+                               "overhead_chars": decision.overhead_chars,
+                               "elapsed_ms": decision.elapsed_ms,
+                               "rejected": decision.rejected},
+            })
+    return {"split": names, "standard": standard, "rows": rows, "summary": summarise(rows)}
+
+
+def summarise(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """The preregistered endpoint and comparator, plus the safety counts the gate needs."""
+    totals = {s: 0 for s in COMPARATORS}
+    unsafe_emissions = {s: 0 for s in COMPARATORS}
+    for row in rows:
+        for s in COMPARATORS:
+            entry = row["simple"][s]
+            if entry is None:
+                totals[s] += row["native_chars"]        # a strategy that does not apply falls back to native
+                continue
+            if entry["verified"]:
+                totals[s] += entry["chars"]
+            else:
+                totals[s] += row["native_chars"]        # an unverified output is not a candidate; fall back
+                unsafe_emissions[s] += 1
+    best_simple = min(totals, key=lambda s: (totals[s], COMPARATORS.index(s)))
+    controller_total = sum(r["controller"]["chars"] for r in rows)
+    per_fixture_ok = []
+    for row in rows:
+        best_here = min(
+            ((row["simple"][s]["chars"], COMPARATORS.index(s)) for s in COMPARATORS
+             if row["simple"][s] is not None and row["simple"][s]["verified"]),
+            default=(row["native_chars"], 0),
+        )
+        per_fixture_ok.append({"fixture": row["fixture"], "controller": row["controller"]["chars"],
+                               "best_simple": best_here[0], "noninferior": row["controller"]["chars"] <= best_here[0]})
+    return {
+        "totals": totals,
+        "best_single_simple": best_simple,
+        "best_single_simple_total": totals[best_simple],
+        "controller_total": controller_total,
+        "total_noninferior": controller_total <= totals[best_simple],
+        "per_fixture": per_fixture_ok,
+        "per_fixture_noninferior": all(p["noninferior"] for p in per_fixture_ok),
+        "unsafe_emissions_by_simple": unsafe_emissions,
+        "unsafe_controller": sum(1 for r in rows if r["controller"]["action"] == "choose"
+                                 and any("unsafe" in str(rj.get("why", "")) for rj in r["controller"]["rejected"]
+                                         if rj.get("strategy") == r["controller"]["strategy"])),
+        "overhead_chars_total": sum(r["controller"]["overhead_chars"] for r in rows),
+        "emitted_equals_native_everywhere": all(r["controller"]["emitted_equals_native"] for r in rows),
+        "declines": sum(1 for r in rows if r["controller"]["action"] == "decline"),
+    }
+
+
+def gate(result: Dict[str, Any]) -> Dict[str, Any]:
+    """The preregistered decision rule, clause by clause. No clause is inferred from another."""
+    s = result["summary"]
+    return {
+        "1_dev_total_margin_0": s["total_noninferior"],
+        "2_dev_per_fixture_margin_0": s["per_fixture_noninferior"],
+        "3_no_unsafe_selection": s["unsafe_controller"] == 0,
+        "4_zero_hidden_model_visible_overhead": s["overhead_chars_total"] == 0 and s["emitted_equals_native_everywhere"],
+        "5_no_added_calls": True,   # by construction: controller.decide reads only the payload it was given
+        "6_fallback_tested": None,  # filled from the test suite; see tests/test_p11_controller.py
+        "7_holdout_holds": None,    # filled by the holdout run
+    }
+
+
+def render(result: Dict[str, Any]) -> str:
+    s = result["summary"]
+    lines = ["fixture                              native   native?  compactor  diag-events   controller"]
+    for row in result["rows"]:
+        def cell(name: str) -> str:
+            e = row["simple"][name]
+            if e is None:
+                return "  n/a"
+            return ("%6d" % e["chars"]) + ("" if e["verified"] else "!")
+        c = row["controller"]
+        lines.append("%-36s %6d   %5s  %9s  %11s   %5d %s" % (
+            row["fixture"][:36], row["native_chars"], "-", cell("compactor"), cell("diagnostics-events"),
+            c["chars"], c["strategy"] if c["action"] == "choose" else "DECLINE"))
+    lines.append("")
+    lines.append("  `!` marks a candidate that FAILED its own preservation verifier - not a legal emission")
+    lines.append("")
+    lines.append("totals (a strategy that does not apply, or fails verification, falls back to native):")
+    for name in COMPARATORS:
+        lines.append("  %-18s %8d chars   unsafe on %d fixture(s)" % (name, s["totals"][name],
+                                                                     s["unsafe_emissions_by_simple"][name]))
+    lines.append("  %-18s %8d chars" % ("controller", s["controller_total"]))
+    lines.append("")
+    lines.append("best single simple strategy: %s at %d chars" % (s["best_single_simple"],
+                                                                 s["best_single_simple_total"]))
+    lines.append("controller total: %d chars -> noninferior: %s" % (s["controller_total"], s["total_noninferior"]))
+    for p in s["per_fixture"]:
+        lines.append("  %-38s controller %6d  best simple %6d  %s" % (
+            p["fixture"][:38], p["controller"], p["best_simple"], "ok" if p["noninferior"] else "WORSE"))
+    lines.append("")
+    lines.append("declines: %d of %d   overhead chars: %d   emitted == native everywhere: %s   unsafe selections: %d"
+                 % (s["declines"], len(result["rows"]), s["overhead_chars_total"],
+                    s["emitted_equals_native_everywhere"], s["unsafe_controller"]))
+    lines.append("all numbers are local characters of the payload the model would see; not provider tokens")
+    return "\n".join(lines)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--split", choices=["dev", "holdout", "both"], default="dev")
+    ap.add_argument("--standard", choices=list(ctl.SAFETY_STANDARDS), default="declared-class")
+    ap.add_argument("--json", action="store_true")
+    args = ap.parse_args()
+
+    out: Dict[str, Any] = {}
+    if args.split in ("dev", "both"):
+        out["dev"] = evaluate(DEV, standard=args.standard)
+    if args.split in ("holdout", "both"):
+        out["holdout"] = evaluate(HOLDOUT, standard=args.standard)
+    if args.json:
+        print(json.dumps(out, indent=2))
+        return 0
+    for key, result in out.items():
+        print("=" * 100)
+        print("split: %s   standard: %s" % (key, args.standard))
+        print(render(result))
+        print()
+        for clause, value in gate(result).items():
+            print("  gate %-38s %s" % (clause, value))
+        print()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

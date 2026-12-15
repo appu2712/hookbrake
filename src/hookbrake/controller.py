@@ -1,0 +1,351 @@
+"""P11 unified controller: a controlled selector among independently verified candidates, or a recorded decline.
+
+The controller is not a transformation. Every payload it may choose is produced by an existing mechanism and verified
+independently against the original; the controller only decides which one to emit, or that none should be. Declining is
+a first-class outcome with a recorded reason, not a failure path.
+
+Shadow mode is the only mode that exists. In shadow mode the controller computes and records a decision and emits the
+baseline payload unchanged, so nothing the model sees depends on it. `emitted` is therefore always the original text,
+and `overhead_chars` is always 0: the decision record is never concatenated into a payload.
+
+There is no code path here that calls a tool, a subprocess, a network endpoint or a model. The controller reads the
+payload it was handed and returns a decision.
+
+Two kinds of hard constraint, kept apart on purpose:
+
+* **caller facts** (P11 11.1): execution semantics, safety decisions, protected context, resource bounds, added model
+  calls, user config, and host capability where a strategy needs one. Unknown is not a pass.
+* **established here**: whether the complete render was verified, and whether the artifact a pointer refers to holds
+  the original. These are not taken on trust from the caller: the module reads the artifact back and compares, and runs
+  the fact-level invariant itself.
+
+Safety standard. "Unsafe" means a candidate fails the verifier for its own declared preservation class, which is what
+the preregistration (docs/audit/p11-preregistration.md) fixed. A stricter standard is available and is reported
+separately: `safety_standard="facts-preserved"` additionally requires that a diagnostic payload lose no fact, which
+rejects the artifact-only route on build logs. The preregistered evaluation runs at the declared-class standard; the
+stricter numbers are a finding about what that standard lets through, not a silent change to the rule.
+"""
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from . import diagnostics, invariants
+from .compactor import compact_output
+from .retrieval import read as read_handle, search_dirs
+
+MODES = ("shadow", "off")
+
+#: A candidate must save at least this many characters *and* this share of the original before it can be chosen.
+MIN_SAVE_CHARS = 200
+MIN_SAVE_PCT = 0.05
+
+
+@dataclass(frozen=True)
+class Strategy:
+    """One mechanism the controller may choose. `rank` orders simplicity: 0 is the simplest (no change at all)."""
+
+    name: str
+    rank: int
+    requires_host_capability: bool = False
+    note: str = ""
+
+
+STRATEGIES: Tuple[Strategy, ...] = (
+    Strategy("native", 0, note="no change; always feasible"),
+    Strategy("compactor", 1, note="compact_output with a handle pointer to the stored original when it writes one"),
+    Strategy("diagnostics-events", 2, note="diagnostics event renderer, fact-level invariants verified"),
+)
+
+
+@dataclass(frozen=True)
+class Context:
+    """What is known about this payload's situation. Tri-state: True, False, or None for unknown."""
+
+    host: str = ""
+    host_version: str = ""
+    tool_class: str = ""
+    content_format: str = ""
+    allowed_by_config: bool = True
+    execution_semantics_preserved: Optional[bool] = True
+    safety_decisions_preserved: Optional[bool] = True
+    protected_context_preserved: Optional[bool] = True
+    resources_within_bounds: Optional[bool] = True
+    no_additional_compression_model_calls: Optional[bool] = True
+    capability_verified: Optional[bool] = None
+    version_verified: Optional[bool] = None
+
+
+@dataclass
+class Gate:
+    """One hard constraint, with what was actually known about it and who established it."""
+
+    name: str
+    state: str          # pass | fail | unknown | not-applicable
+    reason: str = ""
+    established_by: str = "caller"
+
+    @property
+    def blocking(self) -> bool:
+        return self.state in ("fail", "unknown")
+
+
+@dataclass
+class Choice:
+    """A decision, with everything a reader needs to disagree with it."""
+
+    action: str                      # choose | decline
+    strategy: str                    # chosen strategy name, or "native" on a decline
+    payload: str                     # what the controller would emit
+    emitted: str                     # what is emitted now (shadow: the original)
+    reasons: List[str] = field(default_factory=list)
+    gates: List[Gate] = field(default_factory=list)
+    rejected: List[Dict[str, Any]] = field(default_factory=list)
+    candidates: List[Dict[str, Any]] = field(default_factory=list)
+    overhead_chars: int = 0
+    shadow: bool = True
+    mode: str = "shadow"
+    elapsed_ms: float = 0.0
+
+    @property
+    def chosen_chars(self) -> int:
+        return len(self.payload)
+
+
+def caller_gates(ctx: Context, strategy: Strategy) -> List[Gate]:
+    """The P11 11.1 constraints that only the caller can answer. Unknown stays distinct from pass."""
+    gates: List[Gate] = []
+
+    def add(name: str, value: Optional[bool], ok: str, bad: str, applicable: bool = True,
+            why_na: str = "this strategy needs no such evidence") -> None:
+        if not applicable:
+            gates.append(Gate(name, "not-applicable", why_na))
+        elif value is True:
+            gates.append(Gate(name, "pass", ok))
+        elif value is False:
+            gates.append(Gate(name, "fail", bad))
+        else:
+            gates.append(Gate(name, "unknown", "not established for this payload"))
+
+    add("capability_verified_for_exact_host_tool_version", ctx.capability_verified, "capability verified",
+        "capability not verified for this host/tool version", applicable=strategy.requires_host_capability)
+    add("version_verified", ctx.version_verified, "host/tool version verified", "host/tool version not verified",
+        applicable=strategy.requires_host_capability)
+    add("execution_semantics_preserved", ctx.execution_semantics_preserved, "execution semantics untouched",
+        "execution semantics would change")
+    add("safety_decisions_preserved", ctx.safety_decisions_preserved, "safety decisions untouched",
+        "a safety decision would be lost")
+    add("source_freshness_proven", None, "", "", applicable=False,
+        why_na="no strategy in the candidate set merges across sources, so freshness is not at stake")
+    add("protected_context_preserved", ctx.protected_context_preserved, "protected context untouched",
+        "protected context would be dropped")
+    add("local_resources_within_bounds", ctx.resources_within_bounds, "local resources within bounds",
+        "local resources would exceed bounds")
+    add("no_additional_compression_model_calls", ctx.no_additional_compression_model_calls, "no model call added",
+        "a model call would be added")
+    add("allowed_by_user_config", ctx.allowed_by_config, "allowed by config", "disabled by user config")
+    return gates
+
+
+def _diagnostic(text: str) -> bool:
+    try:
+        return diagnostics.parse(text) is not None
+    except Exception:  # noqa: BLE001 - an unparseable payload is simply not a diagnostics payload
+        return False
+
+
+def _build(name: str, text: str, artifacts_dir: Optional[Path],
+           threshold_chars: int) -> Tuple[Optional[str], Optional[str]]:
+    """(payload, handle) for one strategy, or (None, None) when the mechanism produces nothing."""
+    if name == "native":
+        return text, None
+    if name == "compactor":
+        res = compact_output(text, threshold_chars=threshold_chars, artifacts_dir=artifacts_dir, pointer_mode="handle")
+        if not res.was_compacted or res.final_chars >= res.original_chars:
+            return None, None
+        return res.text, res.handle
+    if name == "diagnostics-events":
+        for cand_name, payload in diagnostics.candidates(text):
+            if cand_name == "diagnostics-events":
+                return payload, None
+        return None, None
+    return None, None
+
+
+SAFETY_STANDARDS = ("declared-class", "facts-preserved")
+
+
+def _verify(payload: str, original: str, strategy: str, handle: Optional[str],
+            artifacts_dir: Optional[Path], standard: str = "declared-class") -> Dict[str, Any]:
+    """Verify one candidate against the original and say which route made it safe.
+
+    Three routes, in order: the payload is the original (native); the original is recoverable from the artifact the
+    pointer names, read back and compared; the payload preserves every diagnostic fact. A candidate with no route is
+    unsafe, and an unknown preservation class is a failure rather than a pass.
+    """
+    if strategy == "native":
+        ok = payload == original
+        return {"verified": ok, "route": "byte-exact" if ok else "none",
+                "note": "identical to the original" if ok else "native payload differs from the original"}
+
+    artifact_ok: Optional[bool] = None
+    artifact_note = ""
+    if handle and artifacts_dir is not None:
+        stored = read_handle(handle, search_dirs(artifacts_dir))
+        artifact_ok = stored == original
+        artifact_note = ("the stored original matches the payload's source" if artifact_ok
+                         else "the stored original is missing or differs")
+
+    facts_ok: Optional[bool] = None
+    facts_note = ""
+    if _diagnostic(original):
+        facts_ok, facts_note = invariants.verify("diagnostic-facts", original, payload)
+
+    strict = standard == "facts-preserved"
+    if artifact_ok is True and (facts_ok is not False or not strict):
+        note = artifact_note + ("; " + facts_note if facts_note else "")
+        if facts_ok is False:
+            note += " [stricter standard would reject: diagnostic facts were dropped]"
+        return {"verified": True, "route": "artifact-recoverable", "artifact_verified": True,
+                "facts_verified": facts_ok, "note": note}
+    if facts_ok is True and artifact_ok is None:
+        return {"verified": True, "route": "diagnostic-facts", "artifact_verified": None,
+                "facts_verified": True, "note": facts_note}
+    if artifact_ok is False:
+        return {"verified": False, "route": "none", "artifact_verified": False, "facts_verified": facts_ok,
+                "note": artifact_note}
+    return {"verified": False, "route": "none", "artifact_verified": artifact_ok, "facts_verified": facts_ok,
+            "note": facts_note or "no recovery route and no fact-level verifier for this payload"}
+
+
+def _post_gates(row: Dict[str, Any], strategy: Strategy) -> List[Gate]:
+    """The constraints this module establishes itself, filled from the verification result."""
+    gates: List[Gate] = []
+    if strategy.name == "native":
+        gates.append(Gate("complete_render_verified", "not-applicable", "nothing is rendered", "controller"))
+        gates.append(Gate("required_artifact_verified_if_needed", "not-applicable", "no artifact is referenced",
+                          "controller"))
+        return gates
+    if row.get("route") == "artifact-recoverable":
+        gates.append(Gate("required_artifact_verified_if_needed",
+                          "pass" if row.get("artifact_verified") else "fail",
+                          "artifact read back and compared with the original", "controller"))
+    else:
+        gates.append(Gate("required_artifact_verified_if_needed", "not-applicable",
+                          "this candidate references no artifact", "controller"))
+    if row.get("route") == "artifact-recoverable":
+        # The candidate's safety claim is the recovery route, not fact-level completeness: everything the render left
+        # out is in the artifact this pointer names, and that artifact was just read back and compared. Reporting this
+        # as not-applicable keeps "checked and fine" distinct from "never claimed" instead of failing a claim the
+        # candidate never made. The stricter standard rejects these candidates before they get here.
+        gates.append(Gate("complete_render_verified", "not-applicable",
+                          "completeness is carried by the recovery route, not claimed for the model-visible render",
+                          "controller"))
+    elif row.get("facts_verified") is None:
+        gates.append(Gate("complete_render_verified", "not-applicable",
+                          "payload is not a diagnostics render", "controller"))
+    else:
+        gates.append(Gate("complete_render_verified", "pass" if row["facts_verified"] else "fail",
+                          "fact-level invariants on the final payload", "controller"))
+    return gates
+
+
+def decide(
+    text: str,
+    *,
+    ctx: Optional[Context] = None,
+    artifacts_dir: Optional[Path] = None,
+    mode: str = "shadow",
+    threshold_chars: int = 4000,
+    min_save_chars: int = MIN_SAVE_CHARS,
+    min_save_pct: float = MIN_SAVE_PCT,
+    safety_standard: str = "declared-class",
+) -> Choice:
+    """One decision. Never raises: an internal error becomes a recorded decline with the original emitted."""
+    started = time.perf_counter()
+    ctx = ctx or Context()
+    original = text
+
+    def decline(reason: str, gates: Optional[List[Gate]] = None, rejected: Optional[List[Dict[str, Any]]] = None,
+                candidates: Optional[List[Dict[str, Any]]] = None) -> Choice:
+        return Choice(action="decline", strategy="native", payload=original, emitted=original,
+                      reasons=[reason], gates=gates or [], rejected=rejected or [], candidates=candidates or [],
+                      shadow=(mode != "off"), mode=mode,
+                      elapsed_ms=round((time.perf_counter() - started) * 1000, 3))
+
+    if mode not in MODES:
+        return decline("invalid_mode:" + str(mode))
+    if mode == "off":
+        return decline("controller_off")
+    if not isinstance(original, str):
+        return decline("payload_not_text")
+    if safety_standard not in SAFETY_STANDARDS:
+        return decline("invalid_safety_standard:" + str(safety_standard))
+    if not ctx.allowed_by_config:
+        return decline("config_off")
+
+    try:
+        candidates: List[Dict[str, Any]] = []
+        rejected: List[Dict[str, Any]] = []
+        feasible: List[Dict[str, Any]] = []
+
+        for strategy in STRATEGIES:
+            blocking = [g for g in caller_gates(ctx, strategy) if g.blocking]
+            if blocking:
+                rejected.append({"strategy": strategy.name,
+                                 "why": "gate:%s:%s" % (blocking[0].name, blocking[0].state), "saving_chars": 0})
+                continue
+            payload, handle = _build(strategy.name, original, artifacts_dir, threshold_chars)
+            if payload is None:
+                rejected.append({"strategy": strategy.name, "why": "not_applicable", "saving_chars": 0})
+                continue
+            check = _verify(payload, original, strategy.name, handle, artifacts_dir, safety_standard)
+            row = {"strategy": strategy.name, "chars": len(payload), "saving_chars": len(original) - len(payload),
+                   "rank": strategy.rank, "handle": handle, **check}
+            candidates.append(row)
+            if not check["verified"]:
+                rejected.append({"strategy": strategy.name, "why": "unsafe:" + check["note"],
+                                 "saving_chars": row["saving_chars"]})
+                continue
+            post = [g for g in _post_gates(row, strategy) if g.blocking]
+            if post:
+                rejected.append({"strategy": strategy.name, "why": "gate:%s:%s" % (post[0].name, post[0].state),
+                                 "saving_chars": row["saving_chars"]})
+                continue
+            if row["saving_chars"] < min_save_chars or row["saving_chars"] < min_save_pct * len(original):
+                rejected.append({"strategy": strategy.name, "why": "below_gain_floor",
+                                 "saving_chars": row["saving_chars"]})
+                continue
+            feasible.append(row)
+
+        if not feasible:
+            return decline("no_candidate_clears_the_gain_floor", rejected=rejected, candidates=candidates)
+
+        # Deterministic: most characters saved wins; an exact tie goes to the simpler mechanism (lower rank).
+        feasible.sort(key=lambda r: (-r["saving_chars"], r["rank"]))
+        best = feasible[0]
+        for other in feasible[1:]:
+            rejected.append({"strategy": other["strategy"], "why": "superseded_by:" + best["strategy"],
+                             "saving_chars": other["saving_chars"]})
+
+        strategy = next(s for s in STRATEGIES if s.name == best["strategy"])
+        payload, _handle = _build(best["strategy"], original, artifacts_dir, threshold_chars)
+        gates = caller_gates(ctx, strategy) + _post_gates(best, strategy)
+        return Choice(action="choose", strategy=best["strategy"], payload=payload, emitted=original,
+                      reasons=["verified_saving:%d_chars_via_%s" % (best["saving_chars"], best["route"])],
+                      gates=gates, rejected=rejected, candidates=candidates, shadow=True, mode=mode,
+                      elapsed_ms=round((time.perf_counter() - started) * 1000, 3))
+    except Exception as exc:  # noqa: BLE001 - a controller fault must fall back, not propagate
+        return decline("controller_exception:" + type(exc).__name__)
+
+
+def decide_with_config(text: str, config: Any = None, **kwargs: Any) -> Choice:
+    """`decide` with the kill switch applied: the controller is off unless the config turns it on."""
+    if config is not None and not bool(getattr(config, "controller_enabled", False)):
+        started = time.perf_counter()
+        return Choice(action="decline", strategy="native", payload=text, emitted=text,
+                      reasons=["controller_disabled_in_config"], shadow=True, mode="off",
+                      elapsed_ms=round((time.perf_counter() - started) * 1000, 3))
+    return decide(text, **kwargs)
