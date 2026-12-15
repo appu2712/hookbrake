@@ -125,7 +125,7 @@ def test_the_preregistration_fixes_the_endpoint_and_the_split():
 
 def test_the_dev_split_is_noninferior_and_safe():
     """The preregistered rule, applied to the dev split only."""
-    result = p11_eval.evaluate(p11_eval.DEV, standard="declared-class")
+    result = p11_eval.evaluate(p11_eval.DEV, standard=ctl.DEFAULT_SAFETY_STANDARD)
     summary = result["summary"]
     assert summary["total_noninferior"], summary
     assert summary["per_fixture_noninferior"], summary["per_fixture"]
@@ -135,7 +135,7 @@ def test_the_dev_split_is_noninferior_and_safe():
 
 
 def test_the_eval_reports_a_failing_candidate_rather_than_dropping_it():
-    result = p11_eval.evaluate(p11_eval.DEV, standard="declared-class")
+    result = p11_eval.evaluate(p11_eval.DEV, standard=ctl.DEFAULT_SAFETY_STANDARD)
     rows = {r["fixture"]: r for r in result["rows"]}
     unverified = [(f, s) for f, r in rows.items() for s, e in r["simple"].items() if e and not e["verified"]]
     assert unverified, "the dev split must show at least one candidate that failed its verifier, or the check is inert"
@@ -158,12 +158,15 @@ def test_the_two_safety_standards_disagree_only_where_facts_were_dropped(tmp_pat
 
 
 # -- the third standard, candidate only --------------------------------------------------------------------------
-def test_the_default_standard_is_unchanged_and_states_nothing(tmp_path):
-    assert ctl.SAFETY_STANDARDS[0] == "declared-class"
+def test_the_settled_standard_is_the_default(tmp_path):
+    """Settled by the user on 15 Dec 2026; the amendment in the cohort-2 preregistration records it."""
+    assert ctl.DEFAULT_SAFETY_STANDARD == "declared-class-with-count"
+    assert ctl.SAFETY_STANDARDS[0] == "declared-class", "the loose standard stays available, but is not the default"
     text = (FIXTURES / "build_gcc_errors.txt").read_text(encoding="utf-8")
     out = ctl.decide(text, artifacts_dir=tmp_path)
-    assert out.stated_count is None
-    assert "left out of this view" not in out.payload
+    assert out.stated_count == 139, "the default must state the omission"
+    loose = ctl.decide(text, artifacts_dir=tmp_path, safety_standard="declared-class")
+    assert loose.stated_count is None and "left out of this view" not in loose.payload
 
 
 def test_declared_class_with_count_states_the_omission_and_the_route(tmp_path):
@@ -209,12 +212,14 @@ def test_the_holdout2_cohort_regenerates_byte_for_byte():
         assert on_disk == fn(), f"{name} does not regenerate identically; the cohort would drift"
 
 
-def test_the_holdout2_cohort_is_not_reachable_from_the_evaluation_yet():
-    """The cohort must not be run until the standard is settled: the eval script must not know about it."""
+def test_the_holdout2_cohort_is_wired_once_and_named_in_the_evaluation():
+    """Wired only after the standard was settled; the once-only rule is in the preregistration and the result doc."""
     source = (ROOT / "tools" / "p11_eval.py").read_text(encoding="utf-8")
-    assert "holdout2" not in source
+    assert "COHORT2" in source
     for name in ("json_github_issues.json", "json_npm_audit.json", "table_ps_aux.txt", "table_kubectl_pods.txt"):
-        assert name not in source, "the fresh cohort must not be wired into the evaluation yet"
+        assert name in source, "the fresh cohort must be named in the evaluation"
+    assert not any("holdout2" in x for x in p11_eval.DEV + p11_eval.HOLDOUT), \
+        "the fresh cohort must not be mixed into a split that has already been run"
 
 
 def test_the_holdout2_preregistration_names_the_cohort_and_the_open_parameter():

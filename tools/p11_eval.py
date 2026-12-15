@@ -31,6 +31,10 @@ FIXTURES = ROOT / "tests" / "fixtures"
 
 DEV = ["noisy_pytest_1fail59pass.txt", "noisy_pytest_40fail.txt", "long_traceback.txt"]
 HOLDOUT = ["build_gcc_errors.txt", "build_gcc_interleaved_canary.txt"]
+#: The fresh cohort, preregistered in docs/audit/p11-holdout2-preregistration.md and run ONCE. Paths are relative to
+#: tests/fixtures.
+COHORT2 = ["holdout2/json_github_issues.json", "holdout2/json_npm_audit.json",
+           "holdout2/table_ps_aux.txt", "holdout2/table_kubectl_pods.txt"]
 #: The comparator strategies, simplest first. diagnostics-indexed is excluded: it was measured at 2,746 against 1,399
 #: earlier in this project and the recorded decision was not to wire a mechanism that loses by 2x.
 COMPARATORS = ["native", "compactor", "diagnostics-events"]
@@ -186,8 +190,8 @@ def render(result: Dict[str, Any]) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--split", choices=["dev", "holdout", "both"], default="dev")
-    ap.add_argument("--standard", choices=list(ctl.SAFETY_STANDARDS), default="declared-class")
+    ap.add_argument("--split", choices=["dev", "holdout", "both", "cohort2"], default="dev")
+    ap.add_argument("--standard", choices=list(ctl.SAFETY_STANDARDS), default=ctl.DEFAULT_SAFETY_STANDARD)
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
 
@@ -196,6 +200,8 @@ def main() -> int:
         out["dev"] = evaluate(DEV, standard=args.standard)
     if args.split in ("holdout", "both"):
         out["holdout"] = evaluate(HOLDOUT, standard=args.standard)
+    if args.split == "cohort2":
+        out["cohort2"] = evaluate(COHORT2, standard=args.standard)
     if args.json:
         print(json.dumps(out, indent=2))
         return 0

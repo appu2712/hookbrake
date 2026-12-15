@@ -178,6 +178,10 @@ def _build(name: str, text: str, artifacts_dir: Optional[Path],
 
 SAFETY_STANDARDS = ("declared-class", "declared-class-with-count", "facts-preserved")
 
+#: The standard settled on 15 Dec 2026 (docs/audit/p11-holdout2-preregistration.md, amendment): admit a candidate whose
+#: recovery route verifies, and require the payload to state how many facts were left out and that they are recoverable.
+DEFAULT_SAFETY_STANDARD = "declared-class-with-count"
+
 
 def _verify(payload: str, original: str, strategy: str, handle: Optional[str],
             artifacts_dir: Optional[Path], standard: str = "declared-class") -> Dict[str, Any]:
@@ -281,7 +285,7 @@ def decide(
     threshold_chars: int = 4000,
     min_save_chars: int = MIN_SAVE_CHARS,
     min_save_pct: float = MIN_SAVE_PCT,
-    safety_standard: str = "declared-class",
+    safety_standard: str = DEFAULT_SAFETY_STANDARD,
 ) -> Choice:
     """One decision. Never raises: an internal error becomes a recorded decline with the original emitted."""
     started = time.perf_counter()
