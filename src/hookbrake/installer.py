@@ -245,6 +245,43 @@ def _upsert_codex(hooks_path: Path, uninstall: bool = False) -> str:
     return "uninstalled" if uninstall else "installed"
 
 
+GROK_OPT_IN = "HOOKBRAKE_GROK_EXPERIMENTAL"
+
+
+def grok_adapter_enabled() -> bool:
+    """The Grok adapter is prepared, not verified. It runs only when the operator says so."""
+    return os.environ.get(GROK_OPT_IN) == "1"
+
+
+def _upsert_grok(hooks_path: Path, uninstall: bool = False) -> str:
+    """Grok Build loads <project>/.grok/hooks; only HookBrake's own entries are touched.
+
+    PREPARED, NOT VERIFIED. The file name and the post-tool field come from one live observation on 14 Dec 2026
+    (a 15,982-character MCP result replaced with 5,372, and the model then read a path that exists only in the
+    replacement's footer). The pre-tool shape and the file's own schema are assumed to match the Claude-style map
+    used by the other project adapters; nothing here has been re-run against a live engine.
+    """
+    if not uninstall and not grok_adapter_enabled():
+        return (f"not installed: the Grok adapter is experimental and disabled by default; set {GROK_OPT_IN}=1 "
+                "to write it (prepared from one live observation, never re-verified)")
+    _backup_file(hooks_path)
+    data = _read_json(hooks_path)
+    existing = data.get("hookbrake")
+    if uninstall:
+        if existing is not None:
+            del data["hookbrake"]
+            _write_json(hooks_path, data if data else {})
+        return "uninstalled"
+    hook = {"type": "command", "command": _hook_command("grok"), "timeout": 30}
+    data["hookbrake"] = {
+        "PreToolUse": [{"matcher": "Bash", "hooks": [dict(hook)]}],
+        "PostToolUse": [{"matcher": "Bash", "hooks": [dict(hook)]},
+                        {"matcher": "mcp__*", "hooks": [dict(hook)]}],
+    }
+    _write_json(hooks_path, data)
+    return "installed (experimental, prepared from one live observation, not re-verified)"
+
+
 def install_hooks(
     claude: bool = False,
     gemini: bool = False,
@@ -253,6 +290,7 @@ def install_hooks(
     home_override: Path | None = None,
     antigravity: bool = False,
     codex: bool = False,
+    grok: bool = False,
     project_dir: Path | None = None,
 ) -> Dict[str, str]:
     """Install or remove HookBrake hooks across selected coding-agent harnesses."""
@@ -285,4 +323,7 @@ def install_hooks(
     if codex:
         base = project_dir or _workspace_root(Path.cwd())
         results["codex"] = _upsert_codex(base / ".codex" / "hooks.json", uninstall=uninstall)
+    if grok:
+        base = project_dir or _workspace_root(Path.cwd())
+        results["grok"] = _upsert_grok(base / ".grok" / "hooks", uninstall=uninstall)
     return results

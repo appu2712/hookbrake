@@ -188,10 +188,10 @@ def test_cursor_delivers_but_the_record_says_the_delivery_is_unverified(tmp_path
     assert "modified_output" in out
     rec = _accounting(tmp_path)
     assert "action=replace" in rec["reason"]
-    # C20 is open for the field this adapter emits. The one live observation was Grok Build's own channel, which is
-    # not this field, so the record names both rather than lending one channel's evidence to the other.
+    # C20 is open for the field this adapter emits, and the one live observation belongs to a different channel
+    # (Grok Build's), which now has its own harness. Neither lends evidence to the other.
     assert "delivery=unverified" in rec["reason"], "the emitted Cursor field's delivery is still not established"
-    assert "observed=grok-build:hookSpecificOutput.updatedToolOutput" in rec["reason"]
+    assert "observed=" not in rec["reason"], "Cursor must not inherit Grok Build's observation"
 
 
 # ---------------------------------------------------------------- the pointer policy
@@ -213,3 +213,54 @@ def test_the_default_recovery_pointer_is_handle():
     from hookbrake.config import HookBrakeConfig
 
     assert HookBrakeConfig().recovery_pointer == "handle"
+
+
+# ---------------------------------------------------------------- the Grok Build channel
+
+def test_grok_emits_the_observed_contract(tmp_path):
+    """The one channel in this project with a live observation behind it: updatedToolOutput, plus the MCP alias."""
+    code, out, err = _run_hook(tmp_path, "grok", _big_log())
+    assert code == 0, err
+    payload = json.loads(out)
+    hook_out = payload["hookSpecificOutput"]
+    assert "updatedToolOutput" in hook_out, "the observed field is not the one emitted"
+    assert len(hook_out["updatedToolOutput"]) < len(_big_log())
+    rec = _accounting(tmp_path)
+    assert "channel=updatedToolOutput" in rec["reason"]
+    assert "delivery=observed-live-once" in rec["reason"]
+    assert "observed=grok-build:" in rec["reason"]
+
+
+def test_grok_mcp_tool_also_gets_the_mcp_alias(tmp_path):
+    ev = _envelope("grok", _big_log())
+    ev["tool_name"] = "mcp__server__tool"
+    event = json.dumps(ev)
+    out, err = io.StringIO(), io.StringIO()
+    stdin = io.TextIOWrapper(io.BytesIO(event.encode()), encoding="utf-8")
+    with mock.patch.dict(os.environ, {"HOOKBRAKE_HOME": str(tmp_path), "HOOKBRAKE_DISABLE": ""}), \
+            mock.patch.object(sys, "stdin", stdin), mock.patch.object(sys, "stdout", out), \
+            mock.patch.object(sys, "stderr", err):
+        code = cli.main(["hook", "--harness", "grok"])
+    assert code == 0, err.getvalue()
+    payload = json.loads(out.getvalue())
+    assert "updatedMCPToolOutput" in payload, "the MCP alias is missing for an mcp__ tool"
+
+
+def test_the_grok_adapter_is_disabled_until_the_operator_opts_in(tmp_path):
+    from hookbrake import installer
+
+    with mock.patch.dict(os.environ, {"HOOKBRAKE_GROK_EXPERIMENTAL": ""}):
+        res = installer.install_hooks(grok=True, project_dir=tmp_path)
+    assert "not installed" in res["grok"]
+    assert not (tmp_path / ".grok" / "hooks").exists(), "an experimental adapter wrote its config without opt-in"
+
+    with mock.patch.dict(os.environ, {"HOOKBRAKE_GROK_EXPERIMENTAL": "1"}):
+        res = installer.install_hooks(grok=True, project_dir=tmp_path)
+    assert "experimental" in res["grok"]
+    written = json.loads((tmp_path / ".grok" / "hooks").read_text(encoding="utf-8"))
+    assert set(written["hookbrake"]) == {"PreToolUse", "PostToolUse"}
+    assert "hook --harness grok" in json.dumps(written)
+
+    res = installer.install_hooks(grok=True, project_dir=tmp_path, uninstall=True)
+    assert res["grok"] == "uninstalled"
+    assert "hookbrake" not in json.loads((tmp_path / ".grok" / "hooks").read_text(encoding="utf-8"))

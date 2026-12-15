@@ -29,6 +29,15 @@ repo-local `hookbrake.toml` may still tighten `path` to `handle` but not loosen 
 feeds the `P(retrieval)` denominator now recognises both forms; before, a handle-mode session was silently dropped
 from it.
 
+### Experimental: a Grok Build adapter, disabled by default
+Grok Build is the engine behind Cursor's CLI, and `hookSpecificOutput.updatedToolOutput` written to `.grok/hooks` is
+the only replacement channel in this project a live model was ever seen to act on (14 Dec 2026: a 15,982-character
+MCP result came back as 5,372 and the model then read a path that appears only in the replacement's footer).
+`hookbrake install --grok` writes that hook, and the record marks its delivery `observed-live-once`. It is
+**prepared, not verified**: the file's schema and the pre-tool shape are assumed, and the observation cannot be
+repeated until the Cursor pool resets. It refuses to install unless `HOOKBRAKE_GROK_EXPERIMENTAL=1` is set, and
+says so when it does install.
+
 ### The streaming wrapper keeps stderr on stderr
 `hookbrake wrap` in stream mode started the child with `stderr=subprocess.STDOUT`, so a command's diagnostics arrived
 on its stdout. The hold path already kept the two apart. Stream mode now gives the child two pipes and writes each

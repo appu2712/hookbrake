@@ -12,6 +12,11 @@ from typing import Any, Dict, Optional, Tuple
 
 class HarnessType(str, Enum):
     CLAUDE = "claude"
+    # Grok Build is the engine behind Cursor's CLI. It has its own project hook file (`.grok/hooks`) and its own
+    # post-tool replacement contract (`hookSpecificOutput.updatedToolOutput`), which is the one channel in this
+    # project with a live observation behind it (14 Dec 2026). The adapter is PREPARED, not verified: that
+    # observation cannot be repeated until the Cursor pool resets, so it ships disabled by default.
+    GROK = "grok"
     GEMINI = "gemini"
     CURSOR = "cursor"
     ANTIGRAVITY = "antigravity"
@@ -297,6 +302,7 @@ def deny_reason_with_allow_hint(reason: str) -> str:
 # 5.1.3), and on Gemini the only way to change the result is a `decision: deny` that reports the tool as failed,
 # which the directive forbids for compression and permits only as a mandatory security action (03.8, 5.1).
 REPLACEMENT_EVIDENCE = {
+    HarnessType.GROK: "observed-live-once",
     HarnessType.CLAUDE: "documented",
     HarnessType.CURSOR: "unverified",
     HarnessType.GENERIC: "unverified",
@@ -318,7 +324,7 @@ OBSERVED_DELIVERY = {
         "channel": "hookSpecificOutput.updatedToolOutput (+ updatedMCPToolOutput) via .grok/hooks",
         "observation": "observed live once, 14 Dec 2026: 15,982 -> 5,372 characters, and the model read a path "
                        "that exists only in the replacement's footer",
-        "host_family": HarnessType.CURSOR,
+        "host_family": HarnessType.GROK,
     },
 }
 
@@ -331,7 +337,7 @@ def replacement_channel(event: HookEvent, purpose: str = "optimization") -> str:
         return ""
     if event.harness == HarnessType.GEMINI:
         return "deny-security" if purpose == "security" else ""
-    if event.harness == HarnessType.CLAUDE:
+    if event.harness in (HarnessType.CLAUDE, HarnessType.GROK):
         return "updatedToolOutput"
     return "modified_output"
 
@@ -437,7 +443,9 @@ def format_hook_decision(
         return 0, "{}"  # Antigravity PostToolUse cannot change the tool result; its contract is an empty JSON object
     payload: Dict[str, Any] = {}
     notes = [p for p in (warning, reason) if p]
-    if event.harness == HarnessType.CLAUDE:
+    if event.harness in (HarnessType.CLAUDE, HarnessType.GROK):
+        # Grok Build's own contract, the one channel observed live (14 Dec 2026): hookSpecificOutput.updatedToolOutput,
+        # with updatedMCPToolOutput as the MCP alias. Prepared from that observation, not re-verified here.
         hook_out: Dict[str, Any] = {"hookEventName": "PostToolUse"}
         if notes:
             hook_out["additionalContext"] = "\n".join(notes)

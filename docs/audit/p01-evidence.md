@@ -79,6 +79,22 @@ this platform.
   channel is not evidence for another, so the emitted field is not upgraded by it.
 - Test: `tests/test_p01_replacement_channels.py::test_cursor_delivers_but_the_record_says_the_delivery_is_unverified`.
 
+### P01-5 · Grok Build adapter: the only channel with a live observation · PREPARED, NOT VERIFIED
+- Why: `hookSpecificOutput.updatedToolOutput` via `.grok/hooks` is the one replacement channel in this project that
+  a live model was seen to act on (14 Dec 2026: 15,982 -> 5,372 characters, and the model then globbed an artifact
+  path that exists only in the replacement's footer). The Cursor-branded field this project emits today has never
+  been observed working.
+- What is built: `HarnessType.GROK`; the post-tool shape above with `updatedMCPToolOutput` as the MCP alias;
+  `install --grok` writing `<project>/.grok/hooks`; `delivery=observed-live-once` and `observed=grok-build:...` in
+  the record, which is the only place that word appears.
+- What is NOT established: the file's own schema and the pre-tool shape are assumed to match the other project
+  adapters, and nothing here has been re-run against a live engine. The one observation cannot be repeated until
+  the Cursor pool resets.
+- Consequence: the adapter is disabled by default. `install --grok` refuses and writes nothing unless
+  `HOOKBRAKE_GROK_EXPERIMENTAL=1` is set, and its success line says experimental and not re-verified.
+- Tests: `tests/test_p01_replacement_channels.py::test_grok_emits_the_observed_contract`,
+  `::test_grok_mcp_tool_also_gets_the_mcp_alias`, `::test_the_grok_adapter_is_disabled_until_the_operator_opts_in`.
+
 ### P01-4 · The fitted profit curve was cited as evidence · CONTAINED
 - Two reported variants (`0.978·e^(−0.64X)`, `0.975·e^(−0.70X)`), no training rows in the repository, so neither can
   be reproduced. `profit.FIT_PROVENANCE` now records it as unsupported; `profit_gate` stays off by default.

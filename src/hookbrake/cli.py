@@ -958,6 +958,7 @@ def _handle_install(args: argparse.Namespace) -> int:
         cursor=args.cursor,
         antigravity=args.antigravity,
         codex=args.codex,
+        grok=getattr(args, "grok", False),
         uninstall=args.uninstall,
     )
     if args.json:
@@ -1371,7 +1372,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command")
 
     p_hook = sub.add_parser("hook", help="Process PreToolUse / PostToolUse JSON hook event from stdin.", description="Process PreToolUse / PostToolUse JSON hook event from stdin.")
-    p_hook.add_argument("--harness", default="auto", choices=["auto", "claude", "gemini", "cursor", "antigravity", "codex", "generic"])
+    p_hook.add_argument("--harness", default="auto",
+                        choices=["auto"] + [h.value for h in HarnessType])
     p_hook.add_argument("--strict-tests", action="store_true", help="Hard-block suspected test-skip/assertion tampering.")
 
     p_audit = sub.add_parser("audit", help="Scan historical Claude/Codex/Gemini JSONL logs for waste, loops, secrets, and cache breaks.", description="Scan historical Claude/Codex/Gemini JSONL logs for waste, loops, secrets, and cache breaks.")
@@ -1424,6 +1426,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_inst.add_argument("--cursor", action="store_true", help="Install the Cursor hook in ~/.cursor/hooks.json.")
     p_inst.add_argument("--antigravity", action="store_true", help="Install the Antigravity CLI hook in this project (.agents/hooks.json).")
     p_inst.add_argument("--codex", action="store_true", help="Install the Codex CLI hook in this project (.codex/hooks.json).")
+    p_inst.add_argument("--grok", action="store_true",
+                        help="Install the experimental Grok Build hook in this project (.grok/hooks). Prepared from one "
+                             "live observation and disabled by default; needs HOOKBRAKE_GROK_EXPERIMENTAL=1.")
     p_inst.add_argument("--uninstall", action="store_true", help="Remove the hook entries HookBrake added.")
     p_inst.add_argument("--json", action="store_true")
 
