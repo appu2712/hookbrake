@@ -55,3 +55,61 @@ def test_an_events_candidate_that_loses_a_fact_is_rejected():
     sel = cand.select(LOG, [bad], original=LOG)
     assert sel.name == "baseline"
     assert any(r.get("verification") for r in sel.rejected), sel.rejected
+
+
+# -- the recovery route, reused rather than reinvented -------------------------------------------------------------
+def test_the_pointer_is_a_handle_and_never_a_path(tmp_path):
+    from hookbrake import compactor
+
+    comp = compactor.compact_output(LOG, threshold_chars=4000, artifacts_dir=tmp_path, pointer_mode="handle")
+    items = cand.diagnostics_candidates(LOG, artifact_path=str(comp.artifact_path), handle=comp.handle)
+    assert items, "the renderer must be offered when a stored original exists"
+    pointer = cand.render_pointer(comp.handle)
+    assert comp.handle in pointer
+    assert "hookbrake retrieve" in pointer and "--full" in pointer
+    assert "/" not in pointer, "a filesystem path in model context is the leak P01 closed"
+    assert str(tmp_path) not in items[0].payload
+
+
+def test_the_pointer_carries_the_bounded_window_and_exact_paging(tmp_path):
+    from hookbrake import compactor
+
+    comp = compactor.compact_output(LOG, threshold_chars=4000, artifacts_dir=tmp_path, pointer_mode="handle")
+    item = cand.diagnostics_candidates(LOG, artifact_path=str(comp.artifact_path), handle=comp.handle)[0]
+    assert "bounded window" in item.payload
+    assert "--full for the whole text" in item.payload
+    assert "hookbrake retrieve %s" % comp.handle in item.payload
+    assert "recover: hookbrake artifact %s" % comp.handle[3:] in item.payload, "the digest's marker form is reused"
+
+
+def test_the_render_plus_pointer_verifies_through_the_artifact(tmp_path):
+    from hookbrake import compactor
+
+    comp = compactor.compact_output(LOG, threshold_chars=4000, artifacts_dir=tmp_path, pointer_mode="handle")
+    item = cand.diagnostics_candidates(LOG, artifact_path=str(comp.artifact_path), handle=comp.handle)[0]
+    assert item.preservation == cand.ARTIFACT
+    check = cand.verify(item, LOG)
+    assert check.ok, check.note
+    assert len(item.payload) < len(comp.text), "the render must beat the digest it competes with"
+
+
+def test_without_a_stored_original_the_renderer_is_fact_only():
+    item = cand.diagnostics_candidates(LOG)[0]
+    assert item.preservation == cand.DIAGNOSTIC and item.artifact_path is None
+
+
+def test_a_render_that_is_not_smaller_than_the_original_is_not_offered():
+    small = "===== test session starts =====\nfailed 1\n"
+    assert cand.diagnostics_candidates(small, handle="hb-0123456789ab") == []
+
+
+def test_the_renderer_wins_on_size_with_the_same_recovery_route(tmp_path):
+    from hookbrake import compactor
+
+    comp = compactor.compact_output(LOG, threshold_chars=4000, artifacts_dir=tmp_path, pointer_mode="handle")
+    items = cand.post_tool_candidates(LOG, comp.strategy, comp.text, cand.ARTIFACT, str(comp.artifact_path),
+                                      True, comp.handle)
+    sel = cand.select(LOG, items, original=LOG)
+    assert sel.name == "diagnostics-events"
+    assert len(sel.payload) < len(comp.text)
+    assert comp.handle in sel.payload, "the winning candidate must keep the recovery route"

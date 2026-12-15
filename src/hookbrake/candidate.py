@@ -261,7 +261,8 @@ def select(base: str, candidates: Sequence[Candidate], same_class_ok: bool = Fal
 
 
 def post_tool_candidates(original: str, compacted_name: str, compacted_text: str, preservation: str,
-                         artifact_path: Optional[str] = None, include_diagnostics: bool = True) -> List[Candidate]:
+                         artifact_path: Optional[str] = None, include_diagnostics: bool = True,
+                         handle: Optional[str] = None) -> List[Candidate]:
     """Every candidate a PostToolUse path may emit, for `select` to verify and admit.
 
     This is what makes the diagnostics engine and the independent verifier part of a supported execution path rather
@@ -276,26 +277,57 @@ def post_tool_candidates(original: str, compacted_name: str, compacted_text: str
     if compacted_text and compacted_text != original:
         out.append(Candidate(compacted_name, compacted_text, len(compacted_text), preservation, artifact_path))
     if include_diagnostics:
-        out.extend(diagnostics_candidates(original))
+        out.extend(diagnostics_candidates(original, artifact_path=artifact_path, handle=handle))
     return out
 
 
-def diagnostics_candidates(original: str) -> List[Candidate]:
+#: The pointer a rendered candidate carries. A handle, never a filesystem path: a path in model context is the leak P01
+#: closed. The retrieval behind it is the bounded window from P04, which reports the total and pages exactly.
+RENDER_POINTER = ("[hookbrake: this view is a summary | retrieve full output: hookbrake retrieve {handle} | "
+                  "recover: hookbrake artifact {artifact_id} (bounded window; --full for the whole text)]")
+
+
+def render_pointer(handle: str) -> str:
+    """The recovery line for a rendered candidate, in the product's existing marker form.
+
+    Handle only, never a path (P01), and the retrieval behind it is the bounded P04 window with the total reported and
+    exact paging available. Both markers the digest uses are kept - the retrieve command and the artifact id - so a
+    reader, a test and a parser see the same route they already know.
+    """
+    artifact_id = handle[3:] if handle.startswith("hb-") else handle
+    return RENDER_POINTER.format(handle=handle, artifact_id=artifact_id)
+
+
+def diagnostics_candidates(original: str, *, artifact_path: Optional[str] = None,
+                           handle: Optional[str] = None) -> List[Candidate]:
     """The diagnostics engine's candidates for one payload, for `select` to verify and admit.
 
-    The event renderer is offered; the index is not (see `post_tool_candidates`). An unparseable payload contributes
-    nothing rather than an error, because a payload the engine cannot read is simply not a diagnostic payload.
+    The event renderer is offered with the same recovery route the digest carries when a stored original exists: a
+    handle-only pointer whose retrieval is the bounded P04 window with the total reported. That is what makes the two
+    candidates comparable - same capability, different size - so the smaller one can win without losing anything. With
+    no stored original the renderer is offered as fact-only, and a caller that needs recovery will reject it.
+
+    A candidate that is not smaller than the original is not offered at all: pointer plus render must beat the text it
+    replaces, or the original stands.
+
+    The index is deliberately not offered; see `post_tool_candidates` for the recorded reason.
     """
     from . import diagnostics
 
     out: List[Candidate] = []
     try:
-        for name, payload in diagnostics.candidates(original):
-            if name != "diagnostics-events" or not payload or len(payload) >= len(original):
-                continue
-            out.append(Candidate(name, payload, len(payload), DIAGNOSTIC))
+        rendered = [p for n, p in diagnostics.candidates(original) if n == "diagnostics-events" and p]
     except Exception:  # noqa: BLE001
         return []
+    for payload in rendered:
+        if handle:
+            payload = payload.rstrip("\n") + "\n" + render_pointer(handle) + "\n"
+            preservation = ARTIFACT
+        else:
+            preservation = DIAGNOSTIC
+        if len(payload) >= len(original):
+            continue
+        out.append(Candidate("diagnostics-events", payload, len(payload), preservation, artifact_path))
     return out
 
 
