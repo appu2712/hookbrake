@@ -33,3 +33,34 @@ From `docs/audit/item2-payload-table.md`, on the payloads the hook path sees:
 
 That is the controller argument in one line: neither mechanism is the general answer, and the selector picks per payload
 with both verified.
+
+## Stop: the wrap-path review found a reason the table does not explain
+
+Reviewing the wrap-path rows turned up something the payload table could not have shown, and it applies to the hook path
+too. The renderer's output on these payloads reads:
+
+```
+[hbdiag] fail pytest id=tests/test_x.py::test_0 e=- a=- at=-
+```
+
+The identity survives; the **expected and actual values and the location are `-`**. The fact-level verifier passes that
+candidate because it checks the facts the parser extracted, and on these payloads the parser extracted no expected/actual
+pair - so there was nothing for the verifier to lose. The digest, on the same payload, keeps the `E assert ...` lines with
+their values.
+
+That is exactly the case the instruction names: a row changing for a reason the table does not explain. The table measured
+size and recovery, not extraction coverage, so "safe: smaller, same recovery" was true and insufficient.
+
+Consequences, applied now:
+
+1. The wrap path is not switched, and neither is the hook path. The hook switch landed one commit earlier on the strength
+   of the same table; the same weakness applies to it, so it is withdrawn until the check below exists. Withdrawing it is
+   the honest state, not a regression: the payloads where it was measured are the ones the check will confirm.
+2. The missing check, and the next piece of work: a candidate whose render shows an empty expected/actual or location
+   where the original carried one must be rejected, and the digest or the original must stand. That is an extraction-
+   coverage gate on the renderer, not a change to the verifier's definition of a fact.
+3. The payload table gains a column for extraction coverage once that gate exists, because a row without it can be
+   smaller and still be less.
+
+What is unchanged: the renderer candidate, its handle-only pointer, the table, and the behavioural tests. What is
+withdrawn: the switch on both paths.
