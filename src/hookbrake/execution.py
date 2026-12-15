@@ -32,7 +32,9 @@ UNKNOWN = "unknown"
 MERGED_HOSTS: Dict[str, str] = {
     "hook-json": "the hook contract replaces one tool-output string",
     "mcp-tool-result": "an MCP tool result carries one payload",
-    "terminal-stream": "a terminal shows both streams in one window",
+    # "terminal-stream" was here and is gone: the streaming wrapper now gives the child separate pipes and writes
+    # each stream to its own descriptor, so the terminal interleaves them the way it would for an unwrapped command.
+    # A merge is only ever a named host contract, and this one no longer exists.
     "wrap-merged": "the operator asked for the historical merged behaviour",
 }
 

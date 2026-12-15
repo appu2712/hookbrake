@@ -6,6 +6,7 @@ import json as _json
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import List, Optional
@@ -224,7 +225,7 @@ def _run_stream(
 ) -> int:
     """v4 stream-cutoff execution (PREDICTION-V4-STREAM).
 
-    Streams child output live (flushed per pipe read, stdout+stderr merged like a terminal)
+    Streams child output live (flushed per pipe read, each stream on its own file descriptor)
     up to cfg.compact_threshold_chars, teeing everything into memory. Past the cutoff the
     remainder is held and the compacted digest (or the held remainder itself, when the
     command-aware rules pass it through) is emitted at command end. Under the cutoff the
@@ -239,7 +240,9 @@ def _run_stream(
             cmd,
             cwd=resolved_cwd,
             stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
+            # Separate pipes, not STDOUT: a command's stderr is not its stdout, and merging them made the wrapper
+            # assert that it was (directive 5.1.1). stderr keeps its own stream, redacted in place, unoptimised.
+            stderr=subprocess.PIPE,
             text=False,
         )
     except OSError as exc:
@@ -249,6 +252,56 @@ def _run_stream(
 
     secrets_count = 0
     _security_notice = ""
+    err_secrets = 0
+    err_carry = ""
+    err_byte_mode = False
+
+    def _drain_stderr() -> None:
+        """Copy the child's stderr to ours as it arrives, redacted, on the stream it belongs to.
+
+        No digest, no hold and no accounting: stderr is passed through so nothing is claimed for it. The carry is the
+        same one the stdout path uses, so a secret split across two pipe reads is still seen whole.
+        """
+        nonlocal err_secrets, err_carry, err_byte_mode
+        stream = proc.stderr
+        if stream is None:
+            return
+        while True:
+            try:
+                chunk = stream.read1(65536) if hasattr(stream, "read1") else stream.read(65536)
+            except (OSError, ValueError):
+                break
+            if not chunk:
+                break
+            if err_byte_mode:
+                execution.emit_bytes(chunk, "stderr")
+                continue
+            try:
+                text = chunk.decode("utf-8")
+            except UnicodeDecodeError:
+                if err_carry:
+                    execution.emit_text(err_carry, "stderr")
+                    err_carry = ""
+                execution.emit_bytes(chunk, "stderr")
+                err_byte_mode = True
+                continue
+            pending = err_carry + text
+            if redact and cfg.redact_secrets:
+                red = redact_secrets(pending, strict=cfg.strict_policy)
+                pending = red.text
+                err_secrets += red.count
+            if len(pending) <= _STREAM_CARRY_CHARS:
+                err_carry = pending
+                continue
+            emit, err_carry = pending[:-_STREAM_CARRY_CHARS], pending[-_STREAM_CARRY_CHARS:]
+            execution.emit_text(emit, "stderr")
+        if err_carry:
+            execution.emit_text(err_carry, "stderr")
+            err_carry = ""
+
+    err_thread = threading.Thread(target=_drain_stderr, name="hookbrake-stderr", daemon=True)
+    err_thread.start()
+
     all_parts: List[str] = []
     carry = ""
     streamed = 0
@@ -318,6 +371,10 @@ def _run_stream(
         except OSError:
             pass
         rc = proc.wait()
+    finally:
+        err_thread.join(timeout=10)
+        if err_secrets:
+            sys.stderr.write(f"[hookbrake] Redacted {err_secrets} secret(s) from stderr.\n")
 
     if byte_mode:
         # Byte passthrough: no digest, no accounting to invent, and the exit status is the child's.

@@ -29,6 +29,13 @@ repo-local `hookbrake.toml` may still tighten `path` to `handle` but not loosen 
 feeds the `P(retrieval)` denominator now recognises both forms; before, a handle-mode session was silently dropped
 from it.
 
+### The streaming wrapper keeps stderr on stderr
+`hookbrake wrap` in stream mode started the child with `stderr=subprocess.STDOUT`, so a command's diagnostics arrived
+on its stdout. The hold path already kept the two apart. Stream mode now gives the child two pipes and writes each
+stream to its own descriptor, with stderr redacted in place and never digested or held, so nothing is claimed for it.
+The `terminal-stream` entry in `execution.MERGED_HOSTS` is gone: a merge is only ever a named host contract, and this
+one no longer exists. A terminal still shows both streams, because the shell interleaves two descriptors.
+
 ### The profit curve is recorded as unsupported
 `profit.py` carries 0.978 * exp(-0.64 X); an earlier report carries 0.975 * exp(-0.70 X). The counted rows that
 produced either are not in the repository, so neither can be reproduced. The module now says so in `FIT_PROVENANCE`,

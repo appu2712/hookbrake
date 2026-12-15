@@ -138,14 +138,20 @@ def test_the_streams_stay_separate_and_merge_only_through_a_named_adapter(tmp_pa
         execution.merge_streams("out\n", "err\n", "some-other-surface")
 
 
-def test_a_live_terminal_is_a_named_merged_surface(tmp_path):
-    """The stream mode writes both streams to one window as they arrive. That is a host contract, and it is named."""
+def test_stream_mode_no_longer_merges_the_two_streams(tmp_path):
+    """Sixth directive 5.1.1: stdout and stderr are preserved independently on every path.
+
+    The streaming wrapper used to start the child with `stderr=subprocess.STDOUT` and call the result a terminal
+    contract. The terminal still shows both, because the shell interleaves the two descriptors; what changed is that
+    the wrapper no longer claims a command's stderr is its stdout.
+    """
     cmd = _script(tmp_path, "import sys\nsys.stdout.write('out\\n')\nsys.stderr.write('err\\n')\n")
-    _w_rc, w_out, _w_err = _wrapped(cmd, tmp_path, tmp_path, "stream")
-    assert b"out" in w_out and b"err" in w_out, "a live terminal shows both streams"
+    _w_rc, w_out, w_err = _wrapped(cmd, tmp_path, tmp_path, "stream")
+    assert b"out" in w_out and b"err" not in w_out, "stderr was merged into stdout on the streaming path"
+    assert "err" in w_err
     from hookbrake import execution
 
-    assert "terminal-stream" in execution.MERGED_HOSTS
+    assert "terminal-stream" not in execution.MERGED_HOSTS, "a merge that no longer happens must not stay declared"
 
 
 def test_a_command_that_writes_to_stderr_and_exits_zero_succeeded(tmp_path):
