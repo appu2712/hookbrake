@@ -284,7 +284,9 @@ def test_the_index_view_is_deliberately_not_fact_complete():
     log = _grouped_log(6)
     indexed = dict(d.candidates(log))["diagnostics-indexed"]
     ok, note = d.facts_preserved(log, indexed)
-    assert not ok and "could not be re-parsed" in note
+    # Since P05 the index is refused for a stated reason rather than a parse failure: it carries no artifact, so the
+    # detail behind its references cannot be retrieved.
+    assert not ok and ("artifact" in note or "could not be re-parsed" in note), note
 
 
 def test_multiplicity_survives_duplicate_aggregation():

@@ -334,7 +334,53 @@ def candidates(text: str, templates: Optional[bool] = None) -> List[Tuple[str, s
     ]
 
 
-def facts_preserved(original: str, rendered: str) -> Tuple[bool, str]:
+INDEX_HEADER = "index of"
+
+
+def _index_entries(rendered: str) -> Optional[Tuple[int, List[str]]]:
+    """(claimed count, listed entries) for an index candidate, or None when this is not one."""
+    lines = rendered.splitlines()
+    if not lines or INDEX_HEADER not in lines[0]:
+        return None
+    m = re.search(r"index of (\d+) events", lines[0])
+    if not m:
+        return None
+    entries = [line.split(". ", 1)[1] for line in lines[1:] if re.match(r"^\d+\. ", line)]
+    return int(m.group(1)), entries
+
+
+def index_verifiable(original: str, rendered: str, artifact_text: Optional[str]) -> Tuple[bool, str]:
+    """Whether an index candidate can be admitted on evidence rather than on trust.
+
+    An index points at detail it does not carry, so three things have to hold before it may replace the output:
+    the header's count matches what it lists and what the original actually contains; every entry names something
+    that exists in the original; and the artifact a reader would retrieve holds the original bytes, so the detail
+    behind each reference is actually available. Without all three it is a pointer to nothing.
+    """
+    parsed = _index_entries(rendered)
+    if parsed is None:
+        return False, "not an index candidate"
+    claimed, entries = parsed
+    events = parse(original)
+    if not events:
+        return False, "the original could not be parsed, so the index cannot be checked"
+    if claimed != len(entries):
+        return False, f"the header claims {claimed} events but lists {len(entries)}"
+    if claimed != len(events):
+        return False, f"the header claims {claimed} events; the original parses to {len(events)}"
+    # An entry is "<severity> <identity> @<location>". The location is what the original must contain: the identity
+    # is the parser's own naming, which the original text does not necessarily spell out.
+    missing = [e for e in entries if e.split("@")[-1].strip() not in original]
+    if missing:
+        return False, f"{len(missing)} entr(y/ies) name something the original does not contain: {missing[:2]!r}"
+    if not artifact_text:
+        return False, "no artifact holds the original, so the referenced detail cannot be retrieved"
+    if original not in artifact_text:
+        return False, "the artifact does not hold the original bytes"
+    return True, f"{claimed} events, all named in the original, detail retrievable from the artifact"
+
+
+def facts_preserved(original: str, rendered: str, artifact_text: Optional[str] = None) -> Tuple[bool, str]:
     """Verification: re-parse the candidate and compare its facts with the original's, as multisets.
 
     Delegates to `invariants.diagnostic_invariants`, which reads the candidate's own bytes rather than trusting the
@@ -342,5 +388,9 @@ def facts_preserved(original: str, rendered: str) -> Tuple[bool, str]:
     """
     from .invariants import diagnostic_invariants
 
+    if _index_entries(rendered) is not None:
+        # An index is verified against its references and its artifact, not against a re-parse of itself: it carries
+        # identities and locations, not the facts behind them.
+        return index_verifiable(original, rendered, artifact_text)
     ok, reason, _checks = diagnostic_invariants(original, rendered)
     return ok, reason
