@@ -172,6 +172,27 @@ checks are in `tests/test_artifact_security_current.py` (9); atomic write and re
 `tests/test_artifact_writer.py`. Cancellation and resource caps on the retrieve path are **not** covered and remain
 open.
 
+### P01 continued (second pass)
+
+**The wrapper's record sites now write the same schema · IMPLEMENTED.** `wrapper._record_decision` builds a
+`DecisionRecord` from the wrapper's candidate dict and writes one `decision_record` metric per decision on both the
+hold and the stream paths, with `host="wrapper"`, the mode naming the path, and provider usage null. It is a mechanical
+change: both sites already had the record dict in scope. Test:
+`tests/test_decision_record.py::test_the_wrapper_writes_the_same_schema` (drives a real wrapped command and reads the
+stored row).
+Two consequences worth knowing: `tests/test_stream_invariants.py` used to take the last metric row, and the decision
+record is now written after the accounting row, so that helper now selects `post_processed` explicitly; and the
+decision row deliberately carries no `chars_saved` of its own, because `state.get_lifetime_stats` sums that column
+across every non-loop event and a second copy would double-count every saving.
+
+**Cancellation and resource caps on the retrieve path · DONE.** `MAX_LIMIT_CHARS` (200,000) refuses an oversized
+window and points at `--full`; an offset past the end returns nothing with a notice instead of wrapping; a
+`KeyboardInterrupt` during the read exits 130 with "retrieve cancelled". Tests: three more in
+`tests/test_p04_bounded_retrieval.py` (13 total). With those, every item on the P04 list you gave has a test:
+roundtrip, bounded range and pagination, traversal, symlink, corrupted and missing artifact, redaction persistence,
+atomic concurrency and retention (existing `test_artifact_writer.py`), cross-session refusal (existing
+`test_artifact_security_current.py`), and cancellation and caps (new).
+
 ## Still open in P01
 
 - **DecisionRecord field set** (directive 5.3). The hook path records `action`, `channel`, `delivery`, `gross_chars`,

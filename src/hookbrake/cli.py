@@ -1133,6 +1133,9 @@ def _handle_retrieve(args: argparse.Namespace) -> int:
     except HandleError as exc:
         sys.stderr.write(f"[hookbrake] Error: {exc}\n")
         return 2
+    except KeyboardInterrupt:  # a cancelled read is a cancelled read, not a traceback
+        sys.stderr.write("[hookbrake] retrieve cancelled.\n")
+        return 130
     if text is None:
         sys.stderr.write(
             f"[hookbrake] No stored output for handle '{args.handle}'. Looked in {cfg.artifacts_dir}. "
@@ -1153,7 +1156,10 @@ def _handle_retrieve(args: argparse.Namespace) -> int:
         return 0
     if window is not None:
         body, total, nxt = window
-        if nxt is not None:
+        if not body:
+            sys.stderr.write(f"[hookbrake] Offset {getattr(args, 'offset', 0):,} is past the end of {total:,} "
+                             "characters; nothing to show.\n")
+        elif nxt is not None:
             sys.stderr.write(
                 f"[hookbrake] Showing characters {getattr(args, 'offset', 0):,}-"
                 f"{getattr(args, 'offset', 0) + len(body):,} of {total:,}. Continue with: "

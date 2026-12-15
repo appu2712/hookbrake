@@ -85,3 +85,34 @@ def test_the_hook_path_writes_one_record_per_decision(tmp_path):
     assert data["actual_action"] == "replace"
     assert data["signed_net_bytes"] > 0
     assert data["unknown_fields"], "a hook record cannot know everything; it must say so"
+
+
+def test_the_wrapper_writes_the_same_schema(tmp_path):
+    """The record is one shape: the wrapper's sites write DecisionRecord too, with the wrapper named as the host."""
+    import io
+    import os
+    import sqlite3
+    import sys as _sys
+    from contextlib import redirect_stderr, redirect_stdout
+    from unittest import mock
+
+    from hookbrake.config import HookBrakeConfig
+    from hookbrake.wrapper import run_wrapped_command
+
+    body = "".join(f"tests/t.py::test_{i} FAILED\nE   assert {i} == {i + 1}\n" for i in range(600))
+    script = tmp_path / "emit.py"
+    script.write_text(f"import sys; sys.stdout.write({body!r})", encoding="utf-8")
+    cfg = HookBrakeConfig(home_dir=tmp_path)
+    out, err = io.StringIO(), io.StringIO()
+    with mock.patch.dict(os.environ, {"HOOKBRAKE_WRAP_MODE": "hold", "HOOKBRAKE_DISABLE": "",
+                                      "HOOKBRAKE_DIGEST_MIN_CHARS": "0"}), \
+            redirect_stdout(out), redirect_stderr(err):
+        run_wrapped_command([_sys.executable, str(script)], session_id="wraprec", cwd=str(tmp_path), config=cfg)
+    with sqlite3.connect(cfg.db_path) as conn:
+        rows = conn.execute("SELECT reason FROM metrics WHERE event_type='decision_record'").fetchall()
+    assert rows, "the wrapper wrote no decision record"
+    data = json.loads(rows[-1][0])
+    assert data["host"] == "wrapper"
+    assert data["mode"] in ("hold", "stream")
+    assert set(decision.FIELDS) <= set(data), "the wrapper record is missing schema fields"
+    assert data["provider_usage_reference"] is None, "a wrapper sees no provider usage; it must stay null"

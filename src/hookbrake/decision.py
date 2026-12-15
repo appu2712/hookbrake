@@ -168,7 +168,9 @@ def for_candidate(record: Dict[str, Any], *, host: str, mode: str, session: Opti
         admission_basis=record.get("admission_basis"),
         actual_action="replace" if (net or 0) > 0 else "passthrough",
         rendered_hash=None,
-        provider_usage_reference=("none" if record.get("provider_usage_tokens") is None else
-                                  str(record.get("provider_usage_tokens"))),
+        # Unknown is null, never the string "none": a reader must not have to know our vocabulary to tell an
+        # absence from a value.
+        provider_usage_reference=(None if record.get("provider_usage_tokens") is None
+                                  else str(record.get("provider_usage_tokens"))),
     )
     return rec

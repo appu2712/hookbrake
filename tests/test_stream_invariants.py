@@ -80,7 +80,10 @@ def _run(tmp_path: Path, *, mode: str, compact: bool, script: str, threshold: in
 def _metrics(cfg: HookBrakeConfig):
     with sqlite3.connect(str(cfg.db_path)) as conn:
         conn.row_factory = sqlite3.Row
-        return [dict(r) for r in conn.execute("SELECT * FROM metrics ORDER BY id")]
+        # The decision record is written after the accounting row and carries the signed net in its JSON rather than a
+        # character count, so these assertions name the row they mean instead of taking the last one written.
+        return [dict(r) for r in conn.execute("SELECT * FROM metrics ORDER BY id")
+                if r["event_type"] == "post_processed"]
 
 
 def _single_chunk(total: int = 40_000) -> str:

@@ -62,11 +62,14 @@ mechanism from the shape gate it used to share. The benchmark harness turns it o
 declare it, which is what makes `template-factoring` a different arm from `diagnostic-engine` rather than the same
 arm under two names. The product default is unchanged.
 
-### `hookbrake retrieve` is bounded by default (register finding D1)
-The recovery route handed the model the whole stored log, which is the cost the compaction existed to avoid. It now
-prints a 20,000-character window, always reports the total, and continues exactly with `--offset`; `--limit` sets the
-window and `--full` is the operator export that prints everything. `--out` and `--json` keep working, with `--json`
-reporting `chars`, `offset` and `next_offset` for a window.
+### The recovery route now returns a window, not the whole log (register finding D1) — read this if you compact
+This is the one change in this batch you will notice. When a compacted output says "retrieve full output: hookbrake
+retrieve hb-...", that command used to print the entire stored log. It now prints a 20,000-character window and says
+how much more there is, so the model does not re-ingest the whole log through the recovery route - which is exactly the
+cost the compaction existed to avoid. Continue with `--offset` (exact, nothing skipped or repeated), narrow with
+`--limit`, and print everything with `--full`, which is the operator export. A window request above 200,000 characters
+is refused and points at `--full`, so a typo cannot become a 50 MB read. `--out` still writes the whole file, `--json`
+reports `chars`, `offset` and `next_offset`, and a cancelled read exits 130 instead of printing a traceback.
 
 ### Evidence
 Full suite at this change: 1,566 passed, 5 skipped, 5,357 subtests (Python 3.10.12, Linux). Before/after measured with

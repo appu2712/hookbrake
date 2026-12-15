@@ -112,3 +112,26 @@ def test_an_invalid_window_is_refused_rather_than_guessed(home, capsys):
     code, _out, err = _run(["retrieve", "hb-abcdef012345", "--limit", "0"], capsys)
     assert code == 2
     assert "invalid window" in err
+
+
+def test_a_window_above_the_cap_is_refused_and_points_at_full(home, capsys):
+    code, _out, err = _run(["retrieve", "hb-abcdef012345", "--limit", str(retrieval.MAX_LIMIT_CHARS + 1)], capsys)
+    assert code == 2
+    assert "window too large" in err and "--full" in err
+
+
+def test_an_offset_past_the_end_returns_nothing_rather_than_wrapping(home, capsys):
+    code, out, err = _run(["retrieve", "hb-abcdef012345", "--offset", str(len(BODY) + 10)], capsys)
+    assert code == 0
+    assert out == ""
+    assert "of" in err
+
+
+def test_a_cancelled_read_exits_cleanly(home, capsys, monkeypatch):
+    def _boom(*a, **k):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "read_handle_window", _boom)
+    code, _out, err = _run(["retrieve", "hb-abcdef012345"], capsys)
+    assert code == 130
+    assert "cancelled" in err

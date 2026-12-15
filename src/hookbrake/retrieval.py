@@ -62,6 +62,9 @@ def resolve(handle: str, dirs: Iterable[Path]) -> Optional[Path]:
 
 
 DEFAULT_LIMIT_CHARS = 20000
+# A window larger than this is a whole-log export wearing a window's clothes: the caller must say --full, which is the
+# operator path and says what it does. The cap is on the request, so a typo cannot turn into a 50 MB read.
+MAX_LIMIT_CHARS = 200000
 
 
 def read_window(handle: str, dirs: Iterable[Path], offset: int = 0, limit: int = DEFAULT_LIMIT_CHARS):
@@ -73,6 +76,10 @@ def read_window(handle: str, dirs: Iterable[Path], offset: int = 0, limit: int =
     """
     if offset < 0 or limit <= 0:
         raise HandleError(f"invalid window: offset={offset}, limit={limit}")
+    if limit > MAX_LIMIT_CHARS:
+        raise HandleError(
+            f"window too large: limit={limit:,} (maximum {MAX_LIMIT_CHARS:,}). Use --full for the whole output, or a "
+            "smaller --limit with --offset to page through it.")
     full = read(handle, dirs)
     if full is None:
         return None

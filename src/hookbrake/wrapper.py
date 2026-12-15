@@ -174,6 +174,26 @@ def _wrap_mode() -> str:
 _POINTER_RX = _re.compile(r"artifacts/|hookbrake retrieve|hookbrake artifact")
 
 
+def _record_decision(store, session_id: str, record, mode: str, strategy: str, chars_saved: int) -> None:
+    """Write the decision in the same schema the hook path uses, so the record is one shape rather than two.
+
+    The wrapper cannot know a host, because it is not one: it is the operator's own command wrapper. So `host` says
+    `wrapper`, the mode says which execution path, and provider usage stays null because a wrapper sees no provider.
+    """
+    try:
+        from . import decision as _decision
+
+        rec = _decision.for_candidate(record, host="wrapper", mode=mode, session=session_id,
+                                      artifact_id=None, config=None,
+                                      verification=str(record.get("verification") or "") or None)
+        rec.strategy_id = strategy or rec.strategy_id
+        rec.signed_net_bytes = chars_saved
+        rec.token_count_basis = record.get("admission_basis") or "characters-only"
+        store.record_metric(session_id=session_id, event_type="decision_record", reason=rec.to_json())
+    except Exception:
+        pass
+
+
 def _record_pointer_event(store, session_id: str, payloads, verdict: str, call_id) -> None:
     """Record that a pointer was in play, whatever the decision was.
 
@@ -638,6 +658,7 @@ def _run_stream(
             decision="accepted:" + decision_record["candidate"],
             reason=strategy,
         )
+        _record_decision(store, session_id, decision_record, "stream", strategy, chars_saved)
 
     if os.name == "posix" and rc < 0:
         return 128 - rc
@@ -1041,6 +1062,7 @@ def run_wrapped_command(
                 decision="accepted:" + decision_record["candidate"],
                 reason=strategy,
             )
+            _record_decision(store, session_id, decision_record, "hold", strategy, chars_saved)
 
         # Fifth directive, section 10: a payload already delivered to this session can be replaced by a reference,
         # but only when the host contract makes a reference safe. Otherwise the original goes out, unchanged.
