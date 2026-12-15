@@ -76,3 +76,7 @@ the standard as a flag, so nothing else changes.
 - The endpoint cannot distinguish the controller from the per-file oracle, because the controller selects with
   hindsight. This limitation is stated in the cohort-1 result and is not repaired by a second cohort; only a live
   cost-per-solve endpoint repairs it.
+
+## Amendment, 15 Dec 2026 (before the run): the settled standard
+
+Settled standard: **`declared-class-with-count`**, chosen by the user on Main's recommendation. It admits a candidate whose recovery route verifies and requires the payload to state how many facts were left out and that they are recoverable, which turns a silent omission into a stated one for a few dozen characters rather than paying 5.5x to keep the facts inline. Nothing else in this document changes.
