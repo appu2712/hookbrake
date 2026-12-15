@@ -617,6 +617,23 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                 )
             except Exception:
                 pass
+        if store is not None:
+            # One typed record per decision, in the directive's 5.3 field set. Fields this path cannot fill stay
+            # null rather than zero, and the record says which ones they are.
+            try:
+                from . import decision as _decision
+
+                rec = _decision.for_hook(
+                    host=event.harness.value, mode="hook", baseline=text, selected=modified,
+                    notes=combined_note, security_action="redacted" if secrets_count else "none",
+                    secrets=secrets_count, action=action, channel=channel,
+                    delivery=replacement_evidence(event), strategy=comp.strategy, basis=basis,
+                    artifact_id=(comp.handle or None), duration_ms=None, session=event.session_id,
+                    config=config)
+                store.record_metric(session_id=event.session_id, event_type="decision_record",
+                                    reason=rec.to_json())
+            except Exception:
+                pass
         code, out = format_hook_decision(event, "allow", modified_output=modified, warning=combined_note,
                                          replacement_purpose=purpose)
         if out:

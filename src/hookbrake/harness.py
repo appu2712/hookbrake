@@ -89,6 +89,39 @@ def settings_for_arm(name: str) -> ArmSettings:
                        always_on=tuple(always_on), unwired=tuple(unwired))
 
 
+def arm_signature(name: str) -> tuple:
+    """What an arm actually resolves to. Two arms with the same signature are the same arm, whatever they are called."""
+    s = settings_for_arm(name)
+    return (s.wrap, s.compact, s.redact, tuple(sorted(s.config_overrides.items())), s.always_on, s.unwired)
+
+
+# Pairs that resolve identically at this commit, with the reason. Declared rather than hidden: an arm that claims to
+# differ and does not is the defect the fifth directive's harness correction was about, so the pair is named here and
+# `compare` refuses to treat it as a comparison. Removing an entry is only honest once the pair actually differs.
+KNOWN_COLLAPSES: Dict[tuple, str] = {
+    ("diagnostic-engine", "template-factoring"):
+        "both declare a feature that reaches the diagnostics path through the same switch (compact_shapes), so at "
+        "this commit they are one arm; separating them needs a switch for the template factoring on its own",
+}
+
+
+def collapsed_pairs(arms: Optional[Sequence[str]] = None) -> List[tuple]:
+    """Every pair of arms that resolves to the same settings, declared or not."""
+    names = list(arms or ARMS)
+    out = []
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            if arm_signature(a) == arm_signature(b):
+                out.append((a, b))
+    return out
+
+
+def undeclared_collapses(arms: Optional[Sequence[str]] = None) -> List[tuple]:
+    """Collapses nobody has written down. A harness with one of these is falsely differentiated."""
+    declared = {tuple(sorted(pair)) for pair in KNOWN_COLLAPSES}
+    return [p for p in collapsed_pairs(arms) if tuple(sorted(p)) not in declared]
+
+
 @dataclass(frozen=True)
 class Task:
     name: str
@@ -180,6 +213,18 @@ def run_arm(tasks: Sequence[Task], *, arm: str, wrap: bool, cwd: str, session_pr
 def compare(baseline: ArmResult, treatment: ArmResult) -> Dict[str, object]:
     """Baseline against treatment, with the failure counts carried alongside so a cheap arm cannot look good by
     failing more tasks."""
+    if baseline.arm in ARMS and treatment.arm in ARMS and arm_signature(baseline.arm) == arm_signature(treatment.arm):
+        return {
+            "baseline_tokens_per_success": None,
+            "treatment_tokens_per_success": None,
+            "ratio": None,
+            "baseline_failures": baseline.failed,
+            "treatment_failures": treatment.failed,
+            "tasks": baseline.tasks,
+            "comparable": False,
+            "reason": (f"{baseline.arm} and {treatment.arm} resolve to the same settings; a ratio between them "
+                       "measures nothing"),
+        }
     b = baseline.tokens_per_successful_task
     t = treatment.tokens_per_successful_task
     return {

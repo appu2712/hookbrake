@@ -101,6 +101,42 @@ this platform.
 - Contained, not fixed: the curve still exists and could be switched on. Removing it entirely is a decision for the
   maintainer once the counted rows are recovered.
 
+## P01 continued: the decision record, the sdist, and P02's offline arm check
+
+### The DecisionRecord field set (5.3) · IMPLEMENTED
+`src/hookbrake/decision.py` holds one typed record with the directive's field set (`FIELDS`, held to the dataclass by
+a test), `unknown_fields` so an absence is visible rather than inferred, and `for_hook` / `for_candidate` builders.
+The hook path writes one `decision_record` metric per decision, carrying host, mode, capability contract, config hash,
+strategy, security action, note length, baseline and selected bytes, signed net, token basis, artifact ref,
+admission basis, actual action and rendered hash. Fields a hook cannot fill (raw byte counts, parser version,
+verification status, provider usage) are null, and `unknown_fields` names them. `token_count_basis` is
+`characters-only` on this path: a character count is never written as a token count.
+Tests: `tests/test_decision_record.py` (6), including one that drives the real hook and reads the stored record.
+
+### Tokenizer calibration · BLOCKED
+Reproducing the fourth directive's error table needs `tiktoken` and its encoding files (about 3.6 MB fetched from
+OpenAI's public blob storage on first use). The directive requires an optional tokenizer install and its asset fetch
+to be explicitly authorized, and no such authorization exists in this task, so the table in
+`docs/audit/directive-4-handover.md` stands unreproduced. Exact command when authorized:
+`pip install "hookbrake[tokenizers]" && python tools/measure_tokenizer_error.py gpt-4o`.
+
+### The sdist · DONE
+`python -m build --sdist` → `hookbrake-0.5.3.tar.gz` (560,617 bytes); installed into a fresh venv from the sdist;
+`hookbrake --version` 0.5.3; `install --grok` refused with the experimental message, as designed.
+
+### P02 offline arm differentiation · DONE for the check, one collapse declared
+`harness.arm_signature()` resolves every arm to the settings it actually produces; `collapsed_pairs()` and
+`undeclared_collapses()` make the harness self-checking, and `compare()` now refuses a ratio between two arms that
+resolve identically instead of printing a number that measures nothing.
+Result at this commit: **9 distinct signatures out of 10 arms, one declared collapse** —
+`diagnostic-engine` and `template-factoring` both declare a feature that reaches the diagnostics path through the
+same switch (`compact_shapes`), so they are one arm until the template factoring gets a switch of its own. The pair
+is declared in `harness.KNOWN_COLLAPSES` with that reason; a test fails if a second collapse appears or if the
+declared one stops collapsing.
+The no-op control is asserted, not assumed: with compaction and redaction off, the wrapped run is byte-identical to
+the unwrapped command on stdout, stderr and exit status.
+Tests: `tests/test_p02_arm_differentiation.py` (9).
+
 ## Still open in P01
 
 - **DecisionRecord field set** (directive 5.3). The hook path records `action`, `channel`, `delivery`, `gross_chars`,

@@ -50,6 +50,12 @@ one no longer exists. A terminal still shows both streams, because the shell int
 produced either are not in the repository, so neither can be reproduced. The module now says so in `FIT_PROVENANCE`,
 `profit_gate` stays off by default, and no admission or document may cite the curve as evidence.
 
+### A decision record, and a harness that refuses to compare an arm with itself
+Every hook decision now writes one typed record (`hookbrake/decision.py`) in the sixth directive's field set, with
+unknown values null and named in `unknown_fields`. The benchmark harness resolves each arm's settings, declares the
+one pair that still collapses (`diagnostic-engine` and `template-factoring`, both reaching the diagnostics path
+through `compact_shapes`), and refuses to report a ratio between two arms that resolve identically.
+
 ### Evidence
 Full suite at this change: 1,566 passed, 5 skipped, 5,357 subtests (Python 3.10.12, Linux). Before/after measured with
 `HB_SRC=<tree>/src python3 tools/p01_measure.py`, which prints each host's post-tool response and the accounting row:
