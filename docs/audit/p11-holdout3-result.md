@@ -34,7 +34,8 @@ the new lexical route, so it judged a payload that lost nothing by the fact-leve
 the route, selected them correctly, so the two halves of the same report disagreed.
 
 The comparator was fixed to verify a lexical candidate with the lexical invariant, exactly as the controller does, and
-the primary condition was run again. Both runs are reported here rather than only the second. The controller's numbers
+the primary condition was run again. The short version, worth keeping: two halves of one report disagreed because one
+of them knew a route the other did not, and the controller was the one that was right. Both runs are reported here rather than only the second. The controller's numbers
 are identical in both (376,781; the same four choices); what changed is only the comparator's classification of the
 compactor's output. The preservation criterion held in both runs.
 

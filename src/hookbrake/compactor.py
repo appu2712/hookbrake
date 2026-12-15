@@ -1174,6 +1174,67 @@ def _compact_machine_readable(text: str, kind: str, *, shapes: bool) -> Compacti
                             strategy="json_whitespace", preservation="lexical-lossless")
 
 
+TABLE_MIN_COLUMNS = 3
+TABLE_MIN_ROWS = 3
+_TABLE_STATED = re.compile(r"table rows left out of this view")
+
+
+def _columns(line: str) -> int:
+    return len([c for c in re.split(r"\s{2,}", line.strip()) if c])
+
+
+def table_row_like(line: str) -> bool:
+    """A line shaped like a table row: at least three aligned columns and at least one value in it."""
+    return _columns(line) >= TABLE_MIN_COLUMNS and any(ch.isdigit() for ch in line)
+
+
+def table_like(text: str) -> Optional[dict]:
+    """An aligned table: a header of at least three columns and at least three rows shaped like it.
+
+    A table is data but it is not a document: a parser cannot recover a row that was dropped, so no lexical rewrite
+    keeps it whole. What it can do is say what was left out, which is what the stated-omission level is for.
+    """
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    if len(lines) < TABLE_MIN_ROWS + 1:
+        return None
+    header = lines[0]
+    if _columns(header) < TABLE_MIN_COLUMNS or any(ch.isdigit() for ch in header):
+        return None          # a header names its columns; a line with numbers in it is data, not a header
+
+    rows = sum(1 for ln in lines[1:] if table_row_like(ln))
+    if rows < TABLE_MIN_ROWS or rows < 0.6 * (len(lines) - 1):
+        return None
+    return {"columns": _columns(header), "rows": rows}
+
+
+def _state_table_omission(text: str, res: "CompactionResult", info: dict) -> "CompactionResult":
+    """A compacted table must state how many rows it left out, and that they are recoverable.
+
+    If no artifact was written there is nothing to recover from, so the omission cannot be stated honestly and the
+    original passes through instead. The count is of rows shaped like the header, in and out, so it is a number a
+    reader can check against the payload they were given.
+    """
+    if not res.was_compacted:
+        return res
+    rows_out = sum(1 for ln in res.text.splitlines() if ln.strip() and table_row_like(ln))
+    omitted = info["rows"] - rows_out
+    if omitted <= 0:
+        return res
+    if res.handle is None:
+        return CompactionResult(text=text, was_compacted=False, original_chars=len(text), final_chars=len(text),
+                                strategy="table_omission_unrecoverable_passthrough")
+    if _TABLE_STATED.search(res.text):
+        res.preservation = "stated-omission"
+        return res
+    statement = ("\n[hookbrake: %d of %d table rows left out of this view; all recoverable with handle %s]"
+                 % (omitted, info["rows"], res.handle))
+    new_text = res.text.rstrip("\n") + statement + "\n"
+    return CompactionResult(text=new_text, was_compacted=True, original_chars=res.original_chars,
+                            final_chars=len(new_text), strategy=res.strategy + "+stated_rows",
+                            artifact_path=res.artifact_path, original_tokens=res.original_tokens,
+                            final_tokens=res.final_tokens, handle=res.handle, preservation="stated-omission")
+
+
 def compact_output(
     text: str,
     threshold_chars: int = 4000,
@@ -1197,6 +1258,9 @@ def compact_output(
         return _compact_machine_readable(text, kind, shapes=shapes)
     res = _compact_output_impl(text, threshold_chars, artifacts_dir, min_input_chars, pointer_mode, True,
                                token_gate=token_gate, shapes=shapes, banner=banner)
+    table = table_like(text)
+    if table is not None:
+        res = _state_table_omission(text, res, table)
     if (res.was_compacted and len(_strip_id_block(res.text)) > min(res.original_chars, 2 * threshold_chars)
             and "failing files, from pytest-style" in res.text):
         res = _compact_output_impl(text, threshold_chars, artifacts_dir, min_input_chars, pointer_mode, False,

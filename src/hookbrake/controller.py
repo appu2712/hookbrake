@@ -200,6 +200,22 @@ def _verify(payload: str, original: str, strategy: str, handle: Optional[str], a
         return {"verified": ok, "route": "byte-exact" if ok else "none",
                 "note": "identical to the original" if ok else "native payload differs from the original"}
 
+    if preservation == "stated-omission":
+        # A table: rows were left out, so the candidate's claim is that it says how many and where they are. Both halves
+        # are checked - the artifact must hold the original, and the payload must carry the count and the handle.
+        if not handle or artifacts_dir is None:
+            return {"verified": False, "route": "none", "artifact_verified": None, "facts_verified": None,
+                    "note": "a stated omission with no handle cannot be recovered"}
+        stored = read_handle(handle, search_dirs(artifacts_dir))
+        if stored != original:
+            return {"verified": False, "route": "none", "artifact_verified": False, "facts_verified": None,
+                    "note": "the stored original is missing or differs"}
+        if "table rows left out of this view" not in payload or handle not in payload:
+            return {"verified": False, "route": "none", "artifact_verified": True, "facts_verified": None,
+                    "note": "rows were left out but the payload does not state the count and the recovery route"}
+        return {"verified": True, "route": "stated-omission", "artifact_verified": True, "facts_verified": None,
+                "note": "omission stated with a row count and a verified recovery handle"}
+
     if preservation == "lexical-lossless":
         # A machine-readable payload whose values and lexemes are unchanged: verified by the lexical invariant, which
         # re-parses both documents. No artifact is needed because nothing was left out.
@@ -270,6 +286,13 @@ def _post_gates(row: Dict[str, Any], strategy: Strategy) -> List[Gate]:
     else:
         gates.append(Gate("required_artifact_verified_if_needed", "not-applicable",
                           "this candidate references no artifact", "controller"))
+    if row.get("route") == "stated-omission":
+        gates.append(Gate("complete_render_verified", "not-applicable",
+                          "rows were left out and the payload states how many and where they are", "controller"))
+        gates.append(Gate("required_artifact_verified_if_needed",
+                          "pass" if row.get("artifact_verified") else "fail",
+                          "artifact read back and compared with the original", "controller"))
+        return gates
     if row.get("route") == "lexical-lossless":
         gates.append(Gate("complete_render_verified", "pass",
                           "values and lexemes re-derived from the original by the lexical invariant", "controller"))
