@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import shlex
@@ -12,7 +13,7 @@ from pathlib import Path
 from typing import List, Optional, Set, Tuple
 
 from .retrieval import handle_for_path
-from .shapes import compact_shape, shape_preservation
+from .shapes import _no_duplicate_keys, _no_nonfinite, compact_json, compact_shape, shape_preservation
 from .tokens import estimate_tokens, is_smaller
 
 _LOCKFILE_NAMES = (
@@ -98,6 +99,9 @@ class CompactionResult:
     final_tokens: int = 0
     # Stable retrieve handle for the stored original, when it was saved (see retrieval.py).
     handle: Optional[str] = None
+    # What the candidate provably keeps, when the mechanism can say: "lexical-lossless" for a JSON document whose
+    # values and lexemes are unchanged, "" when the mechanism makes no such claim. The controller verifies against this.
+    preservation: str = ""
 
     @property
     def chars_saved(self) -> int:
@@ -1113,6 +1117,63 @@ def _write_artifact(text: str, artifacts_dir: Path) -> Optional[Path]:
             except OSError:
                 pass
 
+def machine_readable(text: str) -> Optional[str]:
+    """'json' for one JSON object/array, 'ndjson' for a payload whose every non-empty line is a JSON value, else None.
+
+    A machine-readable payload is one a program is expected to parse, so the rules for it differ from a log's: an
+    elision marker or a footer line turns it into something no parser accepts, and a dropped item changes its meaning.
+    Detection is deliberately strict - the whole document must parse, and duplicate keys and NaN/Infinity are refused
+    (as everywhere else), because "almost JSON" is not machine-readable.
+    """
+    stripped = text.strip(" \t\r\n")
+    if not stripped or stripped[0] not in "{[":
+        return None
+    try:
+        parsed = json.loads(stripped, object_pairs_hook=_no_duplicate_keys, parse_constant=_no_nonfinite)
+    except (ValueError, RecursionError):
+        parsed = None
+    if isinstance(parsed, (dict, list)):
+        return "json"
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    if len(lines) < 2:
+        return None
+    for ln in lines:
+        try:
+            json.loads(ln, object_pairs_hook=_no_duplicate_keys, parse_constant=_no_nonfinite)
+        except (ValueError, RecursionError):
+            return None
+    return "ndjson"
+
+
+def _compact_machine_readable(text: str, kind: str, *, shapes: bool) -> CompactionResult:
+    """Only a transformation that keeps the payload parseable and value-identical is allowed here.
+
+    For one JSON document that is whitespace removal, which is lexical-lossless and verified below. For NDJSON there is
+    no such transformation - dropping or merging records changes the data - so it passes through. When the shapes
+    feature is off nothing happens at all: a disabled feature must not fall back to a lossy path.
+    """
+    orig_len = len(text)
+
+    def passthrough(reason: str) -> CompactionResult:
+        return CompactionResult(text=text, was_compacted=False, original_chars=orig_len, final_chars=orig_len,
+                                strategy=reason)
+
+    if not shapes:
+        return passthrough("machine_readable_shapes_off")
+    if kind == "ndjson":
+        return passthrough("machine_readable_ndjson_passthrough")
+    out = compact_json(text)
+    if out is None or len(out) >= orig_len:
+        return passthrough("machine_readable_passthrough")
+    from .invariants import verify as verify_invariants
+
+    ok, _note = verify_invariants("lexical-lossless", text, out)
+    if not ok:
+        return passthrough("machine_readable_unverified_passthrough")
+    return CompactionResult(text=out, was_compacted=True, original_chars=orig_len, final_chars=len(out),
+                            strategy="json_whitespace", preservation="lexical-lossless")
+
+
 def compact_output(
     text: str,
     threshold_chars: int = 4000,
@@ -1130,6 +1191,10 @@ def compact_output(
     detail, footer and hint) would exceed the documented total cap, min(raw size, 2 x threshold), the whole
     compaction is redone without the inventory, so the result is then exactly what it was without that feature.
     """
+    kind = machine_readable(text)
+    if kind is not None:
+        # A machine-readable payload never reaches the log path: an elision marker or a footer breaks its parser.
+        return _compact_machine_readable(text, kind, shapes=shapes)
     res = _compact_output_impl(text, threshold_chars, artifacts_dir, min_input_chars, pointer_mode, True,
                                token_gate=token_gate, shapes=shapes, banner=banner)
     if (res.was_compacted and len(_strip_id_block(res.text)) > min(res.original_chars, 2 * threshold_chars)

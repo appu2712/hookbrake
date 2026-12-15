@@ -158,22 +158,26 @@ def _diagnostic(text: str) -> bool:
         return False
 
 
-def _build(name: str, text: str, artifacts_dir: Optional[Path],
-           threshold_chars: int) -> Tuple[Optional[str], Optional[str]]:
-    """(payload, handle) for one strategy, or (None, None) when the mechanism produces nothing."""
+def _build(name: str, text: str, artifacts_dir: Optional[Path], threshold_chars: int,
+           shapes: bool = False) -> Tuple[Optional[str], Optional[str], str]:
+    """(payload, handle, preservation) for one strategy, or (None, None, "") when the mechanism produces nothing."""
     if name == "native":
-        return text, None
+        return text, None, "byte-exact"
     if name == "compactor":
-        res = compact_output(text, threshold_chars=threshold_chars, artifacts_dir=artifacts_dir, pointer_mode="handle")
+        res = compact_output(text, threshold_chars=threshold_chars, artifacts_dir=artifacts_dir, pointer_mode="handle",
+                             shapes=shapes)
         if not res.was_compacted or res.final_chars >= res.original_chars:
-            return None, None
-        return res.text, res.handle
+            return None, None, ""
+        return res.text, res.handle, res.preservation
     if name == "diagnostics-events":
-        for cand_name, payload in diagnostics.candidates(text):
-            if cand_name == "diagnostics-events":
-                return payload, None
-        return None, None
-    return None, None
+        try:
+            for cand_name, payload in diagnostics.candidates(text):
+                if cand_name == "diagnostics-events":
+                    return payload, None, "diagnostic-facts"
+        except Exception:  # noqa: BLE001 - an unparseable payload is not an applicable candidate
+            return None, None, ""
+        return None, None, ""
+    return None, None, ""
 
 
 SAFETY_STANDARDS = ("declared-class", "declared-class-with-count", "facts-preserved")
@@ -183,8 +187,8 @@ SAFETY_STANDARDS = ("declared-class", "declared-class-with-count", "facts-preser
 DEFAULT_SAFETY_STANDARD = "declared-class-with-count"
 
 
-def _verify(payload: str, original: str, strategy: str, handle: Optional[str],
-            artifacts_dir: Optional[Path], standard: str = "declared-class") -> Dict[str, Any]:
+def _verify(payload: str, original: str, strategy: str, handle: Optional[str], artifacts_dir: Optional[Path],
+            standard: str = "declared-class", preservation: str = "") -> Dict[str, Any]:
     """Verify one candidate against the original and say which route made it safe.
 
     Three routes, in order: the payload is the original (native); the original is recoverable from the artifact the
@@ -195,6 +199,13 @@ def _verify(payload: str, original: str, strategy: str, handle: Optional[str],
         ok = payload == original
         return {"verified": ok, "route": "byte-exact" if ok else "none",
                 "note": "identical to the original" if ok else "native payload differs from the original"}
+
+    if preservation == "lexical-lossless":
+        # A machine-readable payload whose values and lexemes are unchanged: verified by the lexical invariant, which
+        # re-parses both documents. No artifact is needed because nothing was left out.
+        ok, note = invariants.verify("lexical-lossless", original, payload)
+        return {"verified": ok, "route": "lexical-lossless", "artifact_verified": None, "facts_verified": None,
+                "note": note}
 
     artifact_ok: Optional[bool] = None
     artifact_note = ""
@@ -259,6 +270,12 @@ def _post_gates(row: Dict[str, Any], strategy: Strategy) -> List[Gate]:
     else:
         gates.append(Gate("required_artifact_verified_if_needed", "not-applicable",
                           "this candidate references no artifact", "controller"))
+    if row.get("route") == "lexical-lossless":
+        gates.append(Gate("complete_render_verified", "pass",
+                          "values and lexemes re-derived from the original by the lexical invariant", "controller"))
+        gates.append(Gate("required_artifact_verified_if_needed", "not-applicable",
+                          "nothing was left out, so no artifact is referenced", "controller"))
+        return gates
     if row.get("route") == "artifact-recoverable":
         # The candidate's safety claim is the recovery route, not fact-level completeness: everything the render left
         # out is in the artifact this pointer names, and that artifact was just read back and compared. Reporting this
@@ -286,6 +303,7 @@ def decide(
     min_save_chars: int = MIN_SAVE_CHARS,
     min_save_pct: float = MIN_SAVE_PCT,
     safety_standard: str = DEFAULT_SAFETY_STANDARD,
+    shapes: bool = False,
 ) -> Choice:
     """One decision. Never raises: an internal error becomes a recorded decline with the original emitted."""
     started = time.perf_counter()
@@ -321,11 +339,11 @@ def decide(
                 rejected.append({"strategy": strategy.name,
                                  "why": "gate:%s:%s" % (blocking[0].name, blocking[0].state), "saving_chars": 0})
                 continue
-            payload, handle = _build(strategy.name, original, artifacts_dir, threshold_chars)
+            payload, handle, preservation = _build(strategy.name, original, artifacts_dir, threshold_chars, shapes)
             if payload is None:
                 rejected.append({"strategy": strategy.name, "why": "not_applicable", "saving_chars": 0})
                 continue
-            check = _verify(payload, original, strategy.name, handle, artifacts_dir, safety_standard)
+            check = _verify(payload, original, strategy.name, handle, artifacts_dir, safety_standard, preservation)
             row = {"strategy": strategy.name, "chars": len(payload), "saving_chars": len(original) - len(payload),
                    "rank": strategy.rank, "handle": handle, **check}
             candidates.append(row)
@@ -355,7 +373,7 @@ def decide(
                              "saving_chars": other["saving_chars"]})
 
         strategy = next(s for s in STRATEGIES if s.name == best["strategy"])
-        payload, _handle = _build(best["strategy"], original, artifacts_dir, threshold_chars)
+        payload, _handle, _pres = _build(best["strategy"], original, artifacts_dir, threshold_chars, shapes)
         gates = caller_gates(ctx, strategy) + _post_gates(best, strategy)
         stated: Optional[int] = None
         reasons = ["verified_saving:%d_chars_via_%s" % (best["saving_chars"], best["route"])]

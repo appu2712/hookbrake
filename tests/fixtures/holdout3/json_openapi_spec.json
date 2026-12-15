@@ -1,0 +1,653 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Fixture API",
+    "version": "1.7.0"
+  },
+  "paths": {
+    "/orders/{id}": {
+      "post": {
+        "summary": "Fetch or create a orders record",
+        "operationId": "post_orders",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "the orders record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/orders"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no such orders"
+          }
+        },
+        "x-rate-limit": 186,
+        "description": "Returns one record. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. "
+      }
+    },
+    "/customers/{id}": {
+      "post": {
+        "summary": "Fetch or create a customers record",
+        "operationId": "post_customers",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "the customers record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/customers"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no such customers"
+          }
+        },
+        "x-rate-limit": 314,
+        "description": "Returns one record. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. "
+      }
+    },
+    "/invoices/{id}": {
+      "post": {
+        "summary": "Fetch or create a invoices record",
+        "operationId": "post_invoices",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "the invoices record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/invoices"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no such invoices"
+          }
+        },
+        "x-rate-limit": 279,
+        "description": "Returns one record. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. "
+      }
+    },
+    "/shipments/{id}": {
+      "post": {
+        "summary": "Fetch or create a shipments record",
+        "operationId": "post_shipments",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "the shipments record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/shipments"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no such shipments"
+          }
+        },
+        "x-rate-limit": 172,
+        "description": "Returns one record. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. "
+      }
+    },
+    "/payments/{id}": {
+      "post": {
+        "summary": "Fetch or create a payments record",
+        "operationId": "post_payments",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "the payments record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/payments"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no such payments"
+          }
+        },
+        "x-rate-limit": 90,
+        "description": "Returns one record. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. "
+      }
+    },
+    "/refunds/{id}": {
+      "post": {
+        "summary": "Fetch or create a refunds record",
+        "operationId": "post_refunds",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "the refunds record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/refunds"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no such refunds"
+          }
+        },
+        "x-rate-limit": 327,
+        "description": "Returns one record. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. "
+      }
+    },
+    "/products/{id}": {
+      "post": {
+        "summary": "Fetch or create a products record",
+        "operationId": "post_products",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "the products record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/products"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no such products"
+          }
+        },
+        "x-rate-limit": 100,
+        "description": "Returns one record. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. "
+      }
+    },
+    "/stock/{id}": {
+      "post": {
+        "summary": "Fetch or create a stock record",
+        "operationId": "post_stock",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "the stock record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/stock"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no such stock"
+          }
+        },
+        "x-rate-limit": 200,
+        "description": "Returns one record. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. See the handbook for the full field list. "
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "orders": {
+        "type": "object",
+        "required": [
+          "id",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "id of the orders record"
+          },
+          "status": {
+            "type": "string",
+            "description": "status of the orders record"
+          },
+          "created_at": {
+            "type": "string",
+            "description": "created_at of the orders record"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "description": "amount_cents of the orders record"
+          },
+          "currency": {
+            "type": "string",
+            "description": "currency of the orders record"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "customer_id of the orders record"
+          },
+          "note": {
+            "type": "string",
+            "description": "note of the orders record"
+          }
+        },
+        "example": {
+          "id": "xxxxxxxxxxxxxxxxxxxx",
+          "status": "xxxxxxxxxxxxxxxxxxxx",
+          "created_at": "xxxxxxxxxxxxxxxxxxxx",
+          "amount_cents": 1234,
+          "currency": "xxxxxxxxxxxxxxxxxxxx",
+          "customer_id": "xxxxxxxxxxxxxxxxxxxx",
+          "note": "xxxxxxxxxxxxxxxxxxxx"
+        }
+      },
+      "customers": {
+        "type": "object",
+        "required": [
+          "id",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "id of the customers record"
+          },
+          "status": {
+            "type": "string",
+            "description": "status of the customers record"
+          },
+          "created_at": {
+            "type": "string",
+            "description": "created_at of the customers record"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "description": "amount_cents of the customers record"
+          },
+          "currency": {
+            "type": "string",
+            "description": "currency of the customers record"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "customer_id of the customers record"
+          },
+          "note": {
+            "type": "string",
+            "description": "note of the customers record"
+          }
+        },
+        "example": {
+          "id": "xxxxxxxxxxxxxxxxxxxx",
+          "status": "xxxxxxxxxxxxxxxxxxxx",
+          "created_at": "xxxxxxxxxxxxxxxxxxxx",
+          "amount_cents": 1234,
+          "currency": "xxxxxxxxxxxxxxxxxxxx",
+          "customer_id": "xxxxxxxxxxxxxxxxxxxx",
+          "note": "xxxxxxxxxxxxxxxxxxxx"
+        }
+      },
+      "invoices": {
+        "type": "object",
+        "required": [
+          "id",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "id of the invoices record"
+          },
+          "status": {
+            "type": "string",
+            "description": "status of the invoices record"
+          },
+          "created_at": {
+            "type": "string",
+            "description": "created_at of the invoices record"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "description": "amount_cents of the invoices record"
+          },
+          "currency": {
+            "type": "string",
+            "description": "currency of the invoices record"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "customer_id of the invoices record"
+          },
+          "note": {
+            "type": "string",
+            "description": "note of the invoices record"
+          }
+        },
+        "example": {
+          "id": "xxxxxxxxxxxxxxxxxxxx",
+          "status": "xxxxxxxxxxxxxxxxxxxx",
+          "created_at": "xxxxxxxxxxxxxxxxxxxx",
+          "amount_cents": 1234,
+          "currency": "xxxxxxxxxxxxxxxxxxxx",
+          "customer_id": "xxxxxxxxxxxxxxxxxxxx",
+          "note": "xxxxxxxxxxxxxxxxxxxx"
+        }
+      },
+      "shipments": {
+        "type": "object",
+        "required": [
+          "id",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "id of the shipments record"
+          },
+          "status": {
+            "type": "string",
+            "description": "status of the shipments record"
+          },
+          "created_at": {
+            "type": "string",
+            "description": "created_at of the shipments record"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "description": "amount_cents of the shipments record"
+          },
+          "currency": {
+            "type": "string",
+            "description": "currency of the shipments record"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "customer_id of the shipments record"
+          },
+          "note": {
+            "type": "string",
+            "description": "note of the shipments record"
+          }
+        },
+        "example": {
+          "id": "xxxxxxxxxxxxxxxxxxxx",
+          "status": "xxxxxxxxxxxxxxxxxxxx",
+          "created_at": "xxxxxxxxxxxxxxxxxxxx",
+          "amount_cents": 1234,
+          "currency": "xxxxxxxxxxxxxxxxxxxx",
+          "customer_id": "xxxxxxxxxxxxxxxxxxxx",
+          "note": "xxxxxxxxxxxxxxxxxxxx"
+        }
+      },
+      "payments": {
+        "type": "object",
+        "required": [
+          "id",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "id of the payments record"
+          },
+          "status": {
+            "type": "string",
+            "description": "status of the payments record"
+          },
+          "created_at": {
+            "type": "string",
+            "description": "created_at of the payments record"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "description": "amount_cents of the payments record"
+          },
+          "currency": {
+            "type": "string",
+            "description": "currency of the payments record"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "customer_id of the payments record"
+          },
+          "note": {
+            "type": "string",
+            "description": "note of the payments record"
+          }
+        },
+        "example": {
+          "id": "xxxxxxxxxxxxxxxxxxxx",
+          "status": "xxxxxxxxxxxxxxxxxxxx",
+          "created_at": "xxxxxxxxxxxxxxxxxxxx",
+          "amount_cents": 1234,
+          "currency": "xxxxxxxxxxxxxxxxxxxx",
+          "customer_id": "xxxxxxxxxxxxxxxxxxxx",
+          "note": "xxxxxxxxxxxxxxxxxxxx"
+        }
+      },
+      "refunds": {
+        "type": "object",
+        "required": [
+          "id",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "id of the refunds record"
+          },
+          "status": {
+            "type": "string",
+            "description": "status of the refunds record"
+          },
+          "created_at": {
+            "type": "string",
+            "description": "created_at of the refunds record"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "description": "amount_cents of the refunds record"
+          },
+          "currency": {
+            "type": "string",
+            "description": "currency of the refunds record"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "customer_id of the refunds record"
+          },
+          "note": {
+            "type": "string",
+            "description": "note of the refunds record"
+          }
+        },
+        "example": {
+          "id": "xxxxxxxxxxxxxxxxxxxx",
+          "status": "xxxxxxxxxxxxxxxxxxxx",
+          "created_at": "xxxxxxxxxxxxxxxxxxxx",
+          "amount_cents": 1234,
+          "currency": "xxxxxxxxxxxxxxxxxxxx",
+          "customer_id": "xxxxxxxxxxxxxxxxxxxx",
+          "note": "xxxxxxxxxxxxxxxxxxxx"
+        }
+      },
+      "products": {
+        "type": "object",
+        "required": [
+          "id",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "id of the products record"
+          },
+          "status": {
+            "type": "string",
+            "description": "status of the products record"
+          },
+          "created_at": {
+            "type": "string",
+            "description": "created_at of the products record"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "description": "amount_cents of the products record"
+          },
+          "currency": {
+            "type": "string",
+            "description": "currency of the products record"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "customer_id of the products record"
+          },
+          "note": {
+            "type": "string",
+            "description": "note of the products record"
+          }
+        },
+        "example": {
+          "id": "xxxxxxxxxxxxxxxxxxxx",
+          "status": "xxxxxxxxxxxxxxxxxxxx",
+          "created_at": "xxxxxxxxxxxxxxxxxxxx",
+          "amount_cents": 1234,
+          "currency": "xxxxxxxxxxxxxxxxxxxx",
+          "customer_id": "xxxxxxxxxxxxxxxxxxxx",
+          "note": "xxxxxxxxxxxxxxxxxxxx"
+        }
+      },
+      "stock": {
+        "type": "object",
+        "required": [
+          "id",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "id of the stock record"
+          },
+          "status": {
+            "type": "string",
+            "description": "status of the stock record"
+          },
+          "created_at": {
+            "type": "string",
+            "description": "created_at of the stock record"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "description": "amount_cents of the stock record"
+          },
+          "currency": {
+            "type": "string",
+            "description": "currency of the stock record"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "customer_id of the stock record"
+          },
+          "note": {
+            "type": "string",
+            "description": "note of the stock record"
+          }
+        },
+        "example": {
+          "id": "xxxxxxxxxxxxxxxxxxxx",
+          "status": "xxxxxxxxxxxxxxxxxxxx",
+          "created_at": "xxxxxxxxxxxxxxxxxxxx",
+          "amount_cents": 1234,
+          "currency": "xxxxxxxxxxxxxxxxxxxx",
+          "customer_id": "xxxxxxxxxxxxxxxxxxxx",
+          "note": "xxxxxxxxxxxxxxxxxxxx"
+        }
+      }
+    }
+  }
+}

@@ -175,13 +175,21 @@ class HookPathTests(Base):
         self.assertEqual(got.stdout, LOG)
 
     def test_shapes_switch_off_by_disable_env(self):
+        """A machine-readable payload is compacted lexically when shapes are on, and untouched when they are off.
+
+        The observable changed with the machine-readable guard: the payload is no longer handed to the log path, so
+        there is no footer marker and no retrieve handle. What is asserted now is stronger - the replaced output must
+        parse as JSON and hold every value of the original.
+        """
         self.cfg("compact_shapes = true\n")
         doc = json.dumps({"items": [{"i": i, "blob": "x" * 300} for i in range(200)]}, indent=2)
         on = _hook(_post(doc, "s-json"), self.home)
-        self.assertIn("(json)", on.stdout)
+        replaced = json.loads(on.stdout)["hookSpecificOutput"]["updatedToolOutput"]
+        self.assertEqual(json.loads(replaced), json.loads(doc), "every value must survive")
+        self.assertLess(len(replaced), len(doc))
+        self.assertNotIn("[hookbrake:", replaced, "a footer would make the document unparseable")
         off = _hook(_post(doc, "s-json2"), self.home, {"HOOKBRAKE_DISABLE": "shapes"})
-        self.assertNotIn("(json)", off.stdout)
-        self.assertNotEqual(on.stdout, "")
+        self.assertEqual(off.stdout.strip(), "", "with shapes disabled nothing is replaced")
 
 
 class ShapeTests(unittest.TestCase):
@@ -317,11 +325,16 @@ class CrossFeatureTests(Base):
         r = _hook(_post(doc), self.home)
         self.assertEqual(r.returncode, 0, r.stderr)
         payload = json.loads(r.stdout)["hookSpecificOutput"]
-        self.assertIn("hookbrake retrieve hb-", payload["additionalContext"])
-        handle = payload["additionalContext"].split("hookbrake retrieve ")[-1].split()[0].rstrip(".")
+        # A JSON payload is replaced with valid, value-identical JSON: nothing is lost, so no handle is issued.
+        self.assertEqual(json.loads(payload["updatedToolOutput"]), json.loads(doc))
+        # Retrieval still works on a payload that genuinely needs it: a log, where the raw text is recoverable.
+        log_run = _hook(_post(LOG, "s-log"), self.home)
+        log_payload = json.loads(log_run.stdout)["hookSpecificOutput"]
+        self.assertIn("hookbrake retrieve hb-", log_payload["additionalContext"])
+        handle = log_payload["additionalContext"].split("hookbrake retrieve ")[-1].split()[0].rstrip(".")
         # Bounded by default since D1: a whole-document assertion is the operator export.
         got = _run_cli(["retrieve", handle, "--full"], self.home)
-        self.assertEqual(got.stdout, doc)
+        self.assertEqual(got.stdout, LOG)
         # a second, unrelated feature still behaves
         pre = {"hook_event_name": "PreToolUse", "session_id": "s2", "tool_name": "Bash",
                "tool_input": {"command": "rm -rf /"}, "cwd": "."}

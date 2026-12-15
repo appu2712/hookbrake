@@ -42,9 +42,9 @@ def test_shadow_mode_emits_the_baseline_byte_for_byte(tmp_path):
 def test_a_candidate_that_fails_its_verifier_is_never_chosen(monkeypatch):
     real = ctl._verify
 
-    def fake(payload, original, strategy, handle, artifacts_dir, standard="declared-class"):
+    def fake(payload, original, strategy, handle, artifacts_dir, standard="declared-class", preservation=""):
         if strategy == "native":
-            return real(payload, original, strategy, handle, artifacts_dir, standard)
+            return real(payload, original, strategy, handle, artifacts_dir, standard, preservation)
         return {"verified": False, "route": "none", "note": "forced failure"}
 
     monkeypatch.setattr(ctl, "_verify", fake)
@@ -96,10 +96,10 @@ def test_an_exact_tie_goes_to_the_simpler_mechanism(monkeypatch):
     payload = "x" * 100
     real = ctl._build
 
-    def fake(name, text, artifacts_dir, threshold_chars):
+    def fake(name, text, artifacts_dir, threshold_chars, shapes=False):
         if name == "native":
-            return real(name, text, artifacts_dir, threshold_chars)
-        return payload, None
+            return real(name, text, artifacts_dir, threshold_chars, shapes)
+        return payload, None, "diagnostic-facts"
 
     monkeypatch.setattr(ctl, "_build", fake)
     monkeypatch.setattr(ctl, "_verify", lambda *a, **k: {"verified": True, "route": "diagnostic-facts",
@@ -191,8 +191,8 @@ def test_declared_class_with_count_declines_when_it_cannot_read_the_count(monkey
     text = (FIXTURES / "build_gcc_errors.txt").read_text(encoding="utf-8")
     real = ctl._verify
 
-    def no_count(payload, original, strategy, handle, artifacts_dir, standard="declared-class"):
-        row = real(payload, original, strategy, handle, artifacts_dir, standard)
+    def no_count(payload, original, strategy, handle, artifacts_dir, standard="declared-class", preservation=""):
+        row = real(payload, original, strategy, handle, artifacts_dir, standard, preservation)
         if strategy != "native" and row.get("facts_verified") is False:
             row = {**row, "note": "the render left facts out"}   # no count to read
         return row

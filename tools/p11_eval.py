@@ -35,18 +35,23 @@ HOLDOUT = ["build_gcc_errors.txt", "build_gcc_interleaved_canary.txt"]
 #: tests/fixtures.
 COHORT2 = ["holdout2/json_github_issues.json", "holdout2/json_npm_audit.json",
            "holdout2/table_ps_aux.txt", "holdout2/table_kubectl_pods.txt"]
+#: Cohort 3: the machine-readable payloads that evaluate the JSON guard fix. Preregistered in
+#: docs/audit/p11-holdout3-preregistration.md and run once per condition (shapes on, shapes off).
+COHORT3 = ["holdout3/json_openapi_spec.json", "holdout3/json_ci_jobs.json", "holdout3/json_lockfile.json",
+           "holdout3/ndjson_events.ndjson"]
 #: The comparator strategies, simplest first. diagnostics-indexed is excluded: it was measured at 2,746 against 1,399
 #: earlier in this project and the recorded decision was not to wire a mechanism that loses by 2x.
 COMPARATORS = ["native", "compactor", "diagnostics-events"]
 
 
-def _simple(strategy: str, text: str, artifacts_dir: Path,
-            standard: str = "declared-class") -> Optional[Dict[str, Any]]:
+def _simple(strategy: str, text: str, artifacts_dir: Path, standard: str = "declared-class",
+            shapes: bool = False) -> Optional[Dict[str, Any]]:
     """One simple strategy's output on one fixture, verified by its own preservation class."""
     if strategy == "native":
         return {"payload": text, "verified": True, "route": "byte-exact", "note": "identical to the original"}
     if strategy == "compactor":
-        res = compact_output(text, threshold_chars=4000, artifacts_dir=artifacts_dir, pointer_mode="handle")
+        res = compact_output(text, threshold_chars=4000, artifacts_dir=artifacts_dir, pointer_mode="handle",
+                             shapes=shapes)
         if not res.was_compacted or res.final_chars >= res.original_chars:
             return None
         if res.handle:
@@ -70,14 +75,14 @@ def _simple(strategy: str, text: str, artifacts_dir: Path,
     return None
 
 
-def evaluate(names: List[str], *, standard: str) -> Dict[str, Any]:
+def evaluate(names: List[str], *, standard: str, shapes: bool = False) -> Dict[str, Any]:
     rows: List[Dict[str, Any]] = []
     with tempfile.TemporaryDirectory() as tmp:
         artifacts = Path(tmp)
         for name in names:
             text = (FIXTURES / name).read_text(encoding="utf-8")
-            simple = {s: _simple(s, text, artifacts, standard) for s in COMPARATORS}
-            decision = ctl.decide(text, artifacts_dir=artifacts, safety_standard=standard)
+            simple = {s: _simple(s, text, artifacts, standard, shapes) for s in COMPARATORS}
+            decision = ctl.decide(text, artifacts_dir=artifacts, safety_standard=standard, shapes=shapes)
             rows.append({
                 "fixture": name,
                 "native_chars": len(text),
@@ -91,7 +96,7 @@ def evaluate(names: List[str], *, standard: str) -> Dict[str, Any]:
                                "elapsed_ms": decision.elapsed_ms,
                                "rejected": decision.rejected},
             })
-    return {"split": names, "standard": standard, "rows": rows, "summary": summarise(rows)}
+    return {"split": names, "standard": standard, "shapes": shapes, "rows": rows, "summary": summarise(rows)}
 
 
 def summarise(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -190,7 +195,9 @@ def render(result: Dict[str, Any]) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--split", choices=["dev", "holdout", "both", "cohort2"], default="dev")
+    ap.add_argument("--split", choices=["dev", "holdout", "both", "cohort2", "cohort3"], default="dev")
+    ap.add_argument("--shapes", choices=["on", "off"], default="off",
+                    help="pass the compact_shapes switch the way the wrapper does; cohort 3 runs both conditions")
     ap.add_argument("--standard", choices=list(ctl.SAFETY_STANDARDS), default=ctl.DEFAULT_SAFETY_STANDARD)
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
@@ -202,12 +209,14 @@ def main() -> int:
         out["holdout"] = evaluate(HOLDOUT, standard=args.standard)
     if args.split == "cohort2":
         out["cohort2"] = evaluate(COHORT2, standard=args.standard)
+    if args.split == "cohort3":
+        out["cohort3"] = evaluate(COHORT3, standard=args.standard, shapes=(args.shapes == "on"))
     if args.json:
         print(json.dumps(out, indent=2))
         return 0
     for key, result in out.items():
         print("=" * 100)
-        print("split: %s   standard: %s" % (key, args.standard))
+        print("split: %s   standard: %s   shapes: %s" % (key, args.standard, args.shapes))
         print(render(result))
         print()
         for clause, value in gate(result).items():
