@@ -202,5 +202,18 @@
     "offline_evidence": "check_offline.py, no model call: settings shape; a real 15,982-character catalog result produces a tail call naming hb_emit with a path, a 161-byte reply, a 5,195-character compacted file in which all 40 records and all three aggregate answers recompute exactly, no pointer inside the replacement, saving 10,787 against a 360-character floor; a payload whose only saving is 169 characters is declined as below_tail_floor; the log route still declines or replaces cleanly under the failure gate.",
     "side_finding": "The structured rule also strips JSON's whitespace, so on pretty-printed input its saving is much larger than the elided prose alone. Measured: 2,571 characters saved on a payload whose only long string was 250 characters. That is worth knowing before attributing a saving to elision.",
     "probe": "probe_attribution.py fixes four assertions before the call: the result is attributed to the original tool name and not hb_emit; the call reads as success; the tail arguments are not visible to the model; and the character count the model reports is the compacted length rather than 15,982. It refuses to run unauthenticated, which is its current state, and spends nothing when it does."
+  },
+  "gemini_pkce_blocked_2026_12_15": {
+    "verdict": "Gemini CLI is parked. The blocker is in the CLI's own authorization request, not in the user's Google account.",
+    "error_reported": "Google answered the CLI's authorization URL with 400 invalid_request and the message 'Code Challenge must be base64 encoded', before the account was ever reached.",
+    "challenge_encoding": "The CLI generated a 43-character unpadded base64url challenge, e.g. 'qC_wraqXK_AMqFFRiocgrWrYbIkw394NZ94tk4Sdcec' - the URL-safe alphabet, '-' and '_', no '=' padding. RFC 7636 specifies exactly that, so the request is spec-correct and Google's endpoint is refusing it anyway. That is a defect on one side or the other that cannot be fixed from here without changing the CLI.",
+    "matches_dec_8": "Same in kind as the Dec 8 refusal: the account is never the thing that is rejected.",
+    "not_pursued": "No key route either: the vault is write-only and cannot place a secret in an environment variable, and a key will not be pasted through chat."
+  },
+  "cursor_free_pool_reset_2026_12_15": {
+    "answer": "Unknown from the CLI.",
+    "what_was_checked": "The refusal text the CLI printed carries no date: 'You've hit your usage limit: Premium gives you more Agent usage, plus Grok Bot, Grok, and X.' `agent about` prints the tier ('Free') and nothing about usage. The API surface does model a reset - the bundled proto has GetXaiUserUsageSnapshotResponse with current_period_start_ms, current_period_end_ms and usage_percent - but no CLI command prints it.",
+    "routes_rejected": "Reading it would mean either calling that RPC with the CLI's stored auth token, which is credential harvesting, or driving the interactive TUI's /usage, which earlier tonight switched the CLI's provider and logged the account out. Neither is worth a guess about a reset schedule.",
+    "route_available_if_wanted": "The account's own dashboard in a browser session would show the plan's period end. That needs a browser lease on his signed-in profile, and it is his call, not something to do unasked."
   }
 }
