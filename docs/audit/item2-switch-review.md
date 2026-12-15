@@ -64,3 +64,28 @@ Consequences, applied now:
 
 What is unchanged: the renderer candidate, its handle-only pointer, the table, and the behavioural tests. What is
 withdrawn: the switch on both paths.
+
+## The extraction-coverage gate (built)
+
+`src/hookbrake/coverage.py`, 12 behavioural assertions in `tests/test_extraction_coverage.py`. Its rule: a render that
+shows an empty or placeholder value where the original carried a real one is rejected, and the digest or the original
+stands. It reads the original's own text - `E assert ...` lines, `expected:`/`actual:`, `Error:`/`FAIL:` - and the
+locations (`file:line`, `file::test`), not the parser's extraction, which is why it catches the case the fact check
+cannot. It is kept out of `invariants` on purpose: what counts as a fact is unchanged.
+
+It is silent when there is nothing to defend. A payload with no assertion value and no location passes and says
+"nothing is at stake"; a timeout log whose parser legitimately extracts no pair passes. That negative case has its own
+test, because a gate that rejects on principle would withhold the renderer from the payloads it handles best.
+
+The table now carries the coverage column, and every row reads "kept":
+
+| Payload | Original | Before | After | Coverage | Verdict |
+| --- | --- | --- | --- | --- | --- |
+| noisy_pytest_1fail59pass | 5,869 | 1,230 | 528 | kept | safe: smaller, same recovery |
+| noisy_pytest_40fail | 20,074 | 15,326 | 2,968 | kept | safe: smaller, same recovery |
+| long_traceback | 17,481 | 3,912 | 340 | kept | safe: smaller, same recovery |
+| build_gcc_errors | 31,368 | 4,297 | 23,899 | kept | digest wins |
+| build_gcc_interleaved | 31,420 | 4,297 | 23,899 | kept | digest wins |
+
+The gate is not a licence to switch: the switches stay withdrawn until the wrap-path rows are re-reviewed against this
+column, which is the next piece of work.

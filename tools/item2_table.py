@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from hookbrake import candidate as cand  # noqa: E402
 from hookbrake.compactor import compact_output  # noqa: E402
+from hookbrake.coverage import extraction_coverage  # noqa: E402
 
 FIXTURES = ROOT / "tests" / "fixtures"
 PAYLOADS = [
@@ -40,7 +41,12 @@ def _row(name: str, text: str, artifacts: Path) -> Dict[str, Any]:
         "payload": name, "original": len(text),
         "before_name": digest.strategy, "before": len(digest.text),
         "after_name": "-", "after": None, "verdict": "", "note": "",
+        "coverage": "-", "coverage_applicable": False,
     }
+    if render:
+        cov = extraction_coverage(text, render[0].payload)
+        out["coverage"] = "kept" if cov.ok else "LOST: " + cov.reason
+        out["coverage_applicable"] = cov.applicable
     if not render:
         out["verdict"] = "original stands"
         out["note"] = ("the renderer does not apply to this payload" if not digest.was_compacted else
@@ -53,6 +59,9 @@ def _row(name: str, text: str, artifacts: Path) -> Dict[str, Any]:
     if not check.ok:
         out["verdict"] = "REJECT"
         out["note"] = check.note
+    elif out["coverage"].startswith("LOST"):
+        out["verdict"] = "REJECT: coverage"
+        out["note"] = out["coverage"]
     elif out["after"] >= out["before"]:
         out["verdict"] = "digest wins"
         out["note"] = "the render plus pointer is not smaller than the digest, so nothing changes"
@@ -74,20 +83,21 @@ def main() -> int:
         out = ROOT / "docs" / "audit" / "item2-payload-table.md"
         lines = ["# Item 2: per-payload before and after", "",
                  "Local characters of the payload the model sees. Not provider tokens.", "",
-                 "| Payload | Original | Before (today) | After (render + pointer) | Verdict | Why |",
-                 "| --- | --- | --- | --- | --- | --- |"]
+                 "| Payload | Original | Before (today) | After (render + pointer) | Extraction coverage | Verdict | Why |",
+                 "| --- | --- | --- | --- | --- | --- | --- |"]
         for r in rows:
             after = "-" if r["after"] is None else str(r["after"])
-            lines.append("| %s | %s | %s (%s) | %s (%s) | %s | %s |" % (
+            lines.append("| %s | %s | %s (%s) | %s (%s) | %s | %s | %s |" % (
                 r["payload"], r["original"], r["before"], r["before_name"],
-                after, r["after_name"], r["verdict"], r["note"]))
+                after, r["after_name"], r["coverage"], r["verdict"], r["note"]))
         out.write_text("\n".join(lines) + "\n", encoding="utf-8")
         print("wrote", out)
         return 0
-    print("%-34s %9s %9s %9s  %s" % ("payload", "original", "before", "after", "verdict"))
+    print("%-34s %9s %9s %9s %-14s %s" % ("payload", "original", "before", "after", "coverage", "verdict"))
     for r in rows:
-        print("%-34s %9d %9d %9s  %s" % (r["payload"][:34], r["original"], r["before"],
-                                         "-" if r["after"] is None else r["after"], r["verdict"]))
+        print("%-34s %9d %9d %9s %-14s %s" % (r["payload"][:34], r["original"], r["before"],
+                                              "-" if r["after"] is None else r["after"],
+                                              r["coverage"][:14], r["verdict"]))
     return 0
 
 

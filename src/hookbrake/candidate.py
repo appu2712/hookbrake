@@ -281,6 +281,15 @@ def post_tool_candidates(original: str, compacted_name: str, compacted_text: str
     return out
 
 
+#: The last extraction-coverage rejections, so a caller can report why a render was not offered.
+_COVERAGE_REJECTIONS: List[Dict[str, Any]] = []
+
+
+def coverage_rejections() -> List[Dict[str, Any]]:
+    """Reasons the last rendered candidates were withheld for losing values or locations the original carried."""
+    return list(_COVERAGE_REJECTIONS)
+
+
 #: The pointer a rendered candidate carries. A handle, never a filesystem path: a path in model context is the leak P01
 #: closed. The retrieval behind it is the bounded window from P04, which reports the total and pages exactly.
 RENDER_POINTER = ("[hookbrake: this view is a summary | retrieve full output: hookbrake retrieve {handle} | "
@@ -314,12 +323,21 @@ def diagnostics_candidates(original: str, *, artifact_path: Optional[str] = None
     """
     from . import diagnostics
 
+    _COVERAGE_REJECTIONS.clear()
     out: List[Candidate] = []
     try:
         rendered = [p for n, p in diagnostics.candidates(original) if n == "diagnostics-events" and p]
     except Exception:  # noqa: BLE001
         return []
+    from .coverage import gate as coverage_gate
+
     for payload in rendered:
+        ok, why = coverage_gate(original, payload)
+        if not ok:
+            # The render replaced a value or a location the original carried. Recorded and not offered: the digest or
+            # the original stands, because a smaller view that hides what went wrong is not smaller, it is less.
+            _COVERAGE_REJECTIONS.append({"name": "diagnostics-events", "reason": why})
+            continue
         if handle:
             payload = payload.rstrip("\n") + "\n" + render_pointer(handle) + "\n"
             preservation = ARTIFACT
