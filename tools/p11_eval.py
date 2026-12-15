@@ -54,6 +54,11 @@ def _simple(strategy: str, text: str, artifacts_dir: Path, standard: str = "decl
                              shapes=shapes)
         if not res.was_compacted or res.final_chars >= res.original_chars:
             return None
+        if res.preservation == "lexical-lossless":
+            # A machine-readable payload whose values and lexemes are unchanged: nothing was left out, so there is no
+            # artifact and the fact-level check does not apply. Verified by the lexical invariant, as the controller does.
+            ok, note = invariants.verify("lexical-lossless", text, res.text)
+            return {"payload": res.text, "verified": ok, "route": "lexical-lossless", "note": note}
         if res.handle:
             stored = read_handle(res.handle, search_dirs(artifacts_dir))
             ok = stored == text
