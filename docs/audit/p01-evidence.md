@@ -92,7 +92,11 @@ this platform.
   id, parser version, rendered hash, memory-limit flags, artifact ref, verification reasons) is not yet one record.
 - **Tokenizer calibration** (5.2). `tools/measure_tokenizer_error.py` needs tiktoken and a network fetch for its
   encoding files; not run in this phase, so the calibration table in the fourth-directive handover stands unreproduced.
-- **Packaging smoke** (00.4, 12.5): wheel build and a clean-venv install from the wheel are not yet run here.
+- **Packaging smoke** (00.4, 12.5): done for Linux. `pip wheel --no-deps` built
+  `hookbrake-0.5.3-py3-none-any.whl`; a fresh venv installed from that wheel and ran `hookbrake --version` (0.5.3),
+  `config get recovery_pointer` (`"handle"`, default `"handle"`) and a pre-tool `rm -rf /` through the real entry
+  point, which denied with `[hookbrake:destructive-rm]` and exit 2. Not done: sdist, and an install on a machine
+  without the source tree present beyond the fresh venv used here.
 - **Platform matrix**: Linux only. Windows and macOS execution contracts remain BLOCKED in this environment.
 - **Provider accounting** (5.3): no host reports usage on any surface reachable here, so every provider figure stays
   null. Nothing in this phase changes the standing position that no live host has measured a saving.
@@ -107,6 +111,7 @@ this platform.
 | Fixtures | `tests/test_p01_replacement_channels.py::_big_log` (79,015 characters), `tools/p01_measure.py` (same generator) |
 | Config | fresh `HOOKBRAKE_HOME` per probe, all defaults |
 | Platform | Linux, Python 3.10.12, pytest 9.2.0, tiktoken absent |
-| Suite | `python -m pytest -q` → 1569 passed, 5 skipped, 5357 subtests, 82.7 s |
+| Suite | `python -m pytest -q` → 1569 passed, 5 skipped, 5357 subtests, 82.7 s (re-run after the Cursor evidence change: 1569 passed, 83.9 s) |
+| Wheel smoke | `hookbrake-0.5.3-py3-none-any.whl` built from the candidate tree, installed in a fresh venv, `--version` 0.5.3, pre-tool deny on `rm -rf /` with exit 2 |
 | Probe | `HB_SRC=<tree>/src python3 tools/p01_measure.py` (before and after output quoted above) |
 | Supplied records | `hookbrake-full-analysis-8bf95823.txt` received 15 Dec 2026; `hookbrake-directive-4-handover-CORRECTED.md` not in the repository and not supplied, so its SHA-256 cannot be verified and no attempt was made to reconstruct it |
