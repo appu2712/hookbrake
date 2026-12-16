@@ -7,6 +7,7 @@ import uuid
 import random
 import os
 import sqlite3
+import sys
 import subprocess
 import time
 from contextlib import contextmanager
@@ -319,6 +320,17 @@ class StateStore:
                     _add_column(conn, _sql)
 
         self._run_with_retry(_op)
+        # Versioned state: record the schema version and run any pending migration, with a backup first. A migration
+        # failure is logged and swallowed here - a session must not fail because a state file could not be upgraded,
+        # and `migration.migrate` has already restored the file from its backup by the time it raises.
+        try:
+            from .migration import MigrationError, migrate as _migrate
+
+            _migrate(self.db_path)
+        except MigrationError as _exc:
+            sys.stderr.write(f"[hookbrake] state migration skipped: {_exc}\n")
+        except Exception:  # noqa: BLE001 - never let bookkeeping break a session
+            pass
 
     def record_call(
         self,
