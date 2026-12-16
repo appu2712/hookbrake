@@ -1,0 +1,5 @@
+variant	mode	entry_a	entry_b	entry_external	changed
+base	local	REACHABLE	NOT_REACHABLE_IN_SCOPE	UNKNOWN	engines.Local.render
+base	remote	NOT_REACHABLE_IN_SCOPE	REACHABLE	UNKNOWN	engines.Local.render
+contrast	local	NOT_REACHABLE_IN_SCOPE	REACHABLE	UNKNOWN	engines.Local.render
+contrast	remote	REACHABLE	NOT_REACHABLE_IN_SCOPE	UNKNOWN	engines.Local.render
