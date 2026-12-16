@@ -43,6 +43,13 @@ CLASS_ERROR_CODE = "error-code"                    # error[E0123]: ... / error: 
 CLASS_TRACEBACK = "traceback"                      # Traceback (most recent call last):
 CLASS_MERGE_CONFLICT = "merge-conflict"            # CONFLICT (...) / <<<<<<< / fatal: ... 
 
+CLASS_BRACKETED = "bracketed-prefix"      # [error] path:line: msg  (sbt/scala, gradle)
+CLASS_MSBUILD = "msbuild-code"             # path(line,col): error CS1234: msg
+CLASS_JVM_FRAME = "jvm-stack-frame"        # at pkg.Cls.method(File.java:12)
+CLASS_KOTLIN = "kotlin-location"           # e: file:///x.kt:12:5 unresolved reference
+CLASS_RUBY_LOC = "ruby-location"           # x.rb:12:in `method': msg
+CLASS_MAKE = "make-error"                  # make: *** [Makefile:12: target] Error 1
+
 SHAPES: Tuple[Tuple[str, "re.Pattern[str]"], ...] = (
     (CLASS_COMPILER_LOCATION, re.compile(r"^\s*[\w./\\-]+\.\w{1,6}:\d+(?::\d+)?:\s*\S")),
     (CLASS_TSC_PAREN, re.compile(r"^\s*[\w./\\-]+\.\w{1,6}\(\d+,\d+\):\s*(?:error|warning)\s+TS\d+")),
@@ -50,6 +57,12 @@ SHAPES: Tuple[Tuple[str, "re.Pattern[str]"], ...] = (
     (CLASS_ERROR_CODE, re.compile(r"^\s*(?:error\[E\d+\]|error:|fatal error:|ERROR:)\s*\S")),
     (CLASS_TRACEBACK, re.compile(r"^\s*Traceback \(most recent call last\):")),
     (CLASS_MERGE_CONFLICT, re.compile(r"^(?:CONFLICT\s|<<<<<<<\s|>>>>>>>\s|fatal:\s)")),
+    (CLASS_BRACKETED, re.compile(r"^\s*\[(?:error|ERROR|Error|warn|warning)\]\s+\S")),
+    (CLASS_MSBUILD, re.compile(r"^\s*[\w./\\-]+\.\w{1,6}\(\d+(?:,\d+)?\):\s*(?:error|warning)\s+[A-Z]{1,4}\d+")),
+    (CLASS_JVM_FRAME, re.compile(r"^\s*at\s+[\w.$]+\([\w.$]+\.\w{1,6}:\d+\)")),
+    (CLASS_KOTLIN, re.compile(r"^\s*e:\s+(?:file://)?\S+\.\w{1,6}:\d+:\d+")),
+    (CLASS_RUBY_LOC, re.compile(r"^\s*[\w./\\-]+\.rb:\d+:in\s")),
+    (CLASS_MAKE, re.compile(r"^\s*make(?:\[\d+\])?: \*\*\*")),
 )
 
 #: What each parser claims it can extract. This is a statement about the parser, not about the gate: the audit compares
@@ -115,21 +128,79 @@ def inventory(text: str) -> Inventory:
                      lines={k: tuple(v) for k, v in found.items()})
 
 
-def _accounted_line(line: str, payload: str) -> bool:
-    """A diagnostic line is accounted for when the payload carries it, or carries its location."""
-    if line in payload:
-        return True
-    m = re.match(r"^\s*([\w./\\-]+\.\w{1,6}):(\d+)", line)
-    if m and f"{m.group(1)}:{m.group(2)}" in payload:
-        return True
-    m = re.match(r"^\s*([\w./\\-]+\.\w{1,6})\((\d+),", line)
-    if m and f"{m.group(1)}:{m.group(2)}" in payload:
-        return True
-    # A test-failure marker is accounted for when its identity appears anywhere in the payload.
-    m = re.match(r"^(?:FAILED\s+|--- FAIL:\s*|FAIL\s+)(\S+)", line)
-    if m and m.group(1) in payload:
-        return True
-    return False
+LOCATION_RE = re.compile(r"([\w./\\-]+\.\w{1,6}):(\d+)")
+PAREN_LOCATION_RE = re.compile(r"([\w./\\-]+\.\w{1,6})\((\d+),")
+FAILURE_ID_RE = re.compile(r"^(?:FAILED\s+|--- FAIL:\s*|FAIL\s+)(\S+)")
+
+
+def _location_key(line: str) -> Optional[str]:
+    """The location a diagnostic line points at, in the `path:line` form a payload would carry."""
+    m = LOCATION_RE.search(line) or PAREN_LOCATION_RE.search(line)
+    if m:
+        return f"{m.group(1)}:{m.group(2)}"
+    m = re.search(r"\((?:[\w.$]+\.\w{1,6}):(\d+)\)", line)      # JVM frame
+    if m:
+        return m.group(0)[1:-1]
+    return None
+
+
+def _unaccounted(lines: Sequence[str], payload: str) -> List[str]:
+    """Which of these diagnostic lines the payload does not account for.
+
+    Three passes, each narrower than the last, and none of them trusts a parser:
+
+    1. verbatim - the line appears in the payload, counted, so a payload carrying two of three identical lines is
+       short by one rather than accounted for;
+    2. location - the payload carries the line's location. Guarded by multiplicity: a location the original points at
+       twice is only accounted for twice if the payload carries that location twice, because two diagnostics at one
+       location is the ordinary shape of a multi-error compile and dropping one is exactly the cohort 5 failure;
+    3. identity - a test-failure marker whose identity appears in the payload.
+    """
+    remaining = list(lines)
+    left: List[str] = []
+
+    # 1. verbatim, with multiplicity.
+    verbatim_budget = {line: payload.count(line) for line in set(remaining)}
+    for line in remaining:
+        if verbatim_budget.get(line, 0) > 0:
+            verbatim_budget[line] -= 1
+        else:
+            left.append(line)
+    remaining, left = left, []
+
+    # 2. location, with a multiplicity guard that excludes locations the verbatim pass already spent.
+    key_lines: Dict[str, List[str]] = {}
+    for line in remaining:
+        key = _location_key(line)
+        if key:
+            key_lines.setdefault(key, []).append(line)
+        else:
+            left.append(line)
+    for key, group in key_lines.items():
+        spent = sum(1 for line in lines if key in line and payload.count(line) > 0)
+        budget = payload.count(key) - spent
+        if budget >= len(group):
+            continue
+        left.extend(group[max(budget, 0):] if budget > 0 else group)
+
+    # 3. identity, with the same multiplicity guard: a test named twice in the original is not accounted for by the
+    # payload naming it once.
+    verbatim_identities: Dict[str, int] = {}
+    for line in lines:
+        m = FAILURE_ID_RE.match(line)
+        if m and payload.count(line) > 0:
+            verbatim_identities[m.group(1)] = verbatim_identities.get(m.group(1), 0) + 1
+    still: List[str] = []
+    for line in left:
+        m = FAILURE_ID_RE.match(line)
+        if m:
+            ident = m.group(1)
+            budget = payload.count(ident) - verbatim_identities.get(ident, 0)
+            if budget > 0:
+                verbatim_identities[ident] = verbatim_identities.get(ident, 0) + 1
+                continue
+        still.append(line)
+    return still
 
 
 def _stated_omission(payload: str) -> Optional[int]:
@@ -149,14 +220,9 @@ def assess(text: str, payload: str, *, parser: str = "") -> Verdict:
             return Verdict(COMPLETE, 0, 0, (), (), "no diagnostic shapes and nothing long enough to hide one")
         return Verdict(UNKNOWN, 0, 0, (), (), "no recognised diagnostic shapes in a non-trivial payload, so "
                                               "completeness cannot be established; the native output stands")
-    missing: List[str] = []
-    accounted = 0
-    for name, lines in inv.lines.items():
-        for line in lines:
-            if _accounted_line(line, payload):
-                accounted += 1
-            else:
-                missing.append(line)
+    all_lines: List[str] = [line for lines in inv.lines.values() for line in lines]
+    missing = _unaccounted(all_lines, payload)
+    accounted = len(all_lines) - len(missing)
     stated = _stated_omission(payload)
     if stated is not None and len(missing) <= stated:
         # The payload states how many it left out and the number covers what is actually missing.

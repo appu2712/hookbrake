@@ -1,0 +1,15 @@
+$ pytest -q && go build ./... && npx tsc --noEmit
+FAILED tests/test_billing.py::test_proration - AssertionError: 4100 != 4200
+FAILED tests/test_ledger.py::test_rollup - KeyError: 'total'
+cmd/report/main.go:42:3: unused variable total
+cmd/report/main.go:57:9: undefined: Summarize
+pkg/ledger/ledger.go:18:2: too many return values
+src/api/client.ts(12,5): error TS2322: Type 'string' is not assignable to type 'number'.
+Traceback (most recent call last):
+  File "tools/sync.py", line 88, in <module>
+    main()
+  File "tools/sync.py", line 71, in main
+    raise RuntimeError("ledger out of sync")
+RuntimeError: ledger out of sync
+CONFLICT (content): Merge conflict in pkg/ledger/ledger.go
+make: *** [Makefile:12: check] Error 1
