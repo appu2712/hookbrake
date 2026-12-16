@@ -1,0 +1,86 @@
+src/module_01.ts(1:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_01.ts(2:11): note: see declaration 1 for the parameter type
+src/module_02.ts(2:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_02.ts(3:11): note: see declaration 2 for the parameter type
+src/module_03.ts(3:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_03.ts(4:11): note: see declaration 3 for the parameter type
+src/module_04.ts(4:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_04.ts(5:11): note: see declaration 4 for the parameter type
+src/module_05.ts(5:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_05.ts(6:11): note: see declaration 5 for the parameter type
+src/module_06.ts(6:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_06.ts(7:11): note: see declaration 6 for the parameter type
+src/module_07.ts(7:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_07.ts(8:11): note: see declaration 7 for the parameter type
+src/module_08.ts(8:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_08.ts(9:11): note: see declaration 8 for the parameter type
+src/module_09.ts(9:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_09.ts(10:11): note: see declaration 9 for the parameter type
+src/module_10.ts(10:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_10.ts(11:11): note: see declaration 10 for the parameter type
+src/module_11.ts(11:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_11.ts(12:11): note: see declaration 11 for the parameter type
+src/module_12.ts(12:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_12.ts(13:11): note: see declaration 12 for the parameter type
+src/module_13.ts(13:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_13.ts(14:11): note: see declaration 13 for the parameter type
+src/module_14.ts(14:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_14.ts(15:11): note: see declaration 14 for the parameter type
+src/module_15.ts(15:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_15.ts(16:11): note: see declaration 15 for the parameter type
+src/module_16.ts(16:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_16.ts(17:11): note: see declaration 16 for the parameter type
+src/module_17.ts(17:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_17.ts(18:11): note: see declaration 17 for the parameter type
+src/module_18.ts(18:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_18.ts(19:11): note: see declaration 18 for the parameter type
+src/module_19.ts(19:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_19.ts(20:11): note: see declaration 19 for the parameter type
+src/module_20.ts(20:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_20.ts(21:11): note: see declaration 20 for the parameter type
+src/module_21.ts(21:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_21.ts(22:11): note: see declaration 21 for the parameter type
+src/module_22.ts(22:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_22.ts(23:11): note: see declaration 22 for the parameter type
+src/module_23.ts(23:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_23.ts(24:11): note: see declaration 23 for the parameter type
+src/module_24.ts(24:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_24.ts(25:11): note: see declaration 24 for the parameter type
+src/module_25.ts(25:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_25.ts(26:11): note: see declaration 25 for the parameter type
+src/module_26.ts(26:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_26.ts(27:11): note: see declaration 26 for the parameter type
+src/module_27.ts(27:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_27.ts(28:11): note: see declaration 27 for the parameter type
+src/module_28.ts(28:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_28.ts(29:11): note: see declaration 28 for the parameter type
+src/module_29.ts(29:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_29.ts(30:11): note: see declaration 29 for the parameter type
+src/module_30.ts(30:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_30.ts(31:11): note: see declaration 30 for the parameter type
+src/module_31.ts(31:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_31.ts(32:11): note: see declaration 31 for the parameter type
+src/module_32.ts(32:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_32.ts(33:11): note: see declaration 32 for the parameter type
+src/module_33.ts(33:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_33.ts(34:11): note: see declaration 33 for the parameter type
+src/module_34.ts(34:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_34.ts(35:11): note: see declaration 34 for the parameter type
+src/module_35.ts(35:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_35.ts(36:11): note: see declaration 35 for the parameter type
+src/module_36.ts(36:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_36.ts(37:11): note: see declaration 36 for the parameter type
+src/module_37.ts(37:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_37.ts(38:11): note: see declaration 37 for the parameter type
+src/module_38.ts(38:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_38.ts(39:11): note: see declaration 38 for the parameter type
+src/module_39.ts(39:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_39.ts(40:11): note: see declaration 39 for the parameter type
+src/module_40.ts(40:7): error TS6133: 'ctx' is declared but its value is never read.
+src/module_40.ts(41:11): note: see declaration 40 for the parameter type
+src/engine.ts(212,19): error TS2322: Type 'number' is not assignable to type 'string'.
+src/engine.ts(248,7): error TS2304: Cannot find name 'budget'.
+src/engine.ts(251,9): error TS7006: Parameter 'row' implicitly has an 'any' type.
+Found 43 errors in 41 files.
+Errors  Files
+     2  src/engine.ts
