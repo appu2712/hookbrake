@@ -1179,6 +1179,52 @@ def _handle_stats(args: argparse.Namespace) -> int:
     return 0
 
 
+def _handle_repo(args: argparse.Namespace) -> int:
+    """Bounded source queries over the existing index. Reads only; never executes anything in the repository."""
+    import json as _json
+
+    from . import repotools as _rt
+
+    root = Path(getattr(args, "root", ".") or ".").resolve()
+    if getattr(args, "symbol", None):
+        result = _rt.symbol_search(root, args.symbol, kind=getattr(args, "kind", None),
+                                   path_glob=getattr(args, "glob", None), limit=args.limit, cursor=args.cursor)
+    elif getattr(args, "read", None):
+        if not args.start or not args.end:
+            sys.stderr.write("repo --read needs --start and --end\n")
+            return 2
+        result = _rt.read_symbol(root, args.read, args.start, args.end, expected_hash=getattr(args, "hash", ""),
+                                 include_context=getattr(args, "context", 0))
+    elif getattr(args, "find", None):
+        result = _rt.find_text(root, args.find, regex=bool(getattr(args, "regex", False)), limit=args.limit,
+                               cursor=args.cursor)
+    elif getattr(args, "refs", None):
+        result = _rt.references(root, args.refs, limit=args.limit, cursor=args.cursor)
+    elif getattr(args, "tests", None):
+        result = _rt.relevant_tests(root, args.tests, limit=args.limit)
+    elif getattr(args, "changes", False):
+        result = _rt.change_summary(root, limit=args.limit)
+    else:
+        sys.stderr.write("repo needs one of --symbol, --read, --find, --refs, --tests, --changes\n")
+        return 2
+    if getattr(args, "json", False):
+        print(_json.dumps({"query": result.query, "matched": result.matched, "returned": result.returned,
+                           "truncated": result.truncated, "cursor": result.cursor, "note": result.note,
+                           "certainty": result.certainty, "bytes_read": result.bytes_read,
+                           "bytes_emitted": result.bytes_emitted, "elapsed_ms": result.elapsed_ms,
+                           "provenance": [p.render() for p in result.provenance],
+                           "items": [i if isinstance(i, str) else getattr(i, "render", lambda: str(i))()
+                                     for i in result.items]}))
+        return 0
+    print(result.render())
+    for item in result.items:
+        if isinstance(item, str):
+            print(item)
+        else:
+            print(getattr(item, "render", lambda: str(item))())
+    return 0
+
+
 def _handle_retrieve(args: argparse.Namespace) -> int:
     """Print the stored original for a retrieve handle, byte-exact."""
     cfg = load_config()
@@ -1558,6 +1604,29 @@ def build_parser() -> argparse.ArgumentParser:
     p_ret.add_argument("--out", default=None, help="Write the original to this file (mode 0600) instead of stdout.")
     p_ret.add_argument("--json", action="store_true")
 
+    p_repo = sub.add_parser(
+        "repo",
+        help="Bounded source queries over the repository index (P07).",
+        description="Bounded source queries over the repository index: symbol search, exact symbol or range reads, "
+                    "bounded text search, references, advisory tests, and what changed since the snapshot.")
+    p_repo.add_argument("--root", default=".", help="Repository root (default: the current directory).")
+    p_repo.add_argument("--symbol", metavar="QUERY", help="Symbols whose name or qualified name contains QUERY.")
+    p_repo.add_argument("--kind", default=None, help="With --symbol: only this kind (function, class, method).")
+    p_repo.add_argument("--glob", default=None, help="With --symbol: only paths matching this glob.")
+    p_repo.add_argument("--read", metavar="PATH", help="Read an exact line range: needs --start and --end.")
+    p_repo.add_argument("--start", type=int, default=0, help="First line of the range (1-based).")
+    p_repo.add_argument("--end", type=int, default=0, help="Last line of the range (inclusive).")
+    p_repo.add_argument("--hash", default="", help="Refuse the read unless the file's content hash is this one.")
+    p_repo.add_argument("--context", type=int, default=0, help="With --read: extra lines either side.")
+    p_repo.add_argument("--find", metavar="TEXT", help="Bounded literal text search.")
+    p_repo.add_argument("--regex", action="store_true", help="With --find: treat TEXT as a regular expression.")
+    p_repo.add_argument("--refs", metavar="NAME", help="Who refers to NAME: parsed imports, then text matches.")
+    p_repo.add_argument("--tests", metavar="TARGET", help="Test files that mention TARGET (advisory).")
+    p_repo.add_argument("--changes", action="store_true", help="Files whose bytes differ from the index snapshot.")
+    p_repo.add_argument("--limit", type=int, default=20, help="Maximum results (default 20).")
+    p_repo.add_argument("--cursor", type=int, default=0, help="Where to resume a truncated result.")
+    p_repo.add_argument("--json", action="store_true")
+
     p_led = sub.add_parser("ledger", help="What HookBrake trimmed per day and per session, from local counters only.", description="What HookBrake trimmed per day and per session, from local counters only.")
     p_led.add_argument("--days", type=int, default=7, help="Window in days (default 7).")
     p_led.add_argument("--price-per-mtok", type=float, default=None, help="Your own list price per million input tokens, for an estimated saving figure. Omit for tokens only.")
@@ -1661,7 +1730,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "artifact": _handle_artifact,
         "install": _handle_install,
         "stats": _handle_stats,
-        "retrieve": _handle_retrieve,
+        "retrieve": _handle_retrieve, "repo": _handle_repo,
         "ledger": _handle_ledger,
         "wrap": _handle_wrap,
         "mcp": _handle_mcp,

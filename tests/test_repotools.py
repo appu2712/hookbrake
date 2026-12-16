@@ -1,0 +1,184 @@
+"""P07.5: the query surface's own tests, and the freshness claims it must not make.
+
+The pattern in most of these rows is the same: the answer has to be grounded in bytes that were read now, bounded when
+it is broad, and explicit when it does not know.
+"""
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from hookbrake import graph as g  # noqa: E402
+from hookbrake import repotools as rt  # noqa: E402
+
+
+@pytest.fixture()
+def repo(tmp_path, monkeypatch):
+    home = tmp_path / "hbhome"
+    home.mkdir()
+    monkeypatch.setenv("HOOKBRAKE_HOME", str(home))
+    root = tmp_path / "proj"
+    (root / "pkg").mkdir(parents=True)
+    (root / "tests").mkdir()
+    (root / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+    (root / "pkg" / "core.py").write_text(
+        "def alpha(x):\n"
+        "    return x + 1\n"
+        "\n"
+        "class Thing:\n"
+        "    def beta(self):\n"
+        "        return 'b'\n",
+        encoding="utf-8")
+    (root / "pkg" / "other.py").write_text("def alpha(y):\n    return y\n", encoding="utf-8")
+    (root / "tests" / "test_core.py").write_text(
+        "from pkg.core import alpha\n\n\ndef test_alpha():\n    assert alpha(1) == 2\n", encoding="utf-8")
+    (root / "notes.txt").write_text("alpha appears here too\n", encoding="utf-8")
+    return root
+
+
+def test_symbol_search_reports_ambiguity_instead_of_choosing(repo):
+    result = rt.symbol_search(repo, "alpha")
+    # `alpha` also appears inside `test_alpha`, so the match is a substring match and the result says it is ambiguous
+    # rather than picking the one the caller probably meant.
+    assert result.matched >= 2 and result.returned == result.matched
+    assert result.ambiguous is True
+    assert result.bytes_emitted > 0 and result.elapsed_ms >= 0
+
+
+def test_symbol_search_is_bounded_and_offers_a_cursor(repo):
+    first = rt.symbol_search(repo, "alpha", limit=1)
+    assert first.returned == 1 and first.truncated and first.cursor == 1
+    second = rt.symbol_search(repo, "alpha", limit=1, cursor=first.cursor)
+    assert second.returned == 1 and second.items[0].path != first.items[0].path
+
+
+def test_a_symbol_read_is_byte_exact_against_a_native_read(repo):
+    sym = rt.symbol_search(repo, "Thing", kind="class").items[0]
+    result = rt.read_symbol(repo, sym.path, sym.line, sym.end_line)
+    native = "\n".join((repo / sym.path).read_text(encoding="utf-8").splitlines()[sym.line - 1:sym.end_line]) + "\n"
+    assert result.items[0] == native
+    assert result.provenance[0].freshness == rt.VERIFIED_NOW
+    assert len(result.provenance[0].content_hash) == 64
+
+
+def test_a_read_against_the_wrong_hash_is_refused_not_served(repo):
+    result = rt.read_symbol(repo, "pkg/core.py", 1, 2, expected_hash="0" * 64)
+    assert result.empty and result.certainty == "stale"
+    assert "hash" in result.note
+
+
+def test_a_hash_change_without_an_mtime_change_is_still_detected(repo, monkeypatch):
+    target = repo / "pkg" / "core.py"
+    before = rt.read_symbol(repo, "pkg/core.py", 1, 1)
+    stat = target.stat()
+    target.write_text("def gamma(x):\n    return x + 1\n\nclass Thing:\n    def beta(self):\n        return 'b'\n",
+                      encoding="utf-8")
+    os.utime(target, (stat.st_atime, stat.st_mtime))
+    after = rt.read_symbol(repo, "pkg/core.py", 1, 1)
+    assert after.provenance[0].content_hash != before.provenance[0].content_hash
+    assert "gamma" in after.items[0]
+
+
+def test_path_traversal_and_symlinks_out_of_the_root_are_refused(repo, tmp_path):
+    outside = tmp_path / "outside.py"
+    outside.write_text("SECRET = 1\n", encoding="utf-8")
+    assert rt.read_symbol(repo, "../outside.py", 1, 1).empty
+    link = repo / "link.py"
+    link.symlink_to(outside)
+    assert rt.read_symbol(repo, "link.py", 1, 1).empty
+    assert rt.find_text(repo, "SECRET").matched == 0
+
+
+def test_a_sensitive_file_is_not_searched_or_read(repo):
+    (repo / ".env").write_text("API_KEY=supersecret\n", encoding="utf-8")
+    assert rt.read_symbol(repo, ".env", 1, 1).empty
+    assert rt.find_text(repo, "supersecret").matched == 0
+
+
+def test_crlf_and_unicode_are_returned_exactly(repo):
+    (repo / "pkg" / "uni.py").write_bytes("def café():\r\n    return 'héllo'\r\n".encode("utf-8"))
+    result = rt.read_symbol(repo, "pkg/uni.py", 1, 2)
+    assert result.items[0] == "def café():\r\n    return 'héllo'\r\n"
+
+
+def test_a_deleted_file_is_missing_not_empty(repo):
+    (repo / "pkg" / "gone.py").write_text("x = 1\n", encoding="utf-8")
+    rt.symbol_search(repo, "x")
+    (repo / "pkg" / "gone.py").unlink()
+    result = rt.read_symbol(repo, "pkg/gone.py", 1, 1)
+    assert result.empty and result.certainty == rt.MISSING
+
+
+def test_find_text_reports_matched_versus_returned(repo):
+    result = rt.find_text(repo, "alpha", limit=1)
+    assert result.matched >= 3 and result.returned == 1 and result.truncated
+    assert result.bytes_read > 0 and result.cursor == 1
+
+
+def test_find_text_refuses_an_oversized_pattern(repo):
+    result = rt.find_text(repo, "a" * (rt.MAX_PATTERN + 1))
+    assert result.empty and "refused" in result.note
+
+
+def test_references_separate_parsed_from_text_matches(repo):
+    result = rt.references(repo, "core")
+    kinds = {kind for _item, kind in result.items}
+    assert rt.DEFINITE in kinds
+    assert "definite = a parsed import" in result.note
+
+
+def test_relevant_tests_is_advisory_and_says_so(repo):
+    result = rt.relevant_tests(repo, "pkg/core.py")
+    assert result.items and "advisory" in result.note
+
+
+def test_change_summary_is_by_content_hash_and_refuses_a_revision_claim(repo):
+    rt.symbol_search(repo, "alpha")
+    (repo / "pkg" / "other.py").write_text("def alpha(y):\n    return y + 1\n", encoding="utf-8")
+    changed = rt.change_summary(repo)
+    assert "pkg/other.py" in changed.items
+    claimed = rt.change_summary(repo, base_revision="abc123")
+    assert "not supported" in claimed.note
+
+
+def test_locate_error_asks_the_selection_query_and_reads_the_source(repo):
+    graph = g.Graph(artifacts=1)
+    graph.nodes["event:tests/test_core.py::test_alpha@tests/test_core.py"] = g.Node(
+        "event:tests/test_core.py::test_alpha@tests/test_core.py", "event", "tests/test_core.py::test_alpha")
+    graph.nodes["file:tests/test_core.py"] = g.Node("file:tests/test_core.py", "file", "tests/test_core.py")
+    graph.nodes["artifact:hb-aaaa1111"] = g.Node("artifact:hb-aaaa1111", "artifact", "hb-aaaa1111")
+    graph.edges.append(g.Edge("artifact:hb-aaaa1111", "event:tests/test_core.py::test_alpha@tests/test_core.py",
+                              "contains"))
+    graph.edges.append(g.Edge("event:tests/test_core.py::test_alpha@tests/test_core.py", "file:tests/test_core.py",
+                              "at"))
+    result = rt.locate_error(repo, graph, "test_alpha")
+    assert result.items and "tests/test_core.py" in result.items[0][0]
+    assert "test_alpha" in result.items[0][1]
+    assert result.provenance[0].freshness == rt.VERIFIED_NOW
+
+
+def test_locate_error_with_no_graph_evidence_stays_unknown(repo):
+    result = rt.locate_error(repo, g.Graph(), "test_unknown")
+    assert result.empty and result.certainty == "unknown"
+    assert "not a source index" in result.note or "knows no file" in result.note
+
+
+def test_the_cli_surface_answers_the_same_questions(repo, capsys, monkeypatch):
+    """07.3 asks for an explicit tool surface; the CLI is it, and it must go through the same query code."""
+    from hookbrake import cli
+
+    monkeypatch.chdir(repo)
+    assert cli.main(["repo", "--symbol", "alpha", "--json"]) == 0
+    out = capsys.readouterr().out
+    assert '"query": "repo.symbol_search"' in out and '"matched"' in out
+    assert cli.main(["repo", "--read", "pkg/core.py", "--start", "1", "--end", "2"]) == 0
+    assert "def alpha(x):" in capsys.readouterr().out
+    assert cli.main(["repo", "--find", "return", "--limit", "1"]) == 0
+    assert "repo.find_text" in capsys.readouterr().out
+    assert cli.main(["repo"]) == 2  # no operation named: a usage error, not a guess
