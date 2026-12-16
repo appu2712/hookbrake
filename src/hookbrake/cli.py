@@ -58,6 +58,7 @@ def run_wrapped_command(*a, **k):
     return f(*a, **k)
 from .autowrap import rewrite_run_command
 from .compactor import CompactionResult, _pointer_display, command_compaction_class, digestable_log
+from .config import strict_redaction_enabled as _strict_redaction
 
 def _tool_input_command(tool_input):
     """Best-effort shell command string from a tool call's input (Bash/shell tools)."""
@@ -806,7 +807,7 @@ def _handle_compact(args: argparse.Namespace) -> int:
     artifacts = cfg.artifacts_dir if args.save_artifacts else None
     if artifacts is not None and cfg.redact_secrets:
         # Never persist raw secrets to the shared artifacts dir.
-        raw = redact_secrets(raw, strict=cfg.strict_policy).text
+        raw = redact_secrets(raw, strict=_strict_redaction(cfg)).text
     res = compact_output(
         raw,
         threshold_chars=args.threshold if args.threshold is not None else cfg.compact_threshold_chars,
@@ -1018,7 +1019,7 @@ def _handle_artifact(args: argparse.Namespace) -> int:
 def _handle_redact(args: argparse.Namespace) -> int:
     raw = _read_text_input(args.target)
     cfg = load_config()
-    res = redact_secrets(raw, strict=args.strict or cfg.strict_policy)
+    res = redact_secrets(raw, strict=args.strict or _strict_redaction(cfg))
     if args.json:
         print(json.dumps({"count": res.count, "types_found": res.types_found, "text": res.text}, indent=2))
         return 0

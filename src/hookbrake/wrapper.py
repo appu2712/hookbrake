@@ -25,6 +25,7 @@ from .firewall import check_pre_tool_firewall
 from .redactor import redact_secrets
 from . import prefetch, rerun_delta
 from .state import StateStore
+from .config import strict_redaction_enabled as _strict_redaction
 
 
 def _probe(path: str) -> str:
@@ -307,7 +308,7 @@ def _run_stream(
                 continue
             pending = err_carry + text
             if redact and cfg.redact_secrets:
-                red = redact_secrets(pending, strict=cfg.strict_policy)
+                red = redact_secrets(pending, strict=_strict_redaction(cfg))
                 pending = red.text
                 err_secrets += red.count
             if len(pending) <= _STREAM_CARRY_CHARS:
@@ -370,7 +371,7 @@ def _run_stream(
                 continue  # held; redaction and emission happen at command end
             pending = carry + chunk
             if redact and cfg.redact_secrets:
-                red = redact_secrets(pending, strict=cfg.strict_policy)
+                red = redact_secrets(pending, strict=_strict_redaction(cfg))
                 pending = red.text
                 secrets_count += red.count
             if len(pending) <= _STREAM_CARRY_CHARS:
@@ -416,7 +417,7 @@ def _run_stream(
     combined_raw = "".join(all_parts)
     combined = combined_raw
     if redact and cfg.redact_secrets and combined:
-        red = redact_secrets(combined, strict=cfg.strict_policy)
+        red = redact_secrets(combined, strict=_strict_redaction(cfg))
         combined = red.text
         if red.count:
             # Mandatory security notice: emitted whatever the decision, and its cost is charged to both sides of
@@ -456,7 +457,7 @@ def _run_stream(
                     else:
                         compact_redirect = True
                     if redact and cfg.redact_secrets:
-                        red = redact_secrets(tail_emit, strict=cfg.strict_policy)
+                        red = redact_secrets(tail_emit, strict=_strict_redaction(cfg))
                         tail_emit = red.text
                         secrets_count += red.count
                     if compact_redirect:
@@ -860,7 +861,7 @@ def run_wrapped_command(
         _bin_secrets = 0
         _redacted = _streams.stdout_text + _streams.stderr_text
         if redact and cfg.redact_secrets:
-            _scan = redact_secrets(_redacted, strict=cfg.strict_policy)
+            _scan = redact_secrets(_redacted, strict=_strict_redaction(cfg))
             _redacted, _bin_secrets = _scan.text, _scan.count
         if _bin_secrets:
             execution.emit_text(_redacted, "stdout")
@@ -886,7 +887,7 @@ def run_wrapped_command(
         secrets_count = 0
         _security_notice = ""
         if redact and cfg.redact_secrets and combined:
-            red = redact_secrets(combined, strict=cfg.strict_policy)
+            red = redact_secrets(combined, strict=_strict_redaction(cfg))
             combined = red.text
             secrets_count = red.count
             if secrets_count > 0:
@@ -924,7 +925,7 @@ def run_wrapped_command(
                         if _how == "showing":
                             compact = False
                         if redact and cfg.redact_secrets:
-                            red = redact_secrets(combined, strict=cfg.strict_policy)
+                            red = redact_secrets(combined, strict=_strict_redaction(cfg))
                             combined = red.text
                             secrets_count += red.count
 

@@ -26,6 +26,7 @@ from .config import ConfigError, HookBrakeConfig, load_config
 from .firewall import check_pre_tool_firewall
 from .redactor import redact_secrets
 from .retrieval import HandleError, read as read_handle, search_dirs as retrieval_dirs
+from .config import strict_redaction_enabled as _strict_redaction
 
 MODERN = "2026-07-28"
 LEGACY = "2025-11-25"
@@ -81,6 +82,25 @@ TOOLS: List[Dict[str, Any]] = [
                 "limit": {"type": "integer", "minimum": 1, "maximum": MAX_TEXT, "description": "Maximum characters to return"},
             },
             "required": ["handle"],
+            "additionalProperties": False,
+        },
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "hookbrake_ask",
+        "title": "Answer a repository question from the local index in one call",
+        "description": "Answers one of three questions about the repository at a path, from HookBrake's local index: "
+                       "'where is X defined', 'callers of X', or 'what breaks if X changes' (direct call sites plus the "
+                       "files that import the defining module). One call instead of a grep-then-cat chain. Read-only; "
+                       "it indexes the tree locally and never leaves the machine. The reply states how many files were "
+                       "consulted and whether the index had to be refreshed.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "maxLength": 400, "description": "The question, e.g. 'callers of parse_config'"},
+                "root": {"type": "string", "maxLength": 4096, "description": "Repository root (default: the server's working directory)"},
+            },
+            "required": ["query"],
             "additionalProperties": False,
         },
         "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
@@ -197,7 +217,7 @@ def _tool_redact_text(args: Dict[str, Any]) -> Dict[str, Any]:
         cfg = load_config()
     except ConfigError as exc:
         return {"error": "config_error", "message": str(exc)[:300]}
-    r = redact_secrets(text, strict=cfg.strict_policy)
+    r = redact_secrets(text, strict=_strict_redaction(cfg))
     return {"redacted_text": r.text, "count": r.count, "types": list(r.types_found), "advisory": True}
 
 
@@ -234,7 +254,27 @@ def _tool_retrieve(args: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-_HANDLERS = {"hookbrake_check_command": _tool_check_command, "hookbrake_redact_text": _tool_redact_text, "hookbrake_retrieve": _tool_retrieve}
+
+def _tool_ask(args: Dict[str, Any]) -> Dict[str, Any]:
+    from pathlib import Path
+
+    from .agenttools import answer as _answer
+
+    query = str(args.get("query") or "")
+    if not query:
+        return {"error": "query_required"}
+    root = Path(str(args.get("root") or ".")).resolve()
+    if not root.is_dir():
+        return {"error": "root_not_a_directory"}
+    try:
+        result = _answer(query, root)
+    except Exception as exc:  # noqa: BLE001 - a tool call reports, it does not crash the server
+        return {"error": "ask_failed", "detail": exc.__class__.__name__}
+    return {"text": result.render(), "found": result.found, "intent": result.intent, "subject": result.subject,
+            "files_consulted": result.looked_at, "freshness": result.freshness}
+
+_HANDLERS = {"hookbrake_check_command": _tool_check_command, "hookbrake_redact_text": _tool_redact_text,
+             "hookbrake_retrieve": _tool_retrieve, "hookbrake_ask": _tool_ask}
 
 
 def handle_message(msg: Any, state: Dict[str, Any]) -> Optional[Dict[str, Any]]:

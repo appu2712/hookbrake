@@ -66,6 +66,9 @@ def run_one(task: bench_multi.MultiStepTask, arm: str, ws: Path, timeout_s: int 
     extra = []
     if arm == "A":
         env["HOOKBRAKE_HOME"] = str(ws / ".hb-home")
+        (ws / ".hb-home").mkdir(parents=True, exist_ok=True)
+        hint = os.environ.get("HB_AGENT_HINT", "0") == "1"
+        (ws / ".hb-home" / "config.toml").write_text(f"agent_tools_hint = {'true' if hint else 'false'}\n")
         subprocess.run([sys.executable, "-m", "hookbrake.cli", "install", "--codex"], cwd=ws,
                        env={**env, "PYTHONPATH": SRC}, capture_output=True, text=True)
         extra = ["--trust", "--dangerously-bypass-hook-trust"]

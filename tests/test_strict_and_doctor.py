@@ -52,7 +52,8 @@ class TestStrictPolicy(unittest.TestCase):
         for t in ("API_KEY=$API_KEY", "TOKEN=<your-token-here>", "PASSWORD=changeme-changeme", "TOKEN_COUNT=5", "SECRET_FILE=./s", "the secret is out"):
             self.assertEqual(redact_secrets(t, strict=True).count, 0, t)
 
-    def test_commit_with_generic_secret_denied_only_when_strict(self):
+    def test_commit_with_generic_secret_denied_only_when_strict_policy(self):
+        # The 16 Dec decision made strict *redaction* the default, not strict policy: blocking commands stays opt-in.
         c = "git commit -m 'set PASSWORD=hunter2hunter2'"
         self.assertTrue(_ok(c))
         self.assertFalse(_ok(c, strict_policy=True))

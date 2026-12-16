@@ -242,6 +242,17 @@ def _read_toml_file(path: Path, strict: bool = False) -> Dict[str, Any]:
         raise ConfigError(f"malformed {which} '{path}': {exc}") from exc
 
 
+def strict_redaction_enabled(cfg) -> bool:
+    """Should redaction use the strict patterns? True when either strict switch is on.
+
+    Two switches, because they decide different things: `strict_redaction` is about generic credential assignments
+    (default on), `strict_policy` is the broader firewall posture (default off). Redaction takes the union, so a user who
+    turns on strict policy also gets strict redaction, and a user who turns off strict redaction but leaves strict
+    policy on still gets it - the safer reading in both directions.
+    """
+    return bool(getattr(cfg, "strict_redaction", True) or getattr(cfg, "strict_policy", False))
+
+
 def fallback_state_dir(cwd: "str | os.PathLike[str] | None" = None) -> "Path | None":
     """A writable per-workspace state directory that is never inside the tracked working tree.
 
@@ -381,6 +392,16 @@ class HookBrakeConfig:
     block_destructive_commands: bool = True
     block_exfiltration: bool = True
     strict_tests: bool = False
+    # Strict *redaction* is the default (decision 16 Dec 2026). Generic credential assignments ("password=...",
+    # "secret: ...") are redacted before the model sees them and before an artifact is stored, alongside the known token
+    # shapes. The cost is named: strict redaction also redacts non-secret assignments in code, so `timeout_token = 30`
+    # can come back as `timeout_token = <REDACTED:...>`. That trade is chosen deliberately - a redacted non-secret is an
+    # annoyance, a leaked credential in a model's context or in a stored artifact is not. Opt out with
+    # `strict_redaction = false`.
+    strict_redaction: bool = True
+    # Strict *policy* stays off: it is the broader firewall posture (denying `git reset --hard`, `printenv`,
+    # `terraform destroy` and the like), and the redaction decision above is deliberately not a decision to start
+    # blocking those commands by default. `strict_redaction = true` does not imply `strict_policy = true`.
     strict_policy: bool = False
     check_test_tampering: bool = True
     # Model-visible recovery pointer style. "handle" (the default since the sixth directive) prints
@@ -456,6 +477,7 @@ _BOOL_FIELDS = (
     "block_exfiltration",
     "strict_tests",
     "strict_policy",
+    "strict_redaction",
     "check_test_tampering",
     "session_caps_enabled",
     "session_caps_warn_only",
