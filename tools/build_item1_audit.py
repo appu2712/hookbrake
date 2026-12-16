@@ -63,6 +63,16 @@ def render() -> str:
                  "`tests/test_parser_audit.py` regenerates it and fails if this file differs, so it cannot go stale "
                  "without the suite saying so. Do not edit it by hand.")
     lines.append("")
+    lines.append("## Why this table had to be generated: coverage was never checkable")
+    lines.append("")
+    lines.append("The contract table was keyed by hand-written labels - `go`, `tsc`, `python-traceback` - that matched no "
+                 "parser in the registry, whose names are `go-test`, `tsc` and `python`. Nothing could compare the two, "
+                 "so no test could ever have asked whether every parser had a contract, whether every contract had a "
+                 "parser, or whether a parser's claim was one the completeness gate could verify. Coverage was assumed "
+                 "rather than checked, which is how six toolchains (sbt, MSBuild, JVM, Kotlin, Ruby, make) came to have "
+                 "diagnostics the gate could see and no parser that extracted them. The table is now keyed by the "
+                 "registry's own names and generated from it, so the two cannot drift apart silently again.")
+    lines.append("")
     lines.append("## What each parser claims, and what the evidence shows")
     lines.append("")
     lines.append("`evidenced` means the parser's own sample carries at least one line of the claimed class *and* the "
