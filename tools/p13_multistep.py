@@ -72,6 +72,11 @@ def run_one(task: bench_multi.MultiStepTask, arm: str, ws: Path, timeout_s: int 
         subprocess.run([sys.executable, "-m", "hookbrake.cli", "install", "--codex"], cwd=ws,
                        env={**env, "PYTHONPATH": SRC}, capture_output=True, text=True)
         extra = ["--trust", "--dangerously-bypass-hook-trust"]
+        if os.environ.get("HB_MCP", "0") == "1":
+            launcher = (f"import sys;sys.path.insert(0,{SRC!r});"
+                        "from hookbrake.cli import main;sys.exit(main())")
+            extra += ["-c", f'mcp_servers.hookbrake.command={sys.executable!r}',
+                      "-c", f"mcp_servers.hookbrake.args=['-c', {launcher!r}, 'mcp']"]
     started = time.time()
     proc = subprocess.run([HOST, "exec", "--json", "-s", "workspace-write", "-c", 'approval_policy="never"',
                            "--skip-git-repo-check", *extra, task.prompt],
