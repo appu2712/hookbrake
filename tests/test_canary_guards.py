@@ -73,7 +73,7 @@ def test_the_native_arm_does_not_need_a_hook_but_still_needs_its_task_output():
 def test_a_wrap_invocation_without_its_cmd_file_is_not_evidence():
     """Text alone is not enough: a command that says `wrap` but whose --cmd-file cannot be read proves nothing about
     what ran. The evidence is the file the wrapper was given."""
-    events = [_exec(f"python -c 'from hookbrake.cli import main' wrap -- {TASK}", "compacted")]
+    events = [_exec("python -c 'from hookbrake.cli import main' wrap -- echo something-else", "compacted")]
     guard = cg.wrapper_ran(events, TASK)
     assert not guard.ok and "native path" in guard.reason
 
@@ -118,3 +118,10 @@ def test_two_different_outputs_for_the_task_command_are_ambiguous():
     events = [_exec(TASK, "first"), _exec(TASK, "second")]
     _, guard = cg.task_output(events, TASK)
     assert not guard.ok and "ambiguous" in guard.reason
+
+
+def test_the_manual_prefix_form_is_recognised_by_its_visible_text():
+    events = [_exec(f"hookbrake wrap -- {TASK}", "compacted")]
+    output, guard = cg.task_output(events, TASK)
+    assert guard.ok and output == "compacted"
+    assert cg.wrapper_ran(events, TASK).ok

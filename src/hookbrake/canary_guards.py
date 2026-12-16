@@ -58,6 +58,11 @@ def _wrapped_task_command(command: str, task_command: str) -> bool:
     """
     if "hookbrake" not in command or " wrap" not in command:
         return False
+    # Path B: the command is `hookbrake wrap -- <task command>` typed by the agent, with the text visible.
+    if " wrap -- " in command or " wrap --" in command:
+        tail = command.split(" wrap --", 1)[1].strip()
+        if " ".join(tail.split()) == " ".join(task_command.split()):
+            return True
     match = re.search(r"--cmd-file\s+(\S+)", command)
     if not match:
         return False
