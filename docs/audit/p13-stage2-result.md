@@ -56,3 +56,27 @@ host, because the host does not offer the mechanism the experiment needs.
 A host whose documented hook surface can replace a tool result - Claude Code's PostToolUse is the candidate, and its
 replacement capability is recorded as unverified - or the wrapper path with a host that accepts a wrapped invocation.
 Both are P09 work, and both need their own authorisation.
+
+## Spent and void: the record, so the number never drifts into a result
+
+| batch | runs | provider tokens | why it is void |
+| --- | --- | --- | --- |
+| first pilot, wrong prompt | 4 | 325,141 | the agent was asked to run a command named after the task, which does not exist |
+| authorised set, hooks not loaded | 20 | 592,771 | `codex exec` disables project configuration without `--trust`, so the optimisation arm was native |
+| second set with trust | 8 | 222,497 | the harness recorded the hook's own invocation as the tool output |
+| diagnostics (trust check, hook-enable check) | 3 | 92,000 | evidence for the finding, not a comparison |
+| **total** | **35** | **1,232,409** | **nothing here is a saving, and nothing here is a product failure** |
+
+None of these runs may be cited as a result, a baseline, or a fixture. They are the cost of discovering that the host
+cannot do the thing the experiment needed.
+
+## The two invariants that came out of it (`src/hookbrake/canary_guards.py`)
+
+Both are now code, with tests, so the next run cannot repeat either mistake:
+
+- **`hook_loaded`** - a non-native run is invalid unless the event stream shows the hook executing. Absence is a failed
+  canary, not a quiet arm.
+- **`task_output`** - the compared output is the one produced by the task's own command. A hook invocation is refused by
+  name, and two executions of the task command are ambiguous rather than averaged.
+- **`arms_differ`** - if the optimisation arm's output is byte-identical to native's, the set stops at that run. That
+  check would have stopped stage 2 at run one instead of run nineteen.
