@@ -79,3 +79,54 @@ chunks' collected counts before any total is reported.
 
     collected 1782  =  611 + 677 + 494        (chunks)
     results   1780 passed, 2 skipped, 5357 subtests
+
+## 06.6: the selection queries
+
+`src/hookbrake/selection.py`. Five questions, each returning an `Answer` with the evidence behind it, a certainty
+(`exact` / `partial` / `unknown`), a note saying what it does not know, and `permitted` - which stays
+`native-retrieval`, because the directive's rule is that a graph relationship is not task relevance and an unobserved
+link must not close the door on looking.
+
+| Question | How it is answered | Certainty it reports |
+| --- | --- | --- |
+| which file corresponds to an observed error | `event -> file` from the stored artifact | `exact` when a location was stored, `partial` when the event had none, `unknown` when nothing stored mentions the identity |
+| which earlier evidence is stale because a file changed | path match from the file nodes to their artifacts | `partial`, always, with the note saying it is a path match and not a content comparison - the artifact index stores whole payloads, not per-file hashes |
+| which stored outputs are relevant to a failing thing | the graph's `siblings`, ranked by shared failing identities | `exact` for the ranking, with the note that it is not task relevance |
+| what has already been delivered and is still available | the 06.2 exposure records, `available` only, with the recovery route | `exact` when every record is available, `partial` when some are unknown or pruned, `unknown` with no records |
+| what is missing, unknown or mandatory | graph truncation, an empty store, mandatory items with no evidence, unknown-availability deliveries | `unknown` whenever a gap exists; never claims a requirement is met |
+
+Two of them exist because of bugs found while writing them: the artifact side of `contains` is the undirected
+neighbour (the edge runs artifact -> event, so a directed lookup returned nothing), and `stale_evidence` must say it is a
+path match rather than let a caller read it as proof that the evidence is affected.
+
+Ten tests in `tests/test_selection_queries.py`. Nothing here changes what the model sees: these are local controller
+queries, and the directive's own condition for building a compact view - explicitly requested, or live-proven net
+benefit - is not met by anything measured so far.
+
+## The two version fields, now filled
+
+The previous round recorded `source_version` and `policy_version` as empty and called that honest. It was honest and it
+was a hole, so it is closed rather than left standing. Both are cheap:
+
+- `session_identity.source_version(cwd)` returns the project revision from the same file-based git read the scope
+  already does: `.git` or the worktree's `gitdir:` file, then `HEAD` and its ref. No subprocess, no repository content.
+- `session_identity.policy_fingerprint(config)` digests the thirteen settings that decide how a payload is treated
+  (thresholds, redaction and strictness, pointer mode, dedup on/off, the four host-contract flags, the character-floor
+  and prefetch switches) into `p-` plus 12 hex. Recording the settings themselves would put configuration in an audit
+  row; a digest answers "same policy or not" and nothing more.
+
+Both call sites now pass them. Verified end to end on a wrap run inside a git repository:
+
+    exposure_id = hb-x-a9c350b283550c93   producer = wrapper     representation = compacted
+    source_version = d282945d59ad2af1ff87220728c9c1ac12e0c9dc    policy_version = p-c4e80a72ea08
+    recovery = hb-80f3e2097b25            event_ids = ['1']
+    operation_contract = bash -c cat '<fixture>'
+
+The `recovery` field was empty on the first attempt for a real reason worth recording: the value was read from the
+module's globals instead of the local compaction object, so the field silently recorded "no route back" when there was
+one. The end-to-end run is what caught it; a unit test on `apply()` could not have.
+
+## Suite
+
+    collected 1793  =  620 + 687 + 486        (chunks, reconciled against the whole-suite collection)
+    results   1791 passed, 2 skipped, 5357 subtests

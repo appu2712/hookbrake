@@ -134,3 +134,44 @@ def test_a_reference_delivery_is_recorded_as_a_reference(tmp_path):
     assert records[0].availability == sd.AVAILABLE and records[0].availability_basis == sd.BASIS_HOST
     assert records[1].representation == sd.REP_REFERENCE
     assert records[1].event_ids == ("call-2",)
+
+
+def test_the_project_revision_and_policy_reach_the_record(tmp_path):
+    """The two fields that were left empty are now filled from the project and the effective settings."""
+    import os
+    import subprocess
+
+    from hookbrake import session_identity as si
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+               GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=str(repo), check=True, capture_output=True)
+    (repo / "f.txt").write_text("one\n")
+    subprocess.run(["git", "add", "f.txt"], cwd=str(repo), check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-qm", "one"], cwd=str(repo), check=True, capture_output=True, env=env)
+
+    revision = si.source_version(str(repo))
+    assert len(revision) == 40, revision
+
+    class _Cfg:
+        compact_threshold_chars = 4000
+        compact_min_input_chars = 0
+        digest_min_chars = 0
+        redact_secrets = True
+        strict_policy = False
+        recovery_pointer = "handle"
+        session_dedup = True
+        host_reference_support = True
+        host_recovery_verified = True
+        host_truncation_tolerant = True
+        host_retains_delivered = True
+        admission_allow_character_floor = False
+        prefetch_definitions = False
+
+    first = si.policy_fingerprint(_Cfg())
+    assert first.startswith("p-") and len(first) == 14
+    assert si.policy_fingerprint(_Cfg()) == first, "the same settings give the same policy version"
+    _Cfg.compact_threshold_chars = 8000
+    assert si.policy_fingerprint(_Cfg()) != first, "a settings change gives a different policy version"

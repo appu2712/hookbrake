@@ -227,3 +227,31 @@ def invocation_scope(cwd: Optional[str] = None, *, integration: str = "wrap",
     repository never share, and the scope id is opaque so the state directory does not spell out a path.
     """
     return derive(None, cwd, integration=integration, policy_generation=policy_generation, invocation_id="cli")
+
+
+#: The configuration fields that change what a delivery means. A policy version is a digest over these, so two
+#: deliveries can be compared without recording the settings themselves.
+_POLICY_FIELDS = (
+    "compact_threshold_chars", "compact_min_input_chars", "digest_min_chars", "redact_secrets", "strict_policy",
+    "recovery_pointer", "session_dedup", "host_reference_support", "host_recovery_verified",
+    "host_truncation_tolerant", "host_retains_delivered", "admission_allow_character_floor", "prefetch_definitions",
+)
+
+
+def policy_fingerprint(config) -> str:
+    """A short, stable digest of the settings that decide how a payload is treated.
+
+    The exposure record needs to say which policy a delivery happened under, and recording the settings themselves would
+    put configuration in an audit row. A digest answers "same policy or not" and nothing more, which is exactly what the
+    record is for.
+    """
+    parts = []
+    for name in _POLICY_FIELDS:
+        value = getattr(config, name, None)
+        parts.append(f"{name}={value!r}")
+    return "p-" + _digest(*parts)[:12]
+
+
+def source_version(cwd: str) -> str:
+    """The project revision a delivery came from, or an empty string when there is no VCS to ask."""
+    return project_identity(cwd).revision

@@ -1086,12 +1086,14 @@ def run_wrapped_command(
         from . import session_dedup as _dedup
         # 06.2: the exposure record says what reached the model, not merely that a command ran - the event that
         # produced it, the producer, the representation, and the recovery route when the compaction stored one.
-        _exp_recovery = getattr(globals().get("_comp_obj", None), "handle", None) or ""
+        _exp_recovery = (getattr(_comp_obj, "handle", None) or "") if "_comp_obj" in dir() else ""
+        from . import session_identity as _si
         combined, _dedup_decision = _dedup.apply(
             combined, session_id, cfg, store, command=cmd_str,
             event_ids=(str(getattr(loop, "call_id", "") or ""),), producer="wrapper",
             representation=("compacted" if strategy not in ("", "passthrough") else "full"),
-            recovery=_exp_recovery)
+            recovery=_exp_recovery, source_version=_si.source_version(resolved_cwd),
+            policy_version=_si.policy_fingerprint(cfg))
         emit(combined)
 
     _primary = "stdout" if _streams.stdout_text else "stderr"

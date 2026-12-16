@@ -639,11 +639,14 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
         if modified:
             from . import session_dedup as _dedup
             # 06.2: the exposure record names the event, the producer and the representation that reached the model.
+            from . import session_identity as _si
             modified, _ = _dedup.apply(modified, event.session_id, config, store, command=_cmd or "",
                                        event_ids=(str(getattr(event, "call_id", "") or ""),), producer="hook",
                                        representation=("compacted" if compact_note else "full"),
                                        recovery=(comp.handle if "comp" in dir() and getattr(comp, "handle", None)
-                                                 else ""))
+                                                 else ""),
+                                       source_version=_si.source_version(event.cwd or os.getcwd()),
+                                       policy_version=_si.policy_fingerprint(config))
         if store is not None:
             # Fifth directive, section 4, corrected by the sixth: the hook path is accounted on what the model will
             # actually see, not on what the adapter generated. A payload the host ignores is a passthrough, and the
