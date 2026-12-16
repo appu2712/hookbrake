@@ -35,7 +35,7 @@ Python traceback headers, and merge-conflict markers (`CONFLICT`, `<<<<<<<`, `fa
 | 2 | explicit coverage contracts | **landed in code**: `CONTRACTS` maps each parser to the classes it claims, keyed by the registry's own parser names after the audit found the table had been keyed by labels that matched no parser (`go`, `tsc`, `python-traceback`), which meant nothing could check it. A test now asserts set equality between the registry and the table, and that no claim is one the gate cannot verify. |
 | 3 | independent completeness gate | **landed**: `completeness.assess`, shape-based, parser-independent, wired as a precondition on the offering path. |
 | 4 | unparsed or ambiguous output preserved or declined | **landed**: `incomplete` and `unknown` both decline. Ambiguity resolves to decline by construction, because a diagnostic-shaped line that is not accounted for is treated as missing. |
-| 5 | verify identities, severity, locations, expected/actual, causes, multiplicity, counts, execution outcomes | **partial**: identities, locations and **multiplicity** are covered by the accounting's three passes (verbatim, location, identity), each with a count guard, so two diagnostics at one location are not one diagnostic; expected/actual by the coverage gate; execution outcomes by the canonical `FAILED` form and the summary line. **Chained causes are not verified** (a traceback's `The above exception was the direct cause of...` chain is preserved as text, not checked as a chain), and severity is read only where the shape carries it. |
+| 5 | verify identities, severity, locations, expected/actual, causes, multiplicity, counts, execution outcomes | **partial** (execution outcomes now extracted for Go: the package-level `FAIL\tpkg\tduration` line is an event, so a render can no longer show every failing test and lose the fact that the package failed): identities, locations and **multiplicity** are covered by the accounting's three passes (verbatim, location, identity), each with a count guard, so two diagnostics at one location are not one diagnostic; expected/actual by the coverage gate; execution outcomes by the canonical `FAILED` form and the summary line. **Chained causes are not verified** (a traceback's `The above exception was the direct cause of...` chain is preserved as text, not checked as a chain), and severity is read only where the shape carries it. |
 | 6 | mixed outputs, unsupported formats, incomplete logs, multiline errors, unseen structures | **landed**: `tests/fixtures/mixed/` holds five purpose-built payloads - a mixed pytest+go+tsc+traceback+git-conflict run, an sbt/MSBuild/JVM/Kotlin/Ruby/make run, a log truncated mid-traceback, a multiline rustc failure with note/help/snippet text, and a deno/bazel/npm structure - each with its class inventory asserted. Building them exposed six classes the table could not see at all: bracketed `[error]` prefixes, MSBuild code errors, JVM stack frames, Kotlin `e:` locations, Ruby `:in` locations and `make: ***` failures. Those are now shapes. |
 | 7 | mutation and adversarial tests for parser blind spots | **landed**: for every diagnostic-shaped line in every fixture, dropping that one line from the payload must produce a decline; plus multiplicity mutations (two errors at one location, the same failure named twice) and a stated count one short. 40 rows across the two completeness files. The suite found two real holes while being written: the identity pass had no count guard, and the location pass double-spent locations the verbatim pass had already accounted for. |
 | 8 | mandatory compile errors must never disappear because a recovery artifact exists | **landed**: the same original is refused with a stored artifact behind the pointer and with none, and the refusal names the count missing. The control in the other direction is the pytest fixture, which is offered with its artifact because its payload accounts for everything. |
@@ -78,3 +78,18 @@ mechanism which let cohort 5 through is closed, and the class of mechanism is na
 - No live host has measured anything in this round. Every figure above is a local count.
 - Cohort 4 and cohort 5 remain failures. The gate is a fix forward, not a re-score.
 - Cohort 6 is not scheduled, not prepared, and nothing from cohorts 4 or 5 will become a fixture for its threshold.
+
+## The Go parser, fixed at the root (after the audit)
+
+The audit's finding was that the Go parser claimed the output on its test lines and ignored `go build`'s
+`path:line:col: message` diagnostics, which carry no severity word. The gate then refused every payload that dropped
+them, correctly. The parser now extracts them: 45 `compile_error` events from the cohort 5 file, plus the package-level
+execution outcome (`FAIL\tpkg\tduration`) as its own event, which item 5 asks for.
+
+Two consequences, both measured rather than asserted:
+
+- The cohort 5 file now reads **complete** to the gate (50/50 lines accounted). Its render is 4,302 characters against a
+  3,222-character original, so it is declined on size, not on ignorance. Pass-through there is a size decision.
+- A verbose Go test log - 400 passing test lines with two build errors and a package failure, 20,923 characters - now
+  compresses to a complete 528-character render. Go compression is back where it pays, which is the answer to the
+  question of whether the gate had killed Go compression: it had not, the parser was blind.

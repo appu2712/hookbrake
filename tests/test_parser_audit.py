@@ -44,3 +44,30 @@ def test_the_six_classes_from_item_6_are_recorded_as_unclaimed():
     for cls in audit.NEW_CLASSES:
         claimants = [name for name, classes in cp.CONTRACTS.items() if cls in classes]
         assert claimants == [], f"{cls} is now claimed by {claimants}: regenerate the audit document"
+
+
+def test_go_build_diagnostics_are_extracted_and_go_compression_returns(tmp_path):
+    """The cohort 5 root cause, fixed at the parser: `go build` prints `path:line:col: message` with no severity word,
+    the Go parser claimed the output on its test lines and ignored the build lines, and the gate then refused every
+    payload that dropped them. Both halves are asserted here: the events, and the compression that follows when the
+    output is verbose enough for a render to be smaller than the original."""
+    from hookbrake import candidate as cand
+    from hookbrake import compactor
+    from hookbrake.parsers import parse
+
+    cohort = (ROOT / "tests" / "fixtures" / "holdout5" / "go_test_failures.txt").read_text(encoding="utf-8")
+    result = parse(cohort)
+    kinds = [e.kind for e in result.events]
+    assert kinds.count("compile_error") == 45, kinds
+    assert "package_failure" in kinds, "the package-level execution outcome is extracted, not just the failing tests"
+
+    noise = "".join(f"=== RUN   TestCase{i:03d}\n--- PASS: TestCase{i:03d} (0.00s)\n" for i in range(400))
+    text = noise + ("cmd/report/main.go:42:3: unused variable total\n"
+                    "cmd/report/main.go:57:9: undefined: Summarize\n"
+                    "FAIL\texample.com/report\t0.31s\n")
+    comp = compactor.compact_output(text, threshold_chars=2000, artifacts_dir=tmp_path, min_input_chars=1,
+                                    pointer_mode="handle")
+    items = cand.diagnostics_candidates(text, artifact_path=str(comp.artifact_path), handle=comp.handle)
+    assert [i.name for i in items] == ["diagnostics-events"], "Go output with build errors now compresses"
+    from hookbrake import completeness as cp
+    assert cp.assess(text, items[0].payload).status == cp.COMPLETE

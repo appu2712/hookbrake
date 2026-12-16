@@ -109,3 +109,14 @@ cohort for results; it is now also permanent evidence for the gate.
 text is a faithful reading of the bytes and the encoding is reported in the provenance. A file that cannot be decoded
 exactly is refused with `certainty="undecodable"` and is not searched at all, rather than searched with U+FFFD standing
 in for the source. Four tests, including one that asserts no returned line contains a replacement character.
+
+## Follow-up: the parser was the blind half, and it is fixed
+
+The gate refused the payload that shipped 45 build diagnostics short, and the parser that produced it was the reason
+the diagnostics were never seen: `go build` prints `path:line:col: message` with no severity word, and the Go parser
+claimed the output on its test lines while ignoring the build lines. It now extracts them, plus the package-level
+execution outcome.
+
+Cohort 5 remains a failure and its verdict is unchanged. What changed is that the same file now reads complete to the
+gate and its render is larger than the original, so the decline is a size decision rather than an ignorance one; and a
+verbose Go log with build errors compresses again. See `item3-completeness-gate.md` for the numbers.

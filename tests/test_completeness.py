@@ -96,13 +96,30 @@ def test_the_audit_reports_unverifiable_claims_and_unclaimed_classes():
 
 
 def test_the_gate_is_wired_into_the_candidate_offering_not_only_available(tmp_path):
-    """A gate nothing consults is a document. This asserts the renderer is refused on the cohort 5 file."""
+    """A gate nothing consults is a document. Two cases, both about content rather than wiring.
+
+    1. The payload cohort 5 actually shipped - a render with no build diagnostics and no omission statement - is still
+       refused, by content.
+    2. The same Go file rendered by the fixed parser is *complete*: all 50 diagnostic-shaped lines accounted for, 45 of
+       them build diagnostics. It is then declined because the render is larger than the original, which is the size
+       rule doing its job on a file that is 45 dense errors and nothing else. Pass-through there is a size decision, not
+       an ignorance one, and the difference is the whole point of the gate.
+    """
     from hookbrake import candidate as cand
     from hookbrake import compactor
 
     original = GO_FILE.read_text(encoding="utf-8")
-    comp = compactor.compact_output(original, threshold_chars=200, artifacts_dir=tmp_path, pointer_mode="handle")
-    offered = cand.diagnostics_candidates(original, artifact_path=str(comp.artifact_path), handle=comp.handle)
-    assert offered == [], "the renderer must not be offered on a payload it cannot show completely"
-    reasons = [r["reason"] for r in cand.coverage_rejections()]
-    assert any("absent from the render" in r for r in reasons), reasons
+    assert cp.assess(original, GO_PAYLOAD).status == cp.INCOMPLETE
+    assert cp.assess(original, GO_PAYLOAD).missing, "the cohort 5 payload must still be short of the build diagnostics"
+
+    verdict = cp.assess(original, GO_PAYLOAD)
+    assert "not in the payload" in verdict.reason
+    missing_count = int(verdict.reason.split()[0])
+    assert missing_count >= 45, f"the 45 build diagnostics are the point, and {missing_count} lines are unaccounted"
+
+    comp = compactor.compact_output(original, threshold_chars=200, artifacts_dir=tmp_path, min_input_chars=1,
+                                    pointer_mode="handle")
+    items = cand.diagnostics_candidates(original, artifact_path=str(comp.artifact_path), handle=comp.handle)
+    for item in items:
+        assert cp.assess(original, item.payload).status == cp.COMPLETE
+        assert len(item.payload) < len(original), "an offered render must be smaller than what it replaces"

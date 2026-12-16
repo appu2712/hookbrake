@@ -16,19 +16,19 @@ The contract table was keyed by hand-written labels - `go`, `tsc`, `python-trace
 | `pytest` | test | pytest.txt | 3 | test-failure, compiler-location | compiler-location, test-failure | compiler-location, test-failure | - | - | - |
 | `jest` | test | jest.txt | 2 | test-failure, error-code | test-failure | test-failure | error-code | - | - |
 | `python` | test | python.txt | 1 | traceback, compiler-location | traceback | traceback | compiler-location | - | - |
-| `go-test` | test | go-test.txt | 2 | test-failure, compiler-location | compiler-location, test-failure | compiler-location, test-failure | - | - | - |
+| `go-test` | test | go-test.txt | 48 | test-failure, compiler-location | compiler-location, test-failure | compiler-location, test-failure | - | - | - |
 | `rustc` | build | rustc.txt | 2 | error-code, compiler-location | error-code | error-code | compiler-location | - | - |
 | `tsc` | build | tsc.txt | 3 | tsc-parenthesised, compiler-location | tsc-parenthesised | tsc-parenthesised | compiler-location | - | - |
 | `git` | vcs | git.txt | 2 | merge-conflict | merge-conflict | merge-conflict | - | - | - |
 | `clang` | build | clang.txt | 2 | compiler-location | compiler-location | compiler-location | - | - | - |
 | `gcc` | build | gcc.txt | 180 | compiler-location | compiler-location | compiler-location | - | - | - |
-| `generic` | build | generic.txt | 0 | compiler-location | compiler-location, traceback | - | compiler-location | - | traceback |
+| `generic` | build | generic.txt | 1 | compiler-location | compiler-location, traceback | compiler-location | - | - | traceback |
 
 ## What the table says
 
 - Parsers in the registry: 11. Parsers with a sample: 11.
 - Claims the gate cannot verify at all: none.
-- Claims with no evidence in their own sample: `jest` ['error-code'], `python` ['compiler-location'], `rustc` ['compiler-location'], `tsc` ['compiler-location'], `generic` ['compiler-location'].
+- Claims with no evidence in their own sample: `jest` ['error-code'], `python` ['compiler-location'], `rustc` ['compiler-location'], `tsc` ['compiler-location'].
 
 ## The six classes the gate learned from item 6
 
