@@ -217,3 +217,12 @@ def test_find_text_does_not_search_a_file_it_cannot_decode_exactly(repo):
     result = rt.find_text(repo, "needle")
     for rel, _lineno, _line in result.items:
         assert "\ufffd" not in _line, f"{rel} was searched with substituted characters"
+
+
+def test_the_provenance_does_not_claim_to_have_detected_the_encoding(repo):
+    """Byte-faithful is not detection: a Latin-1 fallback must not read as 'this is what the author wrote in'."""
+    (repo / "pkg" / "latin.py").write_bytes(b"x = '\xe9'\n")
+    prov = rt.read_symbol(repo, "pkg/latin.py", 1, 1).provenance[0]
+    assert prov.encoding == "latin-1"
+    assert prov.decoding == "byte-faithful, not detected"
+    assert "not detected" in prov.render()

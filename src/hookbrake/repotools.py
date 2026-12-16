@@ -54,13 +54,19 @@ class Provenance:
     start: int = 0
     end: int = 0
     content_hash: str = ""
+    #: The codec that was used to read the bytes. Not a claim about what the author wrote: a Latin-1 fallback decodes
+    #: every byte faithfully, but it is not detection, so nothing downstream should read it as "this is the file's
+    #: encoding". See `decoding`.
     encoding: str = "utf-8"
+    #: How to read `encoding`: always "byte-faithful, not detected". No guessing layer exists, deliberately.
+    decoding: str = "byte-faithful, not detected"
     freshness: str = VERIFIED_NOW
     index_generation: str = ""
 
     def render(self) -> str:
         span = f":{self.start}-{self.end}" if self.start else ""
-        return f"{self.path}{span} @{self.content_hash[:12]} ({self.freshness})"
+        how = f", decoded with {self.encoding} ({self.decoding})" if self.content_hash else ""
+        return f"{self.path}{span} @{self.content_hash[:12]} ({self.freshness}{how})"
 
 
 @dataclass

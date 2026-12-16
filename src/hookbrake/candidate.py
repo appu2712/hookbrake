@@ -358,6 +358,15 @@ def diagnostics_candidates(original: str, *, artifact_path: Optional[str] = None
             # the original stands, because a smaller view that hides what went wrong is not smaller, it is less.
             _COVERAGE_REJECTIONS.append({"name": "diagnostics-events", "reason": why})
             continue
+        # The independent completeness gate, before anything is offered: if the payload does not account for every
+        # diagnostic-shaped line the original carries - or if completeness cannot be established at all - the render is
+        # not offered and the native output stands. This is the posture the supervisor set after cohorts 4 and 5.
+        from . import completeness as _completeness
+        verdict = _completeness.assess(original, payload)
+        if not verdict.allows_optimization:
+            _COVERAGE_REJECTIONS.append({"name": "diagnostics-events",
+                                         "reason": "completeness " + verdict.status + ": " + verdict.reason})
+            continue
         body = payload.rstrip("\n")
         # Two passes so the pointer can state the real before/after sizes it is part of.
         pointer = render_pointer(handle, pointer_mode=pointer_mode, artifact_path=artifact_path,
