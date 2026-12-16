@@ -1,8 +1,16 @@
 # W2: the controls held, the effect is real on the two large tasks, and the paired estimate is not yet a saving claim
 
 Run 16 Dec 2026, 14:47-14:53 IST, Codex CLI 0.177.4. Five tasks, native against path A (hook rewrite to the wrapper),
-two repeats each: **20 valid runs, 306,481 tokens native and 294,624 wrapped**. Path B was authorised and could not be
-run; the reason is below and it is a product-level finding.
+two repeats each, plus path B where it could be attempted: **26 valid rows in `runs-valid.json`, 648,699 tokens in
+total, of which 24 rows are the native-against-A comparison - 12 native and 12 wrapped, 306,481 tokens native and
+294,624 wrapped** - and 2 are `short-output` path B rows. Path B was authorised and could not run; the reason is below
+and it is a product-level finding.
+
+*Correction, 16 Dec 15:00.* This document first said "20 valid runs". That was wrong: it is the count of a five-task,
+two-repeat, two-arm grid, and it silently dropped four rows - `short-output` carries **four** repeats per arm rather than
+two, so the native and wrapped arms hold 12 rows each and the file holds 26 rows in all. The token figures in every table
+were computed from the run file and reproduce exactly; only the counting sentence was wrong. The same pass corrected the
+void work below from 436,000 to 290,640, which changes the stage total from "about 1.08M" to 939,339.
 
 ## Headline first: the three negative controls did not move
 
@@ -26,7 +34,7 @@ so the result is not void.
 | `debug-large-test-log` | 27,892 | 24,129 | 3,762 | **13.5%** |
 
 Character counts where the wrapper fired: 12,290 to 2,419 and 25,672 to 12,778. Every run solved its task in both arms,
-12 of 12 each. `wrapper_ran` held on every wrapped run and failed on every native run, which is the guard doing its job.
+12 of 12 native and 12 of 12 wrapped. `wrapper_ran` held on every wrapped run and failed on every native run, which is the guard doing its job.
 
 ## The paired number, with its interval
 
@@ -40,8 +48,9 @@ session tokens**. A claim about that needs repeats on those two tasks, not more 
 
 ## What it cost, and the meter
 
-Valid set: 648,699 tokens. Void work: 436,000 (path B attempts and one harness misconfiguration), so about 1.08M of the
-1.2M cap. Allowance moved from 25% to 33% of the five-hour window across the whole stage, which is the first
+Valid set: 648,699 tokens. Void work: **290,640** - `runs-void-b.json` 146,830 over 6 rows plus `runs-void-python3.json`
+143,810 over 6 rows - so **939,339** of the 1.2M cap. The first version of this paragraph said 436,000 and "about 1.08M";
+that figure was an estimate carried in the round report and was never summed from the two void files. It is now summed. Allowance moved from 25% to 33% of the five-hour window across the whole stage, which is the first
 tokens-per-point figure this programme has: **about 135,000 tokens per percentage point** on this plan, from a batch
 rather than a single run.
 
