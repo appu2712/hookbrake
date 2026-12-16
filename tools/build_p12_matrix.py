@@ -103,9 +103,9 @@ def main() -> int:
     w("| Any per-strategy comparison of the indexed candidate | the candidate is rejected by the verifier, so it was "
       "never admitted; its row is a candidate that cannot be selected |\n")
     w("\n## BLOCKED, not claimed\n\n")
-    w("- Live host behaviour on any of the six hosts: no live session is reachable here.\n")
+    w("- New live host behavior requires a gated benchmark; historical evidence is tracked separately.\n")
     w("- Windows and macOS execution contracts: Linux only in this environment.\n")
-    w("- Provider token or cost evidence for any mechanism: no provider usage surface is reachable.\n")
+    w("- No provider-usage claims are established by this generated inventory.\n")
     print(w.__self__.getvalue())
     return 0
 

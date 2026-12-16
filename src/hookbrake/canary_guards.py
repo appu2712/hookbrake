@@ -158,26 +158,14 @@ _POLL_RX = re.compile(r"\b(sleep|wait|watch|tail\s+-f|ps\b|pgrep|until|timeout\s
 
 
 def call_accounting(events: Sequence[dict]) -> Dict[str, object]:
-    """The call accounting, with each quantity counted separately and unknowns left unknown.
+    """Count visible items; do not interpret event scenarios as provider request bounds.
 
-    The supervisor's correction, and it is right: "one initial request plus one per completed tool call" is a
-    serial-loop derivation. Once a host returns several tool calls from one turn, or runs them in parallel, the loop
-    collapses and that formula overstates. The fields below are counted from what the stream actually shows, and a
-    quantity the stream does not carry is reported as ``None`` - unknown - rather than derived to fill the gap.
-
-    * ``provider_requests`` - requests actually sent to the provider. **Unknown** from a host event stream: the host
-      reports tokens and items, never a request count. Left ``None``.
-    * ``model_turns`` - assistant outputs observed (``agent_message`` items). A turn is what the model returned.
-    * ``tool_calls`` - tool-call items, counted once each even when the host emits both ``item.started`` and
-      ``item.completed`` for the same call.
-    * ``tool_batches`` - maximal runs of tool calls with no assistant message between them. This is the count that
-      matters for round trips: a batch of five calls returned together costs one result-carrying request, not five.
-    * ``polling_operations`` - tool calls whose command waits on something rather than doing work.
-    * ``inferred_round_trips_lower_bound`` - model turns plus tool batches: every assistant turn was at least one
-      request, and every batch needs at least one request to carry its results back. A **lower bound**, and it is
-      labelled as one; the true count is unknown because a request that produced nothing visible leaves no trace.
-    * ``inferred_round_trips_upper_bound`` - model turns plus tool calls, which is the serial-loop figure the earlier
-      instrument reported. It is an upper bound, not a count, and reporting it alone was the defect being corrected.
+    `model_turns` counts completed assistant-message items, not provider requests. The host
+    does not attest to how many messages came back per provider response. `tool_batches`
+    groups adjacent tool events between assistant messages; it does not establish actual
+    parallel dispatch. Polling is a command-text classification. The two historical
+    inferred_round_trips_* keys are named scenarios for compatibility, not bounds on
+    provider requests, whose count is unknown.
     """
     turns = 0
     tool_calls = 0
@@ -185,9 +173,16 @@ def call_accounting(events: Sequence[dict]) -> Dict[str, object]:
     polls = 0
     seen: set = set()
     in_batch = False
+    incomplete = not any(isinstance(e, dict) and e.get("type") == "turn.completed" for e in events)
     for event in events:
+        if not isinstance(event, dict):
+            incomplete = True
+            continue
         etype = event.get("type") or ""
         item = event.get("item") or {}
+        if not isinstance(item, dict):
+            incomplete = True
+            continue
         itype = item.get("type") or ""
         if itype == "agent_message":
             if etype == "item.completed":
@@ -195,7 +190,13 @@ def call_accounting(events: Sequence[dict]) -> Dict[str, object]:
                 in_batch = False
             continue
         if itype in _TOOL_ITEM_TYPES:
-            key = item.get("id") or (itype, item.get("command"), id(item))
+            identity = item.get("id")
+            if not isinstance(identity, str) or not identity:
+                incomplete = True
+                continue  # no safe way to deduplicate these events
+            key = identity
+            if key in seen:
+                continue
             if etype == "item.started":
                 if not in_batch:
                     batches += 1
@@ -227,7 +228,9 @@ def call_accounting(events: Sequence[dict]) -> Dict[str, object]:
         "polling_operations": polls,
         "inferred_round_trips_lower_bound": turns + batches if (turns or tool_calls) else None,
         "inferred_round_trips_upper_bound": turns + tool_calls if (turns or tool_calls) else None,
-        "basis": "counted from host event items; provider request count is not reported by the host and is left unknown",
+        "telemetry_status": "partial" if incomplete else "completion-event-present",
+        "round_trip_scope": "assistant-message plus tool-group/serial scenarios; not provider request bounds",
+        "basis": "provider requests unknown; observed assistant messages and tool item IDs, inferred groups and polls",
     }
 
 
