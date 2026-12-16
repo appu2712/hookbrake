@@ -151,39 +151,84 @@ def preflight(events: Sequence[dict], task_command: str, *, arm: str) -> Dict[st
             "task_output_ok": selection.ok, "task_output_reason": selection.reason,
             "task_output_chars": len(output), "valid": loaded.ok and selection.ok}
 
-def model_calls(events: Sequence[dict]) -> Dict[str, object]:
-    """Model round trips implied by an event stream, and what it was counted from.
+#: Tool-call item types across the hosts this programme drives.
+_TOOL_ITEM_TYPES = ("command_execution", "mcp_tool_call", "file_change", "web_search", "patch_apply")
+#: Commands that wait on something rather than do work: a poll, not a solve step.
+_POLL_RX = re.compile(r"\b(sleep|wait|watch|tail\s+-f|ps\b|pgrep|until|timeout\s+\d+|curl\s+-s.*health)")
 
-    The hosts do not report a request count, so this is derived rather than read: every tool call the model makes
-    requires a further request to carry the result back, so round trips are one initial request plus one per tool call.
-    That makes it a lower bound on requests (a request that produced no tool call and no final answer is invisible) and
-    an exact count of the model's turns through the tool loop, which is the thing a wrapper can change.
 
-    Reported as ``{"calls": int, "tool_calls": int, "basis": str}``. Never mix it with a host-reported figure without
-    saying which is which.
+def call_accounting(events: Sequence[dict]) -> Dict[str, object]:
+    """The call accounting, with each quantity counted separately and unknowns left unknown.
+
+    The supervisor's correction, and it is right: "one initial request plus one per completed tool call" is a
+    serial-loop derivation. Once a host returns several tool calls from one turn, or runs them in parallel, the loop
+    collapses and that formula overstates. The fields below are counted from what the stream actually shows, and a
+    quantity the stream does not carry is reported as ``None`` - unknown - rather than derived to fill the gap.
+
+    * ``provider_requests`` - requests actually sent to the provider. **Unknown** from a host event stream: the host
+      reports tokens and items, never a request count. Left ``None``.
+    * ``model_turns`` - assistant outputs observed (``agent_message`` items). A turn is what the model returned.
+    * ``tool_calls`` - tool-call items, counted once each even when the host emits both ``item.started`` and
+      ``item.completed`` for the same call.
+    * ``tool_batches`` - maximal runs of tool calls with no assistant message between them. This is the count that
+      matters for round trips: a batch of five calls returned together costs one result-carrying request, not five.
+    * ``polling_operations`` - tool calls whose command waits on something rather than doing work.
+    * ``inferred_round_trips_lower_bound`` - model turns plus tool batches: every assistant turn was at least one
+      request, and every batch needs at least one request to carry its results back. A **lower bound**, and it is
+      labelled as one; the true count is unknown because a request that produced nothing visible leaves no trace.
+    * ``inferred_round_trips_upper_bound`` - model turns plus tool calls, which is the serial-loop figure the earlier
+      instrument reported. It is an upper bound, not a count, and reporting it alone was the defect being corrected.
     """
+    turns = 0
     tool_calls = 0
-    kinds: List[str] = []
+    batches = 0
+    polls = 0
+    seen: set = set()
+    in_batch = False
     for event in events:
+        etype = event.get("type") or ""
         item = event.get("item") or {}
         itype = item.get("type") or ""
-        if itype in ("command_execution", "mcp_tool_call", "file_change", "web_search"):
-            if event.get("type") in ("item.completed", "item.started") or "type" not in event:
-                # count each item once: prefer completed, fall back to started when the host emits only one
-                kinds.append(itype)
-        elif event.get("type") == "tool.call":
-            kinds.append("tool.call")
-    completed = [e for e in events if (e.get("item") or {}).get("type") in
-                 ("command_execution", "mcp_tool_call", "file_change", "web_search") and e.get("type") == "item.completed"]
-    started_only = [e for e in events if (e.get("item") or {}).get("type") in
-                    ("command_execution", "mcp_tool_call", "file_change", "web_search") and e.get("type") == "item.started"]
-    if completed:
-        tool_calls = len(completed)
-    else:
-        tool_calls = len(started_only) or len(kinds)
-    return {"calls": 1 + tool_calls, "tool_calls": tool_calls,
-            "basis": "one initial request plus one per completed tool call, derived from the event stream (the host "
-                     "reports tokens, not requests)"}
+        if itype == "agent_message":
+            if etype == "item.completed":
+                turns += 1
+                in_batch = False
+            continue
+        if itype in _TOOL_ITEM_TYPES:
+            key = item.get("id") or (itype, item.get("command"), id(item))
+            if etype == "item.started":
+                if not in_batch:
+                    batches += 1
+                    in_batch = True
+                if key in seen:
+                    continue
+                seen.add(key)
+                tool_calls += 1
+                command = item.get("command") or ""
+                if command and _POLL_RX.search(str(command)):
+                    polls += 1
+            elif etype == "item.completed":
+                if key not in seen:
+                    seen.add(key)
+                    tool_calls += 1
+                    if not in_batch:
+                        batches += 1
+                        in_batch = True
+                    command = item.get("command") or ""
+                    if command and _POLL_RX.search(str(command)):
+                        polls += 1
+    if batches == 0 and tool_calls:
+        batches = 1
+    return {
+        "provider_requests": None,
+        "model_turns": turns,
+        "tool_calls": tool_calls,
+        "tool_batches": batches,
+        "polling_operations": polls,
+        "inferred_round_trips_lower_bound": turns + batches if (turns or tool_calls) else None,
+        "inferred_round_trips_upper_bound": turns + tool_calls if (turns or tool_calls) else None,
+        "basis": "counted from host event items; provider request count is not reported by the host and is left unknown",
+    }
 
 
 def canary_gate(positive: Guard, negative: Guard, *, arm: str) -> Guard:

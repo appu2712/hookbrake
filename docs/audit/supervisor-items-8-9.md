@@ -116,3 +116,23 @@ this item is about.
 No number in any earlier document moves except the two already corrected in `p13-w2-result.md`. The stage-2 document
 keeps its 1,232,409 and its "~92,000", now labelled in the ledger above as the single unbacked figure rather than as
 spend with a record behind it.
+
+---
+
+## Item 6 of the fourth directive: the 145,360 is resolved, and it is an estimation discrepancy
+
+The supervisor identified the source: the previously reported **436,000 estimated** W2 void tokens minus the **290,640
+recorded** void tokens is exactly **145,360**. It is a corrected estimation discrepancy, not missing expenditure.
+
+Recorded here as such:
+
+| figure | value | status |
+| --- | --- | --- |
+| W2 void tokens, as estimated in the round report | 436,000 | **superseded estimate**, never summed from files |
+| W2 void tokens, as recorded in the two void files | 290,640 (146,830 + 143,810) | recorded, and the figure every table uses |
+| the difference | **145,360** | **corrected estimation discrepancy**, not spend without a record |
+| stage 2 diagnostic runs | ~92,000 | **unsupported by raw records**, stated separately and not reconciled |
+
+The reconciliation question this document raised at 15:37 is answered, and the "could not reproduce" section above stays
+as the record of what was known before the answer. The approximately 92,000 remains exactly what it was: three
+diagnostic runs with no run file behind them, carried as an estimate, and never counted as a result.

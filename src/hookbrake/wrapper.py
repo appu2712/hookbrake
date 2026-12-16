@@ -695,6 +695,8 @@ def _open_state_store(cfg, cwd: str):
     from .config import fallback_state_dir
 
     fallback = fallback_state_dir(cwd)
+    if fallback is None:
+        return None
     try:
         fallback.mkdir(parents=True, exist_ok=True)
         if os.name == "posix":

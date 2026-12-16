@@ -242,7 +242,7 @@ def _read_toml_file(path: Path, strict: bool = False) -> Dict[str, Any]:
         raise ConfigError(f"malformed {which} '{path}': {exc}") from exc
 
 
-def fallback_state_dir(cwd: "str | os.PathLike[str] | None" = None) -> Path:
+def fallback_state_dir(cwd: "str | os.PathLike[str] | None" = None) -> "Path | None":
     """A writable per-workspace state directory that is never inside the tracked working tree.
 
     Used when the configured home is unreachable, which is the normal case inside a host sandbox: the process gets a
@@ -262,27 +262,53 @@ def fallback_state_dir(cwd: "str | os.PathLike[str] | None" = None) -> Path:
     except OSError:
         pass
     dot_git = base / ".git"
-    if dot_git.is_dir():
-        return dot_git / "hookbrake"
-    if dot_git.is_file():  # a linked worktree: .git is a file naming the real git directory
-        try:
-            text = dot_git.read_text(encoding="utf-8", errors="replace").strip()
-        except OSError:
-            text = ""
-        if text.startswith("gitdir:"):
-            target = Path(text.split(":", 1)[1].strip())
-            if not target.is_absolute():
-                target = base / target
+    # A symlinked .git is refused: following it would write state wherever the link points, which on a shared or
+    # attacker-controlled path is exactly the temporary-directory attack this fallback must not enable.
+    if not os.path.islink(dot_git):
+        if dot_git.is_dir():
+            candidate = dot_git / "hookbrake"
+            if _owned_by_us(candidate if candidate.exists() else dot_git):
+                return candidate
+        elif dot_git.is_file():  # a linked worktree: .git is a file naming the real git directory
             try:
-                target = target.resolve()
+                text = dot_git.read_text(encoding="utf-8", errors="replace").strip()
             except OSError:
-                pass
-            return target / "hookbrake"
+                text = ""
+            if text.startswith("gitdir:"):
+                target = Path(text.split(":", 1)[1].strip())
+                if not target.is_absolute():
+                    target = base / target
+                try:
+                    target = target.resolve()
+                except OSError:
+                    pass
+                if not os.path.islink(target):
+                    candidate = target / "hookbrake"
+                    if _owned_by_us(candidate if candidate.exists() else target):
+                        return candidate
     runtime = os.environ.get("XDG_RUNTIME_DIR")
     root = Path(runtime) if runtime and Path(runtime).is_dir() else Path(tempfile.gettempdir())
     uid = os.getuid() if hasattr(os, "getuid") else 0
     key = hashlib.sha1(str(base).encode("utf-8", "replace")).hexdigest()[:12]
-    return root / f"hookbrake-{uid}-{key}"
+    candidate = root / f"hookbrake-{uid}-{key}"
+    # A pre-existing path that is a symlink, is not a directory, or belongs to another user is not ours to write to.
+    # The caller then runs the command unwrapped, which is the fail-open path rather than a write into someone else's
+    # directory.
+    if candidate.exists() or candidate.is_symlink():
+        if candidate.is_symlink() or not candidate.is_dir() or not _owned_by_us(candidate):
+            return None  # type: ignore[return-value]
+    return candidate
+
+
+def _owned_by_us(path: Path) -> bool:
+    """True when this process may safely own writes under `path` (POSIX ownership, no-op elsewhere)."""
+    if os.name != "posix" or not hasattr(os, "geteuid"):
+        return True
+    try:
+        st = path.stat()
+    except OSError:
+        return True  # does not exist yet: the mkdir will create it as us, or fail
+    return st.st_uid == os.geteuid()
 
 
 @dataclass

@@ -1,60 +1,60 @@
-# The first metric: model calls per correctly completed task, measured on the runs already recorded
+# Model-call accounting, rebuilt: separate fields, unknowns left unknown
 
-The supervisor's ordering puts model calls first, provider tokens second, cost per solve third, and says the 22.1%
-call-reduction opportunity stays modelled until it is measured. This is the instrument, and the first measurement it
-produces on data already in the repository - no allowance spent.
+The supervisor's item 1 is a correction to what this programme reported at 15:38. The first instrument derived round
+trips as "one initial request plus one per completed tool call". That is a serial-loop derivation. As soon as a host
+returns several tool calls from one turn, or runs them in parallel, the loop collapses and the formula overstates. It has
+been replaced.
 
-## The instrument
+## What the instrument reports now
 
-`canary_guards.model_calls(events)` returns `{"calls", "tool_calls", "basis"}`.
+`canary_guards.call_accounting(events)` returns, each counted separately:
 
-The hosts do not report a request count. Codex's event stream reports tokens and items; it never says "this run made N
-requests". So the count is **derived**: one initial request, plus one further request for every tool call, because the
-result of a tool call has to go back to the model to be read. That makes it:
+| field | what it is | how it is obtained |
+| --- | --- | --- |
+| `provider_requests` | requests actually sent to the provider | **unknown** - the host reports tokens and items, never a request count. Left `None`. |
+| `model_turns` | assistant outputs observed | counted from `agent_message` items |
+| `tool_calls` | tool-call items | counted once each, even when the host emits both `item.started` and `item.completed` |
+| `tool_batches` | maximal runs of tool calls with no assistant message between them | counted from the event order |
+| `polling_operations` | tool calls that wait rather than work (`sleep`, `wait`, `tail -f`, health checks, `pgrep`) | counted from the command text |
+| `inferred_round_trips_lower_bound` | `model_turns + tool_batches` | derived, and labelled a lower bound |
+| `inferred_round_trips_upper_bound` | `model_turns + tool_calls` | the old serial figure, now labelled an upper bound |
 
-- a **lower bound** on requests, since a request that produced neither a tool call nor a final answer is invisible, and
-- an **exact count of the model's turns through the tool loop**, which is the quantity a wrapper can change: it changes
-  how much the model has to read, and it can change whether the model needs another command at all.
+The point of the two bounds is that the truth sits between them and the stream cannot say where. A batch of five calls
+returned together costs one result-carrying request, not five, so the serial figure is the ceiling, not the count.
 
-Every figure from it is labelled derived. It is never mixed with a host-reported number without saying which is which.
+## Re-reading the recorded data under the new fields
 
-## What it says about W3, from the recorded event streams
+All twenty W3 runs, recounted from `runs/p13-w3/events/`:
 
-All twenty runs of the stratified set, recounted from `runs/p13-w3/events/`:
+| task | arm | model turns | tool calls | batches | polls | lower bound | upper bound | provider requests |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `explore-build-log` | native | 2,2,2,2,2 | 1,1,1,1,1 | 1 each | 0 | 3 | 3 | unknown |
+| `explore-build-log` | wrapped | 2,2,2,2,2 | 1,1,1,1,1 | 1 each | 0 | 3 | 3 | unknown |
+| `debug-large-test-log` | native | 2,2,2,2,2 | 1,1,1,1,1 | 1 each | 0 | 3 | 3 | unknown |
+| `debug-large-test-log` | wrapped | 2,2,2,2,2 | 1,1,1,1,1 | 1 each | 0 | 3 | 3 | unknown |
 
-| task | arm | model calls per run | mean |
-| --- | --- | --- | --- |
-| `explore-build-log` | native | 2, 2, 2, 2, 2 | 2.0 |
-| `explore-build-log` | wrapped | 2, 2, 2, 2, 2 | 2.0 |
-| `debug-large-test-log` | native | 2, 2, 2, 2, 2 | 2.0 |
-| `debug-large-test-log` | wrapped | 2, 2, 2, 2, 2 | 2.0 |
+**What changes:** the figure moves from 2 to 3, because the new count distinguishes the two assistant turns the stream
+actually shows from the single tool call between them. The old number was one turn plus one call; the new lower bound is
+two turns plus one batch.
 
-**The wrapper does not reduce model calls on these tasks, and on this evidence it cannot.** The task shape is one
-command and one answer: run `bash task.sh`, read the output, answer. Two round trips either way. The 11.8% saving W3
-measured is a saving in **tokens per call**, not in calls.
+**What survives:** the flat reading. Every arm on both tasks has identical counts, so the conclusion stands - the wrapper
+does not reduce round trips on these tasks, and these tasks cannot show a reduction because there is no follow-up step
+to remove. What does not survive is calling the old figure a count of anything: it was an inferred number from a formula
+that is wrong for parallel and batched tool use, and it is now an upper bound with a lower bound beside it.
 
-That is worth stating plainly because it corrects an expectation rather than confirming one:
+Every figure above is counted from the event stream or labelled derived. `provider_requests` is unknown for all twenty
+runs and stays unknown.
 
-- The modelled 22.1% call-reduction opportunity is **not** what the wrapper route delivers on these tasks. It remains
-  modelled, and nothing in W2 or W3 measures it.
-- A wrapper reduces calls only where a large output would have forced the model to take another step - a second command,
-  a `grep`, a paging read, a re-run with a narrower scope. None of the five benchmark tasks has that shape. They were
-  designed to test whether compaction is safe and whether it saves tokens, and they do that; they cannot test call
-  reduction, because they have no follow-up step to eliminate.
-- So call reduction needs its own tasks, built to have a follow-up that a compacted output makes unnecessary, and its
-  own canary pair. That is P08 work, not a re-reading of W3.
+## Why this matters for the metric that counts
 
-## The gate
+The supervisor's first metric is model requests per correctly completed task. This instrument cannot report it - the
+host does not say. What it can report is the interval the true request count must lie in, plus the exact tool-call and
+batch counts. Any claim about request reduction therefore needs a host that reports requests, or a proxy the supervisor
+accepts, and until one exists the metric stays partly unmeasured rather than filled in with a derivation.
 
-`canary_gate(positive, negative, arm=...)` returns a `Guard` and is the only thing that can authorise an arm to spend:
+## Tests
 
-- the **positive** canary must show the mechanism reached the model (the wrapped arm's model-visible output carries the
-  wrapper's marker and differs from native's);
-- the **negative** canary must show the arm stays inert where it should (a control command comes back byte-identical).
-
-Either failing returns `BLOCKED` with the reason, and no further run in that arm is authorised until it passes. W1's
-design error - a guard and a task that could not both be satisfied - is why this is a gate now rather than a checklist
-item: a canary that cannot pass is a canary to fix, not a null result to report.
-
-Tests: `tests/test_model_calls_and_canary_gate.py`, 8 cases, including that a stream which emits both `item.started` and
-`item.completed` for the same call counts it once.
+`tests/test_call_accounting.py`, 10 cases: unknown requests stay `None`; a single call sequence counts one turn, one
+call, one batch; two calls returned in one batch give lower bound 2 and upper bound 3; sequential calls are two batches;
+a call emitted as both started and completed counts once; polling is counted separately; a stream with no tool calls
+reports one turn and no batch estimate.

@@ -112,8 +112,9 @@ def search_dirs(artifacts_dir: Path) -> List[Path]:
     try:
         from .config import fallback_state_dir
 
-        alt = fallback_state_dir() / "artifacts"
-        if alt.is_dir() and alt not in dirs:
+        base = fallback_state_dir()
+        alt = (base / "artifacts") if base is not None else None
+        if alt is not None and alt.is_dir() and alt not in dirs:
             dirs.append(alt)
     except Exception:  # noqa: BLE001 - retrieval must not fail because a fallback could not be resolved
         pass
