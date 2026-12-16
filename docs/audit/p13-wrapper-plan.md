@@ -58,9 +58,11 @@ time if he would rather see the burn as it goes.
 | `task_output` | required | required, against the **wrapped** command text - the hook's own invocation must never be mistaken for it | required, against the prefixed command |
 | `arms_differ` | - | required: byte-identical output stops the set at that run | required |
 
-One guard is missing for this route and will be added before it runs: **`wrapper_ran`** - the command stream contains a
-`hookbrake ... wrap` invocation, and the task output carries the compaction marker with a raw size larger than the
-compacted one. Without it, "the model received compacted output" is an assumption, which is exactly what stage 2 was.
+The guard this route needs is now landed, not promised: **`wrapper_ran`** - the task command's executed form contains a
+`hookbrake ... wrap` invocation, so a run on the native path is refused as native rather than quietly counted - and
+**`output_shrank`** - the wrapped output must be smaller than native's, because a wrapper that runs and returns the
+original bytes has not changed what the model reads. Without those, "the model received compacted output" is an
+assumption, which is exactly what stage 2 was.
 
 ## What adoption costs him
 

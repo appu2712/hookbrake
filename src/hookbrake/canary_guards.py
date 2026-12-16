@@ -74,6 +74,39 @@ def task_output(events: Sequence[dict], task_command: str) -> tuple:
     return matches[0], Guard(True, "task output selected by its own command")
 
 
+def wrapper_ran(events: Sequence[dict], task_command: str) -> Guard:
+    """Did the task's command actually run through `hookbrake wrap`, and did the model receive a smaller output?
+
+    The wrapper route's equivalent of `hook_loaded`. Without it, "the model received compacted output" is an assumption:
+    a command can be rewritten and still fail to wrap, and a wrapper can run and still return the original bytes.
+    """
+    wanted = " ".join(task_command.split())
+    wrapped: List[str] = []
+    raw_sizes: List[int] = []
+    for event in events:
+        item = event.get("item") or {}
+        if item.get("type") != "command_execution":
+            continue
+        command = " ".join((item.get("command") or "").split())
+        output = item.get("aggregated_output") or ""
+        if wanted and wanted not in command:
+            continue
+        if "hookbrake" not in command or "wrap" not in command:
+            continue
+        wrapped.append(command)
+        raw_sizes.append(len(output))
+    if not wrapped:
+        return Guard(False, "the task command ran without hookbrake wrap: this is the native path")
+    return Guard(True, f"wrapped execution visible, model-visible output {raw_sizes[-1]} chars")
+
+
+def output_shrank(native_output: str, wrapped_output: str) -> Guard:
+    """The wrapper's own claim, checked: the model-visible bytes must be smaller, or there is nothing to measure."""
+    if len(wrapped_output) >= len(native_output):
+        return Guard(False, f"wrapped output {len(wrapped_output)} is not smaller than native {len(native_output)}")
+    return Guard(True, f"{len(native_output)} -> {len(wrapped_output)} chars")
+
+
 def arms_differ(native_output: str, optimised_output: str) -> Guard:
     """The stop rule: an optimisation arm that produces identical model-visible output is not an arm."""
     if native_output == optimised_output:

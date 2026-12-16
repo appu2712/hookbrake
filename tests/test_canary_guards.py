@@ -68,3 +68,19 @@ def test_the_native_arm_does_not_need_a_hook_but_still_needs_its_task_output():
     events = [_exec(TASK, "out")]
     assert cg.preflight(events, TASK, arm="native")["valid"]
     assert not cg.preflight([_exec("ls", "x")], TASK, arm="native")["valid"]
+
+
+def test_a_wrapper_run_is_recognised_by_the_wrapped_command_not_by_the_hook():
+    events = [_exec(f"python -c 'from hookbrake.cli import main' wrap -- {TASK}", "compacted")]
+    assert cg.wrapper_ran(events, TASK).ok
+
+
+def test_the_native_path_is_not_a_wrapper_run():
+    events = [_exec(TASK, "raw")]
+    guard = cg.wrapper_ran(events, TASK)
+    assert not guard.ok and "native path" in guard.reason
+
+
+def test_the_wrapper_claim_is_checked_against_the_bytes_the_model_saw():
+    assert cg.output_shrank("x" * 1000, "x" * 100).ok
+    assert not cg.output_shrank("x" * 100, "x" * 1000).ok
