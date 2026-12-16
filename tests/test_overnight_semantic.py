@@ -104,3 +104,23 @@ def test_semantic_mcp_is_forced_and_matches_cli(tmp_path):
     assert any(t['name']=='hookbrake_ask' and 'reach module.Class.method' in t['description'] for t in tools['tools'])
     assert call['structuredContent']['text']==base.stdout.rstrip('\n')
     assert refused['structuredContent']['error']=='semantic_root_outside_workspace'
+
+
+def test_stream_grading_requires_visible_expected_canary_payloads():
+    import json
+    sys.path.insert(0,str(DATA))
+    try:
+        from grade_stream import read_stream
+    finally:
+        sys.path.pop(0)
+    u=dict(input_tokens=220,output_tokens=5,thinking_tokens=3,cache_read_tokens=0,total_tokens=225)
+    def e(kind,**payload):
+        return dict(event=kind,**{kind:payload})
+    def raw(events):
+        return '\n'.join(json.dumps(x) for x in events).encode()
+    init=e('init',model='model',tools=['mcp__hookbrake__hookbrake_ask','run_command'])
+    terminal=e('result',status='SUCCESS',response='ok',usage=u)
+    neg=e('step_update',step_type='tool',step_index=3,tool_name='run_command',tool_info={'output':'ok\n'})
+    assert read_stream(raw([init,neg,terminal]),'antigravity','negative-canary')['correct']
+    assert not read_stream(raw([neg,terminal]),'antigravity','negative-canary')['gradeable']
+    assert read_stream(raw([init,neg]),'antigravity','base')['usage'] is None

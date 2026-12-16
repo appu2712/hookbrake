@@ -50,6 +50,8 @@ class Ledger:
     def __init__(self, path: Path, plan: Plan):
         self.path = Path(path)
         self.plan = plan
+        if plan.host not in ('codex', 'antigravity'):
+            raise Blocked('unrecognised host')
         if not all((plan.grant_ref, plan.protocol_sha, plan.build_sha, plan.host, plan.model, plan.order)):
             raise Blocked('plan or grant is incomplete')
         if (type(plan.token_cap) is not int or plan.token_cap <= 0 or len(plan.order) < 2
@@ -108,7 +110,12 @@ class Ledger:
             events = [json.loads(line) for line in event_bytes.splitlines() if line.strip()]
         except (ValueError, UnicodeError):
             events=[]
-        usage=codex_usage(events)
+        if self.plan.host == "antigravity":
+            from .competitor_usage import antigravity_usage
+
+            usage = antigravity_usage(events)
+        else:
+            usage = codex_usage(events)
         total=usage['total_tokens'] if usage is not None else None
         digest=hashlib.sha256(event_bytes).hexdigest()
         with closing(self._connect()) as db, db:

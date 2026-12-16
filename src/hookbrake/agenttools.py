@@ -175,4 +175,3 @@ def answer(query: str, root: Path) -> Answer:
     for rel in sorted(deeper - set(direct_files) - seen_levels.get(1, set())):
         lines.append(f"indirect: possible dependent via indexed imports: {rel}")
     return Answer(intent, subject, lines, len(files), bool(lines), freshness)
-
