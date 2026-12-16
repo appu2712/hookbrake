@@ -146,7 +146,36 @@ def _location_key(line: str) -> Optional[str]:
     return None
 
 
-def _unaccounted(lines: Sequence[str], payload: str) -> List[str]:
+#: The exception line that terminates a traceback: `ValueError: no rows`, `RuntimeError: ...`.
+EXCEPTION_RE = re.compile(r"^\s*([A-Za-z_][\w.]*(?:Error|Exception|Warning|Interrupt|Exit))\b:?")
+
+
+def traceback_identities(text: str) -> Dict[str, List[str]]:
+    """For each traceback header, the exception identity it introduces.
+
+    A `Traceback (most recent call last):` header is a marker, not a diagnostic, and demanding that a render echo the
+    boilerplate would be a rule about wording rather than about loss. What a render must not lose is the exception the
+    traceback ended in, so a header is accounted for when the payload carries that exception's identity. This is how a
+    Python traceback render can be complete without carrying eleven lines of stack boilerplate.
+    """
+    out: Dict[str, List[str]] = {}
+    pending: List[str] = []
+    for raw in text.splitlines():
+        stripped = raw.strip()
+        if stripped.startswith("Traceback (most recent call last)"):
+            pending.append(stripped)
+            continue
+        if pending:
+            m = EXCEPTION_RE.match(stripped)
+            if m:
+                for header in pending:
+                    out.setdefault(header, []).append(m.group(1))
+                pending = []
+    return out
+
+
+def _unaccounted(lines: Sequence[str], payload: str,
+                 traceback_map: Optional[Dict[str, List[str]]] = None) -> List[str]:
     """Which of these diagnostic lines the payload does not account for.
 
     Three passes, each narrower than the last, and none of them trusts a parser:
@@ -184,6 +213,18 @@ def _unaccounted(lines: Sequence[str], payload: str) -> List[str]:
         if budget >= len(group):
             continue
         left.extend(group[max(budget, 0):] if budget > 0 else group)
+
+    # 2b. a traceback header is accounted for by the exception it introduces, with the same multiplicity discipline.
+    if traceback_map:
+        remaining = []
+        for line in left:
+            ids = traceback_map.get(line)
+            if ids and ids:
+                ident = ids.pop(0)
+                if ident in payload:
+                    continue
+            remaining.append(line)
+        left = remaining
 
     # 3. identity, with the same multiplicity guard: a test named twice in the original is not accounted for by the
     # payload naming it once.
@@ -223,7 +264,7 @@ def assess(text: str, payload: str, *, parser: str = "") -> Verdict:
         return Verdict(UNKNOWN, 0, 0, (), (), "no recognised diagnostic shapes in a non-trivial payload, so "
                                               "completeness cannot be established; the native output stands")
     all_lines: List[str] = [line for lines in inv.lines.values() for line in lines]
-    missing = _unaccounted(all_lines, payload)
+    missing = _unaccounted(all_lines, payload, traceback_identities(text or ""))
     accounted = len(all_lines) - len(missing)
     stated = _stated_omission(payload)
     if stated is not None and len(missing) <= stated:

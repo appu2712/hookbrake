@@ -49,6 +49,13 @@ exactly and records the reason. The runtime cannot emit a cleverer request than 
   conservative, and this runtime has no host at all, so it estimates nothing.
 - P10's gate is **not met**: verified request ownership needs a host that supports it, and there is none here.
 
+## What the live canary reports first
+
+The fallback is this runtime's best property, so the canary measures it before it measures any saving: on a real host it
+reports inert equality (native versus inert, same documented request, byte for byte) first, and a failure there stops
+the run. A saving measured on a runtime that had already changed the request would be meaningless, and reporting it
+before the equality check would be worse than reporting nothing.
+
 ## What would settle the live half
 
 A host that supports documented request ownership - a user-owned agent runner or a documented provider API - and then

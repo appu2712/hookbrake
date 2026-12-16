@@ -241,8 +241,22 @@ def render(text: str, events: Sequence[DiagnosticEvent], *, templates: bool = Tr
     counts = _status_counts(events)
     head = (f"[hookbrake diagnostics] {len(events)} events ("
             + ", ".join(f"{n} {s}" for s, n in sorted(counts.items())) + ")")
-    return "\n".join([head] + lines + _failed_lines(events) + _detail_lines(text) + _location_lines(text)
-                      + _summary_lines(text))
+    return "\n".join([head] + lines + _cause_lines(events) + _failed_lines(events) + _detail_lines(text)
+                      + _location_lines(text) + _summary_lines(text))
+
+
+def _cause_lines(events: Sequence[DiagnosticEvent]) -> List[str]:
+    """The causal chain, verbatim, for any event whose exception was raised while handling another.
+
+    Item 5 asks for causes to be verified, and a render that showed `RuntimeError` and `ValueError` as two unrelated
+    failures would be telling the reader something false about how the program failed. The marker text is copied from
+    the original rather than reconstructed, so the direction of the chain is the original's own statement.
+    """
+    out: List[str] = []
+    for ev in events:
+        if ev.cause:
+            out.append(f"cause: {ev.cause}")
+    return out
 
 
 #: pytest's failure location line, e.g. `tests/test_blueprints.py:260: Failed`.

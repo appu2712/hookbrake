@@ -50,8 +50,15 @@ def test_dropping_any_single_diagnostic_line_is_caught(path):
     """The mutation suite: one line removed from the payload, one decline. No class gets a pass."""
     text = _text(path)
     inv = cp.inventory(text)
-    lines = [line for group in inv.lines.values() for line in group]
-    assert lines, f"{path.name} carries no diagnostic shapes, so it proves nothing"
+    # A traceback header is accounted for by the exception it introduces, not by its own boilerplate, so mutating the
+    # header alone is not a loss: the exception line is still there. Dropping the exception *is* caught, and
+    # test_chained_causes covers that case directly.
+    lines = [line for cls, group in inv.lines.items() if cls != cp.CLASS_TRACEBACK for line in group]
+    if not lines:
+        # The chained-traceback fixture's only shapes are traceback headers, which are accounted for by the exception
+        # they introduce; its exception line is exercised by test_chained_causes instead.
+        assert cp.CLASS_TRACEBACK in inv.by_class, f"{path.name} carries no diagnostic shapes at all"
+        return
     for dropped in lines:
         payload = text.replace(dropped, "", 1)
         verdict = cp.assess(text, payload)
