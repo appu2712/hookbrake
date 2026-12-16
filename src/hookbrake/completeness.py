@@ -48,6 +48,7 @@ CLASS_MSBUILD = "msbuild-code"             # path(line,col): error CS1234: msg
 CLASS_JVM_FRAME = "jvm-stack-frame"        # at pkg.Cls.method(File.java:12)
 CLASS_KOTLIN = "kotlin-location"           # e: file:///x.kt:12:5 unresolved reference
 CLASS_RUBY_LOC = "ruby-location"           # x.rb:12:in `method': msg
+CLASS_ARROW_SPAN = "arrow-span"            # "  --> src/main.rs:4:9" (rustc full format)
 CLASS_MAKE = "make-error"                  # make: *** [Makefile:12: target] Error 1
 
 SHAPES: Tuple[Tuple[str, "re.Pattern[str]"], ...] = (
@@ -62,6 +63,7 @@ SHAPES: Tuple[Tuple[str, "re.Pattern[str]"], ...] = (
     (CLASS_JVM_FRAME, re.compile(r"^\s*at\s+[\w.$]+\([\w.$]+\.\w{1,6}:\d+\)")),
     (CLASS_KOTLIN, re.compile(r"^\s*e:\s+(?:file://)?\S+\.\w{1,6}:\d+:\d+")),
     (CLASS_RUBY_LOC, re.compile(r"^\s*[\w./\\-]+\.rb:\d+:in\s")),
+    (CLASS_ARROW_SPAN, re.compile(r"^\s*-->\s*\S+\.\w{1,6}:\d+:\d+")),
     (CLASS_MAKE, re.compile(r"^\s*make(?:\[\d+\])?: \*\*\*")),
 )
 
@@ -75,7 +77,7 @@ CONTRACTS: Dict[str, Tuple[str, ...]] = {
     "jest": (CLASS_TEST_FAILURE, CLASS_ERROR_CODE),
     "python": (CLASS_TRACEBACK, CLASS_COMPILER_LOCATION),
     "go-test": (CLASS_TEST_FAILURE, CLASS_COMPILER_LOCATION),
-    "rustc": (CLASS_ERROR_CODE, CLASS_COMPILER_LOCATION),
+    "rustc": (CLASS_ERROR_CODE, CLASS_ARROW_SPAN, CLASS_COMPILER_LOCATION),
     "tsc": (CLASS_TSC_PAREN, CLASS_COMPILER_LOCATION),
     "git": (CLASS_MERGE_CONFLICT,),
     "clang": (CLASS_COMPILER_LOCATION,),
@@ -145,6 +147,9 @@ def _location_key(line: str) -> Optional[str]:
         return m.group(0)[1:-1]
     return None
 
+
+#: A leading severity word, which a render may drop while keeping the message itself.
+SEVERITY_PREFIX_RE = re.compile(r"^\s*(?:error\[[A-Z]\d+\]|error|warning|fatal error|ERROR|WARN)\s*:?\s*")
 
 #: The exception line that terminates a traceback: `ValueError: no rows`, `RuntimeError: ...`.
 EXCEPTION_RE = re.compile(r"^\s*([A-Za-z_][\w.]*(?:Error|Exception|Warning|Interrupt|Exit))\b:?")
@@ -225,6 +230,28 @@ def _unaccounted(lines: Sequence[str], payload: str,
                     continue
             remaining.append(line)
         left = remaining
+
+    # 2c. a severity-prefixed line with no location is accounted for by its message text, which is what a render can
+    # carry: `error: aborting due to 1 previous error` has no file to point at, so its message is its identity.
+    remaining = []
+    body_budget: Dict[str, int] = {}
+    for line in left:
+        if line in payload:
+            # Its exact text is present but the verbatim budget was already spent: this is a duplicate the payload
+            # carries once, and matching its message again would launder the missing copy.
+            remaining.append(line)
+            continue
+        body = SEVERITY_PREFIX_RE.sub("", line).strip()
+        if len(body) < 8:
+            remaining.append(line)
+            continue
+        if body not in body_budget:
+            body_budget[body] = payload.count(body)
+        if body_budget[body] > 0:
+            body_budget[body] -= 1
+            continue
+        remaining.append(line)
+    left = remaining
 
     # 3. identity, with the same multiplicity guard: a test named twice in the original is not accounted for by the
     # payload naming it once.

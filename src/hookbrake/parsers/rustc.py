@@ -10,6 +10,11 @@ from .events import ERROR, WARN, DiagnosticEvent, Excerpt, Location
 
 _ERR = re.compile(r"^(?P<sev>error|warning)(?:\[(?P<code>E\d+)\])?:\s*(?P<msg>.*)$")
 _SPAN = re.compile(r"^\s*-->\s*(?P<path>\S+?):(?P<line>\d+):(?P<col>\d+)")
+#: `src/main.rs:4:9: error[E0308]: mismatched types` - rustc's `--message-format short`, which CI uses constantly and
+#: which this parser extracted nothing from. The full format's arrow span carries the same location, so the two forms
+#: describe one diagnostic in two shapes and both must be read.
+_SHORT = re.compile(r"^(?P<path>[\w./\\-]+\.\w{1,6}):(?P<line>\d+):(?P<col>\d+):\s*"
+                    r"(?P<sev>error|warning)(?:\[(?P<code>E\d+)\])?:\s*(?P<msg>.*)$")
 _SRC = re.compile(r"^\s*\|\s*(?:\d+\s*\|)?\s*(?P<text>\S.*)$")
 _CARGO_TEST = re.compile(r"^test\s+(?P<name>\S+)\s+\.\.\.\s+(?P<result>FAILED|ok)")
 
@@ -19,7 +24,8 @@ class RustcParser(Parser):
         super().__init__("rustc", "build", priority=30)
 
     def detect(self, lines: Sequence[str]) -> bool:
-        return any(_ERR.match(l.strip()) or _CARGO_TEST.match(l.strip()) for l in lines)
+        return any(_ERR.match(l.strip()) or _CARGO_TEST.match(l.strip()) or _SHORT.match(l.strip())
+                   for l in lines)
 
     def parse(self, lines: Sequence[str]) -> List[DiagnosticEvent]:
         events: List[DiagnosticEvent] = []
@@ -31,6 +37,19 @@ class RustcParser(Parser):
             if test and test.group("result") == "FAILED":
                 events.append(DiagnosticEvent("cargo", "test", test.group("name"), "fail", "",
                                               kind="test_failure", test_id=test.group("name")))
+                continue
+            short = _SHORT.match(line.strip())
+            if short:
+                if pending:
+                    events.append(_event(pending, excerpts, index))
+                    pending, excerpts = None, []
+                sev = short.group("sev")
+                events.append(DiagnosticEvent(
+                    "rustc", "build", short.group("code") or "", ERROR if sev == "error" else WARN,
+                    short.group("msg").strip(),
+                    location=Location(short.group("path"), int(short.group("line")), int(short.group("col"))),
+                    kind="compile_error" if sev == "error" else "warning", code=short.group("code") or "",
+                    byte_range=(index, index + 1)))
                 continue
             m = _ERR.match(line)
             if m:

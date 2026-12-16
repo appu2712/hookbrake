@@ -17,7 +17,7 @@ The contract table was keyed by hand-written labels - `go`, `tsc`, `python-trace
 | `jest` | test | jest.txt | 2 | test-failure, error-code | test-failure | test-failure | error-code | - | - |
 | `python` | test | python.txt | 1 | traceback, compiler-location | traceback | traceback | compiler-location | - | - |
 | `go-test` | test | go-test.txt | 48 | test-failure, compiler-location | compiler-location, test-failure | compiler-location, test-failure | - | - | - |
-| `rustc` | build | rustc.txt | 2 | error-code, compiler-location | error-code | error-code | compiler-location | - | - |
+| `rustc` | build | rustc.txt | 4 | error-code, arrow-span, compiler-location | arrow-span, compiler-location, error-code | arrow-span, compiler-location, error-code | - | - | - |
 | `tsc` | build | tsc.txt | 3 | tsc-parenthesised, compiler-location | tsc-parenthesised | tsc-parenthesised | compiler-location | - | - |
 | `git` | vcs | git.txt | 2 | merge-conflict | merge-conflict | merge-conflict | - | - | - |
 | `clang` | build | clang.txt | 2 | compiler-location | compiler-location | compiler-location | - | - | - |
@@ -28,7 +28,7 @@ The contract table was keyed by hand-written labels - `go`, `tsc`, `python-trace
 
 - Parsers in the registry: 11. Parsers with a sample: 11.
 - Claims the gate cannot verify at all: none.
-- Claims with no evidence in their own sample: `jest` ['error-code'], `python` ['compiler-location'], `rustc` ['compiler-location'], `tsc` ['compiler-location'].
+- Claims with no evidence in their own sample: `jest` ['error-code'], `python` ['compiler-location'], `tsc` ['compiler-location'].
 
 ## The six classes the gate learned from item 6
 
