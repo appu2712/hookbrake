@@ -1114,6 +1114,18 @@ def _expand_cmd_file(path: str, windows: Optional[bool] = None) -> List[str]:
     return ["bash", "-c", script]
 
 
+def _handle_ask(args: argparse.Namespace) -> int:
+    from .agenttools import answer as _answer
+
+    root = Path(args.root).resolve()
+    if not root.is_dir():
+        sys.stderr.write(f"ask: not a directory: {root}\n")
+        return 2
+    result = _answer(" ".join(args.query), root)
+    sys.stdout.write(result.render() + "\n")
+    return 0 if result.found else 1
+
+
 def _handle_wrap(args: argparse.Namespace) -> int:
     if getattr(args, "cmd_file", None):
         trailing = [c for c in (args.cmd or []) if c != "--"]
@@ -1703,6 +1715,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_led.add_argument("--price-per-mtok", type=float, default=None, help="Your own list price per million input tokens, for an estimated saving figure. Omit for tokens only.")
     p_led.add_argument("--json", action="store_true")
 
+    p_ask = sub.add_parser("ask", help="Answer a repository question in one call (where is X defined, callers of X, what breaks if X changes).", description="Answer a repository question in one call (where is X defined, callers of X, what breaks if X changes).")
+    p_ask.add_argument("query", nargs="+", help="The question, in words.")
+    p_ask.add_argument("--root", default=".", help="Repository root (default: the current directory).")
     p_wrap = sub.add_parser("wrap", help="Run any command with HookBrake firewall, loop breaker, redactor, and compactor.", description="Run any command with HookBrake firewall, loop breaker, redactor, and compactor.")
     p_wrap.add_argument("--session", default=None, help="Session ID for stateful loop tracking (default: derived from the working directory and CI run id, if any).")
     p_wrap.add_argument("--threshold", type=int, default=None, help="Compaction character threshold override.")
@@ -1803,6 +1818,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "stats": _handle_stats,
         "retrieve": _handle_retrieve, "repo": _handle_repo, "query": _handle_query,
         "ledger": _handle_ledger,
+        "ask": _handle_ask,
         "wrap": _handle_wrap,
         "mcp": _handle_mcp,
         "doctor": _handle_doctor,
