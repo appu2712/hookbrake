@@ -76,6 +76,9 @@ def _indexed_files(root: Path) -> List[str]:
 
 def answer(query: str, root: Path) -> Answer:
     """Answer one of the three intents, or say which intents exist."""
+    if query.strip().startswith("reach "):
+        from .semantic import answer as semantic_answer
+        return semantic_answer(query, root)
     if re.search(r"\b(?:or|and)\b", query, re.I):
         return Answer("unknown", "", ["UNKNOWN: ambiguous query; ask about one symbol at a time"], 0, False)
     intent, subject = "", ""

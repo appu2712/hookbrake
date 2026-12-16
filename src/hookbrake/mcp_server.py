@@ -88,14 +88,11 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "hookbrake_ask",
-        "title": "Where is it defined, who calls it, what breaks",
-        "description": "Use this instead of grepping when you need one of three answers about code you have not read yet. "
-                       "Ask 'where is X defined', 'callers of X', or 'what breaks if X changes'. It answers from a local "
-                       "index in one call: the definition as file:line, the modules that re-export it, how many files "
-                       "call it, and the files that would break without ever naming it because they import something "
-                       "that does. On a repository where the name appears in a hundred files, a grep returns every hit "
-                       "and still misses those, and the answer here is a few hundred characters instead of a few thousand. "
-                       "The reply says how many files it consulted and whether the index was refreshed. Read-only, local.",
+        "title": "Find definitions, callers, or a conditional implementation path",
+        "description": "Query the workspace index: 'where is X defined', 'callers of X', or 'what breaks if X changes' "
+                       "for bounded lexical and import hints. For a closed-world flat Python dispatch path use "
+                       "'reach module.Class.method from module.entry with mode'. It traces one fixed mode and gives "
+                       "evidence or UNKNOWN. Use shell for unsupported paths. Source is not executed.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -268,6 +265,8 @@ def _tool_ask(args: Dict[str, Any]) -> Dict[str, Any]:
     root = Path(str(args.get("root") or ".")).resolve()
     if not root.is_dir():
         return {"error": "root_not_a_directory"}
+    if query.strip().startswith("reach ") and not root.is_relative_to(Path.cwd().resolve()):
+        return {"error": "semantic_root_outside_workspace"}
     try:
         result = _answer(query, root)
     except Exception as exc:  # noqa: BLE001 - a tool call reports, it does not crash the server
