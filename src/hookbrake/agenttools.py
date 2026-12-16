@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Tuple
 
-from . import repoindex
+from . import deps, repoindex
 
 _INTENTS = (
     ("where", re.compile(r"(?i)\bwhere\s+(?:is|are)\s+`?([A-Za-z_][A-Za-z0-9_]*)`?\s+(?:defined|declared)")),
@@ -36,11 +36,13 @@ class Answer:
     lines: List[str]
     looked_at: int
     found: bool
+    freshness: str = "index state not checked"
 
     def render(self) -> str:
         head = f"[hookbrake ask] {self.intent} {self.subject}: " + ("found" if self.found else "nothing found")
         body = "\n".join(self.lines) if self.lines else "(no match in the indexed files)"
-        return f"{head}\n{body}\n[looked at {self.looked_at} indexed files]"
+        fresh = f"[looked at {self.looked_at} indexed files; {self.freshness}]"
+        return f"{head}\n{body}\n{fresh}"
 
 
 def _scan_calls(root: Path, name: str, files: List[str], *, limit: int = 40) -> List[str]:
@@ -91,17 +93,27 @@ def answer(query: str, root: Path) -> Answer:
         return Answer("unrecognised", query.strip()[:80],
                       ["ask one of: 'where is X defined', 'callers of X', 'what breaks if X changes'"], 0, False)
 
+    # Change-driven invalidation before answering: re-index only what changed, and say whether anything was stale.
+    try:
+        stale = deps.stale_files(root)
+        if stale:
+            deps.refresh(root)
+            freshness = f"index refreshed, {len(stale)} file(s) had changed"
+        else:
+            freshness = "index already current"
+    except Exception:  # noqa: BLE001 - freshness is reported, never assumed
+        freshness = "index freshness unknown"
     files = _indexed_files(root)
     if intent == "where":
         defs = repoindex.definitions(root, subject, limit=10)
         lines = [f"definition {d.path}:{d.line}: {d.kind} {d.name}" for d in defs]
         for rel in repoindex.importers_of(root, subject):
             lines.append(f"re-exported or imported by {rel}")
-        return Answer(intent, subject, lines, len(files), bool(defs))
+        return Answer(intent, subject, lines, len(files), bool(defs), freshness)
 
     if intent == "callers":
         lines = _scan_calls(root, subject, files)
-        return Answer(intent, subject, lines, len(files), bool(lines))
+        return Answer(intent, subject, lines, len(files), bool(lines), freshness)
 
     # breaks: direct callers, plus files that import the module which defines the subject. Indirect breakage lives in
     # the second group: a file that never mentions the name still fails to import once the signature changes.

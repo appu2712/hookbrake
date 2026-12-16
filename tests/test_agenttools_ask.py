@@ -51,6 +51,14 @@ def test_an_unrecognised_question_says_what_it_can_answer(repo):
     assert "ask one of" in got.render()
 
 
+def test_an_answer_says_whether_the_index_was_stale(repo):
+    first = agenttools.answer("callers of resolve_target", repo)
+    assert "index already current" in first.render() or "index refreshed" in first.render()
+    (repo / "pkg" / "util.py").write_text((repo / "pkg" / "util.py").read_text() + "\n# touched\n")
+    second = agenttools.answer("callers of resolve_target", repo)
+    assert "index refreshed" in second.render(), "a changed file must be re-indexed before the answer is given"
+
+
 def test_a_name_that_is_not_there_is_reported_as_not_found(repo):
     got = agenttools.answer("callers of not_a_real_symbol", repo)
     assert not got.found
