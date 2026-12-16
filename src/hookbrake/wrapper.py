@@ -710,6 +710,30 @@ def _open_state_store(cfg, cwd: str):
         return None
 
 
+_AGENT_TOOLS_HINT = (
+    "[hookbrake] tip: repository questions can be answered in one call - "
+    "`hookbrake ask \"where is X defined\"`, `\"callers of X\"` or `\"what breaks if X changes\"`. "
+    "It reads the local index, so it replaces a grep-then-cat chain rather than shrinking one."
+)
+
+
+def _agent_tools_hint(cfg, store, session_id: str, execution) -> None:
+    """Tell the model once per session that the ask tool exists.
+
+    Off by default (`agent_tools_hint`): it adds a line to a tool output, which is a fidelity change the user chooses.
+    Once per session, tracked in the state store, so a long session pays for it once and never again.
+    """
+    try:
+        if not getattr(cfg, "agent_tools_hint", False) or store is None:
+            return
+        if store.has_metric(session_id, "agent_tools_hint_sent"):
+            return
+        store.record_metric(session_id, "agent_tools_hint_sent", reason="sent")
+        execution.emit_text("\n" + _AGENT_TOOLS_HINT + "\n", "stdout")
+    except Exception:  # noqa: BLE001 - a hint must never break a command
+        return
+
+
 def _run_unwrapped(cmd, cwd: str) -> int:
     """Run the command with no optimisation at all, inheriting the caller's streams, and return its own exit code."""
     try:
@@ -1153,5 +1177,6 @@ def run_wrapped_command(
     _process_stream(_streams.stderr_text, lambda t: execution.emit_text(t, "stderr"), False, compact,
                     _primary == "stderr")
 
+    _agent_tools_hint(cfg, store, session_id, execution)
     # POSIX: a signal-killed child has a negative code; report it as a shell does (128 + signal number).
     return execution.shell_exit_status(proc.returncode)

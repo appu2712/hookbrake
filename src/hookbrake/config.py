@@ -412,6 +412,9 @@ class HookBrakeConfig:
     package_check_block: bool = False
     # Ask the model once per session to keep replies short. Off by default, unproven. See stylenote.py.
     concise_output_note: bool = False
+    # Tell the model, once per session, that `hookbrake ask` answers repository questions in one call. Off by default:
+    # it adds a line to a tool output, which is a fidelity change the user should choose.
+    agent_tools_hint: bool = False
     # Warn when tool output looks like instructions aimed at the model. Warn-only. See injectscan.py.
     latency_log: bool = False  # append one timing line per hook call to latency.log; read with `hookbrake latency`
     injection_scan: bool = False
@@ -461,6 +464,7 @@ _BOOL_FIELDS = (
     "package_check",
     "package_check_block",
     "concise_output_note",
+    "agent_tools_hint",
     "injection_scan",
     "secret_scan",
     "action_log",

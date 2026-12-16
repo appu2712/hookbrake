@@ -82,8 +82,17 @@ def run_one(task: bench_multi.MultiStepTask, arm: str, ws: Path, timeout_s: int 
             usage = e.get("usage") or {}
     tokens = (usage.get("input_tokens") or 0) + (usage.get("output_tokens") or 0)
     acct = cg.call_accounting(events)
+    commands = [str((e.get("item") or {}).get("command") or "") for e in events
+                if (e.get("item") or {}).get("type") == "command_execution"]
+    mechanism_seen = any("hookbrake" in c for c in commands)
+    tool_outputs = [len(str((e.get("item") or {}).get("aggregated_output") or "")) for e in events
+                    if e.get("type") == "item.completed" and (e.get("item") or {}).get("type") == "command_execution"]
+    events_path = Path("runs/p13-multistep/events")
+    events_path.mkdir(parents=True, exist_ok=True)
+    (events_path / f"{task.name}--{arm}--{int(started)}.json").write_text(json.dumps(events))
     solved = all(x.lower() in answer.lower() for x in task.expect)
     return {"task": task.name, "arm": arm, "tokens": tokens, "cached_input_tokens": usage.get("cached_input_tokens"),
+            "mechanism_seen": mechanism_seen, "commands": commands[:12], "largest_tool_output_chars": max(tool_outputs or [0]),
             "accounting": acct, "solved": solved, "answer": answer[:400], "wall_s": round(time.time() - started, 1),
             "rc": proc.returncode}
 
