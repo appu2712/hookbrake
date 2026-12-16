@@ -70,9 +70,12 @@ def test_the_native_arm_does_not_need_a_hook_but_still_needs_its_task_output():
     assert not cg.preflight([_exec("ls", "x")], TASK, arm="native")["valid"]
 
 
-def test_a_wrapper_run_is_recognised_by_the_wrapped_command_not_by_the_hook():
+def test_a_wrap_invocation_without_its_cmd_file_is_not_evidence():
+    """Text alone is not enough: a command that says `wrap` but whose --cmd-file cannot be read proves nothing about
+    what ran. The evidence is the file the wrapper was given."""
     events = [_exec(f"python -c 'from hookbrake.cli import main' wrap -- {TASK}", "compacted")]
-    assert cg.wrapper_ran(events, TASK).ok
+    guard = cg.wrapper_ran(events, TASK)
+    assert not guard.ok and "native path" in guard.reason
 
 
 def test_the_native_path_is_not_a_wrapper_run():
@@ -84,3 +87,34 @@ def test_the_native_path_is_not_a_wrapper_run():
 def test_the_wrapper_claim_is_checked_against_the_bytes_the_model_saw():
     assert cg.output_shrank("x" * 1000, "x" * 100).ok
     assert not cg.output_shrank("x" * 100, "x" * 1000).ok
+
+
+def test_a_wrapped_run_is_recognised_by_the_cmd_file_it_reads(tmp_path):
+    """The wrapper hides the original command inside --cmd-file, so the file is the evidence that the task ran."""
+    cmd_file = tmp_path / "x.cmd"
+    cmd_file.write_text(TASK + "\n", encoding="utf-8")
+    wrapped = (f"python -c 'from hookbrake.cli import main' wrap --session s --cmd-file {cmd_file}")
+    events = [_exec(wrapped, "compacted output")]
+    output, guard = cg.task_output(events, TASK)
+    assert guard.ok and output == "compacted output"
+    assert cg.wrapper_ran(events, TASK).ok
+
+
+def test_a_wrap_of_a_different_command_is_not_the_task(tmp_path):
+    cmd_file = tmp_path / "y.cmd"
+    cmd_file.write_text("echo something else\n", encoding="utf-8")
+    wrapped = (f"python -c 'from hookbrake.cli import main' wrap --session s --cmd-file {cmd_file}")
+    output, guard = cg.task_output([_exec(wrapped, "other")], TASK)
+    assert not guard.ok and output == ""
+
+
+def test_a_command_run_twice_with_the_same_output_is_not_ambiguous():
+    events = [_exec(TASK, ""), _exec(TASK, "same")]
+    output, guard = cg.task_output(events, TASK)
+    assert guard.ok and output == "same"
+
+
+def test_two_different_outputs_for_the_task_command_are_ambiguous():
+    events = [_exec(TASK, "first"), _exec(TASK, "second")]
+    _, guard = cg.task_output(events, TASK)
+    assert not guard.ok and "ambiguous" in guard.reason

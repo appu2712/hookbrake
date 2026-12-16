@@ -14,7 +14,10 @@ So they are checks now, not habits:
 """
 from __future__ import annotations
 
+import re
+import shlex
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence
 
 #: Markers that a HookBrake hook actually ran. Any one of them is evidence; none of them is a promise.
@@ -46,6 +49,26 @@ def hook_loaded(events: Sequence[dict]) -> Guard:
     return Guard(False, "no hook invocation in the event stream: the arm is native, not optimised")
 
 
+def _wrapped_task_command(command: str, task_command: str) -> bool:
+    """Does this command line run the task through `hookbrake wrap`, with the original text in its --cmd-file?
+
+    A wrapped run hides the original command inside the file the wrapper reads, so matching the command text directly
+    would call every wrapped run "not the task". The file is the evidence: if it holds the task command, the task is
+    what ran.
+    """
+    if "hookbrake" not in command or " wrap" not in command:
+        return False
+    match = re.search(r"--cmd-file\s+(\S+)", command)
+    if not match:
+        return False
+    raw = match.group(1).strip("'\"")
+    try:
+        content = Path(raw).read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return False
+    return " ".join(content.split()) == " ".join(task_command.split())
+
+
 def task_output(events: Sequence[dict], task_command: str) -> tuple:
     """The output of the task's own command, and nothing else.
 
@@ -62,16 +85,20 @@ def task_output(events: Sequence[dict], task_command: str) -> tuple:
             continue
         command = " ".join((item.get("command") or "").split())
         output = item.get("aggregated_output") or ""
-        if any(marker in command for marker in HOOK_MARKERS):
+        wrapped = _wrapped_task_command(command, task_command)
+        if not wrapped and any(marker in command for marker in HOOK_MARKERS):
             hook_only.append(command)
             continue
-        if wanted and wanted in command:
+        if wrapped or (wanted and wanted in command):
             matches.append(output)
     if not matches:
         return "", Guard(False, f"no execution of the task command; saw {len(hook_only)} hook invocation(s) only")
-    if len(matches) > 1:
-        return matches[-1], Guard(False, f"{len(matches)} executions of the task command: ambiguous, not comparable")
-    return matches[0], Guard(True, "task output selected by its own command")
+    non_empty = [m for m in matches if m]
+    if len({m for m in non_empty}) > 1:
+        return non_empty[-1], Guard(False, f"{len(non_empty)} different outputs for the task command: ambiguous")
+    if not non_empty:
+        return "", Guard(False, "the task command ran and produced no output")
+    return non_empty[-1], Guard(True, "task output selected by its own command, wrapped or not")
 
 
 def wrapper_ran(events: Sequence[dict], task_command: str) -> Guard:
@@ -80,7 +107,6 @@ def wrapper_ran(events: Sequence[dict], task_command: str) -> Guard:
     The wrapper route's equivalent of `hook_loaded`. Without it, "the model received compacted output" is an assumption:
     a command can be rewritten and still fail to wrap, and a wrapper can run and still return the original bytes.
     """
-    wanted = " ".join(task_command.split())
     wrapped: List[str] = []
     raw_sizes: List[int] = []
     for event in events:
@@ -89,9 +115,7 @@ def wrapper_ran(events: Sequence[dict], task_command: str) -> Guard:
             continue
         command = " ".join((item.get("command") or "").split())
         output = item.get("aggregated_output") or ""
-        if wanted and wanted not in command:
-            continue
-        if "hookbrake" not in command or "wrap" not in command:
+        if not _wrapped_task_command(command, task_command):
             continue
         wrapped.append(command)
         raw_sizes.append(len(output))
