@@ -1,0 +1,126 @@
+[
+ {
+  "task": "wide-dependency-map",
+  "arm": "native",
+  "tokens": 49380,
+  "cached_input_tokens": 45574,
+  "mechanism_seen": false,
+  "commands": [
+   "/bin/bash -lc \"ls; rg -l 'resolve_target' | wc -l; rg -n 'resolve_target' | head -30; rg --files | wc -l\"",
+   "/bin/bash -lc \"ls; rg -l 'resolve_target' | wc -l; rg -n 'resolve_target' | head -30; rg --files | wc -l\"",
+   "/bin/bash -lc 'for f in $(rg --files | grep -v '\"'/mod_[0-9]'); do echo \"'$f; cat $f; done; rg --no-filename '\"'resolve_target' pkg/modules | sort | uniq -c; ls pkg/modules | head\"",
+   "/bin/bash -lc 'for f in $(rg --files | grep -v '\"'/mod_[0-9]'); do echo \"'$f; cat $f; done; rg --no-filename '\"'resolve_target' pkg/modules | sort | uniq -c; ls pkg/modules | head\"",
+   "/bin/bash -lc \"rg --files --hidden -g '\"'!.git'\"' | grep -vE 'mod_[0-9]+.py'; ls pkg/modules | tail; cat pkg/modules/mod_000.py\"",
+   "/bin/bash -lc \"rg --files --hidden -g '\"'!.git'\"' | grep -vE 'mod_[0-9]+.py'; ls pkg/modules | tail; cat pkg/modules/mod_000.py\""
+  ],
+  "largest_tool_output_chars": 1715,
+  "accounting": {
+   "provider_requests": null,
+   "model_turns": 2,
+   "tool_calls": 3,
+   "tool_batches": 1,
+   "polling_operations": 0,
+   "inferred_round_trips_lower_bound": 3,
+   "inferred_round_trips_upper_bound": 5,
+   "basis": "counted from host event items; provider request count is not reported by the host and is left unknown"
+  },
+  "solved": true,
+  "answer": "I\u2019ll trace `resolve_target` through the repository\u2019s imports, aliases, and wrappers, then check which files depend on its signature. | Category | Result |\n|---|---|\n| Definition | `pkg/core.py:4` \u2014 `def resolve_target(raw: str) -> str` |\n| Re-exporting modules | `pkg` (`pkg/__init__.py`), `pkg.api` (`pkg/api/__init__.py`) |\n| Direct callers | **120 files**, `pkg/modules/mod_000.py` through `pkg/mo",
+  "wall_s": 21.8,
+  "rc": 0,
+  "repeat": 1
+ },
+ {
+  "task": "wide-dependency-map",
+  "arm": "A",
+  "tokens": 52635,
+  "cached_input_tokens": 48016,
+  "mechanism_seen": true,
+  "commands": [
+   "/bin/bash -lc \"'/home/sandbox/venv-arm/bin/python' -c 'import sys;sys.path[:]=[p for p in sys.path if p];from hookbrake.cli import main;sys.exit(main())' wrap --session 'codex-hb-s-bb2450cd09f9f52f' --cmd-file '/tmp/hb-multi-wide-dependency-map-A-r1-uxtjarh7/.hb-home/cmds/446e6db1f77a312251e4.cmd'\"",
+   "/bin/bash -lc \"'/home/sandbox/venv-arm/bin/python' -c 'import sys;sys.path[:]=[p for p in sys.path if p];from hookbrake.cli import main;sys.exit(main())' wrap --session 'codex-hb-s-bb2450cd09f9f52f' --cmd-file '/tmp/hb-multi-wide-dependency-map-A-r1-uxtjarh7/.hb-home/cmds/446e6db1f77a312251e4.cmd'\"",
+   "/bin/bash -lc \"'/home/sandbox/venv-arm/bin/python' -c 'import sys;sys.path[:]=[p for p in sys.path if p];from hookbrake.cli import main;sys.exit(main())' wrap --session 'codex-hb-s-bb2450cd09f9f52f' --cmd-file '/tmp/hb-multi-wide-dependency-map-A-r1-uxtjarh7/.hb-home/cmds/771114d628748c594572.cmd'\"",
+   "/bin/bash -lc \"'/home/sandbox/venv-arm/bin/python' -c 'import sys;sys.path[:]=[p for p in sys.path if p];from hookbrake.cli import main;sys.exit(main())' wrap --session 'codex-hb-s-bb2450cd09f9f52f' --cmd-file '/tmp/hb-multi-wide-dependency-map-A-r1-uxtjarh7/.hb-home/cmds/771114d628748c594572.cmd'\"",
+   "/bin/bash -lc \"'/home/sandbox/venv-arm/bin/python' -c 'import sys;sys.path[:]=[p for p in sys.path if p];from hookbrake.cli import main;sys.exit(main())' wrap --session 'codex-hb-s-bb2450cd09f9f52f' --cmd-file '/tmp/hb-multi-wide-dependency-map-A-r1-uxtjarh7/.hb-home/cmds/705250c875f53f4bd721.cmd'\"",
+   "/bin/bash -lc \"'/home/sandbox/venv-arm/bin/python' -c 'import sys;sys.path[:]=[p for p in sys.path if p];from hookbrake.cli import main;sys.exit(main())' wrap --session 'codex-hb-s-bb2450cd09f9f52f' --cmd-file '/tmp/hb-multi-wide-dependency-map-A-r1-uxtjarh7/.hb-home/cmds/705250c875f53f4bd721.cmd'\""
+  ],
+  "largest_tool_output_chars": 2348,
+  "accounting": {
+   "provider_requests": null,
+   "model_turns": 2,
+   "tool_calls": 3,
+   "tool_batches": 1,
+   "polling_operations": 0,
+   "inferred_round_trips_lower_bound": 3,
+   "inferred_round_trips_upper_bound": 5,
+   "basis": "counted from host event items; provider request count is not reported by the host and is left unknown"
+  },
+  "solved": true,
+  "answer": "I\u2019ll trace the definition, re-exports, and call sites, then check how the signature reaches files that never name `resolve_target`. - **Definition:** `pkg/core.py:4` \u2014 `resolve_target(raw: str) -> str`\n- **Re-exporting modules:** `pkg` (`pkg/__init__.py`), `pkg.api` (`pkg/api/__init__.py`), and `pkg.api.resolve` (`pkg/api/resolve.py`).\n- **Direct callers:** 120 files, `pkg/modules/mod_000.py` thro",
+  "wall_s": 19.8,
+  "rc": 0,
+  "repeat": 1
+ },
+ {
+  "task": "wide-dependency-map",
+  "arm": "native",
+  "tokens": 49951,
+  "cached_input_tokens": 45973,
+  "mechanism_seen": false,
+  "commands": [
+   "/bin/bash -lc \"ls; rg -l 'resolve_target' | wc -l; rg -n 'resolve_target' | head -45; find . -name AGENTS.md\"",
+   "/bin/bash -lc \"ls; rg -l 'resolve_target' | wc -l; rg -n 'resolve_target' | head -45; find . -name AGENTS.md\"",
+   "/bin/bash -lc \"rg --files | grep -v 'mod_[0-9]' | head -60; cat pkg/*.py; rg --files-without-match resolve_target | wc -l; cat pkg/modules/mod_001.py; rg -l 'return resolve_target\\\\(' | sort | sed -n '1p;\"'$p;='\"' | tail\"",
+   "/bin/bash -lc \"rg --files | grep -v 'mod_[0-9]' | head -60; cat pkg/*.py; rg --files-without-match resolve_target | wc -l; cat pkg/modules/mod_001.py; rg -l 'return resolve_target\\\\(' | sort | sed -n '1p;\"'$p;='\"' | tail\"",
+   "/bin/bash -lc 'for f in pkg/api/*.py pkg/consumers/*.py; do echo \"$f\"; cat -n \"$f\"; done; rg -l '\"'return resolve_target\\\\(' | sort | diff - <(printf 'pkg/modules/mod_%03d.py\\\\n' {0..119})\"",
+   "/bin/bash -lc 'for f in pkg/api/*.py pkg/consumers/*.py; do echo \"$f\"; cat -n \"$f\"; done; rg -l '\"'return resolve_target\\\\(' | sort | diff - <(printf 'pkg/modules/mod_%03d.py\\\\n' {0..119})\""
+  ],
+  "largest_tool_output_chars": 2567,
+  "accounting": {
+   "provider_requests": null,
+   "model_turns": 2,
+   "tool_calls": 3,
+   "tool_batches": 1,
+   "polling_operations": 0,
+   "inferred_round_trips_lower_bound": 3,
+   "inferred_round_trips_upper_bound": 5,
+   "basis": "counted from host event items; provider request count is not reported by the host and is left unknown"
+  },
+  "solved": true,
+  "answer": "I\u2019ll trace `resolve_target` from its definition through exports, aliases, and call sites, then check which files depend on its signature without naming it. - **Definition:** `pkg/core.py:4` \u2014 `resolve_target(raw: str) -> str`\n- **Re-exporting modules:**\n  - `pkg` \u2014 `pkg/__init__.py:1`\n  - `pkg.api` \u2014 `pkg/api/__init__.py:1`\n  - `pkg.api.resolve` \u2014 `pkg/api/resolve.py:1`, also exposes it through `g",
+  "wall_s": 19.1,
+  "rc": 0,
+  "repeat": 2
+ },
+ {
+  "task": "wide-dependency-map",
+  "arm": "A",
+  "tokens": 54098,
+  "cached_input_tokens": 48947,
+  "mechanism_seen": true,
+  "commands": [
+   "/bin/bash -lc \"'/home/sandbox/venv-arm/bin/python' -c 'import sys;sys.path[:]=[p for p in sys.path if p];from hookbrake.cli import main;sys.exit(main())' wrap --session 'codex-hb-s-a6a34dd21e6f694c' --cmd-file '/tmp/hb-multi-wide-dependency-map-A-r2-q3ayds4p/.hb-home/cmds/5aee67cb28c79ee43fe5.cmd'\"",
+   "/bin/bash -lc \"'/home/sandbox/venv-arm/bin/python' -c 'import sys;sys.path[:]=[p for p in sys.path if p];from hookbrake.cli import main;sys.exit(main())' wrap --session 'codex-hb-s-a6a34dd21e6f694c' --cmd-file '/tmp/hb-multi-wide-dependency-map-A-r2-q3ayds4p/.hb-home/cmds/5aee67cb28c79ee43fe5.cmd'\"",
+   "/bin/bash -lc \"'/home/sandbox/venv-arm/bin/python' -c 'import sys;sys.path[:]=[p for p in sys.path if p];from hookbrake.cli import main;sys.exit(main())' wrap --session 'codex-hb-s-a6a34dd21e6f694c' --cmd-file '/tmp/hb-multi-wide-dependency-map-A-r2-q3ayds4p/.hb-home/cmds/e66c4ea212338cce441f.cmd'\"",
+   "/bin/bash -lc \"'/home/sandbox/venv-arm/bin/python' -c 'import sys;sys.path[:]=[p for p in sys.path if p];from hookbrake.cli import main;sys.exit(main())' wrap --session 'codex-hb-s-a6a34dd21e6f694c' --cmd-file '/tmp/hb-multi-wide-dependency-map-A-r2-q3ayds4p/.hb-home/cmds/e66c4ea212338cce441f.cmd'\"",
+   "/bin/bash -lc \"'/home/sandbox/venv-arm/bin/python' -c 'import sys;sys.path[:]=[p for p in sys.path if p];from hookbrake.cli import main;sys.exit(main())' wrap --session 'codex-hb-s-a6a34dd21e6f694c' --cmd-file '/tmp/hb-multi-wide-dependency-map-A-r2-q3ayds4p/.hb-home/cmds/6e5a471590fb1d00bf7a.cmd'\"",
+   "/bin/bash -lc \"'/home/sandbox/venv-arm/bin/python' -c 'import sys;sys.path[:]=[p for p in sys.path if p];from hookbrake.cli import main;sys.exit(main())' wrap --session 'codex-hb-s-a6a34dd21e6f694c' --cmd-file '/tmp/hb-multi-wide-dependency-map-A-r2-q3ayds4p/.hb-home/cmds/6e5a471590fb1d00bf7a.cmd'\""
+  ],
+  "largest_tool_output_chars": 3421,
+  "accounting": {
+   "provider_requests": null,
+   "model_turns": 2,
+   "tool_calls": 3,
+   "tool_batches": 1,
+   "polling_operations": 0,
+   "inferred_round_trips_lower_bound": 3,
+   "inferred_round_trips_upper_bound": 5,
+   "basis": "counted from host event items; provider request count is not reported by the host and is left unknown"
+  },
+  "solved": true,
+  "answer": "I\u2019ll trace `resolve_target` from its definition through re-exports, aliases, and wrappers, then check which files depend on its signature. - **Definition:** `pkg/core.py:4` \u2014 `resolve_target(raw: str) -> str`\n- **Re-exporting modules:** `pkg` (`pkg/__init__.py:1`), `pkg.api` (`pkg/api/__init__.py:1`), and `pkg.api.resolve` (`pkg/api/resolve.py:1`).\n- **Direct callers:** **120 files**, `pkg/modules",
+  "wall_s": 36.2,
+  "rc": 0,
+  "repeat": 2
+ }
+]
