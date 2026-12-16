@@ -1,0 +1,47 @@
+[job:build] starting
+[job:test] starting
+[job:test] warning: slow test test_module_01 took 40 ms
+[job:test] warning: slow test test_module_02 took 80 ms
+[job:test] warning: slow test test_module_03 took 120 ms
+[job:test] warning: slow test test_module_04 took 160 ms
+[job:test] warning: slow test test_module_05 took 200 ms
+[job:test] warning: slow test test_module_06 took 240 ms
+[job:build] warning: deprecated API used in module_06
+[job:test] warning: slow test test_module_07 took 280 ms
+[job:test] warning: slow test test_module_08 took 320 ms
+[job:test] warning: slow test test_module_09 took 360 ms
+[job:test] warning: slow test test_module_10 took 400 ms
+[job:test] warning: slow test test_module_11 took 440 ms
+[job:test] warning: slow test test_module_12 took 480 ms
+[job:build] warning: deprecated API used in module_12
+[job:test] warning: slow test test_module_13 took 520 ms
+[job:test] warning: slow test test_module_14 took 560 ms
+[job:test] warning: slow test test_module_15 took 600 ms
+[job:test] warning: slow test test_module_16 took 640 ms
+[job:test] warning: slow test test_module_17 took 680 ms
+[job:test] warning: slow test test_module_18 took 720 ms
+[job:build] warning: deprecated API used in module_18
+[job:test] warning: slow test test_module_19 took 760 ms
+[job:test] warning: slow test test_module_20 took 800 ms
+[job:test] warning: slow test test_module_21 took 840 ms
+[job:test] warning: slow test test_module_22 took 880 ms
+[job:test] warning: slow test test_module_23 took 920 ms
+[job:test] warning: slow test test_module_24 took 960 ms
+[job:build] warning: deprecated API used in module_24
+[job:test] warning: slow test test_module_25 took 1000 ms
+[job:test] warning: slow test test_module_26 took 1040 ms
+[job:test] warning: slow test test_module_27 took 1080 ms
+[job:test] warning: slow test test_module_28 took 1120 ms
+[job:test] warning: slow test test_module_29 took 1160 ms
+[job:test] warning: slow test test_module_30 took 1200 ms
+[job:build] warning: deprecated API used in module_30
+[job:test] warning: slow test test_module_31 took 1240 ms
+[job:test] warning: slow test test_module_32 took 1280 ms
+[job:test] warning: slow test test_module_33 took 1320 ms
+[job:test] warning: slow test test_module_34 took 1360 ms
+[job:test] warning: slow test test_module_35 took 1400 ms
+[job:build] error: linker returned 1
+[job:build] error: undefined reference to `hb_window_open'
+[job:test] FAILED tests/test_engine.py::test_budget - AssertionError: assert 41 == 42
+[job:test] error: 1 failed, 34 passed
+[job:build] finished with errors

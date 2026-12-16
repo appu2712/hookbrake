@@ -39,6 +39,10 @@ COHORT2 = ["holdout2/json_github_issues.json", "holdout2/json_npm_audit.json",
 #: docs/audit/p11-holdout3-preregistration.md and run once per condition (shapes on, shapes off).
 COHORT3 = ["holdout3/json_openapi_spec.json", "holdout3/json_ci_jobs.json", "holdout3/json_lockfile.json",
            "holdout3/ndjson_events.ndjson"]
+#: Cohort 4: build and linter logs where most lines are warnings and a few are errors - the family where the safety
+#: standards differ most. Preregistered in docs/audit/p11-holdout4-preregistration.md and run ONCE.
+COHORT4 = ["holdout4/cargo_build_warnings.txt", "holdout4/maven_build_warnings.txt",
+           "holdout4/eslint_errors_warnings.txt", "holdout4/ci_parallel_jobs.txt"]
 #: The comparator strategies, simplest first. diagnostics-indexed is excluded: it was measured at 2,746 against 1,399
 #: earlier in this project and the recorded decision was not to wire a mechanism that loses by 2x.
 COMPARATORS = ["native", "compactor", "diagnostics-events"]
@@ -200,7 +204,7 @@ def render(result: Dict[str, Any]) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--split", choices=["dev", "holdout", "both", "cohort2", "cohort3"], default="dev")
+    ap.add_argument("--split", choices=["dev", "holdout", "both", "cohort2", "cohort3", "cohort4"], default="dev")
     ap.add_argument("--shapes", choices=["on", "off"], default="off",
                     help="pass the compact_shapes switch the way the wrapper does; cohort 3 runs both conditions")
     ap.add_argument("--standard", choices=list(ctl.SAFETY_STANDARDS), default=ctl.DEFAULT_SAFETY_STANDARD)
@@ -216,6 +220,8 @@ def main() -> int:
         out["cohort2"] = evaluate(COHORT2, standard=args.standard)
     if args.split == "cohort3":
         out["cohort3"] = evaluate(COHORT3, standard=args.standard, shapes=(args.shapes == "on"))
+    if args.split == "cohort4":
+        out["cohort4"] = evaluate(COHORT4, standard=args.standard)
     if args.json:
         print(json.dumps(out, indent=2))
         return 0
