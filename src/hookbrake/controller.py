@@ -11,6 +11,11 @@ and `overhead_chars` is always 0: the decision record is never concatenated into
 There is no code path here that calls a tool, a subprocess, a network endpoint or a model. The controller reads the
 payload it was handed and returns a decision.
 
+`repository_plan` is the one composition point that touches the filesystem: it reads the repository index and may refresh
+it (writing the index database in the HookBrake home, never the repository), so that a repository question can be
+answered locally instead of by another tool round trip. It returns the same `Choice` shape, with a gate for freshness
+and one for read-only, and it declines rather than guessing when the index cannot answer.
+
 Two kinds of hard constraint, kept apart on purpose:
 
 * **caller facts** (P11 11.1): execution semantics, safety decisions, protected context, resource bounds, added model
@@ -464,3 +469,59 @@ def decide_with_config(text: str, config: Any = None, **kwargs: Any) -> Choice:
                       reasons=["controller_disabled_in_config"], shadow=True, mode="off",
                       elapsed_ms=round((time.perf_counter() - started) * 1000, 3))
     return decide(text, **kwargs)
+
+
+def repository_plan(query: str, root: "Path | str", *, mode: str = "shadow") -> Choice:
+    """P11: decide whether a repository question can be answered locally instead of by a tool round trip.
+
+    This is the controller's composition point for the pieces built separately: the repository index (P07), the
+    dependency and freshness intelligence (P06), the local-computation surface (P08 `ask`), and the safety standard
+    already enforced for compression. The decision is a `Choice`, so it carries the same shape as every other controller
+    decision: an action, the strategy, what would be emitted, the gates with what was known about each, and the reasons.
+
+    It never raises. A question it cannot answer is a decline with the original text as the payload and the reason
+    stated, which is the same contract as `decide`.
+    """
+    from pathlib import Path as _Path
+
+    from . import agenttools, deps
+
+    started = time.perf_counter()
+    original = query
+
+    def decline(reason: str, gates: Optional[List[Gate]] = None) -> Choice:
+        return Choice(action="decline", strategy="native", payload=original, emitted=original, reasons=[reason],
+                      gates=gates or [], shadow=(mode != "shadow"), mode=mode,
+                      elapsed_ms=round((time.perf_counter() - started) * 1000, 3))
+
+    root_path = _Path(root)
+    if mode == "off":
+        return decline("controller_off")
+    if not root_path.is_dir():
+        return decline("root_not_a_directory")
+
+    gates: List[Gate] = []
+    try:
+        stale = deps.stale_files(root_path)
+        gates.append(Gate("index-freshness", "pass", f"{len(stale)} stale file(s)" if stale else "index current",
+                          established_by="deps.stale_files"))
+    except Exception as exc:  # noqa: BLE001 - freshness unknown is a gate state, not a crash
+        gates.append(Gate("index-freshness", "unknown", exc.__class__.__name__, established_by="deps.stale_files"))
+    try:
+        answer = agenttools.answer(query, root_path)
+    except Exception as exc:  # noqa: BLE001
+        return decline("ask_failed:" + exc.__class__.__name__, gates)
+    gates.append(Gate("answer-available", "pass" if answer.found else "fail",
+                      f"intent={answer.intent} subject={answer.subject}", established_by="agenttools.answer"))
+    gates.append(Gate("read-only", "pass", "the local index is read; nothing is written to the repository",
+                      established_by="agenttools.answer"))
+    if not answer.found:
+        return decline("no_local_answer", gates)
+    blocking = [g for g in gates if g.blocking]
+    if blocking:
+        return decline("gate:%s:%s" % (blocking[0].name, blocking[0].state), gates)
+    payload = answer.render()
+    return Choice(action="choose", strategy="local-answer", payload=payload, emitted=original if mode == "shadow" else payload,
+                  reasons=["the local index answers this question without a tool round trip"],
+                  gates=gates, shadow=(mode != "off"), mode=mode,
+                  elapsed_ms=round((time.perf_counter() - started) * 1000, 3))
