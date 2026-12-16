@@ -10,6 +10,7 @@ import sqlite3
 import stat
 import sys
 from pathlib import Path
+from .localquery import OPERATIONS as _LQ_OPERATIONS
 from typing import List, Optional
 
 from . import __version__
@@ -1179,6 +1180,55 @@ def _handle_stats(args: argparse.Namespace) -> int:
     return 0
 
 
+def _handle_query(args: argparse.Namespace) -> int:
+    """One typed local answer. Reads local text only; no shell, no eval, no arbitrary SQL."""
+    import json as _json
+
+    from . import localquery as _lq
+
+    if getattr(args, "artifact", None):
+        cfg = load_config()
+        dirs = retrieval_dirs(cfg.artifacts_dir)
+        try:
+            text = read_handle(args.artifact, dirs)
+        except Exception as exc:  # noqa: BLE001 - a missing artifact is a refusal, not a traceback
+            sys.stderr.write(f"query: cannot read artifact {args.artifact}: {exc}\n")
+            return 2
+        source = {"artifact": args.artifact}
+    else:
+        try:
+            with open(args.file, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+        except OSError as exc:
+            sys.stderr.write(f"query: cannot read {args.file}: {exc}\n")
+            return 2
+        source = {"file": args.file}
+    qargs = {"limit": args.limit}
+    if args.key:
+        qargs["key"] = args.key
+    if args.text:
+        qargs["text"] = args.text
+    if args.other:
+        try:
+            with open(args.other, encoding="utf-8", errors="replace") as fh:
+                qargs["other"] = fh.read()
+        except OSError as exc:
+            sys.stderr.write(f"query: cannot read {args.other}: {exc}\n")
+            return 2
+    try:
+        answer = _lq.run(_lq.Query(args.op, qargs), text, source=source)
+    except _lq.QueryError as exc:
+        sys.stderr.write(f"query: {exc}\n")
+        return 2
+    if getattr(args, "json", False):
+        print(_json.dumps({"op": answer.op, "ok": answer.ok, "value": answer.value, "rows": list(answer.rows),
+                           "total": answer.total, "complete": answer.complete, "note": answer.note,
+                           "error": answer.error, "provenance": answer.provenance}, default=str))
+    else:
+        print(answer.render())
+    return 0 if answer.ok else 2
+
+
 def _handle_repo(args: argparse.Namespace) -> int:
     """Bounded source queries over the existing index. Reads only; never executes anything in the repository."""
     import json as _json
@@ -1604,6 +1654,23 @@ def build_parser() -> argparse.ArgumentParser:
     p_ret.add_argument("--out", default=None, help="Write the original to this file (mode 0600) instead of stdout.")
     p_ret.add_argument("--json", action="store_true")
 
+    p_query = sub.add_parser(
+        "query",
+        help="Answer one typed question about a local artifact or file (P08).",
+        description="One whitelisted local operation over text that is already local: failed test ids, failures by "
+                    "file, expected/actual pairs, diagnostics by file, first/last occurrence, distinct values, a JSON "
+                    "group count, a set comparison, or a literal count. The answer is the requested fact, not a "
+                    "shorter log.")
+    src = p_query.add_mutually_exclusive_group(required=True)
+    src.add_argument("--artifact", help="Retrieve handle (hb-...) of a stored output.")
+    src.add_argument("--file", help="Path to a local text file.")
+    p_query.add_argument("--op", required=True, choices=list(_LQ_OPERATIONS), help="The operation to run.")
+    p_query.add_argument("--key", default="", help="With distinct_values / json_group_count: the key to group by.")
+    p_query.add_argument("--text", default="", help="With first_last_occurrence / text_count: the literal to find.")
+    p_query.add_argument("--other", default="", help="With compare_sets: the file to compare against.")
+    p_query.add_argument("--limit", type=int, default=200, help="Maximum rows (default 200).")
+    p_query.add_argument("--json", action="store_true")
+
     p_repo = sub.add_parser(
         "repo",
         help="Bounded source queries over the repository index (P07).",
@@ -1730,7 +1797,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "artifact": _handle_artifact,
         "install": _handle_install,
         "stats": _handle_stats,
-        "retrieve": _handle_retrieve, "repo": _handle_repo,
+        "retrieve": _handle_retrieve, "repo": _handle_repo, "query": _handle_query,
         "ledger": _handle_ledger,
         "wrap": _handle_wrap,
         "mcp": _handle_mcp,
