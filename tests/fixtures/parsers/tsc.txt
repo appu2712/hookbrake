@@ -1,0 +1,4 @@
+src/api/client.ts(12,5): error TS2322: Type 'string' is not assignable to type 'number'.
+src/api/client.ts(19,11): error TS7006: Parameter 'row' implicitly has an 'any' type.
+src/ledger/index.ts(4,1): error TS2305: Module '"./totals"' has no exported member 'sum'.
+Found 3 errors in 2 files.

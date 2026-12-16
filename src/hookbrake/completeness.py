@@ -68,17 +68,19 @@ SHAPES: Tuple[Tuple[str, "re.Pattern[str]"], ...] = (
 #: What each parser claims it can extract. This is a statement about the parser, not about the gate: the audit compares
 #: the two, and a class a parser claims that the gate cannot see is reported as unverifiable.
 CONTRACTS: Dict[str, Tuple[str, ...]] = {
+    # Keyed by the registry's own parser name, not by a hand-written label: the audit asserts set equality between
+    # this table and `parsers.PARSERS`, so a parser cannot exist without a contract or a contract without a parser.
+    "hookbrake": (),
     "pytest": (CLASS_TEST_FAILURE, CLASS_COMPILER_LOCATION),
     "jest": (CLASS_TEST_FAILURE, CLASS_ERROR_CODE),
-    "python-traceback": (CLASS_TRACEBACK, CLASS_COMPILER_LOCATION),
-    "go": (CLASS_TEST_FAILURE, CLASS_COMPILER_LOCATION),
+    "python": (CLASS_TRACEBACK, CLASS_COMPILER_LOCATION),
+    "go-test": (CLASS_TEST_FAILURE, CLASS_COMPILER_LOCATION),
     "rustc": (CLASS_ERROR_CODE, CLASS_COMPILER_LOCATION),
-    "typescript": (CLASS_TSC_PAREN, CLASS_COMPILER_LOCATION),
-    "gcc": (CLASS_COMPILER_LOCATION,),
-    "clang": (CLASS_COMPILER_LOCATION,),
+    "tsc": (CLASS_TSC_PAREN, CLASS_COMPILER_LOCATION),
     "git": (CLASS_MERGE_CONFLICT,),
+    "clang": (CLASS_COMPILER_LOCATION,),
+    "gcc": (CLASS_COMPILER_LOCATION,),
     "generic": (CLASS_COMPILER_LOCATION,),
-    "hbdiag": (),
 }
 
 

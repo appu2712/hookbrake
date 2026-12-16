@@ -1,0 +1,80 @@
+============================= test session starts ==============================
+platform linux -- Python 3.10.12, pytest-7.2.2, pluggy-1.7.0 -- /venv/bin/python
+cachedir: .pytest_cache
+rootdir: /repo, configfile: pyproject.toml
+collecting ... collected 60 items
+
+tests/test_blueprints.py::test_blueprint_specific_error_handling PASSED  [  1%]
+tests/test_blueprints.py::test_blueprint_specific_user_error_handling PASSED [  3%]
+tests/test_blueprints.py::test_blueprint_app_error_handling PASSED       [  5%]
+tests/test_blueprints.py::test_blueprint_prefix_slash[-/-/] PASSED       [  6%]
+tests/test_blueprints.py::test_blueprint_prefix_slash[/--/] PASSED       [  8%]
+tests/test_blueprints.py::test_blueprint_prefix_slash[/-/-/] PASSED      [ 10%]
+tests/test_blueprints.py::test_blueprint_prefix_slash[/foo--/foo] PASSED [ 11%]
+tests/test_blueprints.py::test_blueprint_prefix_slash[/foo/--/foo/] PASSED [ 13%]
+tests/test_blueprints.py::test_blueprint_prefix_slash[-/bar-/bar] PASSED [ 15%]
+tests/test_blueprints.py::test_blueprint_prefix_slash[/foo/-/bar-/foo/bar] PASSED [ 16%]
+tests/test_blueprints.py::test_blueprint_prefix_slash[/foo/-bar-/foo/bar] PASSED [ 18%]
+tests/test_blueprints.py::test_blueprint_prefix_slash[/foo-/bar-/foo/bar] PASSED [ 20%]
+tests/test_blueprints.py::test_blueprint_prefix_slash[/foo/-//bar-/foo/bar] PASSED [ 21%]
+tests/test_blueprints.py::test_blueprint_prefix_slash[/foo//-/bar-/foo/bar] PASSED [ 23%]
+tests/test_blueprints.py::test_blueprint_url_defaults PASSED             [ 25%]
+tests/test_blueprints.py::test_blueprint_url_processors PASSED           [ 26%]
+tests/test_blueprints.py::test_templates_and_static PASSED               [ 28%]
+tests/test_blueprints.py::test_default_static_max_age PASSED             [ 30%]
+tests/test_blueprints.py::test_templates_list PASSED                     [ 31%]
+tests/test_blueprints.py::test_dotted_name_not_allowed PASSED            [ 33%]
+tests/test_blueprints.py::test_empty_name_not_allowed FAILED             [ 35%]
+tests/test_blueprints.py::test_dotted_names_from_app PASSED              [ 36%]
+tests/test_blueprints.py::test_empty_url_defaults PASSED                 [ 38%]
+tests/test_blueprints.py::test_route_decorator_custom_endpoint PASSED    [ 40%]
+tests/test_blueprints.py::test_route_decorator_custom_endpoint_with_dots PASSED [ 41%]
+tests/test_blueprints.py::test_endpoint_decorator PASSED                 [ 43%]
+tests/test_blueprints.py::test_template_filter PASSED                    [ 45%]
+tests/test_blueprints.py::test_add_template_filter PASSED                [ 46%]
+tests/test_blueprints.py::test_template_filter_with_name PASSED          [ 48%]
+tests/test_blueprints.py::test_add_template_filter_with_name PASSED      [ 50%]
+tests/test_blueprints.py::test_template_filter_with_template PASSED      [ 51%]
+tests/test_blueprints.py::test_template_filter_after_route_with_template PASSED [ 53%]
+tests/test_blueprints.py::test_add_template_filter_with_template PASSED  [ 55%]
+tests/test_blueprints.py::test_template_filter_with_name_and_template PASSED [ 56%]
+tests/test_blueprints.py::test_add_template_filter_with_name_and_template PASSED [ 58%]
+tests/test_blueprints.py::test_template_test PASSED                      [ 60%]
+tests/test_blueprints.py::test_add_template_test PASSED                  [ 61%]
+tests/test_blueprints.py::test_template_test_with_name PASSED            [ 63%]
+tests/test_blueprints.py::test_add_template_test_with_name PASSED        [ 65%]
+tests/test_blueprints.py::test_template_test_with_template PASSED        [ 66%]
+tests/test_blueprints.py::test_template_test_after_route_with_template PASSED [ 68%]
+tests/test_blueprints.py::test_add_template_test_with_template PASSED    [ 70%]
+tests/test_blueprints.py::test_template_test_with_name_and_template PASSED [ 71%]
+tests/test_blueprints.py::test_add_template_test_with_name_and_template PASSED [ 73%]
+tests/test_blueprints.py::test_context_processing PASSED                 [ 75%]
+tests/test_blueprints.py::test_template_global PASSED                    [ 76%]
+tests/test_blueprints.py::test_request_processing PASSED                 [ 78%]
+tests/test_blueprints.py::test_app_request_processing PASSED             [ 80%]
+tests/test_blueprints.py::test_app_url_processors PASSED                 [ 81%]
+tests/test_blueprints.py::test_nested_blueprint PASSED                   [ 83%]
+tests/test_blueprints.py::test_nested_callback_order PASSED              [ 85%]
+tests/test_blueprints.py::test_nesting_url_prefixes[/parent-/child-None-None] PASSED [ 86%]
+tests/test_blueprints.py::test_nesting_url_prefixes[/parent-None-None-/child] PASSED [ 88%]
+tests/test_blueprints.py::test_nesting_url_prefixes[None-None-/parent-/child] PASSED [ 90%]
+tests/test_blueprints.py::test_nesting_url_prefixes[/other-/something-/parent-/child] PASSED [ 91%]
+tests/test_blueprints.py::test_nesting_subdomains PASSED                 [ 93%]
+tests/test_blueprints.py::test_child_and_parent_subdomain PASSED         [ 95%]
+tests/test_blueprints.py::test_unique_blueprint_names PASSED             [ 96%]
+tests/test_blueprints.py::test_self_registration PASSED                  [ 98%]
+tests/test_blueprints.py::test_blueprint_renaming PASSED                 [100%]
+
+=================================== FAILURES ===================================
+_________________________ test_empty_name_not_allowed __________________________
+
+app = <Flask 'flask_test'>, client = <FlaskClient <Flask 'flask_test'>>
+
+    def test_empty_name_not_allowed(app, client):
+>       with pytest.raises(ValueError):
+E       Failed: DID NOT RAISE <class 'ValueError'>
+
+tests/test_blueprints.py:260: Failed
+=========================== short test summary info ============================
+FAILED tests/test_blueprints.py::test_empty_name_not_allowed - Failed: DID NO...
+========================= 1 failed, 59 passed in 0.36s =========================

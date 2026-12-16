@@ -90,8 +90,8 @@ def test_a_multiline_error_is_counted_once_per_diagnostic_line():
 
 
 def test_the_audit_reports_unverifiable_claims_and_unclaimed_classes():
-    rows = {r["parser"]: r for r in cp.audit({"go": GO_FILE.read_text(encoding="utf-8")})}
-    assert rows["go"]["claims"] and rows["go"]["gate_can_see"]
+    rows = {r["parser"]: r for r in cp.audit({"go-test": GO_FILE.read_text(encoding="utf-8")})}
+    assert rows["go-test"]["claims"] and rows["go-test"]["gate_can_see"]
     assert all(isinstance(r["unverifiable_claims"], tuple) for r in rows.values())
 
 

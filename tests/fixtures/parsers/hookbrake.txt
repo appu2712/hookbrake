@@ -1,0 +1,2 @@
+[hookbrake] compacted 5,869 -> 622 chars (summary view)
+[hookbrake: artifact hb-0123456789ab | 1 failed, 59 passed]
