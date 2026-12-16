@@ -638,7 +638,12 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
         # Fifth directive, section 10: the same gate as the wrapper, on the payload this hook will hand the host.
         if modified:
             from . import session_dedup as _dedup
-            modified, _ = _dedup.apply(modified, event.session_id, config, store, command=_cmd or "")
+            # 06.2: the exposure record names the event, the producer and the representation that reached the model.
+            modified, _ = _dedup.apply(modified, event.session_id, config, store, command=_cmd or "",
+                                       event_ids=(str(getattr(event, "call_id", "") or ""),), producer="hook",
+                                       representation=("compacted" if compact_note else "full"),
+                                       recovery=(comp.handle if "comp" in dir() and getattr(comp, "handle", None)
+                                                 else ""))
         if store is not None:
             # Fifth directive, section 4, corrected by the sixth: the hook path is accounted on what the model will
             # actually see, not on what the adapter generated. A payload the host ignores is a passthrough, and the

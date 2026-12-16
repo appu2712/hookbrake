@@ -1084,7 +1084,14 @@ def run_wrapped_command(
         # Fifth directive, section 10: a payload already delivered to this session can be replaced by a reference,
         # but only when the host contract makes a reference safe. Otherwise the original goes out, unchanged.
         from . import session_dedup as _dedup
-        combined, _dedup_decision = _dedup.apply(combined, session_id, cfg, store, command=cmd_str)
+        # 06.2: the exposure record says what reached the model, not merely that a command ran - the event that
+        # produced it, the producer, the representation, and the recovery route when the compaction stored one.
+        _exp_recovery = getattr(globals().get("_comp_obj", None), "handle", None) or ""
+        combined, _dedup_decision = _dedup.apply(
+            combined, session_id, cfg, store, command=cmd_str,
+            event_ids=(str(getattr(loop, "call_id", "") or ""),), producer="wrapper",
+            representation=("compacted" if strategy not in ("", "passthrough") else "full"),
+            recovery=_exp_recovery)
         emit(combined)
 
     _primary = "stdout" if _streams.stdout_text else "stderr"

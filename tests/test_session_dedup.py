@@ -12,6 +12,16 @@ SAFE = sd.HostContract(supports_references=True, recovery_verified=True, tolerat
                        retains_delivered_content=True)
 UNSAFE = sd.HostContract()
 
+def _exposed(store, session_id, text, **kw):
+    """Record a delivery as a host-reported exposure, which is what a safe contract means (06.2).
+
+    A delivery recorded with no availability evidence is `unknown`, and `unknown` is not a yes, so a row that wants to
+    test the reference path has to record the availability the host contract asserts.
+    """
+    kw.setdefault("availability", sd.AVAILABLE)
+    kw.setdefault("availability_basis", sd.BASIS_HOST)
+    return store.record(session_id, text, **kw)
+
 
 def _store(tmp_path):
     return sd.SessionStore(tmp_path / "deliveries.json")
@@ -20,7 +30,7 @@ def _store(tmp_path):
 def test_identical_output_becomes_a_reference_only_under_a_safe_contract(tmp_path):
     store = _store(tmp_path)
     text = "=== 2 failed, 398 passed ===\n" * 20
-    store.record("s1", text)
+    _exposed(store, "s1", text)
     safe = sd.decide(text, "s1", store, SAFE)
     assert safe.kind == sd.IDENTICAL and safe.action == sd.REFERENCE
     assert "delivery 1" in safe.payload
@@ -32,7 +42,7 @@ def test_identical_output_becomes_a_reference_only_under_a_safe_contract(tmp_pat
 
 def test_changed_output_is_never_replaced_by_a_reference(tmp_path):
     store = _store(tmp_path)
-    store.record("s1", "line one\nline two\nline three\n")
+    _exposed(store, "s1", "line one\nline two\nline three\n")
     decision = sd.decide("completely different content here\n", "s1", store, SAFE)
     assert decision.kind == sd.CHANGED
     assert decision.action == sd.EMIT_ORIGINAL
@@ -43,7 +53,7 @@ def test_similar_but_distinct_output_is_reported_and_emitted(tmp_path):
     store = _store(tmp_path)
     base = " ".join(f"assert value_{i} == expected_{i}" for i in range(40))
     changed = base.replace("value_7", "value_77")
-    store.record("s1", base)
+    _exposed(store, "s1", base)
     decision = sd.decide(changed, "s1", store, SAFE)
     assert decision.kind == sd.SIMILAR
     assert decision.action == sd.EMIT_ORIGINAL
@@ -53,7 +63,7 @@ def test_similar_but_distinct_output_is_reported_and_emitted(tmp_path):
 def test_a_repeated_source_read_is_named_as_one(tmp_path):
     store = _store(tmp_path)
     body = "def handler():\n    return 1\n" * 30
-    store.record("s1", body, command="cat src/mod.py")
+    _exposed(store, "s1", body, command="cat src/mod.py")
     decision = sd.decide(body, "s1", store, SAFE, command="cat src/mod.py")
     assert decision.kind == sd.SOURCE_READ
     assert "source read" in decision.payload
@@ -62,7 +72,7 @@ def test_a_repeated_source_read_is_named_as_one(tmp_path):
 def test_a_repeated_diagnostic_run_says_the_rerun_was_not_suppressed(tmp_path):
     store = _store(tmp_path)
     body = "\n".join(f"tests/t.py::test_{i} FAILED" for i in range(30))
-    store.record("s1", body)
+    _exposed(store, "s1", body)
     decision = sd.decide(body, "s1", store, SAFE)
     assert decision.kind == sd.DIAGNOSTIC
     assert "not suppressed" in decision.payload
@@ -70,7 +80,7 @@ def test_a_repeated_diagnostic_run_says_the_rerun_was_not_suppressed(tmp_path):
 
 def test_small_previously_delivered_metadata_is_classified_as_metadata(tmp_path):
     store = _store(tmp_path)
-    store.record("s1", "On branch main\nnothing to commit\n")
+    _exposed(store, "s1", "On branch main\nnothing to commit\n")
     decision = sd.decide("On branch main\nnothing to commit\n", "s1", store, SAFE)
     assert decision.kind == sd.METADATA
 
@@ -78,7 +88,7 @@ def test_small_previously_delivered_metadata_is_classified_as_metadata(tmp_path)
 def test_an_unknown_session_identity_disables_deduplication(tmp_path):
     store = _store(tmp_path)
     text = "payload\n" * 100
-    store.record("s1", text)
+    _exposed(store, "s1", text)
     for missing in (None, ""):
         decision = sd.decide(text, missing, store, SAFE)
         assert decision.action == sd.EMIT_ORIGINAL
@@ -88,7 +98,7 @@ def test_an_unknown_session_identity_disables_deduplication(tmp_path):
 def test_another_sessions_delivery_is_not_a_repeat(tmp_path):
     store = _store(tmp_path)
     text = "payload\n" * 100
-    store.record("s1", text)
+    _exposed(store, "s1", text)
     decision = sd.decide(text, "s2", store, SAFE)
     assert decision.action == sd.EMIT_ORIGINAL
 
@@ -96,7 +106,7 @@ def test_another_sessions_delivery_is_not_a_repeat(tmp_path):
 def test_the_store_persists_and_reloads_without_becoming_a_result_cache(tmp_path):
     store = _store(tmp_path)
     text = "output\n" * 50
-    store.record("s1", text)
+    _exposed(store, "s1", text)
     store.save()
     reloaded = sd.SessionStore(tmp_path / "deliveries.json")
     decision = sd.decide(text, "s1", reloaded, SAFE)
@@ -124,7 +134,7 @@ def test_a_corrupt_store_degrades_to_no_history_rather_than_raising(tmp_path):
 def test_a_partial_contract_is_not_enough(tmp_path, contract):
     store = _store(tmp_path)
     text = "payload\n" * 100
-    store.record("s1", text)
+    _exposed(store, "s1", text)
     assert not contract.references_are_safe
     assert sd.decide(text, "s1", store, contract).action == sd.EMIT_ORIGINAL
 

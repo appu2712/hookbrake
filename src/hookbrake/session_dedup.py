@@ -65,9 +65,36 @@ class HostContract:
                 and self.retains_delivered_content)
 
 
+# -- content exposure (06.2) -------------------------------------------------------------------------------------
+#: The payload is in the model's context and the host has said so, or we delivered it and nothing has evicted it.
+AVAILABLE = "available"
+#: The host does not expose whether earlier content remains accessible. This is the default, and it is not a yes.
+UNKNOWN = "unknown"
+#: The content was evicted, truncated away or pruned. The record survives; the reference does not.
+UNAVAILABLE = "unavailable"
+
+#: How an availability status was arrived at. Never silently promoted to "host_reported".
+BASIS_HOST = "host_reported"
+BASIS_ASSUMED = "assumed-from-delivery"
+BASIS_LOCAL = "local-evidence"
+
+#: What actually reached the model, as opposed to what ran.
+REP_FULL = "full"
+REP_COMPACTED = "compacted"
+REP_REFERENCE = "reference"
+
+
 @dataclass
 class Delivery:
-    """One payload delivered to a session."""
+    """One content exposure: not "this command ran", but "this representation reached the model".
+
+    The distinction is the point of 06.2. A command running tells us a file was read; it does not tell us the model saw
+    it, and the same hash of a source file establishes nothing on its own. A record exists only when this path actually
+    delivered bytes, and it says which bytes: the representation that went out, the event that produced it, the
+    operation contract, the session/request/turn, the source and policy versions, whether recovery is still possible,
+    and whether the earlier content is still available - with `UNKNOWN` as the honest default when the host does not
+    say.
+    """
 
     session_id: str
     content_hash: str
@@ -75,6 +102,55 @@ class Delivery:
     command: str = ""
     sequence: int = 0
     at: float = field(default_factory=time.time)
+    # -- exposure (06.2)
+    exposure_id: str = ""
+    event_ids: Tuple[str, ...] = ()
+    producer: str = ""                     # what produced the content: "wrapper", "hook", "mcp"
+    operation_contract: str = ""           # the operation as recorded, e.g. "Bash: pytest -q"
+    representation: str = REP_FULL         # what actually reached the model
+    request_id: str = ""
+    turn: int = 0
+    availability: str = UNKNOWN
+    availability_basis: str = BASIS_ASSUMED
+    source_version: str = ""
+    policy_version: str = ""
+    recovery: str = ""                     # the recovery route (artifact handle) when one exists
+    unknown_or_pruned: bool = True         # true until the host says otherwise
+
+    def __post_init__(self) -> None:
+        if not self.exposure_id:
+            self.exposure_id = "hb-x-" + hashlib.sha256(
+                f"{self.session_id}\x1f{self.content_hash}\x1f{self.sequence}".encode("utf-8")).hexdigest()[:16]
+
+    @property
+    def usable_for_reference(self) -> bool:
+        """A reference is only usable when the earlier content is known to still be there.
+
+        `UNKNOWN` is not a yes: a reference to content the model may no longer have costs a turn to discover, so an
+        unproven availability emits the original instead. Recovery is checked separately by the host contract.
+        """
+        return self.availability == AVAILABLE
+
+    def describe(self) -> Dict[str, object]:
+        """The auditable record, safe to log: no path, no account, no raw host id."""
+        return {
+            "exposure": self.exposure_id,
+            "session": self.session_id,
+            "hash": self.content_hash[:16],
+            "chars": self.chars,
+            "producer": self.producer,
+            "operation": self.operation_contract or self.command,
+            "representation": self.representation,
+            "event_ids": list(self.event_ids),
+            "request": self.request_id,
+            "turn": self.turn,
+            "availability": self.availability,
+            "availability_basis": self.availability_basis,
+            "source_version": self.source_version,
+            "policy_version": self.policy_version,
+            "recovery": self.recovery,
+            "unknown_or_pruned": self.unknown_or_pruned,
+        }
 
 
 def content_hash(text: str) -> str:
@@ -160,15 +236,33 @@ class SessionStore:
         for entry in raw.get("deliveries", []):
             try:
                 record = Delivery(entry["session_id"], entry["content_hash"], int(entry["chars"]),
-                                  entry.get("command", ""), int(entry.get("sequence", 0)), float(entry.get("at", 0.0)))
+                                  entry.get("command", ""), int(entry.get("sequence", 0)), float(entry.get("at", 0.0)),
+                                  exposure_id=str(entry.get("exposure_id") or ""),
+                                  event_ids=tuple(entry.get("event_ids") or ()),
+                                  producer=str(entry.get("producer") or ""),
+                                  operation_contract=str(entry.get("operation_contract") or ""),
+                                  representation=str(entry.get("representation") or REP_FULL),
+                                  request_id=str(entry.get("request_id") or ""),
+                                  turn=int(entry.get("turn") or 0),
+                                  availability=str(entry.get("availability") or UNKNOWN),
+                                  availability_basis=str(entry.get("availability_basis") or BASIS_ASSUMED),
+                                  source_version=str(entry.get("source_version") or ""),
+                                  policy_version=str(entry.get("policy_version") or ""),
+                                  recovery=str(entry.get("recovery") or ""),
+                                  unknown_or_pruned=bool(entry.get("unknown_or_pruned", True)))
             except (KeyError, TypeError, ValueError):
                 continue
             self._records.setdefault(record.session_id, []).append((record, entry.get("text", "")))
 
     def save(self) -> None:
-        payload = {"deliveries": [
+        payload = {"version": 2, "deliveries": [
             {"session_id": r.session_id, "content_hash": r.content_hash, "chars": r.chars, "command": r.command,
-             "sequence": r.sequence, "at": r.at, "text": text}
+             "sequence": r.sequence, "at": r.at, "text": text,
+             "exposure_id": r.exposure_id, "event_ids": list(r.event_ids), "producer": r.producer,
+             "operation_contract": r.operation_contract, "representation": r.representation,
+             "request_id": r.request_id, "turn": r.turn, "availability": r.availability,
+             "availability_basis": r.availability_basis, "source_version": r.source_version,
+             "policy_version": r.policy_version, "recovery": r.recovery, "unknown_or_pruned": r.unknown_or_pruned}
             for records in self._records.values() for r, text in records]}
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -181,13 +275,42 @@ class SessionStore:
     def delivered(self, session_id: str) -> List[Tuple[Delivery, str]]:
         return list(self._records.get(session_id, ()))
 
-    def record(self, session_id: str, text: str, command: str = "") -> Delivery:
+    def record(self, session_id: str, text: str, command: str = "", *, event_ids: Sequence[str] = (),
+               producer: str = "", operation_contract: str = "", representation: str = REP_FULL,
+               request_id: str = "", turn: int = 0, source_version: str = "", policy_version: str = "",
+               recovery: str = "", availability: str = UNKNOWN, availability_basis: str = BASIS_ASSUMED) -> Delivery:
+        """Record that this representation reached the model. Availability is `UNKNOWN` unless a caller proves it."""
         existing = self._records.setdefault(session_id, [])
-        record = Delivery(session_id, content_hash(text), len(text), command, len(existing) + 1)
+        record = Delivery(session_id, content_hash(text), len(text), command, len(existing) + 1,
+                          event_ids=tuple(event_ids), producer=producer,
+                          operation_contract=operation_contract or command, representation=representation,
+                          request_id=request_id, turn=turn, availability=availability,
+                          availability_basis=availability_basis, source_version=source_version,
+                          policy_version=policy_version, recovery=recovery,
+                          unknown_or_pruned=(availability != AVAILABLE))
         existing.append((record, text[:self.TEXT_LIMIT]))
         if len(existing) > self.MAX_DELIVERIES:
             del existing[:len(existing) - self.MAX_DELIVERIES]
         return record
+
+    def exposures(self, session_id: str) -> List[Delivery]:
+        """Every exposure this session recorded, in order. The audit surface for a delivery."""
+        return [r for r, _text in self._records.get(session_id, ())]
+
+    def mark_unavailable(self, session_id: str, exposure_id: str, availability: str = UNAVAILABLE,
+                         basis: str = BASIS_LOCAL) -> bool:
+        """Record that an earlier exposure is no longer available. The record itself is never deleted.
+
+        The obligation to retain the facts survives eviction: the hash, sizes, producer, operation and versions stay,
+        and only the availability changes, so a later reference can be declined for the right reason.
+        """
+        for record, _text in self._records.get(session_id, ()):
+            if record.exposure_id == exposure_id:
+                record.availability = availability
+                record.availability_basis = basis
+                record.unknown_or_pruned = True
+                return True
+        return False
 
 
 def decide(text: str, session_id: Optional[str], store: Optional[SessionStore], contract: HostContract,
@@ -206,6 +329,12 @@ def decide(text: str, session_id: Optional[str], store: Optional[SessionStore], 
                                "tolerance and retention are all required)")
     if kind in (SIMILAR, CHANGED):
         return Decision(kind, EMIT_ORIGINAL, text, reason="the content differs from what was delivered")
+    if not earlier.usable_for_reference:
+        # 06.2: the earlier content's availability is unknown or it was pruned. A reference would send the model to
+        # something that may no longer be there, so the original goes out and the reason names the availability.
+        return Decision(kind, EMIT_ORIGINAL, text,
+                        reason=f"the earlier delivery's availability is {earlier.availability} "
+                               f"({earlier.availability_basis}), so a reference is not safe")
     if kind == SOURCE_READ:
         # A repeat read is the agent checking whether the file changed; the reference must say so, and must not claim
         # the content is unchanged without having compared it (it was compared: the hash matched).
@@ -227,7 +356,9 @@ def decide(text: str, session_id: Optional[str], store: Optional[SessionStore], 
                     reason="identical payload already delivered and the host supports references")
 
 
-def apply(payload: str, session_id: str, config, store=None, command: str = "") -> Tuple[str, Decision]:
+def apply(payload: str, session_id: str, config, store=None, command: str = "", *, event_ids: Sequence[str] = (),
+          producer: str = "", representation: str = REP_FULL, request_id: str = "", turn: int = 0,
+          source_version: str = "", policy_version: str = "", recovery: str = "") -> Tuple[str, Decision]:
     """Record a delivery and return what to emit: a reference when the host contract allows one, else the payload.
 
     This is the one place the wrapper and the hook path both call, so the gate cannot drift between them. Every
@@ -245,7 +376,17 @@ def apply(payload: str, session_id: str, config, store=None, command: str = "") 
             retains_delivered_content=bool(getattr(config, "host_retains_delivered", False)),
         )
         decision = decide(payload, session_id, deliveries, contract, command=command)
-        deliveries.record(session_id, payload, command=command)
+        # The host contract's retention statement is the only evidence of availability this product has. When the host
+        # has not said it keeps earlier content, the exposure is recorded as UNKNOWN rather than assumed available.
+        availability = AVAILABLE if contract.retains_delivered_content else UNKNOWN
+        basis = BASIS_HOST if contract.retains_delivered_content else BASIS_ASSUMED
+        emitted = decision.payload if decision.action == REFERENCE else payload
+        deliveries.record(session_id, payload, command=command, event_ids=event_ids, producer=producer,
+                          representation=(REP_REFERENCE if decision.action == REFERENCE else representation),
+                          request_id=request_id, turn=turn, source_version=source_version,
+                          policy_version=policy_version, recovery=recovery, availability=availability,
+                          availability_basis=basis)
+        del emitted
         deliveries.save()
     except Exception:  # noqa: BLE001 - a dedup failure must cost nothing
         return payload, Decision(CHANGED, EMIT_ORIGINAL, payload, reason="deduplication unavailable")
