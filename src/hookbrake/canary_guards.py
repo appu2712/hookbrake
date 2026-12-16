@@ -150,3 +150,54 @@ def preflight(events: Sequence[dict], task_command: str, *, arm: str) -> Dict[st
     return {"arm": arm, "hook_loaded": loaded.ok, "hook_reason": loaded.reason,
             "task_output_ok": selection.ok, "task_output_reason": selection.reason,
             "task_output_chars": len(output), "valid": loaded.ok and selection.ok}
+
+def model_calls(events: Sequence[dict]) -> Dict[str, object]:
+    """Model round trips implied by an event stream, and what it was counted from.
+
+    The hosts do not report a request count, so this is derived rather than read: every tool call the model makes
+    requires a further request to carry the result back, so round trips are one initial request plus one per tool call.
+    That makes it a lower bound on requests (a request that produced no tool call and no final answer is invisible) and
+    an exact count of the model's turns through the tool loop, which is the thing a wrapper can change.
+
+    Reported as ``{"calls": int, "tool_calls": int, "basis": str}``. Never mix it with a host-reported figure without
+    saying which is which.
+    """
+    tool_calls = 0
+    kinds: List[str] = []
+    for event in events:
+        item = event.get("item") or {}
+        itype = item.get("type") or ""
+        if itype in ("command_execution", "mcp_tool_call", "file_change", "web_search"):
+            if event.get("type") in ("item.completed", "item.started") or "type" not in event:
+                # count each item once: prefer completed, fall back to started when the host emits only one
+                kinds.append(itype)
+        elif event.get("type") == "tool.call":
+            kinds.append("tool.call")
+    completed = [e for e in events if (e.get("item") or {}).get("type") in
+                 ("command_execution", "mcp_tool_call", "file_change", "web_search") and e.get("type") == "item.completed"]
+    started_only = [e for e in events if (e.get("item") or {}).get("type") in
+                    ("command_execution", "mcp_tool_call", "file_change", "web_search") and e.get("type") == "item.started"]
+    if completed:
+        tool_calls = len(completed)
+    else:
+        tool_calls = len(started_only) or len(kinds)
+    return {"calls": 1 + tool_calls, "tool_calls": tool_calls,
+            "basis": "one initial request plus one per completed tool call, derived from the event stream (the host "
+                     "reports tokens, not requests)"}
+
+
+def canary_gate(positive: Guard, negative: Guard, *, arm: str) -> Guard:
+    """The gate every benchmark arm must pass before any allowance is spent on it.
+
+    A positive canary proves the intended mechanism reached the model: the wrapped arm's model-visible output carries
+    the wrapper's own marker and differs from the native output. A negative canary proves the arm does not fire when it
+    should not: a command the product must leave alone comes back byte-identical.
+
+    Both are required. An arm that fails either is BLOCKED, not "a null result", and no further run in that arm is
+    authorised until it passes.
+    """
+    if not positive.ok:
+        return Guard(False, f"BLOCKED: {arm} positive canary failed - {positive.reason}")
+    if not negative.ok:
+        return Guard(False, f"BLOCKED: {arm} negative canary failed - {negative.reason}")
+    return Guard(True, f"{arm} canaries passed: mechanism reached the model, and the control stayed inert")
