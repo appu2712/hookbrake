@@ -1,0 +1,27 @@
+{
+ "debug-large-test-log": [
+  "SAME",
+  7,
+  7
+ ],
+ "explore-build-log": [
+  "SAME",
+  7,
+  7
+ ],
+ "small-decisive-error": [
+  "SAME",
+  7,
+  7
+ ],
+ "short-output": [
+  "SAME",
+  7,
+  7
+ ],
+ "full-output-required": [
+  "SAME",
+  7,
+  7
+ ]
+}
