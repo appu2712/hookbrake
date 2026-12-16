@@ -271,6 +271,43 @@ def _omission_statement(count: int, handle: str, payload: str) -> str:
             % (count, handle))
 
 
+def apply_safety_standard(payload: str, *, facts_verified: Optional[bool], note: str, handle: Optional[str],
+                          standard: str) -> Tuple[Optional[str], str, Optional[int]]:
+    """Apply one safety standard to one candidate. The single place the standard is applied.
+
+    It exists because of a real defect: the evaluation harness compared the controller, held to
+    `declared-class-with-count`, against simple strategies held only to `declared-class`. The comparator kept the
+    characters the controller had to spend on its omission statement, so the comparison was unfair by construction.
+    With one function doing the work, a comparator cannot be held to a different standard than the controller without
+    changing the code that applies both.
+
+    It takes the fact-verification result rather than computing it, so the caller's own verifier stays authoritative:
+    this function decides what the standard *does* with a verdict, never what the verdict is.
+
+    Returns `(payload, reason, stated_count)`: the payload to emit (or `None` and the reason it is not admissible),
+    and how many facts the payload states it left out, which is `None` when nothing was left out.
+    """
+    if standard not in SAFETY_STANDARDS:
+        return None, "invalid_safety_standard:" + str(standard), None
+    if standard == "declared-class":
+        return payload, "admitted: the recovery route verifies; the omission is not stated", None
+    # `facts_verified` is tri-state and the difference matters: True means the facts were checked and all survived,
+    # False means the check ran and facts were lost, and None means the check does not apply to this route (an
+    # artifact-recoverable candidate whose facts were never compared). Only False is an omission.
+    if standard == "facts-preserved":
+        if facts_verified is False:
+            return None, "rejected: " + str(note or "diagnostic facts were not preserved"), None
+        return payload, "admitted: no fact loss was found", None
+    # declared-class-with-count
+    if facts_verified is not False:
+        return payload, "admitted: nothing was left out", None
+    count = _missing_fact_count(str(note))
+    if count is None or not handle:
+        return None, "cannot_state_the_omission_count", None
+    statement = _omission_statement(count, str(handle), payload)
+    return payload.rstrip("\n") + "\n" + statement + "\n", "admitted: stated_omission:%d_facts" % count, count
+
+
 def _post_gates(row: Dict[str, Any], strategy: Strategy) -> List[Gate]:
     """The constraints this module establishes itself, filled from the verification result."""
     gates: List[Gate] = []
@@ -400,15 +437,17 @@ def decide(
         gates = caller_gates(ctx, strategy) + _post_gates(best, strategy)
         stated: Optional[int] = None
         reasons = ["verified_saving:%d_chars_via_%s" % (best["saving_chars"], best["route"])]
-        if safety_standard == "declared-class-with-count" and best.get("facts_verified") is False:
-            # The omission must be stated, not silent: a count and the recovery route travel with the payload.
-            count = _missing_fact_count(str(best.get("note", "")))
-            if count is None or not best.get("handle"):
-                return decline("cannot_state_the_omission_count", rejected=rejected, candidates=candidates)
-            statement = _omission_statement(count, str(best["handle"]), payload)
-            payload = payload.rstrip("\n") + "\n" + statement + "\n"
-            stated = count
-            reasons.append("stated_omission:%d_facts" % count)
+        # The standard is applied here and nowhere else, so the same function decides the comparator's fate in the
+        # evaluation harness. See apply_safety_standard for the defect that made this necessary.
+        adjusted, standard_reason, standard_count = apply_safety_standard(
+            payload, facts_verified=best.get("facts_verified"), handle=best.get("handle"),
+            note=str(best.get("note", "")), standard=safety_standard)
+        if adjusted is None:
+            return decline(standard_reason, rejected=rejected, candidates=candidates)
+        payload = adjusted
+        if standard_count is not None:
+            stated = standard_count
+            reasons.append(standard_reason.replace("admitted: ", ""))
         return Choice(action="choose", strategy=best["strategy"], payload=payload, emitted=original,
                       reasons=reasons, gates=gates, rejected=rejected, candidates=candidates, shadow=True, mode=mode,
                       stated_count=stated,

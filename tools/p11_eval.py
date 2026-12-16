@@ -67,19 +67,38 @@ def _simple(strategy: str, text: str, artifacts_dir: Path, standard: str = "decl
             stored = read_handle(res.handle, search_dirs(artifacts_dir))
             ok = stored == text
             note = "stored original matches" if ok else "stored original missing or differs"
-            if ok and standard == "facts-preserved":
-                # the comparator is held to the same standard as the controller, or the comparison is unfair
-                facts_ok, facts_note = invariants.verify("diagnostic-facts", text, res.text)
-                ok = facts_ok
-                note += "; " + facts_note
-            return {"payload": res.text, "verified": ok, "route": "artifact-recoverable", "note": note}
+            facts_ok, facts_note = invariants.verify("diagnostic-facts", text, res.text)
+            # The comparator goes through the same standard function the controller does, so it cannot keep the
+            # characters the controller must spend on an omission statement. That asymmetry is what made cohort 4's
+            # primary condition fail by 110 characters on one file.
+            adjusted, reason, _stated = ctl.apply_safety_standard(
+                res.text, facts_verified=facts_ok, note=facts_note, handle=res.handle, standard=standard)
+            if adjusted is None:
+                # Reported as a candidate that failed its standard, not dropped: a dropped candidate makes the check
+                # look inert, and the harness has to show what the standard refused.
+                return {"payload": res.text, "verified": False, "route": "artifact-recoverable",
+                        "note": note + "; refused by the standard: " + reason}
+            if not ok:
+                return {"payload": res.text, "verified": False, "route": "artifact-recoverable", "note": note}
+            return {"payload": adjusted, "verified": True, "route": "artifact-recoverable",
+                    "note": note + "; " + reason}
         facts_ok, facts_note = invariants.verify("diagnostic-facts", text, res.text)
-        return {"payload": res.text, "verified": facts_ok, "route": "diagnostic-facts", "note": facts_note}
+        adjusted, reason, _stated = ctl.apply_safety_standard(
+            res.text, facts_verified=facts_ok, note=facts_note, handle=None, standard=standard)
+        if adjusted is None:
+            return {"payload": res.text, "verified": False, "route": "diagnostic-facts",
+                    "note": "refused by the standard: " + reason}
+        return {"payload": adjusted, "verified": True, "route": "diagnostic-facts", "note": reason}
     if strategy == "diagnostics-events":
         for name, payload in diagnostics.candidates(text):
             if name == "diagnostics-events":
                 ok, note = invariants.verify("diagnostic-facts", text, payload)
-                return {"payload": payload, "verified": ok, "route": "diagnostic-facts", "note": note}
+                adjusted, reason, _stated = ctl.apply_safety_standard(
+                    payload, facts_verified=ok, note=note, handle=None, standard=standard)
+                if adjusted is None:
+                    return {"payload": payload, "verified": False, "route": "diagnostic-facts",
+                            "note": "refused by the standard: " + reason}
+                return {"payload": adjusted, "verified": True, "route": "diagnostic-facts", "note": reason}
         return None
     return None
 
