@@ -94,4 +94,4 @@ def scan_text(text: str, max_chars: int = 0) -> SecretScanResult:
 def warning_for(res: SecretScanResult, source: str = "tool output") -> str:
     kinds = sorted(set(res.findings))
     return (f"[hookbrake] Possible unprefixed secret(s) in {source}: {len(res.findings)} match(es) ({'; '.join(kinds[:3])}). "
-            "Heuristic, may be a false positive. Not redacted. Do not repeat these values in files, commits or messages.")
+            "Heuristic, may be a false positive. This warning does not replace redaction. Do not repeat these values in files, commits or messages.")

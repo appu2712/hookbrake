@@ -770,16 +770,6 @@ def run_wrapped_command(
     if threshold is not None:
         cfg.compact_threshold_chars = threshold
     store = _open_state_store(cfg, resolved_cwd)
-    if store is None:
-        # Fail open, loudly. A wrapper that cannot record its own state must still run the user's command: the
-        # alternative, which shipped until this was found, was an error line and a command that never ran. Inside a
-        # host sandbox the home directory is usually not writable, which is exactly the case this fallback is for.
-        from .config import fallback_state_dir as _fb
-        sys.stderr.write("[hookbrake] state store unavailable (tried "
-                         f"'{cfg.db_path}' and '{_fb(resolved_cwd)}'); "
-                         "running the command unwrapped, exit code and output passed through unchanged\n")
-        return _run_unwrapped(cmd, resolved_cwd)
-
     cmd_str = subprocess.list2cmdline(cmd) if os.name == "nt" else " ".join(cmd)
     event = HookEvent(
         harness=HarnessType.GENERIC,
@@ -792,12 +782,24 @@ def run_wrapped_command(
 
     fw = check_pre_tool_firewall(event, cfg)
     if not fw.allowed:
-        store.record_metric(session_id, "firewall_blocked", reason=fw.rule_id)
+        if store is not None:
+            store.record_metric(session_id, "firewall_blocked", reason=fw.rule_id)
         sys.stderr.write(fw.reason + "\n")
         return 2
 
     if fw.action == "warn" and fw.rule_id == "package-not-found":
         sys.stderr.write(fw.reason + "\n")
+
+    # Only stateful optimization/accounting fail open. The stateless firewall has already run.
+    if store is None:
+        # Fail open, loudly. A wrapper that cannot record its own state must still run the user's command: the
+        # alternative, which shipped until this was found, was an error line and a command that never ran. Inside a
+        # host sandbox the home directory is usually not writable, which is exactly the case this fallback is for.
+        from .config import fallback_state_dir as _fb
+        sys.stderr.write("[hookbrake] state store unavailable (tried "
+                         f"'{cfg.db_path}' and '{_fb(resolved_cwd)}'); "
+                         "running the command unwrapped, exit code and output passed through unchanged\n")
+        return _run_unwrapped(cmd, resolved_cwd)
 
     from .caps import check_caps
     from .features import run_feature

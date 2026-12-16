@@ -505,7 +505,7 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
     secrets_count = 0
     secret_warning = ""
     if config.redact_secrets:
-        red = redact_secrets(text, strict=config.strict_policy)
+        red = redact_secrets(text, strict=_strict_redaction(config))
         text = red.text
         secrets_count = red.count
         if secrets_count > 0:
@@ -1160,6 +1160,8 @@ def _handle_wrap(args: argparse.Namespace) -> int:
 
 
 def _handle_stats(args: argparse.Namespace) -> int:
+    from .migration import MigrationError, NewerStateError
+
     cfg = load_config()
     if not cfg.db_path.exists():
         stats = {
@@ -1176,7 +1178,7 @@ def _handle_stats(args: argparse.Namespace) -> int:
     else:
         try:
             stats = StateStore(cfg.db_path).get_lifetime_stats()
-        except sqlite3.Error as exc:
+        except (sqlite3.Error, MigrationError, NewerStateError) as exc:
             sys.stderr.write(f"[hookbrake] Error: cannot read state store at '{cfg.db_path}': {exc}\n")
             return 1
     if args.json:
@@ -1716,7 +1718,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_led.add_argument("--price-per-mtok", type=float, default=None, help="Your own list price per million input tokens, for an estimated saving figure. Omit for tokens only.")
     p_led.add_argument("--json", action="store_true")
 
-    p_ask = sub.add_parser("ask", help="Answer a repository question in one call (where is X defined, callers of X, what breaks if X changes).", description="Answer a repository question in one call (where is X defined, callers of X, what breaks if X changes).")
+    p_ask = sub.add_parser("ask", help="Answer a repository question (definition, lexical callers, import hints, or reach module.Class.method from module.entry with mode).", description="Answer a repository question (definition, lexical callers, import hints, or reach module.Class.method from module.entry with mode).")
     p_ask.add_argument("query", nargs="+", help="The question, in words.")
     p_ask.add_argument("--root", default=".", help="Repository root (default: the current directory).")
     p_wrap = sub.add_parser("wrap", help="Run any command with HookBrake firewall, loop breaker, redactor, and compactor.", description="Run any command with HookBrake firewall, loop breaker, redactor, and compactor.")

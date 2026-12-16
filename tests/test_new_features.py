@@ -826,7 +826,8 @@ class SecretScanTests(Base):
         self.assertNotIn("unprefixed", out + err)
 
     def test_warns_without_editing_or_leaking_value(self):
-        self.write_cfg("secret_scan = true\n")
+        # Exercise the advisory scanner alone, independently of the strict output redactor.
+        self.write_cfg("secret_scan = true\nstrict_redaction = false\n")
         code, out, err = _run_hook(self.home, _post("cat x", self.PW, cwd=str(self.cwd)))
         self.assertEqual(code, 0)
         self.assertIn("unprefixed", out)

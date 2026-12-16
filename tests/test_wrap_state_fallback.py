@@ -67,3 +67,16 @@ def test_when_no_store_can_be_opened_at_all_it_runs_unwrapped_and_says_so(tmp_pa
     assert rc == 0
     assert "still-runs" in err.out
     assert "running the command unwrapped" in err.err
+
+
+def test_unavailable_store_does_not_skip_stateless_firewall(monkeypatch, tmp_path, capsys):
+    from hookbrake import wrapper
+    from hookbrake.firewall import FirewallResult
+    monkeypatch.setattr(wrapper, '_open_state_store', lambda *_: None)
+    monkeypatch.setattr(wrapper, 'check_pre_tool_firewall',
+                        lambda *_: FirewallResult(False, 'deny', 'synthetic refusal', 'test-policy'))
+    def unexpected(*_):
+        raise AssertionError('a refused command was dispatched')
+    monkeypatch.setattr(wrapper, '_run_unwrapped', unexpected)
+    assert wrapper.run_wrapped_command(['echo','ordinary test input'],cwd=str(tmp_path))==2
+    assert 'synthetic refusal' in capsys.readouterr().err

@@ -8,14 +8,16 @@ This module adds the three things that were missing:
 
 * a recorded schema version, so a file states what it is rather than being inferred from its columns,
 * a backup taken before any change, with the version and time in the name,
-* a migration that rolls itself back to that backup if any step fails, and a restore that is exercised by a test.
+* a transactional migration that rolls back if any step fails, and a restore that is exercised by a test.
 
 A file written by a **newer** version is never opened for writing: a downgrade is refused with the version named, because
 silently running an old schema against a new file is how state gets corrupted.
 """
 from __future__ import annotations
 
-import shutil
+import os
+import tempfile
+from contextlib import closing
 import sqlite3
 import time
 from pathlib import Path
@@ -26,7 +28,7 @@ STATE_SCHEMA_VERSION = 2
 
 
 class MigrationError(RuntimeError):
-    """A migration could not be completed and the file was restored from its backup."""
+    """A migration or operator restore could not be completed safely."""
 
 
 class NewerStateError(RuntimeError):
@@ -39,48 +41,63 @@ def _connect(path: Path) -> sqlite3.Connection:
     return conn
 
 
+def _schema_version(conn: sqlite3.Connection) -> int:
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'").fetchone():
+        return 0
+    got = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+    return int(got[0]) if got else 0
+
+
+def _read_only(path: Path) -> sqlite3.Connection:
+    return sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=5.0)
+
+
 def schema_version(path: Path) -> int:
-    """The version the file records, 0 when it records none (a pre-versioning file), -1 when it is not a database."""
+    """Recorded version; 0 for missing or legacy, -1 for unreadable/malformed."""
     p = Path(path)
     if not p.exists():
         return 0
     try:
-        conn = _connect(p)
-    except sqlite3.Error:
-        return -1
-    try:
-        row = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name='meta'").fetchone()
-        if not row:
-            return 0
-        got = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
-        return int(got[0]) if got else 0
+        with closing(_read_only(p)) as conn:
+            return _schema_version(conn)
     except (sqlite3.Error, ValueError):
-        return 0
-    finally:
-        conn.close()
+        return -1
 
 
-def backup(path: Path) -> Path:
-    """Copy the database beside itself with its version and a timestamp in the name. Returns the backup path."""
-    p = Path(path)
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    version = schema_version(p)
-    dest = p.with_name(f"{p.name}.v{version}.{stamp}.bak")
-    shutil.copy2(p, dest)
+def _snapshot(path: Path, directory: Path, prefix: str, suffix: str) -> Path:
+    fd, name = tempfile.mkstemp(dir=directory, prefix=prefix, suffix=suffix)
+    os.close(fd)
+    dest = Path(name)
+    try:
+        with closing(_read_only(path)) as source, closing(_connect(dest)) as target:
+            source.backup(target)
+            if target.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
+                raise MigrationError('snapshot integrity check failed')
+    except BaseException:
+        dest.unlink(missing_ok=True)
+        raise
     return dest
 
 
+def backup(path: Path) -> Path:
+    """Create a private SQLite snapshot, including committed WAL rows."""
+    p = Path(path)
+    stamp = time.strftime('%Y%m%d-%H%M%S')
+    return _snapshot(p, p.parent, f'{p.name}.v{schema_version(p)}.{stamp}.', '.bak')
+
+
 def restore(backup_path: Path, path: Path) -> None:
-    """Put a backup back in place, removing any WAL siblings that would otherwise replay over it."""
+    """Operator-only restore into an offline destination; refuse extant WAL sidecars."""
     b, p = Path(backup_path), Path(path)
-    if not b.exists():
-        raise MigrationError(f"no backup at {b}")
-    shutil.copy2(b, p)
-    for suffix in ("-wal", "-shm"):
-        sibling = Path(str(p) + suffix)
-        if sibling.exists():
-            sibling.unlink()
+    if not b.is_file() or b.resolve() == p.resolve():
+        raise MigrationError('missing or invalid restore source')
+    if any(os.path.lexists(str(p) + suffix) for suffix in ('-wal', '-shm', '-journal')):
+        raise MigrationError('stop all writers; preserve sidecars and restore to a separate scratch path')
+    scratch = _snapshot(b, p.parent, '.state-restore-', '.tmp')
+    try:
+        os.replace(scratch, p)
+    finally:
+        scratch.unlink(missing_ok=True)
 
 
 def _set_version(conn: sqlite3.Connection, version: int) -> None:
@@ -114,40 +131,36 @@ MIGRATIONS: List[Tuple[int, Callable[[sqlite3.Connection], None]]] = [(1, _migra
 
 
 def migrate(path: Path, *, take_backup: bool = True) -> Dict[str, object]:
-    """Bring a state file up to `STATE_SCHEMA_VERSION`, with a backup and a rollback on failure.
-
-    Returns a record of what happened, including whether a backup was taken and what version the file was before.
-    """
+    """Upgrade in a SQLite transaction. Failure rolls back without replacing the active file."""
     p = Path(path)
     before = schema_version(p)
-    if before == -1:
-        raise MigrationError(f"{p} is not a readable sqlite database")
+    if before < 0:
+        raise MigrationError('unreadable state or malformed version')
     if before > STATE_SCHEMA_VERSION:
-        raise NewerStateError(
-            f"{p} records schema version {before}; this build writes {STATE_SCHEMA_VERSION} and will not downgrade it")
-    record: Dict[str, object] = {"path": str(p), "before": before, "after": before, "backup": None, "applied": []}
+        raise NewerStateError(f'state version {before} exceeds supported version {STATE_SCHEMA_VERSION}')
+    record = dict(path=str(p), before=before, after=before, backup=None, applied=[])
     if before == STATE_SCHEMA_VERSION:
         return record
-    backup_path: Optional[Path] = None
-    if take_backup and p.exists():
-        backup_path = backup(p)
-        record["backup"] = str(backup_path)
-    conn = _connect(p)
-    try:
-        with conn:
+    existed = p.exists() and p.stat().st_size > 0
+    with closing(_connect(p)) as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        try:
+            before = _schema_version(conn)  # re-check while owning the writer lock
+            if before > STATE_SCHEMA_VERSION:
+                raise NewerStateError(f'state version {before} exceeds supported version {STATE_SCHEMA_VERSION}')
+            record.update(before=before, after=before)
+            if before < STATE_SCHEMA_VERSION and take_backup and existed:
+                record['backup'] = str(backup(p))
             for version, step in MIGRATIONS:
-                if version <= before:
-                    continue
-                step(conn)
-                record["applied"].append(version)  # type: ignore[union-attr]
+                if version > before:
+                    step(conn)
+                    record['applied'].append(version)
             conn.commit()
-    except Exception as exc:  # noqa: BLE001 - any failure is a rollback, not a half-migrated file
-        conn.close()
-        if backup_path is not None:
-            restore(backup_path, p)
-            raise MigrationError(f"migration failed ({exc}); restored from {backup_path}") from exc
-        raise MigrationError(f"migration failed ({exc}) and no backup was available") from exc
-    else:
-        conn.close()
-    record["after"] = schema_version(p)
+        except NewerStateError:
+            conn.rollback()
+            raise
+        except Exception as exc:
+            conn.rollback()
+            raise MigrationError(f'migration rolled back; snapshot retained: {bool(record["backup"])}') from exc
+    record['after'] = schema_version(p)
     return record

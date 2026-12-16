@@ -84,7 +84,7 @@ def _reps_path(state_dir: Path, session_id: str, cwd: str, cmd_str: str) -> Path
 def bump_repeats(state_dir: Path, session_id: str, cwd: str, cmd_str: str) -> int:
     """Increment and return the count of consecutive identical failing runs (1 on the first repeat)."""
     try:
-        state_dir.mkdir(parents=True, exist_ok=True)
+        state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         p = _reps_path(state_dir, session_id, cwd, cmd_str)
         n = 0
         if p.exists():
@@ -115,7 +115,7 @@ def load_previous(state_dir: Path, session_id: str, cwd: str, cmd_str: str) -> O
 
 def save_current(state_dir: Path, session_id: str, cwd: str, cmd_str: str, sigs: Optional[Dict[str, str]]) -> None:
     try:
-        state_dir.mkdir(parents=True, exist_ok=True)
+        state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         p = _state_path(state_dir, session_id, cwd, cmd_str)
         if sigs is None:
             p.unlink(missing_ok=True)  # own state file only; a pass or non-pytest run resets the baseline
