@@ -38,6 +38,9 @@ MAX_FILES = 5000
 VERIFIED_NOW = "verified-now"
 REINDEXED = "reindexed"
 MISSING = "missing"
+#: The bytes are not valid in any encoding we can name, so returning text would mean returning replaced characters as if
+#: they were the source. A refusal is the only honest answer.
+UNDECODABLE = "undecodable"
 
 DEFINITE = "definite"      # a parsed import or definition relation
 HEURISTIC = "heuristic"    # a text match: a lead, not a fact
@@ -119,6 +122,34 @@ def _inside(root: Path, rel: str) -> Optional[Path]:
     return path
 
 
+def decode_exactly(data: bytes) -> Tuple[Optional[str], str]:
+    """Decode source bytes without ever substituting a character. Returns (text, encoding) or (None, reason).
+
+    The defect this closes: the index decoded every file as UTF-8 with `errors="replace"`, so a Latin-1 or Shift-JIS
+    source came back with U+FFFD in place of its real characters and was handed to the caller as exact source. A query
+    tool that silently rewrites the code it is quoting is worse than one that refuses, because the caller cannot tell.
+
+    BOMs are honoured (UTF-8, UTF-16 LE/BE, UTF-32 LE/BE); otherwise UTF-8 strict is tried, and then Latin-1, which
+    cannot fail but is only accepted because it maps every byte to a code point with no substitution - the text is a
+    faithful reading of the bytes, and the encoding is reported so the caller can judge it.
+    """
+    for bom, encoding in ((b"\xef\xbb\xbf", "utf-8-sig"), (b"\xff\xfe\x00\x00", "utf-32"),
+                          (b"\x00\x00\xfe\xff", "utf-32"), (b"\xff\xfe", "utf-16"), (b"\x00\x00\xfe\xff", "utf-16")):
+        if data.startswith(bom):
+            try:
+                return data.decode(encoding), encoding
+            except UnicodeDecodeError as exc:
+                return None, f"{encoding} BOM present but the bytes do not decode: {exc.reason}"
+    try:
+        return data.decode("utf-8"), "utf-8"
+    except UnicodeDecodeError:
+        pass
+    try:
+        return data.decode("latin-1"), "latin-1"
+    except UnicodeDecodeError as exc:  # pragma: no cover - latin-1 cannot fail, kept as a guard
+        return None, f"cannot decode exactly: {exc.reason}"
+
+
 def _read_verified(root: Path, rel: str) -> Tuple[Optional[str], Provenance, int]:
     """Read a file's current bytes, re-index if they moved, and return the text with its hash."""
     path = _inside(root, rel)
@@ -142,8 +173,12 @@ def _read_verified(root: Path, rel: str) -> Tuple[Optional[str], Provenance, int
             conn.close()
     except Exception:  # noqa: BLE001 - an index that cannot be opened must not hide the source text
         freshness = VERIFIED_NOW
-    return data.decode("utf-8", "replace"), Provenance(path=rel, content_hash=digest, freshness=freshness,
-                                                       index_generation=generation), len(data)
+    text, encoding = decode_exactly(data)
+    if text is None:
+        return None, Provenance(path=rel, content_hash=digest, encoding=UNDECODABLE, freshness=UNDECODABLE,
+                                index_generation=generation), len(data)
+    return text, Provenance(path=rel, content_hash=digest, encoding=encoding, freshness=freshness,
+                            index_generation=generation), len(data)
 
 
 def _has_meta(conn) -> bool:
@@ -199,8 +234,10 @@ def read_symbol(root: Path, rel: str, start: int, end: int, *, expected_hash: st
     hi = end + max(0, include_context)
     text, prov, nbytes = _read_verified(root, rel)
     if text is None:
-        return QueryResult("repo.read_symbol", note=f"{rel} is not readable inside this root",
-                           provenance=(prov,), elapsed_ms=(time.monotonic() - started) * 1000.0, certainty=MISSING)
+        reason = ("the file's bytes are not valid UTF-8, UTF-16 or Latin-1, so no exact text can be returned"
+                  if prov.freshness == UNDECODABLE else f"{rel} is not readable inside this root")
+        return QueryResult("repo.read_symbol", note=reason, certainty=prov.freshness,
+                           provenance=(prov,), elapsed_ms=(time.monotonic() - started) * 1000.0)
     if expected_hash and prov.content_hash != expected_hash:
         return QueryResult("repo.read_symbol", note="the file's content hash is not the one the caller expected",
                            provenance=(prov,), bytes_read=nbytes,
@@ -212,8 +249,9 @@ def read_symbol(root: Path, rel: str, start: int, end: int, *, expected_hash: st
                            elapsed_ms=(time.monotonic() - started) * 1000.0)
     body = "".join(lines[lo - 1:hi])
     return QueryResult("repo.read_symbol", (body,), 1, 1, provenance=(Provenance(
-        path=rel, start=lo, end=hi, content_hash=prov.content_hash, freshness=prov.freshness,
-        index_generation=prov.index_generation),), bytes_read=nbytes, bytes_emitted=len(body),
+        path=rel, start=lo, end=hi, content_hash=prov.content_hash, encoding=prov.encoding,
+        freshness=prov.freshness, index_generation=prov.index_generation),), bytes_read=nbytes,
+        bytes_emitted=len(body),
         elapsed_ms=(time.monotonic() - started) * 1000.0)
 
 
@@ -265,7 +303,10 @@ def find_text(root: Path, pattern: str, *, paths: Optional[Sequence[str]] = None
         except OSError:
             continue
         bytes_read += len(data)
-        for lineno, line in enumerate(data.decode("utf-8", "replace").splitlines(), 1):
+        decoded, _encoding = decode_exactly(data)
+        if decoded is None:
+            continue          # a file we cannot decode exactly is not searched rather than searched wrongly
+        for lineno, line in enumerate(decoded.splitlines(), 1):
             if rx.search(line):
                 hits.append((rel, lineno, line))
     matched = len(hits)

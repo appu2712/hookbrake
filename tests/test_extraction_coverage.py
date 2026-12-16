@@ -114,3 +114,46 @@ def test_unparseable_input_does_not_raise():
     cov = extraction_coverage("\x00\x01binary", "x")
     assert cov.ok in (True, False)
 
+
+
+# -- build diagnostics as a category (supervisor item 7, cohort 5's cause) -----------------------------------------
+GO_FILE = ROOT / "tests" / "fixtures" / "holdout5" / "go_test_failures.txt"
+GO_PAYLOAD_THAT_SHIPPED = """[hookbrake diagnostics] 2 events (2 fail)
+[hbdiag] fail go-test id=TestWindow e=- a=- at=window_test.go:42 | got 41, want 42
+[hbdiag] fail go-test id=TestBudget e=- a=- at=budget_test.go:12 | budget 3 exceeded: got 4
+
+FAILED (canonical form, for grep):
+FAILED TestWindow
+FAILED TestBudget
+"""
+
+
+def test_the_gate_refuses_the_cohort5_payload_that_shipped_45_errors_short():
+    """The regression fixture the supervisor asked for: the exact payload cohort 5 emitted must now be refused."""
+    original = GO_FILE.read_text(encoding="utf-8")
+    ok, reason = gate(original, GO_PAYLOAD_THAT_SHIPPED)
+    assert ok is False, "the payload that dropped 45 Go compile errors must not pass the gate"
+    assert "build diagnostic" in reason
+
+
+def test_the_gate_defends_build_diagnostics_as_a_category_not_as_a_go_case():
+    """The same shape in three other languages, none of which has a parser here."""
+    for line in ("src/engine.rs:212:19: error[E0308]: mismatched types",
+                 "src/Main.java:248:7: error: cannot find symbol",
+                 "internal/window/window.go:12:2: unused variable budget"):
+        original = f"{line}\nsome context\n"
+        assert gate(original, "a render that drops it\n")[0] is False
+        assert gate(original, line + "\n")[0] is True
+
+
+def test_a_render_that_states_how_many_it_left_out_passes():
+    original = GO_FILE.read_text(encoding="utf-8")
+    stated = GO_PAYLOAD_THAT_SHIPPED + ("\n[hookbrake: 45 diagnostic facts left out of this view; all recoverable "
+                                        "from the stored original named above]\n")
+    ok, reason = gate(original, stated)
+    assert ok is True, reason
+
+
+def test_a_payload_with_no_build_diagnostics_is_not_consulted():
+    ok, reason = gate("plain text with no locations\n", "plain text\n")
+    assert ok is True and "nothing is at stake" in reason

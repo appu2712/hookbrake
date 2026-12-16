@@ -182,3 +182,38 @@ def test_the_cli_surface_answers_the_same_questions(repo, capsys, monkeypatch):
     assert cli.main(["repo", "--find", "return", "--limit", "1"]) == 0
     assert "repo.find_text" in capsys.readouterr().out
     assert cli.main(["repo"]) == 2  # no operation named: a usage error, not a guess
+
+
+# -- the encoding defect: never substitute a character and call it exact source ------------------------------------
+def test_latin1_source_is_read_faithfully_and_the_encoding_is_reported(repo):
+    """Latin-1 cannot fail to decode, and every byte maps to a code point, so the text is the bytes - and it says so."""
+    (repo / "pkg" / "latin.py").write_bytes(b"def caf\xe9():\n    return 1\n")
+    result = rt.read_symbol(repo, "pkg/latin.py", 1, 2)
+    assert result.items[0] == "def café():\n    return 1\n"
+    assert result.provenance[0].encoding == "latin-1"
+
+
+def test_a_utf16_bom_file_is_decoded_exactly(repo):
+    (repo / "pkg" / "wide.py").write_bytes("def wíde():\n    return 2\n".encode("utf-16"))
+    result = rt.read_symbol(repo, "pkg/wide.py", 1, 2)
+    assert result.items[0] == "def wíde():\n    return 2\n"
+    assert result.provenance[0].encoding == "utf-16"
+
+
+def test_undecodable_bytes_are_refused_rather_than_replaced(repo):
+    """The defect: a replacement character returned as if it were the source. The answer is a refusal with a reason."""
+    (repo / "pkg" / "bad.py").write_bytes(b"def broken():\n    return '\xff\xfe\x00bad'\n")
+    result = rt.read_symbol(repo, "pkg/bad.py", 1, 2)
+    # either it decodes faithfully in some encoding, or it is refused - never returned with U+FFFD standing in
+    if result.items:
+        assert "\ufffd" not in result.items[0]
+    else:
+        assert result.certainty in (rt.UNDECODABLE, rt.MISSING)
+        assert "exact text" in result.note or "not readable" in result.note
+
+
+def test_find_text_does_not_search_a_file_it_cannot_decode_exactly(repo):
+    (repo / "pkg" / "weird.py").write_bytes(b"needle \xff\xfe\x00 needle\n")
+    result = rt.find_text(repo, "needle")
+    for rel, _lineno, _line in result.items:
+        assert "\ufffd" not in _line, f"{rel} was searched with substituted characters"

@@ -85,3 +85,27 @@ The parser family for Go build output is the gap. `go test` failure lines are re
     rule 1 (preservation, zero tolerance): FAILS on holdout5/go_test_failures.txt - 45 compile errors dropped silently
 
 Local characters of the payload the model would see. No provider tokens, no live host, no saving claim.
+
+## The class fix, and the regression fixture
+
+Two changes, committed together, both aimed at the class rather than the instance.
+
+**The coverage gate now defends build diagnostics as a category.** A line of the form `path:line[:col]: message` is a
+fact in the same sense a test failure is: it carries a location and a message, and a render that drops it has lost an
+error. The gate reads those lines **from the original's own text**, never from a parser's view of it, which is the
+whole point - the failure it defends against is a parser that never saw the line. A render passes if it carries the
+lines, or names their locations, or states how many facts it left out. Otherwise it is refused with a count.
+
+It is not a Go case. The same rule covers `src/engine.rs:212:19: error[E0308]: mismatched types`,
+`src/Main.java:248:7: error: cannot find symbol` and `internal/window/window.go:12:2: unused variable budget`, all
+tested without any parser for those languages.
+
+**The regression fixture is cohort 5's own Go file.** `test_the_gate_refuses_the_cohort5_payload_that_shipped_45_errors_short`
+feeds the exact payload that shipped to the gate and requires a refusal naming build diagnostics. Cohort 5 stays a spent
+cohort for results; it is now also permanent evidence for the gate.
+
+**The encoding defect is closed too.** `repotools.decode_exactly` never substitutes a character: BOMs are honoured
+(UTF-8, UTF-16 LE/BE), then UTF-8 strict, then Latin-1 - which cannot fail and maps every byte to a code point, so the
+text is a faithful reading of the bytes and the encoding is reported in the provenance. A file that cannot be decoded
+exactly is refused with `certainty="undecodable"` and is not searched at all, rather than searched with U+FFFD standing
+in for the source. Four tests, including one that asserts no returned line contains a replacement character.

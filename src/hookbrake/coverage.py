@@ -31,6 +31,13 @@ _EXPECTED_ACTUAL = (
     re.compile(r"^\s*expected:\s*(?P<exp>.+?)\s*$", re.IGNORECASE),
     re.compile(r"^\s*actual:\s*(?P<act>.+?)\s*$", re.IGNORECASE),
 )
+#: A build-diagnostic line in the form every compiler and linter uses: `path:line[:col]: message`. It carries a fact -
+#: a location and a message - in the same sense a test failure does, and a render that drops it has lost an error, not
+#: noise. Matched from the original's own text, never from a parser's view of it, because the failure this defends
+#: against is exactly a parser that never saw the line.
+_BUILD_DIAGNOSTIC = re.compile(
+    r"^\s*(?P<path>[\w./\\-]+\.\w{1,6}):(?P<line>\d+)(?::(?P<col>\d+))?:\s*(?P<msg>\S.*)$")
+
 #: A location a reader can act on: file:line, or file::test.
 _LOCATION = re.compile(r"([\w./\\-]+\.\w{1,5}):(\d+)|([\w./\\-]+\.\w{1,5})::([\w:\[\].-]+)")
 
@@ -64,6 +71,21 @@ def _value_lines(text: str) -> List[str]:
     return out
 
 
+def _build_diagnostics(text: str) -> List[str]:
+    """The `path:line[:col]: message` lines the original carries, verbatim and deduplicated in order."""
+    seen = set()
+    out: List[str] = []
+    for line in text.splitlines():
+        if not _BUILD_DIAGNOSTIC.match(line):
+            continue
+        stripped = line.strip()
+        if stripped in seen:
+            continue
+        seen.add(stripped)
+        out.append(stripped)
+    return out
+
+
 def _locations(text: str) -> List[str]:
     out: List[str] = []
     for line in text.splitlines():
@@ -90,8 +112,10 @@ def extraction_coverage(original: str, rendered: str) -> Coverage:
     """
     values = _value_lines(original)
     locations = _locations(original)
-    if not values and not locations:
-        return Coverage(True, "the original carries no expected/actual value and no location, so nothing is at stake")
+    diagnostics = _build_diagnostics(original)
+    if not values and not locations and not diagnostics:
+        return Coverage(True, "the original carries no expected/actual value, no location and no build diagnostic, so "
+                              "nothing is at stake")
 
     placeholders = _placeholders_in(rendered)
     lost: List[str] = []
@@ -102,10 +126,23 @@ def extraction_coverage(original: str, rendered: str) -> Coverage:
         kept = sum(1 for loc in locations if loc in rendered)
         if kept == 0:
             lost.append("%d location(s) in the original are absent from the render" % len(locations))
+    if diagnostics:
+        # A build diagnostic is a fact with a location and a message. The render keeps it either by carrying the line
+        # or by naming the location and stating how many facts it left out; a silent drop is the loss this defends.
+        missing = [d for d in diagnostics if d not in rendered]
+        if missing:
+            named = sum(1 for d in missing if _BUILD_DIAGNOSTIC.match(d).group("path") in rendered)
+            stated = re.search(r"\b(\d+) (?:diagnostic )?facts? left out\b", rendered)
+            if not stated and named == 0:
+                lost.append("%d build diagnostic(s) in the original are absent from the render and no omission is "
+                            "stated" % len(missing))
+            elif not stated and named < len(missing):
+                lost.append("%d of %d build diagnostic(s) are neither shown nor counted in the render"
+                            % (len(missing) - named, len(diagnostics)))
 
     if lost:
         return Coverage(False, "; ".join(lost), len(values), len(locations), lost)
-    return Coverage(True, "every value and location the original carried is still shown",
+    return Coverage(True, "every value, location and build diagnostic the original carried is still shown or counted",
                     len(values), len(locations))
 
 
