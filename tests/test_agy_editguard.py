@@ -96,7 +96,9 @@ def test_notice_cap_per_session_and_fire_log(monkeypatch, capsys, tmp_path):
     assert "test-client internals" not in outs[3].get("reason", "")
     lines = (tmp_path / "fires.log").read_text().splitlines()
     # test_client.py is a test helper, so each fire logs the combined note (test-file or shim kind).
-    assert len(lines) == 3 and all("session=conv-agy" in ln for ln in lines)
+    # P06.1: the fire log records the derived scope, not the raw host id, so it names no account and no path.
+    assert len(lines) == 3 and all("session=hb-s-" in ln for ln in lines)
+    assert all("conv-agy" not in ln for ln in lines)
     assert any("test-client internals" in ln for ln in lines)
 
 

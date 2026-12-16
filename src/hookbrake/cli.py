@@ -1046,15 +1046,21 @@ def _handle_install(args: argparse.Namespace) -> int:
 
 
 def _default_wrap_session() -> str:
-    """Per-project (and per-CI-run) default so unrelated wrap calls do not share loop history."""
-    import hashlib
+    """The wrap CLI's own scope: the exact project, not a conversation (P06.1).
+
+    A command-line invocation has no conversation to be scoped by, so its scope is the working tree - exact filesystem
+    identity, worktree and branch - plus the CI run when there is one. Two checkouts of the same repository therefore
+    never share loop history or rerun baselines, and the id is an opaque digest rather than a path.
+    """
     import os
 
-    parts = [os.getcwd()]
+    from . import session_identity as _si
+
+    ci = ""
     for var in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "CI_PIPELINE_ID", "BUILD_ID", "BUILDKITE_BUILD_ID"):
         if os.environ.get(var):
-            parts.append(f"{var}={os.environ[var]}")
-    return "wrap-" + hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:12]
+            ci += f"{var}={os.environ[var]};"
+    return _si.derive(None, os.getcwd(), integration="wrap", invocation_id="cli:" + ci).scope_id
 
 
 def _handle_mcp(args: argparse.Namespace) -> int:

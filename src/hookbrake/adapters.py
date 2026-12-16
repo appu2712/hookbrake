@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Dict, Optional, Tuple
 
+from . import session_identity as _session_identity
+
 
 class HarnessType(str, Enum):
     CLAUDE = "claude"
@@ -216,18 +218,16 @@ def parse_hook_event(raw_json: str, harness_hint: str = "auto") -> HookEvent:
     # refusal is recorded rather than silent.
     host_session = (data.get("session_id") or data.get("conversation_id") or data.get("conversationId")
                     or os.environ.get("HOOKBRAKE_SESSION_ID"))
-    if host_session:
-        session_id = str(host_session)
-        session_identity = "host"
-        stateful_allowed = True
-        stateful_reason = ""
-    else:
-        session_id = "unscoped-" + uuid.uuid4().hex
-        session_identity = "none"
-        stateful_allowed = False
-        stateful_reason = ("the host gave no session identity, so stateful checks (loop breaker, session caps) are "
-                           "declined for this call instead of being shared across workspaces")
     cwd = str(data.get("cwd") or os.getcwd())
+    # P06.1: the host id alone is not an identity. The scope is the host id namespaced by the exact project identity,
+    # the worktree and branch, the integration and the policy generation, and it is an opaque digest - state is keyed
+    # on it, and it is safe to put in model-visible text because it spells out neither a path nor an account.
+    scope = _session_identity.derive(host_session, cwd, integration=str(harness or ""),
+                                     policy_generation=str(data.get("policy_generation") or ""))
+    session_id = scope.scope_id
+    session_identity = scope.source
+    stateful_allowed = scope.stateful
+    stateful_reason = "" if scope.stateful else scope.reason
 
     return HookEvent(
         harness=harness,

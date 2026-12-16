@@ -20,7 +20,9 @@ def _pre(cmd, name="run_command", **extra):
 def test_parse_antigravity_pre_tool():
     ev = parse_hook_event(_pre("npm test"))
     assert ev.harness == HarnessType.ANTIGRAVITY and ev.phase == "pre_tool"
-    assert ev.tool_name == "run_command" and ev.tool_input["CommandLine"] == "npm test" and ev.session_id == "conv-1"
+    assert ev.tool_name == "run_command" and ev.tool_input["CommandLine"] == "npm test"
+    # P06.1: the scope is a digest over the host id and the project, so the raw conversation id is not the session key.
+    assert ev.session_id.startswith("hb-s-") and "conv-1" not in ev.session_id
 
 
 def test_parse_antigravity_post_tool_phase():

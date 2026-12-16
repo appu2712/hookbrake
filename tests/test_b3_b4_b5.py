@@ -108,9 +108,20 @@ def test_b5_no_host_identity_declines_stateful_checks_and_does_not_collide():
     assert "declined" in a.stateful_reason       # the refusal is recorded, not silent
 
 
-def test_b5_host_identity_is_used_as_given():
+def test_b5_host_identity_is_namespaced_not_used_raw():
+    """P06.1: the host id is one component of the scope, never the scope itself.
+
+    A host conversation id alone conflates two checkouts on one machine and one id used from two integrations. The
+    scope is an opaque digest over the host id plus the exact project identity, worktree, branch, integration and
+    policy generation, so it is stable for one session in one checkout and different everywhere else. The raw host id
+    is not what state is keyed on and not what reaches model-visible text.
+    """
     a = _post({"cwd": "/tmp/one", "session_id": "abc123", "tool_response": {"stdout": "x"}})
-    assert a.session_id == "abc123"
+    b = _post({"cwd": "/tmp/one", "session_id": "abc123", "tool_response": {"stdout": "x"}})
+    c = _post({"cwd": "/tmp/two", "session_id": "abc123", "tool_response": {"stdout": "x"}})
+    assert a.session_id.startswith("hb-s-") and "abc123" not in a.session_id
+    assert a.session_id == b.session_id, "one session in one checkout is one scope"
+    assert a.session_id != c.session_id, "the same host id in another directory is another scope"
     assert a.session_identity == "host"
     assert a.stateful_allowed is True
     assert a.stateful_reason == ""
