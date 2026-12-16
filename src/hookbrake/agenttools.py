@@ -115,6 +115,101 @@ def answer(query: str, root: Path) -> Answer:
         lines = _scan_calls(root, subject, files)
         return Answer(intent, subject, lines, len(files), bool(lines), freshness)
 
+    # breaks: direct call sites, then files that break without naming the subject. The second group is the reason this
+    # tool exists: a file that imports a module which calls the subject has to change too, and no grep for the name will
+    # find it. Direct hits are counted in full and shown up to a bound, because a list truncated silently reads as a
+    # complete list.
+    direct = _scan_calls(root, subject, files, limit=10_000)
+    defs_for_breaks = repoindex.definitions(root, subject, limit=3)
+    direct_files = sorted({d.split(":", 1)[0] for d in direct})
+    lines = []
+    for d in defs_for_breaks:
+        lines.append(f"definition {d.path}:{d.line}: {d.kind} {d.name}")
+    lines.append(f"direct: {len(direct)} call site(s) in {len(direct_files)} file(s)")
+    for d in direct[:10]:
+        lines.append(f"direct: {d}")
+    if len(direct) > 10:
+        lines.append(f"direct: ... and {len(direct) - 10} more call sites in "
+                     f"{len(direct_files) - len({d.split(':', 1)[0] for d in direct[:10]})} further file(s)")
+    defs = repoindex.definitions(root, subject, limit=5)
+    defining_modules = set()
+    for d in defs:
+        rel = str(d.path)
+        if rel.endswith(".py"):
+            mod = rel[:-3].replace("/", ".")
+            if mod.endswith(".__init__"):
+                mod = mod[: -len(".__init__")]
+            defining_modules.add(mod)
+    # The reverse import closure, breadth first: level 1 imports the defining module, level 2 imports a level-1 module,
+    # and so on. A fixed two levels was not enough - a consumer that imports a package __init__ which itself imports the
+    # defining module sits at level 2 and was being missed.
+    def _module_of(rel: str) -> str:
+        mod = rel[:-3].replace("/", ".") if rel.endswith(".py") else rel
+        return mod[: -len(".__init__")] if mod.endswith(".__init__") else mod
+
+    seen_levels = {0: set()}
+    frontier = set()
+    for mod in sorted(defining_modules):
+        frontier |= set(repoindex.importers_of(root, mod)) | set(repoindex.importers_of(root, mod.split(".")[-1]))
+    level = 1
+    while frontier and level <= 3:
+        seen_levels[level] = set(frontier)
+        nxt = set()
+        for rel in frontier:
+            mod = _module_of(rel)
+            nxt |= set(repoindex.importers_of(root, mod)) | set(repoindex.importers_of(root, mod.split(".")[-1]))
+        frontier = {r for r in nxt if all(r not in seen_levels[k] for k in seen_levels)}
+        level += 1
+    for rel in sorted(seen_levels.get(1, set()) - set(direct_files)):
+        lines.append(f"imports the defining module: {rel}")
+    deeper = set().union(*[v for k, v in seen_levels.items() if k >= 2]) if len(seen_levels) > 1 else set()
+    for rel in sorted(deeper - set(direct_files) - seen_levels.get(1, set())):
+        lines.append(f"indirect: imports a module that calls it: {rel}")
+    return Answer(intent, subject, lines, len(files), bool(lines), freshness)
+
+    # breaks: direct call sites, then files that break without naming the subject. The second group is the reason this
+    # tool exists: a file that imports a module which calls the subject has to change too, and no grep for the name will
+    # find it. Direct hits are counted in full and shown up to a bound, because a list truncated silently reads as a
+    # complete list.
+    direct = _scan_calls(root, subject, files, limit=10_000)
+    defs_for_breaks = repoindex.definitions(root, subject, limit=3)
+    direct_files = sorted({d.split(":", 1)[0] for d in direct})
+    lines = []
+    for d in defs_for_breaks:
+        lines.append(f"definition {d.path}:{d.line}: {d.kind} {d.name}")
+    lines.append(f"direct: {len(direct)} call site(s) in {len(direct_files)} file(s)")
+    for d in direct[:10]:
+        lines.append(f"direct: {d}")
+    if len(direct) > 10:
+        lines.append(f"direct: ... and {len(direct) - 10} more call sites in "
+                     f"{len(direct_files) - len({d.split(':', 1)[0] for d in direct[:10]})} further file(s)")
+    defs = repoindex.definitions(root, subject, limit=5)
+    defining_modules = set()
+    for d in defs:
+        rel = str(d.path)
+        if rel.endswith(".py"):
+            mod = rel[:-3].replace("/", ".")
+            if mod.endswith(".__init__"):
+                mod = mod[: -len(".__init__")]
+            defining_modules.add(mod)
+    # one level of indirection: modules that import the defining module, then modules that import those
+    first_level = set()
+    for mod in sorted(defining_modules):
+        first_level |= set(repoindex.importers_of(root, mod)) | set(repoindex.importers_of(root, mod.split(".")[-1]))
+    indirect = set()
+    for rel in first_level:
+        if not rel.endswith(".py"):
+            continue
+        mod = rel[:-3].replace("/", ".")
+        if mod.endswith(".__init__"):
+            mod = mod[: -len(".__init__")]
+        indirect |= set(repoindex.importers_of(root, mod)) | set(repoindex.importers_of(root, mod.split(".")[-1]))
+    for rel in sorted(first_level - set(direct_files)):
+        lines.append(f"imports the defining module: {rel}")
+    for rel in sorted(indirect - first_level - set(direct_files)):
+        lines.append(f"indirect: imports a module that calls it: {rel}")
+    return Answer(intent, subject, lines, len(files), bool(lines), freshness)
+
     # breaks: direct callers, plus files that import the module which defines the subject. Indirect breakage lives in
     # the second group: a file that never mentions the name still fails to import once the signature changes.
     direct = _scan_calls(root, subject, files)

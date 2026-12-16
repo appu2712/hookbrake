@@ -197,3 +197,74 @@ def task_by_name(name: str) -> MultiStepTask:
         if task.name == name:
             return task
     raise KeyError(name)
+
+
+def _wide_repo_fixture(fanout: int = 120) -> Tuple[Dict[str, str], Dict[str, object]]:
+    """A repository where a grep cannot answer the question.
+
+    `resolve_target` is defined once, re-exported through two modules, called from `fanout` modules, and - the part a
+    grep cannot see - one consumer imports a module that calls it without ever naming it. The golden answer is built
+    here rather than written down separately, so it cannot drift from the fixture.
+    """
+    files: Dict[str, str] = {}
+    files["pkg/__init__.py"] = 'from .core import resolve_target\n\n__all__ = ["resolve_target"]\n'
+    core_head = '"""Core resolution."""\n\n\n'
+    files["pkg/core.py"] = (
+        core_head
+        + "def resolve_target(raw: str) -> str:\n"
+        + '    """Resolve a target name to its canonical form."""\n'
+        + "    return raw.strip().lower()\n"
+    )
+    # line number of the definition, counted rather than guessed
+    definition_line = files["pkg/core.py"][: files["pkg/core.py"].index("def resolve_target")].count("\n") + 1
+    files["pkg/api/__init__.py"] = "from .. import resolve_target\nfrom .resolve import get_resolver\n"
+    files["pkg/api/resolve.py"] = (
+        "from ..core import resolve_target\n\n\n"
+        "def get_resolver():\n"
+        '    """Return the resolver callable."""\n'
+        "    return resolve_target\n"
+    )
+    callers = []
+    for i in range(fanout):
+        rel = f"pkg/modules/mod_{i:03d}.py"
+        files[rel] = (
+            "from pkg import resolve_target\n\n\n"
+            f"def run_{i}(value):\n"
+            f'    """Call the resolver."""\n'
+            "    return resolve_target(value)\n"
+        )
+        callers.append(rel)
+    # the file that breaks without naming the symbol: it imports the module that calls it
+    files["pkg/consumers/registry.py"] = (
+        "from pkg.api import get_resolver\n\n\n"
+        "def build():\n"
+        '    """Build a resolver."""\n'
+        "    return get_resolver()\n"
+    )
+    for i in range(8):
+        files[f"pkg/util_{i}.py"] = f'"""Util {i}."""\n\n\ndef helper_{i}(x):\n    return x\n'
+    golden = {
+        "definition": f"pkg/core.py:{definition_line}",
+        "re_exports": ["pkg/__init__.py", "pkg/api/__init__.py"],
+        "direct_callers": sorted(callers) + ["pkg/api/resolve.py"],
+        "indirect_breaks_without_naming": ["pkg/consumers/registry.py"],
+    }
+    return files, golden
+
+
+WIDE_FILES, WIDE_GOLDEN = _wide_repo_fixture()
+
+TASKS = TASKS + (
+    MultiStepTask(
+        name="wide-dependency-map",
+        files=_pack(WIDE_FILES),
+        prompt=("In this repository, where is `resolve_target` defined, which modules re-export it, and which files break "
+                "if its signature changes? Separate the files that call it directly from the ones that break without "
+                "naming it. Answer with the definition as file:line, the re-exporting modules, the count of direct "
+                "callers, and the files that break indirectly."),
+        expect=("pkg/core.py", "pkg/api/__init__.py", "pkg/consumers/registry.py"),
+        follow_up_commands=("rg -n resolve_target", "rg -n 'from pkg'", "cat pkg/api/__init__.py",
+                            "cat pkg/consumers/registry.py"),
+        notes="120 direct callers plus one indirect breakage: a grep returns 120+ hits and still misses the consumer.",
+    ),
+)

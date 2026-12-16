@@ -88,12 +88,14 @@ TOOLS: List[Dict[str, Any]] = [
     },
     {
         "name": "hookbrake_ask",
-        "title": "Answer a repository question from the local index in one call",
-        "description": "Answers one of three questions about the repository at a path, from HookBrake's local index: "
-                       "'where is X defined', 'callers of X', or 'what breaks if X changes' (direct call sites plus the "
-                       "files that import the defining module). One call instead of a grep-then-cat chain. Read-only; "
-                       "it indexes the tree locally and never leaves the machine. The reply states how many files were "
-                       "consulted and whether the index had to be refreshed.",
+        "title": "Where is it defined, who calls it, what breaks",
+        "description": "Use this instead of grepping when you need one of three answers about code you have not read yet. "
+                       "Ask 'where is X defined', 'callers of X', or 'what breaks if X changes'. It answers from a local "
+                       "index in one call: the definition as file:line, the modules that re-export it, how many files "
+                       "call it, and the files that would break without ever naming it because they import something "
+                       "that does. On a repository where the name appears in a hundred files, a grep returns every hit "
+                       "and still misses those, and the answer here is a few hundred characters instead of a few thousand. "
+                       "The reply says how many files it consulted and whether the index was refreshed. Read-only, local.",
         "inputSchema": {
             "type": "object",
             "properties": {
