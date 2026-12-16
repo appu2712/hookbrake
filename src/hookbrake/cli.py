@@ -901,7 +901,11 @@ def _handle_artifact(args: argparse.Namespace) -> int:
     if not _ARTIFACT_ID_RE.fullmatch(args.id or ""):
         return _deny()
     cfg = load_config()
-    target = cfg.artifacts_dir / (args.id + ".log")
+    # Search every store this workspace can have, not just the configured one: when the configured home is read-only
+    # the wrapper writes to the workspace fallback store, and a pointer whose handle cannot be opened is worse than no
+    # pointer at all. The first existing candidate wins; the open flags below still refuse symlinks and foreign owners.
+    candidates = [d / (args.id + ".log") for d in retrieval_dirs(cfg.artifacts_dir)]
+    target = next((c for c in candidates if c.exists()), candidates[0])
     # O_NONBLOCK: a FIFO planted at the target must fail the regular-file check, not hang the
     # open. O_NOCTTY: never acquire a controlling terminal from a planted device node.
     flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)

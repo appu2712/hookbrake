@@ -33,9 +33,14 @@ def test_the_command_runs_when_the_home_directory_is_unwritable(tmp_path):
     assert out.returncode == 0
 
 
-def test_it_falls_back_to_a_state_directory_next_to_the_command(tmp_path):
+def test_it_falls_back_to_a_state_directory_outside_the_working_tree(tmp_path):
+    """The fallback must be writable and must not sit in the working tree: `<cwd>/.hookbrake` is stageable by git."""
     _wrap(tmp_path, _env("/nonexistent-readonly", tmp_path), "bash", "-c", "echo x")
-    assert (tmp_path / ".hookbrake" / "state.db").exists(), "a writable workspace is the location to use"
+    assert not (tmp_path / ".hookbrake").exists()
+    from hookbrake.config import fallback_state_dir
+
+    alt = fallback_state_dir(tmp_path)
+    assert (alt / "state.db").exists(), "the fallback store should be created where it belongs"
 
 
 def test_the_commands_own_exit_code_is_preserved(tmp_path):
@@ -43,13 +48,22 @@ def test_the_commands_own_exit_code_is_preserved(tmp_path):
     assert out.returncode == 3
 
 
-def test_when_no_store_can_be_opened_at_all_it_runs_unwrapped_and_says_so(tmp_path):
-    """Both locations unwritable: the command still runs, and the warning says it was not optimised."""
+def test_when_no_store_can_be_opened_at_all_it_runs_unwrapped_and_says_so(tmp_path, monkeypatch, capfd):
+    """Both the configured home and the fallback unreachable: the command still runs, unwrapped, and says so."""
+    import hookbrake.config as hbconfig
+    from hookbrake import wrapper
+
     blocked = tmp_path / "blocked"
     blocked.mkdir()
     blocked.chmod(0o500)
-    env = _env(str(blocked / "home"), blocked)
-    out = _wrap(blocked, env, "bash", "-c", "echo still-runs")
-    blocked.chmod(0o700)
-    assert "still-runs" in out.stdout
-    assert "running the command unwrapped" in out.stderr
+    monkeypatch.setenv("HOME", str(blocked / "home"))
+    monkeypatch.setenv("HOOKBRAKE_HOME", str(blocked / "home" / ".hookbrake"))
+    monkeypatch.setattr(hbconfig, "fallback_state_dir", lambda cwd=None: blocked / "alt")
+    try:
+        rc = wrapper.run_wrapped_command(["bash", "-c", "echo still-runs"], cwd=str(blocked))
+    finally:
+        blocked.chmod(0o700)
+    err = capfd.readouterr()
+    assert rc == 0
+    assert "still-runs" in err.out
+    assert "running the command unwrapped" in err.err

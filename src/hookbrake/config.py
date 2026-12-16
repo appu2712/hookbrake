@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import stat
+import tempfile
 import re
 import sys
 from dataclasses import dataclass, field
@@ -238,6 +240,49 @@ def _read_toml_file(path: Path, strict: bool = False) -> Dict[str, Any]:
         raise
     except Exception as exc:
         raise ConfigError(f"malformed {which} '{path}': {exc}") from exc
+
+
+def fallback_state_dir(cwd: "str | os.PathLike[str] | None" = None) -> Path:
+    """A writable per-workspace state directory that is never inside the tracked working tree.
+
+    Used when the configured home is unreachable, which is the normal case inside a host sandbox: the process gets a
+    read-only home and a writable workspace. The order matters.
+
+    1. A repository's own ``.git`` directory. Git never commits anything inside it, so state and artifacts cannot
+       contaminate the repository, cannot be staged by ``git add -A``, and cannot be published by accident.
+    2. A per-user runtime or temporary directory keyed by the workspace path, so two workspaces do not share state and
+       a non-repository workspace still gets somewhere to write.
+
+    It is deliberately NOT ``<cwd>/.hookbrake``. That path is inside the working tree: it can be committed, it holds
+    command lines and artifact paths, and a ``git add -A`` would carry it into a repository.
+    """
+    base = Path(cwd if cwd is not None else os.getcwd())
+    try:
+        base = base.resolve()
+    except OSError:
+        pass
+    dot_git = base / ".git"
+    if dot_git.is_dir():
+        return dot_git / "hookbrake"
+    if dot_git.is_file():  # a linked worktree: .git is a file naming the real git directory
+        try:
+            text = dot_git.read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            text = ""
+        if text.startswith("gitdir:"):
+            target = Path(text.split(":", 1)[1].strip())
+            if not target.is_absolute():
+                target = base / target
+            try:
+                target = target.resolve()
+            except OSError:
+                pass
+            return target / "hookbrake"
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    root = Path(runtime) if runtime and Path(runtime).is_dir() else Path(tempfile.gettempdir())
+    uid = os.getuid() if hasattr(os, "getuid") else 0
+    key = hashlib.sha1(str(base).encode("utf-8", "replace")).hexdigest()[:12]
+    return root / f"hookbrake-{uid}-{key}"
 
 
 @dataclass

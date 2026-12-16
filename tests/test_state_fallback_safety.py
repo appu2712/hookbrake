@@ -1,0 +1,104 @@
+"""The state-store fallback must not write into the working tree, and what it writes must be recoverable.
+
+Supervisor item 9: verify the fallback independently. The first version wrote `<cwd>/.hookbrake`, which is inside a
+git repository - `git add -A` would stage it, and it holds command lines and artifact paths. These tests pin the
+corrected behaviour: state and artifacts go where git never commits, permissions are owner-only, nothing appears in
+the working tree, and the handle a compacted output prints opens from a separate process with the same unwritable home.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PY_EXE = sys.executable
+UNWRITABLE = "/nonexistent-readonly"
+
+
+def _env(home: str = UNWRITABLE) -> dict:
+    return {**os.environ, "HOME": home, "HOOKBRAKE_HOME": f"{home}/.hookbrake",
+            "PYTHONPATH": str(ROOT / "src"), "PATH": os.environ.get("PATH", "")}
+
+
+def _cli(*args: str, cwd: Path) -> subprocess.CompletedProcess:
+    return subprocess.run([PY_EXE, "-m", "hookbrake.cli", *args], cwd=str(cwd), env=_env(),
+                          capture_output=True, text=True, timeout=90)
+
+
+def _big_task(d: Path) -> None:
+    (d / "task.sh").write_text(
+        "python3 -c \"print('\\n'.join(f'[build] compiling module_{i}.o with warning: unused variable x{i}' "
+        "for i in range(600)))\"\n")
+
+
+def _repo(d: Path) -> None:
+    (d / ".git").mkdir()
+
+
+def _mode(p: Path) -> int:
+    return p.stat().st_mode & 0o777
+
+
+def test_state_goes_into_the_git_directory_and_not_the_working_tree(tmp_path):
+    _repo(tmp_path)
+    _big_task(tmp_path)
+    out = _cli("wrap", "--", "bash", "task.sh", cwd=tmp_path)
+    assert out.returncode == 0, out.stderr
+    assert (tmp_path / ".git" / "hookbrake" / "state.db").exists()
+    assert not (tmp_path / ".hookbrake").exists(), "the working tree must stay clean"
+    assert sorted(p.name for p in tmp_path.iterdir()) == [".git", "task.sh"]
+
+
+def test_state_and_artifacts_are_owner_only(tmp_path):
+    _repo(tmp_path)
+    _big_task(tmp_path)
+    _cli("wrap", "--", "bash", "task.sh", cwd=tmp_path)
+    base = tmp_path / ".git" / "hookbrake"
+    assert _mode(base) == 0o700
+    assert _mode(base / "state.db") == 0o600
+
+
+def test_a_workspace_that_is_not_a_repository_gets_a_private_temp_store(tmp_path):
+    _big_task(tmp_path)
+    out = _cli("wrap", "--", "bash", "task.sh", cwd=tmp_path)
+    assert out.returncode == 0, out.stderr
+    assert not (tmp_path / ".hookbrake").exists()
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["task.sh"]
+    sys.path.insert(0, str(ROOT / "src"))
+    from hookbrake.config import fallback_state_dir
+
+    alt = fallback_state_dir(tmp_path)
+    assert alt.exists()
+    assert tmp_path not in alt.parents, "the fallback must live outside the workspace"
+    assert _mode(alt) == 0o700
+
+
+def test_the_printed_handle_is_openable_from_another_process(tmp_path):
+    _repo(tmp_path)
+    _big_task(tmp_path)
+    out = _cli("wrap", "--", "bash", "task.sh", cwd=tmp_path)
+    assert "hookbrake artifact" in out.stdout, "the compaction pointer should be printed"
+    handle = out.stdout.split("hookbrake artifact ", 1)[1].split("]", 1)[0].strip()
+    got = _cli("artifact", handle, cwd=tmp_path)
+    assert got.returncode == 0, got.stderr
+    assert "compiling module_0.o" in got.stdout
+    assert len(got.stdout) > 1000
+
+
+def test_two_sessions_share_the_file_but_not_each_others_rows(tmp_path):
+    """One store file per workspace: sessions share it, and reads are scoped by session id."""
+    _repo(tmp_path)
+    sys.path.insert(0, str(ROOT / "src"))
+    from hookbrake.state import StateStore
+
+    store = StateStore(tmp_path / ".git" / "hookbrake" / "state.db")
+    store.record_call(session_id="session-a", tool_name="Bash", args_hash="aa", git_hash="g",
+                      output_hash="o", is_error=False, target_key="Bash:echo a")
+    store.record_call(session_id="session-b", tool_name="Bash", args_hash="bb", git_hash="g",
+                      output_hash="o", is_error=False, target_key="Bash:echo b")
+    recent_a = store.recent_calls("session-a")
+    assert [r.target_key for r in recent_a] == ["Bash:echo a"]
+    assert all(r.session_id == "session-a" for r in recent_a)
+    assert store.session_usage("session-b")[0] == 1

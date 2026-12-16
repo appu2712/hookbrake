@@ -101,5 +101,20 @@ def read(handle: str, dirs: Iterable[Path]) -> Optional[str]:
 
 
 def search_dirs(artifacts_dir: Path) -> List[Path]:
-    """Directories searched for a handle. One store today; a list so an older store can be added later."""
-    return [Path(artifacts_dir)]
+    """Directories searched for a handle: the configured store, then the workspace fallback store if one exists.
+
+    The fallback store is where a sandboxed wrapper writes when the configured home is read-only (see
+    config.fallback_state_dir). Without it here, the pointer a compacted output prints would name a handle that the
+    retrieval command could not open in the same workspace - the output would be unrecoverable, which is worse than
+    not compacting at all.
+    """
+    dirs = [Path(artifacts_dir)]
+    try:
+        from .config import fallback_state_dir
+
+        alt = fallback_state_dir() / "artifacts"
+        if alt.is_dir() and alt not in dirs:
+            dirs.append(alt)
+    except Exception:  # noqa: BLE001 - retrieval must not fail because a fallback could not be resolved
+        pass
+    return dirs

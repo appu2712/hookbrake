@@ -681,13 +681,31 @@ def _open_state_store(cfg, cwd: str):
     """
     from .state import StateStore
 
-    for candidate in (Path(cfg.db_path), Path(cwd) / ".hookbrake" / "state.db"):
-        try:
-            candidate.parent.mkdir(parents=True, exist_ok=True)
-            return StateStore(candidate)
-        except Exception:
-            continue
-    return None
+    configured = Path(cfg.db_path)
+    try:
+        configured.parent.mkdir(parents=True, exist_ok=True)
+        return StateStore(configured)
+    except Exception:
+        pass
+    # The configured home is unreachable, which is the normal case inside a host sandbox. Fall back to a writable
+    # location that is NOT inside the working tree: a repository's .git directory, or a per-user temp directory keyed
+    # by the workspace. Writing <cwd>/.hookbrake would put command lines and artifact paths in a path that `git add -A`
+    # can stage. Moving cfg.home_dir as well keeps the artifact store and the recovery pointer pointing at the store
+    # that actually holds the output, so nothing points at a file that was never written.
+    from .config import fallback_state_dir
+
+    fallback = fallback_state_dir(cwd)
+    try:
+        fallback.mkdir(parents=True, exist_ok=True)
+        if os.name == "posix":
+            os.chmod(fallback, 0o700)
+        store = StateStore(fallback / "state.db")
+        cfg.home_dir = fallback
+        sys.stderr.write(f"[hookbrake] configured state location '{configured}' is not writable; "
+                         f"using '{fallback}'\n")
+        return store
+    except Exception:
+        return None
 
 
 def _run_unwrapped(cmd, cwd: str) -> int:
@@ -729,8 +747,9 @@ def run_wrapped_command(
         # Fail open, loudly. A wrapper that cannot record its own state must still run the user's command: the
         # alternative, which shipped until this was found, was an error line and a command that never ran. Inside a
         # host sandbox the home directory is usually not writable, which is exactly the case this fallback is for.
+        from .config import fallback_state_dir as _fb
         sys.stderr.write("[hookbrake] state store unavailable (tried "
-                         f"'{cfg.db_path}' and '{Path(resolved_cwd) / '.hookbrake' / 'state.db'}'); "
+                         f"'{cfg.db_path}' and '{_fb(resolved_cwd)}'); "
                          "running the command unwrapped, exit code and output passed through unchanged\n")
         return _run_unwrapped(cmd, resolved_cwd)
 
