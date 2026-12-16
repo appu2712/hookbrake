@@ -673,6 +673,32 @@ def _run_stream(
     return rc
 
 
+def _open_state_store(cfg, cwd: str):
+    """The state store, or None. Tries the configured path, then a workspace-local one, and gives up loudly.
+
+    A host sandbox commonly gives a process a read-only home and a writable workspace, so the configured path can be
+    unreachable while a perfectly good location exists next to the command being run.
+    """
+    from .state import StateStore
+
+    for candidate in (Path(cfg.db_path), Path(cwd) / ".hookbrake" / "state.db"):
+        try:
+            candidate.parent.mkdir(parents=True, exist_ok=True)
+            return StateStore(candidate)
+        except Exception:
+            continue
+    return None
+
+
+def _run_unwrapped(cmd, cwd: str) -> int:
+    """Run the command with no optimisation at all, inheriting the caller's streams, and return its own exit code."""
+    try:
+        return subprocess.run(list(cmd), cwd=cwd).returncode
+    except FileNotFoundError as exc:
+        sys.stderr.write(f"[hookbrake] cannot run {cmd[0]!r}: {exc}\n")
+        return 127
+
+
 def run_wrapped_command(
     cmd: List[str],
     session_id: str = "wrap",
@@ -698,11 +724,15 @@ def run_wrapped_command(
         return 126
     if threshold is not None:
         cfg.compact_threshold_chars = threshold
-    try:
-        store = StateStore(cfg.db_path)
-    except Exception as exc:
-        sys.stderr.write(f"[hookbrake] Error: cannot open state store at '{cfg.db_path}': {exc}\n")
-        return 1
+    store = _open_state_store(cfg, resolved_cwd)
+    if store is None:
+        # Fail open, loudly. A wrapper that cannot record its own state must still run the user's command: the
+        # alternative, which shipped until this was found, was an error line and a command that never ran. Inside a
+        # host sandbox the home directory is usually not writable, which is exactly the case this fallback is for.
+        sys.stderr.write("[hookbrake] state store unavailable (tried "
+                         f"'{cfg.db_path}' and '{Path(resolved_cwd) / '.hookbrake' / 'state.db'}'); "
+                         "running the command unwrapped, exit code and output passed through unchanged\n")
+        return _run_unwrapped(cmd, resolved_cwd)
 
     cmd_str = subprocess.list2cmdline(cmd) if os.name == "nt" else " ".join(cmd)
     event = HookEvent(
