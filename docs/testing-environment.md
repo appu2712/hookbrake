@@ -26,7 +26,9 @@ cannot be verified are omitted rather than invented.
     counts are in each CI job's log).
 - Test runner B (full suite): `PYTHONPATH=src python3 -m pytest`
 
-`PYTHONPATH=src` is not optional. The test venv carries an editable install of a second checkout
+The recorded route for full-suite numbers is `python tools/overnight_suite.py <outdir> [chunk ...]`, which binds the
+interpreter to this worktree, refuses to run when the resolved package is elsewhere, and stamps the resolved path into
+every chunk log. `PYTHONPATH=src` is the manual equivalent and is not optional. The test venv carries an editable install of a second checkout
 (`~/work/hb-arm`), so a bare `pytest` here imports that tree's package while running this repo's tests: the run goes
 green or red for reasons unrelated to the code under review. `tests/conftest.py` now refuses to start in that case and
 names both paths, with `HB_ALLOW_FOREIGN_PACKAGE=1` as the deliberate opt-out. Found the hard way on 17 December: four

@@ -173,11 +173,18 @@ none was measured. Provider requests remain unknown, not zero.
 | `suite-1217` | 2,139 | 2,136 | 3 | 5,359 | exact node-ID match, 0 duplicates |
 | `suite-1217b` | 2,147 | 2,144 | 3 | 5,359 | exact node-ID match, 0 duplicates |
 | `suite-1217c` | 2,168 | 2,165 | 3 | 5,359 | exact node-ID match, 0 duplicates |
+| `suite-1217d` | 2,304 | 2,301 | 3 | 5,359 | run through `tools/overnight_suite.py`, 10 chunks, resolved package path stamped in every chunk log, 0 failed |
 
 One correction on the record: an early run in this round was contaminated because the virtualenv carries a `.pth` entry
 for `~/work/hb-arm/src`, so tests imported the wrong package. Those numbers were discarded, and the harness now binds
 its own worktree, proves the resolved package path, stamps it into every chunk log, and has a test that fails loudly if
 the imported package is outside the active tree (`5cde9a2`).
+
+That safeguard was bypassed once more on 17 December, by me, at 23:38: four chunks were run as bare `pytest` with my
+own file split instead of through the harness, imported `~/work/hb-arm`'s package, and reported green. They measured
+nothing and are not in the table. `suite-1217d` is the rerun through the harness, and it is the number that stands.
+`tests/conftest.py` now also refuses to start when the imported package sits outside the checkout, so a bare `pytest`
+fails loudly rather than quietly testing another tree; the harness remains the route that produces recorded numbers.
 
 ## Archive index
 
