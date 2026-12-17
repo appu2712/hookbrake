@@ -60,6 +60,11 @@ The first-party survey, prepared separately (`mcp-host-survey-2026-12-17-c5655f8
 Consequence carried into the design: Antigravity carries both the adoption experiment and the token work; Codex is an
 optional second adoption host. **Blocked on a supervisor decision** about the host split.
 
+Updated 17 December: the host split assumed Antigravity could deliver the tool to the model. The stage 1 probe shows it
+does not do so eagerly ([STAGE1-PROBE.md](STAGE1-PROBE.md)), so the adoption stage is gated on settling delivery, by
+approval A or on another host. The split decision is still the supervisor's; what changed is that Antigravity's half of
+it now has an unproven precondition.
+
 ## 3. Request-owning runtime — closed offline, not launched
 
 **Closed with evidence.** `hookbrake.workflow` composes the user-owned request: typed, operator-approved local work
