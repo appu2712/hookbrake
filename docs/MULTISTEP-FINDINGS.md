@@ -1,3 +1,29 @@
+## Retraction, 17 December 2026
+
+A supervisor review of the evidence archive withdrew two claims this note made. They are withdrawn here rather than
+edited out, because the record of a wrong claim is worth more than a tidy one.
+
+**Withdrawn:** the universal conclusion that round-trip reduction is impossible on shell-capable hosts; and the use of
+the scripted native comparator as evidence about autonomous model behaviour.
+
+**Why.** The comparator is a script written by someone who already knew the answer. The intermediate facts the real task
+requires a model to discover - which route failed, which module serves it, which setting is wrong - were handed to the
+script as literal commands. Beating it or losing to it therefore measures scripted baselines, not what an agent does.
+The section "Why a third fixture would lose the same way" reasoned from that same assumption and goes with it.
+
+**Retained, relabelled.** The measurements above stand, as a scripted-baseline result: a competent script that already
+holds the intermediate facts answers both fixtures in one call and in fewer characters than the engine returns. That is a
+true statement about scripted baselines and nothing more. The numbers are preserved exactly as measured; no fixture was
+deleted or rewritten.
+
+**Not established.** Anything about how a model behaves on the same task, and therefore anything about whether the
+engine removes round trips for an agent. The three "surviving cases" are hypotheses, not findings.
+
+**What follows.** Round-trip research continues on tasks that require adaptive decisions, state changes, implementation,
+validation and error recovery, with the native agent's full capabilities and no scripted stand-in for the model.
+
+---
+
 # Multi-step round-trip reduction: what the measurements actually say
 
 This note records a negative result and the design rule that follows from it. It exists because two earlier attempts at
