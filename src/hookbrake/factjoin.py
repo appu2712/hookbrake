@@ -37,14 +37,27 @@ class Join:
     #: as an exhaustive negative, so the count travels with the answer.
     declined: int = 0
     declined_reason: str = ""
+    #: Files that existed but could not be opened, and whether the bounded scan stopped early. Both matter for the same
+    #: reason: a negative answer from a scan that skipped or truncated content is not exhaustive.
+    unreadable: int = 0
+    truncated: bool = False
+    root: str = ""
 
     def render(self) -> str:
         head = f"[hookbrake join] {self.kind}: " + ("found" if self.found else "nothing found")
         body = "\n".join(self.lines) if self.lines else "(no match in the files examined)"
-        tail = f"[looked at {self.looked_at} files; bounded at {MAX_FILES} files / {MAX_FILE_BYTES} bytes each]"
+        where = f" under {self.root}" if self.root else ""
+        scan = "TRUNCATED at the file bound; not exhaustive" if self.truncated else "complete"
+        tail = (f"[looked at {self.looked_at} files{where}; bounded at {MAX_FILES} files / {MAX_FILE_BYTES} bytes each; "
+                f"scan {scan}]")
         if self.declined:
-            tail += f" [{self.declined} file(s) declined: {self.declined_reason}]"
-        return f"{head}\n{body}\n{tail}" + (f"\n{self.note}" if self.note else "")
+            tail += f" [{self.declined} declined: {self.declined_reason}]"
+        if self.unreadable:
+            tail += f" [{self.unreadable} unreadable: permissions or IO]"
+        text = f"{head}\n{body}\n{tail}" + (f"\n{self.note}" if self.note else "")
+        # The answer quotes source content, so it is redacted on the way out like any other model-visible payload.
+        from .redactor import redact_secrets
+        return redact_secrets(text, strict=True).text
 
 
 def _resolved_root(root: Path) -> Path:
@@ -94,8 +107,21 @@ def _read(path: Path) -> Optional[str]:
         return None
 
 
+def _scan(paths: List[Path]) -> Tuple[int, int]:
+    """(declined, unreadable) for a candidate set, counted separately because the reasons differ."""
+    declined = unreadable = 0
+    for path in paths:
+        try:
+            path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            declined += 1
+        except OSError:
+            unreadable += 1
+    return declined, unreadable
+
+
 def _declined_count(paths: List[Path]) -> int:
-    return sum(1 for path in paths if _read(path) is None)
+    return _scan(paths)[0]
 
 
 def _declared_path(root: Path, relative: str) -> Optional[Path]:
@@ -113,17 +139,26 @@ def _module_candidates(dotted: str) -> Tuple[str, ...]:
     return (f"{rel}.py", f"{rel}/__init__.py")
 
 
-def module_setting_for_route(root: Path, route: str, setting: str, *, log_suffix: str = ".log") -> Join:
-    """Which module serves `route`, what it sets `setting` to, and what the logs say about that route.
+def _finish(join: Join, root: Path, files: List[Path], declined: int, unreadable: int) -> Join:
+    """Stamp provenance on an answer: where it looked, whether the scan was bounded, and what it could not read."""
+    join.root = str(root)
+    join.looked_at = join.looked_at or len(files)
+    join.truncated = len(files) >= MAX_FILES
+    join.declined = max(join.declined, declined)
+    join.unreadable = unreadable
+    if join.truncated and not join.found:
+        join.note = (join.note + "; " if join.note else "") + \
+            f"the scan stopped at the {MAX_FILES}-file bound, so this negative is not exhaustive"
+    return join
 
-    Ambiguity is refused rather than resolved: if two declarations map the same route to different modules, or one file
-    maps it twice, the caller gets every candidate and no answer. Picking the first would be a guess presented as a fact.
-    """
+
+def module_setting_for_route(root: Path, route: str, setting: str, *, log_suffix: str = ".log") -> Join:
+    """Which module serves `route`, what it sets `setting` to, and what the logs say about that route."""
     root = Path(root)
     if not route.startswith("/") or not re.fullmatch(r"[A-Za-z0-9_]+", setting):
         return Join("route-setting", False, note="route must start with '/' and setting must be an identifier")
     files = _files(root)
-    declined = _declined_count(files)
+    declined, unreadable = _scan(files)
     mapping = re.compile(r'"' + re.escape(route) + r'"\s*:\s*"([A-Za-z_][\w.]*)"')
     declared: List[Tuple[str, str]] = []
     for path in files:
@@ -133,15 +168,14 @@ def module_setting_for_route(root: Path, route: str, setting: str, *, log_suffix
         for match in mapping.finditer(text):
             declared.append((str(path.relative_to(root)), match.group(1)))
     if not declared:
-        return Join("route-setting", False, looked_at=len(files), declined=declined,
-                    declined_reason="not valid UTF-8", note=f"no file maps {route} to a module")
+        return _finish(Join("route-setting", False, note=f"no file maps {route} to a module"),
+                       root, files, declined, unreadable)
     distinct = sorted({module for _, module in declared})
     if len(distinct) > 1:
         lines = [f"{route} -> {module} (declared in {rel})" for rel, module in declared]
-        return Join("route-setting", False, lines, len(files), declined=declined,
-                    declined_reason="not valid UTF-8",
-                    note=f"{len(distinct)} different modules are mapped to {route}; the caller must choose, "
-                         "this tool does not")
+        return _finish(Join("route-setting", False, lines,
+                            note=f"{len(distinct)} different modules are mapped to {route}; the caller must choose, "
+                                 "this tool does not"), root, files, declined, unreadable)
     module = distinct[0]
     lines = [f"route {route} -> {module} (declared in {declared[0][0]})"]
     if len(declared) > 1:
@@ -152,8 +186,8 @@ def module_setting_for_route(root: Path, route: str, setting: str, *, log_suffix
         rel = str(target.relative_to(root))
         body = _read(target)
         if body is None:
-            return Join("route-setting", False, lines + [f"{rel}: declined, not valid UTF-8"], len(files),
-                        declined=declined + 1, declined_reason="not valid UTF-8")
+            return _finish(Join("route-setting", False, lines + [f"{rel}: declined, not valid UTF-8"]),
+                           root, files, declined, unreadable)
         for lineno, line in enumerate(body.splitlines(), 1):
             if re.search(rf"(?<![A-Za-z0-9_]){setting}\s*=", line):
                 setting_hits.append(f"{rel}:{lineno}: {line.strip()[:160]}")
@@ -177,7 +211,7 @@ def module_setting_for_route(root: Path, route: str, setting: str, *, log_suffix
     note = ""
     if len(setting_hits) > 1:
         note = f"{len(setting_hits)} settings of {setting} in {module}; the caller must choose, this tool does not"
-    return Join("route-setting", found, lines, len(files), note, declined, "not valid UTF-8")
+    return _finish(Join("route-setting", found, lines, note=note), root, files, declined, unreadable)
 
 
 def lockfile_conflict(root: Path, requirements: str, package: str) -> Join:
@@ -198,7 +232,7 @@ def lockfile_conflict(root: Path, requirements: str, package: str) -> Join:
         return Join("lockfile-conflict", False, note=f"{requirements} does not pin {package}")
     want = declared.group(1)
     files = _files(root)
-    declined = _declined_count(files)
+    declined, unreadable = _scan(files)
     lines = [f"declared {package}=={want} in {requirements}"]
     conflicts = 0
     for path in files:
@@ -215,21 +249,16 @@ def lockfile_conflict(root: Path, requirements: str, package: str) -> Join:
                 conflicts += 1
     if not conflicts:
         lines.append(f"no lockfile under this root pins {package} at a version other than {want}")
-    return Join("lockfile-conflict", conflicts > 0, lines, len(files), "", declined, "not valid UTF-8")
+    return _finish(Join("lockfile-conflict", conflicts > 0, lines), root, files, declined, unreadable)
 
 
 def route_from_symptom(root: Path, symptom: str, setting: str, *, log_suffix: str = ".log") -> Join:
-    """Find the route from a quoted symptom in the logs, then answer the route-setting join for it.
-
-    This is the natural question: a person reports the error text, not the route. The symptom is matched literally
-    against log lines that carry a `route=` field; if two different routes carry the same symptom, the join refuses to
-    pick one and names both, because choosing would be a guess dressed as an answer.
-    """
+    """Find the route from a quoted symptom in the logs, then answer the route-setting join for it."""
     root = Path(root)
     if len(symptom) < 4 or len(symptom) > 200:
         return Join("symptom-route", False, note="a symptom must be a quoted phrase of 4 to 200 characters")
     files = _files(root)
-    declined = _declined_count(files)
+    declined, unreadable = _scan(files)
     routes: dict = {}
     for path in files:
         if not path.name.endswith(log_suffix):
@@ -246,25 +275,24 @@ def route_from_symptom(root: Path, symptom: str, setting: str, *, log_suffix: st
                 continue
             routes.setdefault(m.group(1), []).append(f"{rel}:{lineno}: {line.strip()[:200]}")
     if not routes:
-        return Join("symptom-route", False, looked_at=len(files), declined=declined, declined_reason="not valid UTF-8",
-                    note=f"no log line carries this symptom together with a route: {symptom[:60]!r}")
+        return _finish(Join("symptom-route", False,
+                            note=f"no log line carries this symptom together with a route: {symptom[:60]!r}"),
+                       root, files, declined, unreadable)
     if len(routes) > 1:
         lines = [f"{route}: {hits[0]}" for route, hits in sorted(routes.items())]
-        return Join("symptom-route", False, lines, len(files), declined=declined, declined_reason="not valid UTF-8",
-                    note=f"{len(routes)} routes carry this symptom; the caller must choose, this tool does not")
+        return _finish(Join("symptom-route", False, lines,
+                            note=f"{len(routes)} routes carry this symptom; the caller must choose, this tool does not"),
+                       root, files, declined, unreadable)
     route = next(iter(routes))
     joined = module_setting_for_route(root, route, setting)
     evidence = [f"symptom {symptom[:60]!r} appears on {routes[route][0]}"]
-    return Join("symptom-route", joined.found, evidence + joined.lines, joined.looked_at,
-                joined.note or f"route {route} taken from the log line, not from the question",
-                joined.declined, joined.declined_reason)
+    return _finish(Join("symptom-route", joined.found, evidence + joined.lines,
+                        note=joined.note or f"route {route} taken from the log line, not from the question",
+                        declined=joined.declined), root, files, declined, unreadable)
 
 
 def declaration_conflicts(root: Path, requirements: str) -> Join:
-    """Every lockfile entry that disagrees with a pin declared in `requirements`.
-
-    The natural question does not name the package: the whole point is that the reader does not know which one drifted.
-    """
+    """Every lockfile entry that disagrees with a pin declared in `requirements`."""
     root = Path(root)
     declared_path = _declared_path(root, requirements)
     if declared_path is None:
@@ -282,7 +310,7 @@ def declaration_conflicts(root: Path, requirements: str) -> Join:
     if not declared:
         return Join("declaration-conflict", False, note=f"{requirements} declares no pinned version")
     files = _files(root)
-    declined = _declined_count(files)
+    declined, unreadable = _scan(files)
     lines = [f"{requirements} pins " + ", ".join(f"{k}=={v}" for k, v in sorted(declared.items()))]
     conflicts = 0
     for path in files:
@@ -302,4 +330,4 @@ def declaration_conflicts(root: Path, requirements: str) -> Join:
                 conflicts += 1
     if not conflicts:
         lines.append(f"no lockfile under this root disagrees with {requirements}")
-    return Join("declaration-conflict", conflicts > 0, lines, len(files), "", declined, "not valid UTF-8")
+    return _finish(Join("declaration-conflict", conflicts > 0, lines), root, files, declined, unreadable)
