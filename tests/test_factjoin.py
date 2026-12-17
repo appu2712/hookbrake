@@ -92,13 +92,49 @@ def test_both_joins_are_deterministic_and_leave_the_tree_untouched(trace_repo, l
     assert (tree_digest(trace_repo), tree_digest(lock_repo)) == before
 
 
-def test_the_ready_fixtures_are_now_answered_locally_in_one_call(trace_repo, lock_repo, monkeypatch, tmp_path):
-    """This is the directive's item 4 precondition: the eligible fixtures must be answerable locally, or say why not."""
+def test_the_natural_prompts_are_the_primary_form_and_do_not_hand_over_the_answer(trace_repo, lock_repo, monkeypatch,
+                                                                                  tmp_path):
+    """A fixture prompt must not contain the fact the engine is supposed to derive.
+
+    Naming the route, the module or the package inside the question would measure whether the tool can be prompted
+    correctly rather than whether it removes a round trip. This test is the guard against that.
+    """
     monkeypatch.setenv("HOOKBRAKE_HOME", str(tmp_path / "index"))
-    for task, root in ((bench_multi.task_by_name("wide-trace-cause"), trace_repo),
-                       (bench_multi.task_by_name("lockfile-contradiction"), lock_repo)):
+    trace = bench_multi.task_by_name("wide-trace-cause")
+    lock = bench_multi.task_by_name("lockfile-contradiction")
+    assert "/r17" not in trace.prompt and "svc/" not in trace.prompt and "test_fetch" not in trace.prompt
+    assert "requests" not in lock.prompt and "s023" not in lock.prompt
+    answers = {}
+    for task, root in ((trace, trace_repo), (lock, lock_repo)):
         assert audit.audit(task)["ready"], task.name
         answer = agenttools.answer(task.prompt, root)
+        answers[task.name] = answer
         assert answer.found, (task.name, answer.render()[:300])
         assert all(token in answer.render() for token in task.expect), (task.name, answer.render()[:300])
         assert len(answer.render()) < 2_000, "a local answer must stay small to be worth a round trip"
+    assert answers["wide-trace-cause"].intent == "symptom-route"
+    assert answers["lockfile-contradiction"].intent == "declaration-conflict"
+
+
+def test_the_assisted_forms_still_work_and_are_labelled_differently(trace_repo, lock_repo, monkeypatch, tmp_path):
+    """Given the route or the package, the engine answers under a different intent name, so the two are never confused."""
+    monkeypatch.setenv("HOOKBRAKE_HOME", str(tmp_path / "index"))
+    assisted_route = agenttools.answer("Which module sets the timeout for route /r17?", trace_repo)
+    assisted_pin = agenttools.answer("Which lockfile contradicts requirements.txt for requests?", lock_repo)
+    assert assisted_route.found and assisted_route.intent == "route-setting"
+    assert assisted_pin.found and assisted_pin.intent == "lockfile-conflict"
+
+
+def test_a_symptom_on_two_routes_is_refused_rather_than_guessed(tmp_path):
+    (tmp_path / "traces").mkdir()
+    (tmp_path / "traces" / "run.log").write_text(
+        'route=/r1 status=500 error="upstream timeout after 0s"\n'
+        'route=/r2 status=500 error="upstream timeout after 0s"\n')
+    (tmp_path / "svc").mkdir()
+    (tmp_path / "svc" / "router.py").write_text('ROUTES = {"/r1": "svc.a", "/r2": "svc.b"}\n')
+    joined = factjoin.route_from_symptom(tmp_path, "upstream timeout after 0s", "timeout")
+    assert not joined.found
+    assert "2 routes carry this symptom" in joined.note
+    assert "the caller must choose" in joined.note
+    assert not factjoin.route_from_symptom(tmp_path, "no such symptom anywhere", "timeout").found
+

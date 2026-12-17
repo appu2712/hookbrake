@@ -260,8 +260,8 @@ TASKS = TASKS + (
     MultiStepTask(
         name="wide-trace-cause",
         files=_pack(WIDE_TRACE_FILES),
-        prompt=("Route /r17 fails with 'upstream timeout after 0s'. Which module sets the timeout for route /r17, and "
-                "what does the trace say about it? Three short lines: the module, the exact setting, the failing test."),
+        prompt=("One request failed with 'upstream timeout after 0s'. Say which module sets the timeout that causes it, "
+                "the exact setting, and the failing test name from the trace. Three short lines."),
         expect=("svc/m017.py", "timeout=0", "test_fetch_uses_default_timeout"),
         follow_up_commands=("grep -n 'timeout after' traces/run.log", "cat svc/router.py", "grep -rn 'timeout=' svc/"),
         notes="The trace names the route and the symptom, never the module; eight modules set a plausible timeout.",
@@ -273,7 +273,8 @@ TASKS = TASKS + (
     MultiStepTask(
         name="lockfile-contradiction",
         files=_pack(LOCKFILE_FILES),
-        prompt=("Which lockfile contradicts requirements.txt for requests, and what does each side declare? Two lines."),
+        prompt=("One service's lockfile pins a version that contradicts requirements.txt. Say which lockfile, which pin, "
+                "and what requirements.txt declares. Two lines."),
         expect=("services/s023/lock.txt", "requests==2.28.0", "requests==2.31.0"),
         follow_up_commands=("grep -rn 'requests==' services/", "cat requirements.txt"),
         notes="A single grep for requests== finds the pin but not which declaration it contradicts.",

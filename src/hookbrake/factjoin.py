@@ -152,3 +152,81 @@ def lockfile_conflict(root: Path, requirements: str, package: str) -> Join:
     if not conflicts:
         lines.append(f"no lockfile under this root pins {package} at a version other than {want}")
     return Join("lockfile-conflict", conflicts > 0, lines, len(files))
+
+
+def route_from_symptom(root: Path, symptom: str, setting: str, *, log_suffix: str = ".log") -> Join:
+    """Find the route from a quoted symptom in the logs, then answer the route-setting join for it.
+
+    This is the natural question: a person reports the error text, not the route. The symptom is matched literally
+    against log lines that carry a `route=` field; if two different routes carry the same symptom, the join refuses to
+    pick one and names both, because choosing would be a guess dressed as an answer.
+    """
+    root = Path(root)
+    if len(symptom) < 4 or len(symptom) > 200:
+        return Join("symptom-route", False, note="a symptom must be a quoted phrase of 4 to 200 characters")
+    files = _files(root)
+    routes: dict = {}
+    evidence: List[str] = []
+    for path in files:
+        if not path.name.endswith(log_suffix):
+            continue
+        rel = str(path.relative_to(root))
+        for lineno, line in enumerate((_read(path) or "").splitlines(), 1):
+            if symptom not in line:
+                continue
+            m = re.search(r"\broute=([^\s,;]+)", line)
+            if not m:
+                continue
+            routes.setdefault(m.group(1), []).append(f"{rel}:{lineno}: {line.strip()[:200]}")
+    if not routes:
+        return Join("symptom-route", False, looked_at=len(files),
+                    note=f"no log line carries this symptom together with a route: {symptom[:60]!r}")
+    if len(routes) > 1:
+        lines = [f"{route}: {hits[0]}" for route, hits in sorted(routes.items())]
+        return Join("symptom-route", False, lines, len(files),
+                    note=f"{len(routes)} routes carry this symptom; the caller must choose, this tool does not")
+    route = next(iter(routes))
+    joined = module_setting_for_route(root, route, setting)
+    evidence.append(f"symptom {symptom[:60]!r} appears on {routes[route][0]}")
+    return Join("symptom-route", joined.found, evidence + joined.lines, joined.looked_at,
+                joined.note or f"route {route} taken from the log line, not from the question")
+
+
+def declaration_conflicts(root: Path, requirements: str) -> Join:
+    """Every lockfile entry that disagrees with a pin declared in `requirements`.
+
+    The natural question does not name the package: the whole point is that the reader does not know which one drifted.
+    """
+    root = Path(root)
+    declared_path = root / requirements
+    text = _read(declared_path) if declared_path.is_file() else None
+    if text is None:
+        return Join("declaration-conflict", False, note=f"no {requirements} under this root")
+    declared = {}
+    for line in text.splitlines():
+        m = re.match(r"^([A-Za-z0-9_.\-]+)==([A-Za-z0-9_.+!-]+)\s*$", line.strip())
+        if m:
+            declared[m.group(1)] = m.group(2)
+    if not declared:
+        return Join("declaration-conflict", False, note=f"{requirements} declares no pinned version")
+    files = _files(root)
+    lines = [f"{requirements} pins " + ", ".join(f"{k}=={v}" for k, v in sorted(declared.items()))]
+    conflicts = 0
+    for path in files:
+        rel = str(path.relative_to(root))
+        if "lock" not in path.name.lower():
+            continue
+        body = _read(path)
+        if not body:
+            continue
+        for lineno, line in enumerate(body.splitlines(), 1):
+            m = re.match(r"^([A-Za-z0-9_.\-]+)==([A-Za-z0-9_.+!-]+)\s*$", line.strip())
+            if not m:
+                continue
+            package, version = m.group(1), m.group(2)
+            if package in declared and declared[package] != version:
+                lines.append(f"{rel}:{lineno}: {package}=={version} contradicts {package}=={declared[package]}")
+                conflicts += 1
+    if not conflicts:
+        lines.append(f"no lockfile under this root disagrees with {requirements}")
+    return Join("declaration-conflict", conflicts > 0, lines, len(files))

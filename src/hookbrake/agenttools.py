@@ -25,32 +25,48 @@ _INTENTS = (
 )
 
 
-#: Two joins with an explicit grammar: a route and a setting, or a declaration and a package. They are matched before
-#: the ambiguity guard because their phrasing contains ordinary conjunctions ("and what does the trace say").
-_JOINS = (
-    ("route-setting",
-     re.compile(r"(?i)which\s+module\s+sets\s+(?:the\s+)?`?([A-Za-z_][A-Za-z0-9_]*)`?\s+for\s+route\s+(/[A-Za-z0-9_/.-]+)")),
-    ("lockfile-conflict",
-     re.compile(r"(?i)which\s+lockfile\s+contradicts\s+(\S+)\s+for\s+`?([A-Za-z0-9_.-]+)`?")),
-)
+#: The join questions, in the wording a person uses. The setting is named, the symptom is quoted rather than located,
+#: and the package that drifted is not named at all. The assisted forms (a route given, a package given) still work and
+#: are reported under their own intent names so the difference between derived and handed-over information stays visible.
+_SETTING_Q = re.compile(r"(?i)which\s+module\s+sets\s+(?:the\s+)?([A-Za-z_][A-Za-z0-9_]*)")
+_ROUTE_IN_Q = re.compile(r"(?i)\broute\s+(/[A-Za-z0-9_/.-]+)")
+_QUOTED = re.compile(r"['\"]([^'\"]{4,200})['\"]")
+_REQUIREMENTS_IN_Q = re.compile(r"([\w./-]+\.txt)")
 
 
 def _join_intent(query: str, root: Path):
-    for kind, pattern in _JOINS:
-        m = pattern.search(query)
-        if not m:
-            continue
-        if kind == "route-setting":
-            setting, route = m.group(1), m.group(2)
-            joined = factjoin.module_setting_for_route(root, route, setting)
+    """Answer a join question, or return None so the symbol intents get their turn."""
+    mentions_lockfile = re.search(r"(?i)lockfile", query) is not None
+    mentions_contradiction = re.search(r"(?i)contradict", query) is not None
+    if mentions_lockfile and mentions_contradiction:
+        requirements = _REQUIREMENTS_IN_Q.search(query)
+        if requirements:
+            tail = query.strip().rstrip("?.!").strip()
+            named = re.search(r"(?i)\bfor\s+`?([A-Za-z0-9_.-]+)`?\s*$", tail)
+            joined = (factjoin.lockfile_conflict(root, requirements.group(1), named.group(1))
+                      if named else factjoin.declaration_conflicts(root, requirements.group(1)))
             lines = list(joined.lines) + ([joined.note] if joined.note else [])
-            return Answer(kind, f"{route} {setting}", lines, joined.looked_at, joined.found,
-                          "route-to-module mapping read from the tree")
-        requirements, package = m.group(1), m.group(2)
-        joined = factjoin.lockfile_conflict(root, requirements, package)
-        lines = list(joined.lines) + ([joined.note] if joined.note else [])
-        return Answer(kind, f"{package} in {requirements}", lines, joined.looked_at, joined.found,
-                      "declared pin compared against every lockfile")
+            kind = "lockfile-conflict" if named else "declaration-conflict"
+            subject = f"{named.group(1)} in {requirements.group(1)}" if named else requirements.group(1)
+            return Answer(kind, subject, lines, joined.looked_at, joined.found,
+                          "every declared pin compared against every lockfile")
+    setting_q = _SETTING_Q.search(query)
+    if setting_q:
+        setting = setting_q.group(1)
+        route = _ROUTE_IN_Q.search(query)
+        if route:
+            joined = factjoin.module_setting_for_route(root, route.group(1), setting)
+            lines = list(joined.lines) + ([joined.note] if joined.note else [])
+            return Answer("route-setting", f"{route.group(1)} {setting}", lines, joined.looked_at, joined.found,
+                          "route taken from the question")
+        symptom = _QUOTED.search(query)
+        if symptom:
+            joined = factjoin.route_from_symptom(root, symptom.group(1), setting)
+            lines = list(joined.lines) + ([joined.note] if joined.note else [])
+            return Answer("symptom-route", f"{setting} for {symptom.group(1)[:40]!r}", lines, joined.looked_at,
+                          joined.found, "route derived from the quoted symptom")
+        return Answer("symptom-route", setting, [], 0, False,
+                      "the question names a setting but quotes no symptom and names no route")
     return None
 
 
