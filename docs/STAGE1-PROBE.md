@@ -189,7 +189,13 @@ Verified after the run, independently of the probe's own check:
 
 The script records conditions 1 to 3 and preserves the configuration before it touches anything, registers, runs one
 session, reads the inventory from the attempt stream, removes, restores by byte copy, verifies the hashes, classifies
-and writes `evidence.json`. It refuses to make a second attempt.
+and writes `evidence.json`. It refuses to run at all against a work directory that already holds a probe run.
+
+That refusal is a script-level guard, added after the fact, because the ledger's own rules are not enough: a reconciled
+canary advances the cursor to the next entry in the plan, and this plan names two canaries, so a second invocation would
+have reserved attempt 2 and spent a second session without complaint. Condition 8 allows exactly one. Tests:
+`tests/test_probe_stage1.py`. Verified against the used directory `~/hb-probe`, which it refuses before any host call,
+with the host configuration still at the two hashes above.
 
 ## Artefacts
 

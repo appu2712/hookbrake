@@ -67,6 +67,23 @@ def inventory_from(stream: Path):
     return None
 
 
+def refuse_if_already_run(work: Path) -> None:
+    """A second session needs a second authorisation, so a used work directory is refused.
+
+    The ledger alone does not stop this: a reconciled canary advances the cursor to the next entry in the plan, and
+    this plan names two canaries, so a second invocation would happily reserve attempt 2 and spend another session.
+    Condition 8 of the stage 1 authorisation allows exactly one.
+    """
+    evidence = work / "evidence.json"
+    ledgers = sorted(work.glob("probe.db*"))
+    if evidence.exists() or ledgers:
+        raise SystemExit(
+            f"refusing to run: {work} already holds a probe run "
+            f"({', '.join([p.name for p in [evidence] if p.exists()] + [p.name for p in ledgers])}). "
+            "One session per authorisation; use a fresh --work directory and a fresh authorisation."
+        )
+
+
 def classify(inventory):
     """The decision rule, separated so it can be tested rather than trusted.
 
@@ -107,6 +124,7 @@ def main(argv=None) -> int:
     work = Path(args.work)
     work.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(work, 0o700)
+    refuse_if_already_run(work)
     evidence = {"conditions": {}}
 
     commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(ROOT), capture_output=True, text=True).stdout.strip()

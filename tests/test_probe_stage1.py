@@ -52,3 +52,19 @@ def test_classify_is_pure():
     inventory = ["bash"]
     assert probe.classify(inventory) == probe.classify(inventory)
     assert inventory == ["bash"]
+
+
+def test_a_used_work_directory_is_refused(tmp_path):
+    (tmp_path / "evidence.json").write_text("{}")
+    with pytest.raises(SystemExit, match="already holds a probe run"):
+        probe.refuse_if_already_run(tmp_path)
+
+
+def test_a_ledger_without_evidence_is_still_refused(tmp_path):
+    (tmp_path / "probe.db").write_text("")
+    with pytest.raises(SystemExit):
+        probe.refuse_if_already_run(tmp_path)
+
+
+def test_a_fresh_work_directory_is_allowed(tmp_path):
+    probe.refuse_if_already_run(tmp_path)
