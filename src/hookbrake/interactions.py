@@ -11,6 +11,7 @@ Rust wait-hint result was really removing.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from typing import Sequence
 
@@ -40,10 +41,21 @@ def _args_key(params) -> str:
         return str(params)
 
 
+_EXIT = re.compile(r"Command exited with code (-?\d+)")
+
+
 def _looks_like_failure(output: str) -> bool:
-    head = output[:200]
-    if "Command exited with code 0" in head:
-        return False
+    """Prefer the host's own exit code; fall back to markers only when it did not report one.
+
+    The first version read the first 200 characters for marker words, which called a successful command containing the word
+    "error" a failure. The host reports an exit code on command steps, so that is the evidence to use; markers remain for
+    tools that do not run a command. The labelled sample in tests/test_interactions.py is small - twelve real outputs - and
+    the caveat stays in the round report until it is larger.
+    """
+    head = output[:400]
+    match = _EXIT.search(head)
+    if match:
+        return int(match.group(1)) != 0
     return any(marker in head for marker in FAILURE_MARKERS)
 
 
