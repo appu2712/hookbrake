@@ -43,13 +43,16 @@ def build_command(host, prompt: str, *, model, approve_tools: bool, extra: Seque
 
 
 def run_session(host, workspace: Path, prompt: str, *, model=None, approve_tools: bool = False,
-                timeout_s: float = 900.0, env: Optional[dict] = None) -> bytes:
+                timeout_s: float = 900.0, env: Optional[dict] = None, token=None) -> bytes:
     """Run one session and return its raw stdout bytes, unmodified.
 
     Raw bytes are the evidence: the ledger hashes them, archives them privately and reconciles usage from them. A
     non-zero exit or a timeout raises, which leaves the reservation pending and blocks the next attempt until an
     operator looks - the same discipline the offline gate already enforces.
     """
+    from .livegate import require
+
+    require(token)
     cmd = build_command(host, prompt, model=model, approve_tools=approve_tools)
     try:
         proc = subprocess.run(cmd, cwd=str(workspace), capture_output=True, timeout=timeout_s, env=env)
@@ -71,7 +74,7 @@ def workflow_transport(host, workspace, *, approve_tools: bool = False, timeout_
     chosen by the caller of this function - they are the frozen plan's, and `Ledger.dispatch` has already refused any
     attempt that does not match it.
     """
-    def transport(attempt, wire):
+    def transport(attempt, wire, token=None):
         return run_session(host, workspace, wire, model=attempt.model, approve_tools=approve_tools,
-                           timeout_s=timeout_s, env=env)
+                           timeout_s=timeout_s, env=env, token=token)
     return transport

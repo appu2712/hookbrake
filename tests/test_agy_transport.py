@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from hookbrake import agy_transport, competitor_usage, pilot
+from hookbrake import agy_transport, livegate, competitor_usage, pilot
 
 FAKE = """#!{python}
 import json, sys
@@ -27,6 +27,12 @@ if args[:1] == ["--print"] and "--model" in args:
 print("unexpected argv", args, file=sys.stderr)
 raise SystemExit(2)
 """
+
+
+def call(*args, **kwargs):
+    """A live call inside a real reservation, which is the only way the transport allows one."""
+    with livegate.hold("test-ledger", 1) as token:
+        return agy_transport.run_session(*args, token=token, **kwargs)
 
 
 def _executable(path: Path, body: str) -> Path:
@@ -52,7 +58,7 @@ def test_the_command_is_an_argv_list_with_no_shell_and_requires_a_model(fake_hos
 
 
 def test_a_session_returns_raw_bytes_the_usage_reader_accepts(fake_host, tmp_path):
-    raw = agy_transport.run_session(fake_host, tmp_path, "do the task", model="gemini-test-1")
+    raw = call(fake_host, tmp_path, "do the task", model="gemini-test-1")
     assert isinstance(raw, bytes) and raw
     events = [json.loads(line) for line in raw.splitlines() if line.strip()]
     usage = competitor_usage.antigravity_usage(events)
@@ -63,13 +69,13 @@ def test_a_failed_session_raises_rather_than_returning_partial_bytes(tmp_path):
     broken = _executable(tmp_path / "agy-broken",
                          f"#!{sys.executable}\nimport sys\nprint('partial')\nsys.stderr.write('boom')\nsys.exit(3)\n")
     with pytest.raises(agy_transport.TransportError, match="exited 3"):
-        agy_transport.run_session(broken, tmp_path, "x", model="gemini-test-1")
+        call(broken, tmp_path, "x", model="gemini-test-1")
 
 
 def test_a_timeout_raises(tmp_path):
     slow = _executable(tmp_path / "agy-slow", f"#!{sys.executable}\nimport time\ntime.sleep(5)\n")
     with pytest.raises(agy_transport.TransportError, match="timed out"):
-        agy_transport.run_session(slow, tmp_path, "x", model="gemini-test-1", timeout_s=0.2)
+        call(slow, tmp_path, "x", model="gemini-test-1", timeout_s=0.2)
 
 
 def test_the_transport_plugs_into_the_durable_ledger(fake_host, tmp_path):
@@ -84,7 +90,7 @@ def test_the_transport_plugs_into_the_durable_ledger(fake_host, tmp_path):
 
     def transport(spec):
         seen.append(spec.number)
-        return agy_transport.run_session(fake_host, tmp_path, "canary", model=spec.model)
+        return call(fake_host, tmp_path, "canary", model=spec.model)
 
     outcome = ledger.dispatch(launch, transport, lambda _spec, _raw: "canary_passed")
     assert seen == [1], "the transport is reached exactly once"

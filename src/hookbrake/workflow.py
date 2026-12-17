@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 from typing import Mapping, Sequence
 
-from . import batchplan, controller, localquery, runtime
+from . import batchplan, controller, livegate, localquery, runtime
 from .pilot import Blocked, Launch, Ledger
 from .redactor import redact_secrets
 from .semantic import QUERY
@@ -100,5 +100,5 @@ def dispatch(ledger: Ledger, launch: Launch, request: runtime.Request, *, transp
     if launch.experiment=='adoption' and (mode!='inert' or work or evidence):
         raise Blocked('pre-computation cannot silently change a voluntary-adoption experiment')
     prepared=prepare(request,root=root,work=work,evidence=evidence,mode=mode)
-    reconciled=ledger.dispatch(launch,lambda attempt: transport(attempt,prepared.wire),judge)
+    reconciled=livegate.dispatch(ledger,launch,lambda attempt,token: transport(attempt,prepared.wire),judge)
     return prepared,reconciled

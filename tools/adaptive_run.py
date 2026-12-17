@@ -32,7 +32,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from hookbrake import agy_transport, bench_adaptive, pilot  # noqa: E402
+from hookbrake import agy_transport, bench_adaptive, livegate, pilot  # noqa: E402
 
 TASKS = ("masked-second-defect", "measure-then-change", "misleading-upstream-log")
 PAIRS = 3
@@ -201,13 +201,14 @@ def run_canary(host: Path, work: Path, *, model="", cap=CANARY_CAP, build=BUILD,
         launch = pilot.Launch(PROTOCOL, number, task, "canary", "canary", cap // 2, HOST, pinned, build)
         ws = _private(work / "canary" / f"attempt-{number}")
         prompt = "Reply with the single word READY and nothing else."
-        result = ledger.dispatch(
+        result = livegate.dispatch(
+            ledger,
             launch,
             # No --model on the canary: the plan's label is a placeholder, and passing it would ask the host for a
             # model that does not exist. The id this session reports is what the comparison plan is then frozen with.
-            lambda spec: agy_transport.run_session(host, ws, prompt, model=(model or None),
-                                                   approve_tools=approve_tools, timeout_s=timeout_s,
-                                                   env=session_env()),
+            lambda spec, token: agy_transport.run_session(host, ws, prompt, model=(model or None),
+                                                          approve_tools=approve_tools, timeout_s=timeout_s,
+                                                          env=session_env(), token=token),
             _canary_judge(bool(model)),
         )
         raw = (work / f"canary.db.attempt-{number}.ndjson").read_bytes()
@@ -288,11 +289,12 @@ def run_compare(host: Path, work: Path, *, model="", cap=COMPARE_CAP, build="", 
             base = bench_adaptive.baseline(task, pristine)
             shutil.rmtree(pristine)
         launch = pilot.Launch(PROTOCOL, number, entry, arm, pilot.kind_for(entry), PER_ATTEMPT, HOST, model, build)
-        result = ledger.dispatch(
+        result = livegate.dispatch(
+            ledger,
             launch,
-            lambda spec: agy_transport.run_session(host, ws, task.prompt, model=spec.model,
-                                                   approve_tools=approve_tools, timeout_s=timeout_s,
-                                                   env=session_env()),
+            lambda spec, token: agy_transport.run_session(host, ws, task.prompt, model=spec.model,
+                                                          approve_tools=approve_tools, timeout_s=timeout_s,
+                                                          env=session_env(), token=token),
             _workspace_judge(task, ws, base),
         )
         results.append({"entry": entry, "task": task_name, "pair": pair, "arm": arm, "number": number,
