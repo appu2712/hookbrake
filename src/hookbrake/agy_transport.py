@@ -61,3 +61,17 @@ def run_session(host, workspace: Path, prompt: str, *, model=None, approve_tools
         tail = proc.stderr.decode("utf-8", "replace")[-400:]
         raise TransportError(f"host exited {proc.returncode}: {tail}")
     return proc.stdout
+
+
+def workflow_transport(host, workspace, *, approve_tools: bool = False, timeout_s: float = 900.0, env=None):
+    """The documented transport in the shape the request-owning runtime expects: (attempt, wire) -> raw bytes.
+
+    The host takes one prompt string, so the prepared request travels as that string; nothing here re-parses it, rewrites
+    it or drops a message. The attempt is the ledger's own reservation, which is why the model and the arm cannot be
+    chosen by the caller of this function - they are the frozen plan's, and `Ledger.dispatch` has already refused any
+    attempt that does not match it.
+    """
+    def transport(attempt, wire):
+        return run_session(host, workspace, wire, model=attempt.model, approve_tools=approve_tools,
+                           timeout_s=timeout_s, env=env)
+    return transport
