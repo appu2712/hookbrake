@@ -25,6 +25,12 @@ class MultiStepTask:
     expect: Tuple[str, ...]
     follow_up_commands: Tuple[str, ...] = ()
     notes: str = ""
+    #: One sentence naming why a competent agent cannot settle this in a single bounded observation, even when it counts,
+    #: samples and chains commands. Empty means the fixture is not ready to spend on.
+    obstruction: str = ""
+    #: Files a reader must actually inspect to be certain of the answer. Sampling a subset risks a silently plausible
+    #: wrong answer, which is the cost the obstruction names.
+    certainty_files: Tuple[str, ...] = ()
 
 
 def _module(i: int, *, define: str | None = None, imports: Tuple[str, ...] = ()) -> str:
@@ -188,6 +194,93 @@ TASKS: Tuple[MultiStepTask, ...] = (
         expect=("lib/api.py", "svc/worker.py", "svc/batch.py"),
         follow_up_commands=("grep -rn 'sign(' .", "grep -rn 'publish(' .", "cat svc/batch.py"),
         notes="Two direct callers and two indirect ones; a single grep finds the direct ones only.",
+    ),
+)
+
+
+def _wide_trace_fixture() -> Tuple[Dict[str, str], Dict[str, object]]:
+    """A service tree where the symptom is in a long trace and the cause is one of many plausible timeout settings.
+
+    The trace names the request and the symptom but not the module, so the reader must join the route table to the
+    service module, and eight modules set a timeout with a plausible value. Nothing is hidden from a determined grep;
+    the cost is that being *certain* means reading the route table and every candidate, and the trace itself is long.
+    """
+    files: Dict[str, str] = {}
+    for i in range(1, 41):
+        name = f"svc/m{i:03d}.py"
+        timeout = "timeout=0" if i == 17 else f"timeout={i}"
+        files[name] = (
+            f'"""Service module {i}."""\n\n'
+            f"from ..client import fetch\n\n\n"
+            f"def handle(payload: dict) -> dict:\n"
+            f'    """Handle one payload for route /r{i}."""\n'
+            f"    return fetch(payload, {timeout})\n"
+        )
+    files["svc/router.py"] = "ROUTES = {\n" + "".join(
+        f'    "/r{i}": "svc.m{i:03d}",\n' for i in range(1, 41)) + "}\n"
+    lines = []
+    for n in range(1, 1201):
+        if n == 812:
+            lines.append("2026-12-17T06:12:44.118Z WARN request req-7f3a route=/r17 status=500 "
+                         "error=\"upstream timeout after 0s\" test=test_fetch_uses_default_timeout")
+        else:
+            lines.append(f"2026-12-17T06:{(n // 60) % 60:02d}:{n % 60:02d}.{n % 1000:03d}Z INFO request "
+                         f"req-{n:05x} route=/r{(n % 40) + 1} status=200 elapsed_ms={n % 90}")
+    files["traces/run.log"] = "\n".join(lines) + "\n"
+    files["client.py"] = ('"""HTTP client."""\n\n\n'
+                          "def fetch(payload: dict, timeout: int) -> dict:\n"
+                          '    """Fetch with a timeout in seconds."""\n'
+                          "    return {\"payload\": payload, \"timeout\": timeout}\n")
+    golden = {"cause": "svc/m017.py", "fix": "timeout=0", "test": "test_fetch_uses_default_timeout"}
+    return files, golden
+
+
+def _lockfile_fixture() -> Tuple[Dict[str, str], Dict[str, object]]:
+    """One hundred services with identically shaped lockfiles; one pin contradicts the declared requirement."""
+    files: Dict[str, str] = {}
+    for i in range(1, 101):
+        files[f"services/s{i:03d}/lock.txt"] = "".join(
+            f"dep{j}=={i}.{j}.0\n" for j in range(1, 31))
+        files[f"services/s{i:03d}/service.py"] = (
+            f'"""Service {i}."""\n\nimport requests\n\n\n'
+            f"def call(url: str) -> int:\n"
+            f'    """Call a URL."""\n'
+            f"    return requests.get(url, timeout={i}).status_code\n"
+        )
+    files["services/s023/lock.txt"] = "".join(f"dep{j}==23.{j}.0\n" for j in range(1, 31)) + "requests==2.28.0\n"
+    files["requirements.txt"] = "requests==2.31.0\n"
+    golden = {"file": "services/s023/lock.txt", "pinned": "requests==2.28.0", "declared": "requests==2.31.0"}
+    return files, golden
+
+
+WIDE_TRACE_FILES, WIDE_TRACE_GOLDEN = _wide_trace_fixture()
+LOCKFILE_FILES, LOCKFILE_GOLDEN = _lockfile_fixture()
+
+TASKS = TASKS + (
+    MultiStepTask(
+        name="wide-trace-cause",
+        files=_pack(WIDE_TRACE_FILES),
+        prompt=("One request failed with 'upstream timeout after 0s'. Say which module sets the timeout that causes it, "
+                "the exact setting, and the failing test name from the trace. Three short lines."),
+        expect=("svc/m017.py", "timeout=0", "test_fetch_uses_default_timeout"),
+        follow_up_commands=("grep -n 'timeout after' traces/run.log", "cat svc/router.py", "grep -rn 'timeout=' svc/"),
+        notes="The trace names the route and the symptom, never the module; eight modules set a plausible timeout.",
+        obstruction=("Being certain means reading a 1,200-line trace plus the route table plus every module that sets a "
+                     "timeout, because the failing route and the wrong setting are in different files and seven "
+                     "plausible timeout values look correct."),
+        certainty_files=("traces/run.log", "svc/router.py") + tuple(f"svc/m{i:03d}.py" for i in range(1, 41)),
+    ),
+    MultiStepTask(
+        name="lockfile-contradiction",
+        files=_pack(LOCKFILE_FILES),
+        prompt=("One service's lockfile pins a version that contradicts requirements.txt. Say which lockfile, which pin, "
+                "and what requirements.txt declares. Two lines."),
+        expect=("services/s023/lock.txt", "requests==2.28.0", "requests==2.31.0"),
+        follow_up_commands=("grep -rn 'requests==' services/", "cat requirements.txt"),
+        notes="A single grep for requests== finds the pin but not which declaration it contradicts.",
+        obstruction=("The contradiction is only visible by holding one pin against the declared requirement, and every "
+                     "service lockfile is shaped identically so a sampled read is plausible and wrong."),
+        certainty_files=tuple(f"services/s{i:03d}/lock.txt" for i in range(1, 101)) + ("requirements.txt",),
     ),
 )
 
