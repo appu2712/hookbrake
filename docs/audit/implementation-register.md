@@ -1525,3 +1525,37 @@ unknown handle an error rather than an empty view.
 side yet; the harness's usage collector is the piece that must supply fresh input, cached input, output, reasoning
 where the provider reports it, model calls, tool calls, retrieval and runtime, per session; and the five-arm pilot has
 not been run.
+
+---
+
+## Stage 1 live probe: MCP delivery on Antigravity 1.6.0 (17 December, `797b12d`)
+
+Condition 11 of the supervisor's authorisation names this register, so the finding is recorded here and not only in the
+round report. Full evidence: [../STAGE1-PROBE.md](../STAGE1-PROBE.md); raw files in `~/hb-probe/`.
+
+**What was run.** One authorised live session, one question: does the host load our MCP server and surface its tools?
+Registration through the host's own `agy mcp add`, one print-mode session at the pinned model, then remove, restore by
+byte copy and hash verification.
+
+| Question | Answer | Evidence |
+| --- | --- | --- |
+| Registration accepted and persisted | **yes** | `agy mcp add` exit 0; `mcp list` shows it enabled with the exact command and env; only `mcp_config.json` changed |
+| Tools appear in the session's inventory | **no** | `init.tools` is the 60-tool frozen baseline, set difference empty both ways, no namespaced variant |
+| Host attempted to start the server | **no evidence of an attempt** | session log carries no spawn, no preload failure, no connect error; the only MCP line is a routine plugin-auth warning that also appears pre-registration |
+| Configuration restored | **yes** | `config.json` and `mcp_config.json` sha256 identical to pre-run; `agy mcp list` reports none |
+| Usage | 9,890 in / 27 out / 25 thinking, 1 turn, 1.38 s | terminal result event, archived stream sha256 `2f91f0a4...` |
+
+**Classification: FAIL**, with the boundary the supervisor set: non-discovery under the tested configuration (global
+`mcp_config.json`, print mode, `agy` 1.6.0, pinned model), not universal host incompatibility. It establishes nothing
+about adoption, model invocation, token reduction or cost.
+
+**Why the verdict is FAIL rather than INCONCLUSIVE.** The decision rule was audited before it was reported, against
+the host's own documentation (discovered tools are added to the toolset and listed in the system prompt), its
+permission naming (`mcp(<server>/<tool>)`), the fact that skip-permissions made the permission layer irrelevant, and
+the absence of any spawn attempt in the log. The rule is now a tested function (`tests/test_probe_stage1.py`).
+
+**Limit of the finding.** The host carries a lazy `call_mcp_tool(serverName, toolName, arguments)` dispatcher, and its
+changelog says `agy acp` loads client-configured servers lazily through it. If print mode does the same, an unchanged
+inventory is what a working lazy load looks like. That path was not tested; it is prepared as approval A in
+[../APPROVALS-stage1-followups.md](../APPROVALS-stage1-followups.md). Until it runs, this entry reads "no eager
+discovery", not "MCP does not work on this host".

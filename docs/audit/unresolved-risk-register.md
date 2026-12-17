@@ -398,3 +398,14 @@ by the code that had it, which is why the audit had to come from outside.
 **Section 8, evidence for the independent implementation.** Its own record: 20 targeted tests passed, the complete
 regression suite timed out and was never verified, nothing was pushed or merged. The full-suite result at fc66152 is
 the first complete-suite evidence this patch has had; it should not be read anywhere as previously green.
+
+**Open, added 17 December: MCP delivery on Antigravity is unproven, and one path could overturn the stage 1 FAIL.**
+The authorised probe (`797b12d`, see [../STAGE1-PROBE.md](../STAGE1-PROBE.md) and the implementation register) found the
+host accepts the registration and then shows no hookbrake tool in the session's 60-tool inventory, with no spawn
+attempt in its log. Classified FAIL as non-discovery under the tested configuration. What remains unresolved is the
+host's lazy dispatch path: `call_mcp_tool(serverName, toolName, arguments)`, which the host's changelog says `agy acp`
+uses to load client-configured servers on demand. If print mode does the same, the FAIL measures where we looked rather
+than what the host can do. Settling it needs one more authorised session (approval A in
+[../APPROVALS-stage1-followups.md](../APPROVALS-stage1-followups.md)); a free `agy acp` startup (approval B) would show
+only whether the process is ever spawned. Neither is authorised. Consequence while this stays open: stage 2 (adoption)
+cannot run on this host, because a stage 2 run here would count zero calls and measure the discovery gap.

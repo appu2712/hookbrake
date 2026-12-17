@@ -76,3 +76,12 @@ Worst classes by mean absolute error (all samples): `punctuation_heavy` 166.2 (+
 
 The earlier 16-sample experiment (median absolute 14.6%, worst 89.5%) is superseded by this table and kept in git
 history only.
+
+## Stage 1 probe is not a benchmark number
+
+The authorised probe of 17 December (`797b12d`) recorded one session's usage (9,890 in / 27 out / 25 thinking, 1 turn,
+1.38 s) while answering whether the host surfaces our MCP server's tools. That number is not a measurement of HookBrake
+and must not enter any average, comparison or savings figure: the session made no tool call, so nothing about the
+product was exercised. Its result belongs to the implementation register (delivery) and the unresolved-risk register
+(the lazy-dispatch question), not here. The registers' existing rule stands unchanged: no provider-level saving exists
+for any arm.
