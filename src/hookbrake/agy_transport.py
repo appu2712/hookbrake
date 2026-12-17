@@ -1,0 +1,56 @@
+"""The Antigravity transport for a live measurement, and nothing else.
+
+This module exists so the only thing missing from a live run is a signed-in session. It builds the command, runs it in a
+materialised workspace, and returns the host's raw stdout bytes for the ledger to archive and reconcile. It never reads
+credentials, never prints a secret, and never decides a permission for itself: unattended tool approval is an explicit
+parameter that the frozen plan must name.
+
+The command is a list, never a shell string, so a prompt cannot become shell syntax.
+
+Usage is read from the single terminal event the stream carries, `{"event": "result", "result": {...}}`; the reader in
+`competitor_usage.antigravity_usage` takes the counters from inside that object and returns unknown - never zero - when
+the terminal event is missing, duplicated or inconsistent.
+"""
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+from typing import Optional, Sequence
+
+
+class TransportError(RuntimeError):
+    """A session that did not complete. The ledger keeps its reservation, so no retry happens by accident."""
+
+
+def build_command(host, prompt: str, *, model: str, approve_tools: bool, extra: Sequence[str] = ()) -> list:
+    """The exact argv for one non-interactive session. No shell, no interpolation, no hidden defaults."""
+    if not model:
+        raise TransportError("a model id is required: the plan must name the model the canary reported")
+    if not prompt.strip():
+        raise TransportError("an empty prompt is not a session")
+    cmd = [str(host), "--print", prompt, "--output-format", "stream-json", "--model", model]
+    if approve_tools:
+        cmd.append("--dangerously-skip-permissions")
+    cmd.extend(extra)
+    return cmd
+
+
+def run_session(host, workspace: Path, prompt: str, *, model: str, approve_tools: bool = False,
+                timeout_s: float = 900.0, env: Optional[dict] = None) -> bytes:
+    """Run one session and return its raw stdout bytes, unmodified.
+
+    Raw bytes are the evidence: the ledger hashes them, archives them privately and reconciles usage from them. A
+    non-zero exit or a timeout raises, which leaves the reservation pending and blocks the next attempt until an
+    operator looks - the same discipline the offline gate already enforces.
+    """
+    cmd = build_command(host, prompt, model=model, approve_tools=approve_tools)
+    try:
+        proc = subprocess.run(cmd, cwd=str(workspace), capture_output=True, timeout=timeout_s, env=env)
+    except subprocess.TimeoutExpired as exc:
+        raise TransportError(f"session timed out after {timeout_s}s; reservation retained") from exc
+    except OSError as exc:
+        raise TransportError(f"could not start the host: {exc.__class__.__name__}") from exc
+    if proc.returncode != 0:
+        tail = proc.stderr.decode("utf-8", "replace")[-400:]
+        raise TransportError(f"host exited {proc.returncode}: {tail}")
+    return proc.stdout
