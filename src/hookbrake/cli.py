@@ -349,13 +349,14 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
         style = run_feature("style", lambda: style_note_for(event, store, config), "", store, event.session_id)
 
         if event.harness == HarnessType.ANTIGRAVITY:
+            # No argument rewriting on this host. Autowrap substituted every run_command with a wrapper invocation, and
+            # the host reports that substitution to the model on every call: "A pre-tool hook changed the arguments of
+            # this tool call before it ran." In the archived comparison that notice appeared on every run_command output
+            # in the hookbrake arm (13 of 13 and 12 of 12) and on none in the native arm, and the arm spent three extra
+            # turns per session inspecting its own tooling - `which pytest`, the head of the pytest script, writing
+            # tests/__init__.py, re-running both spellings of the same command. The guard and the redaction are
+            # untouched: neither rewrites arguments, and they are what the mechanism exists for.
             rewritten = None
-            if event.tool_name.strip().lower() == "run_command":
-                rewritten = rewrite_run_command(
-                    event.tool_input,
-                    session_id="agy-" + event.session_id,
-                    cmds_dir=config.artifacts_dir.parent / "cmds",
-                )
             note = ""
             if event.tool_name.strip().lower() in ("edit_file", "write_file"):
                 # Non-blocking notice when an edit reaches for test-client internals, edits a test helper,

@@ -78,18 +78,19 @@ def _run_hook(monkeypatch, capsys, tmp_path, raw):
     return code, capsys.readouterr().out
 
 
-@pytest.mark.skipif(os.name == "nt", reason="posix quoting path")
-def test_hook_end_to_end_rewrite_and_run(monkeypatch, capsys, tmp_path):
+def test_the_hook_never_rewrites_a_command_on_this_host(monkeypatch, capsys, tmp_path):
+    """The rewrite cost more than it bought, and the host tells the model it happened.
+
+    Measured in the archived comparison: every run_command output in the hookbrake arm carried "A pre-tool hook changed
+    the arguments of this tool call before it ran", none did in the native arm, and the arm spent three extra turns per
+    session inspecting its own tooling. So the substitution is gone on this host. The guard and the redaction stay.
+    """
     code, out = _run_hook(monkeypatch, capsys, tmp_path, _pre("printf 'hello\\n'; echo done"))
     assert code == 0
     payload = json.loads(out)
     assert payload["decision"] == "allow"
-    new = payload["overwrite"]["CommandLine"]
-    env = {**os.environ, "HOOKBRAKE_HOME": str(tmp_path / "hb")}
-    env["PYTHONPATH"] = os.pathsep.join(p for p in sys.path if p)
-    res = subprocess.run(["bash", "-c", new], capture_output=True, text=True, env=env)
-    assert res.returncode == 0, res.stderr
-    assert res.stdout.split() == ["hello", "done"]
+    assert "overwrite" not in payload, payload
+    assert "hookbrake" not in json.dumps(payload), "the model must not be told a wrapper replaced its command"
 
 
 def test_hook_denies_dangerous_command_without_rewrite(monkeypatch, capsys, tmp_path):
