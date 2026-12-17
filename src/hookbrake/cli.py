@@ -808,10 +808,15 @@ def _handle_compact(args: argparse.Namespace) -> int:
     if artifacts is not None and cfg.redact_secrets:
         # Never persist raw secrets to the shared artifacts dir.
         raw = redact_secrets(raw, strict=_strict_redaction(cfg)).text
+    # An explicit --threshold is a statement about this invocation. The digest floor is a default about what is worth
+    # compacting at all; applying it here made `--threshold 500` silently decline a 5,869-character log that the
+    # compactor itself compacts at 500. Keep the floor only when the caller did not ask for something lower.
+    floor = (cfg.compact_min_input_chars if args.threshold is not None
+             else max(cfg.compact_min_input_chars, cfg.digest_min_chars))
     res = compact_output(
         raw,
         threshold_chars=args.threshold if args.threshold is not None else cfg.compact_threshold_chars,
-        min_input_chars=max(cfg.compact_min_input_chars, cfg.digest_min_chars),
+        min_input_chars=floor,
         artifacts_dir=artifacts,
         token_gate=cfg.compact_token_gate,
         shapes=cfg.compact_shapes and not feature_disabled("shapes"),
