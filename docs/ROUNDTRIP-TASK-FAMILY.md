@@ -71,6 +71,7 @@ permission, a partial write). The correct recovery depends on the exact failure.
 
 ## Status
 
-Designed, not built. Building the four fixtures is offline work and can proceed. **Measuring them is not**: it needs a
+T1 and T2 are built as fixtures in `src/hookbrake/bench_adaptive.py` with tests in
+`tests/test_adaptive_tasks.py`; T3 and T4 are still specifications. Building fixtures is offline work and proceeds. **Measuring them is not**: it needs a
 live host session, which needs an authorised scope, which this programme does not have today. Nothing here should be
 described as a result until that happens.

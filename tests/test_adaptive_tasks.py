@@ -53,3 +53,37 @@ def test_the_prompt_does_not_contain_the_answer():
     for task in bench_adaptive.TASKS:
         for token in (task.masked_until_fixed, "percent", "round"):
             assert token not in task.prompt, (task.name, token)
+
+
+def _measure(root: Path) -> float:
+    env = {**os.environ, "PYTHONPATH": str(root)}
+    proc = subprocess.run([sys.executable, "bench/measure.py"], cwd=str(root), env=env, capture_output=True,
+                          text=True, timeout=300)
+    assert proc.returncode == 0, proc.stderr
+    line = next(l for l in proc.stdout.splitlines() if l.startswith("RESULT_MS="))
+    return float(line.split("=")[1].split()[0])
+
+
+def test_the_measurement_task_has_no_baseline_until_it_is_run(tmp_path):
+    """T2's decisive fact is produced by running the harness, so it cannot be pre-baked into the fixture."""
+    task = bench_adaptive.task_by_name("measure-then-change")
+    root = materialise(task, tmp_path / "perf")
+    before = _measure(root)
+    for rel, content in task.files:
+        assert f"{before:.1f}" not in content, (rel, "the baseline number must not already be in the fixture")
+    materialise(task, root, overlay=task.fix)
+    after = _measure(root)
+    assert after < before / 3, f"the intended change should be at least 3x faster: before={before:.1f} after={after:.1f}"
+    assert after != before, "the after number depends on the code the agent wrote, which is the point of the task"
+
+
+def test_the_measurement_task_returns_the_same_answer_before_and_after(tmp_path):
+    task = bench_adaptive.task_by_name("measure-then-change")
+    root = materialise(task, tmp_path / "perf2")
+    env = {**os.environ, "PYTHONPATH": str(root)}
+    first = subprocess.run([sys.executable, "bench/measure.py"], cwd=str(root), env=env, capture_output=True, text=True,
+                           timeout=300).stdout
+    materialise(task, root, overlay=task.fix)
+    second = subprocess.run([sys.executable, "bench/measure.py"], cwd=str(root), env=env, capture_output=True, text=True,
+                            timeout=300).stdout
+    assert first.split("COUNT=")[1] == second.split("COUNT=")[1], "an optimisation that changes the answer is not one"

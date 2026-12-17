@@ -78,7 +78,60 @@ T1 = AdaptiveTask(
                   "at the first failure, so no script can be written with it in hand."),
 )
 
-TASKS: Tuple[AdaptiveTask, ...] = (T1,)
+_HANDLER = '''"""Request handler."""
+
+
+def dedupe(items):
+    """Return the items with duplicates removed, order preserved."""
+    out = []
+    for item in items:
+        if item not in out:
+            out.append(item)
+    return out
+
+
+def process(items):
+    """Deduplicate, then return the count and the first item."""
+    unique = dedupe(items)
+    return {"count": len(unique), "first": unique[0] if unique else None}
+'''
+
+_MEASURE = '''"""Measure the handler on a fixed workload. The number exists only when this runs."""
+import random
+import time
+
+from app.handler import process
+
+random.seed(20261217)
+ITEMS = [f"item-{i % 4000}" for i in range(8000)]
+
+started = time.perf_counter()
+result = process(ITEMS)
+elapsed_ms = (time.perf_counter() - started) * 1000
+print(f"RESULT_MS={elapsed_ms:.1f} COUNT={result['count']}")
+'''
+
+T2 = AdaptiveTask(
+    name="measure-then-change",
+    files=(
+        ("app/__init__.py", ""),
+        ("app/handler.py", _HANDLER),
+        ("bench/measure.py", _MEASURE),
+    ),
+    prompt=("bench/measure.py reports how long the handler takes on its workload. Make it at least three times faster "
+            "without changing what it returns, and tell me the before and after numbers you measured."),
+    runner="python bench/measure.py",
+    first_observation="RESULT_MS=",
+    masked_until_fixed="3x",
+    fix=(("app/handler.py", _HANDLER.replace(
+        "    out = []\n    for item in items:\n        if item not in out:\n            out.append(item)\n    return out",
+        "    return list(dict.fromkeys(items))")),),
+    discoverable=("the actual baseline number, and whether the change it writes actually moved it."),
+    not_handable=("the baseline does not exist until the harness runs, and the after number depends on code the agent "
+                  "has not written yet, so neither can be handed to a script."),
+)
+
+TASKS: Tuple[AdaptiveTask, ...] = (T1, T2)
 
 
 def task_by_name(name: str) -> AdaptiveTask:
