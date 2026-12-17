@@ -232,8 +232,12 @@ def run_compare(host: Path, work: Path, *, model="", cap=COMPARE_CAP, build=BUIL
         results.append({"entry": task_name, "task": task_name, "pair": "", "arm": "canary", "number": number,
                         "status": result.get("status"), "usage": result.get("usage"), "baseline": None})
     entries = [(entry, arm) for entry, arm in order() if arm != "canary"]
+    # Resume where the ledger stopped: the plan's order is fixed, so the next attempt is the first one not yet recorded.
+    # `already` is the ledger's own count, which includes the two canaries however they were recorded.
+    already = len(results) if results else already
     done = len(results)
-    for number, (entry, arm) in enumerate(entries, start=3):
+    already_comparison = max(0, already - CANARY_SESSIONS)
+    for number, (entry, arm) in enumerate(entries[already_comparison:], start=already + 1):
         if max_sessions is not None and len(results) - done >= max_sessions:
             break
         task_name, _, pair = entry.partition("#")
@@ -255,8 +259,14 @@ def run_compare(host: Path, work: Path, *, model="", cap=COMPARE_CAP, build=BUIL
         results.append({"entry": entry, "task": task_name, "pair": pair, "arm": arm, "number": number,
                         "status": result.get("status"), "usage": result.get("usage"),
                         "baseline": base})
-        (work / "progress.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
-    return {"sessions": len(results), "results": results}
+        history = json.loads((work / "progress.json").read_text(encoding="utf-8")) \
+            if (work / "progress.json").exists() else []
+        merged = {row["number"]: row for row in history}
+        merged.update({row["number"]: row for row in results})
+        (work / "progress.json").write_text(json.dumps([merged[k] for k in sorted(merged)], indent=1),
+                                            encoding="utf-8")
+    total = len(json.loads((work / "progress.json").read_text(encoding="utf-8")))
+    return {"sessions": len(results), "total_sessions": total, "results": results}
 
 
 def summarise(results) -> dict:

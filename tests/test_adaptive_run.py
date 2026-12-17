@@ -136,6 +136,22 @@ def test_the_full_run_measures_nine_pairs_and_reports_a_ratio(tmp_path, monkeypa
     assert "not a per-task estimate" in summary["note"]
 
 
+def test_a_staged_run_resumes_where_the_ledger_stopped(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(Path(sys.executable).parent) + os.pathsep + os.environ.get("PATH", ""))
+    monkeypatch.setenv("PYTHONPATH", str(ROOT / "src"))
+    host = fake_host(tmp_path, model="fake-model-7")
+    work = tmp_path / "work"
+    run.run_canary(host, work, model="fake-model-7")
+    first = run.run_compare(host, work, model="fake-model-7", max_sessions=6)
+    assert first["sessions"] == 8, first["sessions"]          # two replayed canaries plus six comparisons
+    second = run.run_compare(host, work, model="fake-model-7")
+    assert second["sessions"] == 12, second["sessions"]
+    assert second["total_sessions"] == 20, second["total_sessions"]
+    assert [r["number"] for r in second["results"]] == list(range(9, 21))
+    summary = run.summarise(json.loads((work / "progress.json").read_text(encoding="utf-8")))
+    assert summary["pairs"] == 9
+
+
 def test_a_pair_that_did_not_solve_the_task_is_excluded_not_counted_as_saving(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(Path(sys.executable).parent) + os.pathsep + os.environ.get("PATH", ""))
     rows = [
