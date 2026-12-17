@@ -62,3 +62,25 @@ measurement in `docs/ROUND-REPORT-1217.md` shows the existing typed queries were
 constraint was that the mechanism was not reachable, not that the local engine could not answer.
 
 Tests: `tests/test_end_to_end_path.py` (2).
+
+## Two fixture defects found while verifying T1-T4
+
+Both were found by checking the fixtures rather than assuming them, and both would have made a live result untrustworthy.
+They are one defect seen from two sides.
+
+**T1's reference solution did not solve T1.** Its declared fix repaired the divide-by-zero defect and left the rounding
+defect in place, so the task's own "solved" state still failed its own suite. A fixture in that state grades a partial
+solution as a success, and it is exactly how a plausible negative gets produced: the arm that stops after the first fix
+looks correct and cheap.
+
+**No task declared what a solution may not edit.** Rewriting `tests/test_calc.py` to `assert True` made T1 pass. Grading
+now carries a `frozen` list per task, compares those files against the fixture, and returns `correct: False` with the
+tampered file named if one changed. `tests/test_task_verification.py` exercises the cheat for all four tasks.
+
+The archived comparison was checked against both defects afterwards, from the streams rather than from the ratios: in all
+fourteen recorded sessions, no edit tool named a frozen file, and the only calls naming one were `read_file` and the
+harness being run. The six pairs stand. The defect was a door that stood open all night and nobody walked through it.
+
+One process defect was found at the same time and fixed: a second driver invocation re-materialised an already-recorded
+attempt's workspace, destroying the evidence of what that session had done. `materialise()` now refuses to overwrite one,
+so an audit can trust the workspace as well as the stream.

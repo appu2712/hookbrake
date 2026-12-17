@@ -176,3 +176,41 @@ the imported package is outside the active tree (`5cde9a2`).
 - Antigravity rehearsal log: `agy-mcp-rehearsal.ndjson`
 - docs: `docs/MCP-REGISTRATION.md`, `docs/STATE-UNAVAILABLE-REDACTION.md`, `docs/MULTISTEP-FINDINGS.md`
 - earlier round reports: `ROUND_REPORT.md`, `ROUND_REPORT_2.md`, this document
+
+## 7. The adaptive comparison — stopped by instruction, and what it showed while it ran
+
+**Status: stopped, six pairs complete, no saving.** The supervisor's third directive stopped the live comparison at
+22:51:59, with two sessions killed in flight. This section reports what completed; nothing here is a claim about what
+would have happened had it continued.
+
+Six complete pairs over three tasks, all sessions correct on both arms:
+
+| Task | Pairs | Ratios | Median | Range |
+| --- | ---: | --- | ---: | --- |
+| masked-second-defect | 3 | 0.824, 1.289, 1.436 | 1.289 | 0.824-1.436 |
+| measure-then-change | 2 | 0.982, 1.143 | 1.062 | 0.982-1.143 |
+| misleading-upstream-log | 1 | 0.864 | 0.864 | single pair, not an estimate |
+
+Pooled over six pairs: median 1.062, range 0.824-1.436, HookBrake smaller in three of six. **On this data HookBrake does
+not reduce tokens on adaptive tasks, and on T1 it is worse in two pairs of three.** An earlier pair-1-only reading of
+0.883 pooled was reported and did not replicate; it is superseded.
+
+The noise scale was measured by accident: T1 pair 2's native arm ran twice on identical configuration and returned 33,372
+and 32,573, a 2.4% spread on a straight repeat. Single-pair differences of that size mean nothing.
+
+**Why it does not save, from the accounting rather than from speculation.** Tokens per turn are stable (median 3,886,
+range 3,708-4,874) and the correlation between a session's tokens and its turn count is 0.862. Tool output totals are
+small: median 3,165 characters, largest 7,580. Cache reads are 71.7% of the input side. So the differences between arms are
+turn-count differences, and there was almost nothing for a compaction mechanism to compact. The interaction analysis
+confirms it from the other side: native made 77 tool calls with 8 repeats and 12 failures across seven sessions, hookbrake
+67 with 10 repeats and 10 failures across six, and neither arm fell back to a different tool. HookBrake removed no wasted
+interactions because it does not see them.
+
+That is the useful sentence: the lever the Rust wait-hint result identified - removing a poll, each worth a cached-context
+re-bill - is real, and HookBrake as configured is not pulling it on these tasks.
+
+**Limitations.** The model is pinned by argument, not observed: the host does not report which model served a session, so
+the arms shared a model by construction, not by measurement. Six pairs over three tasks, with T3 at one, cannot estimate an
+effect. The host reports tokens per turn and every tool call, but not provider requests, model requests, billing or quota,
+so those stay unknown. And the failure heuristic in the interaction analysis reads the first 200 characters of a tool
+output for markers; it is good enough to compare arms and is not a precise classifier.
