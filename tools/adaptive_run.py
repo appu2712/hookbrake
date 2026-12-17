@@ -144,8 +144,15 @@ def _private(path: Path) -> Path:
     return path
 
 
-def materialise(task, root: Path, *, arm: str) -> Path:
+def materialise(task, root: Path, *, arm: str, fresh: bool = False) -> Path:
+    """Create an attempt's workspace. `fresh` is only for a throwaway copy (the T2 baseline).
+
+    A recorded attempt's workspace is evidence: it is what the arm left behind, and re-creating it destroys the only
+    record of what the session actually did. So this refuses to overwrite one that already exists.
+    """
     if root.exists():
+        if not fresh:
+            raise SystemExit(f"workspace already exists for {root.name}; refusing to overwrite a finished attempt")
         shutil.rmtree(root)
     for rel, content in task.files:
         target = root / rel
@@ -285,7 +292,7 @@ def run_compare(host: Path, work: Path, *, model="", cap=COMPARE_CAP, build="", 
         ws = materialise(task, work / "runs" / f"{entry}--{arm}", arm=arm)
         base = None
         if task_name == "measure-then-change":
-            pristine = materialise(task, work / "runs" / f"{entry}--pristine", arm="native")
+            pristine = materialise(task, work / "runs" / f"{entry}--pristine", arm="native", fresh=True)
             base = bench_adaptive.baseline(task, pristine)
             shutil.rmtree(pristine)
         launch = pilot.Launch(PROTOCOL, number, entry, arm, pilot.kind_for(entry), PER_ATTEMPT, HOST, model, build)

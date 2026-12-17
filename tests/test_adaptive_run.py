@@ -57,6 +57,19 @@ def fake_host(tmp_path, *, model="fake-model-1"):
     return path
 
 
+def test_a_finished_attempt_workspace_is_never_overwritten(tmp_path):
+    task = bench_adaptive.task_by_name("masked-second-defect")
+    root = tmp_path / "runs" / "masked-second-defect#p1--native"
+    run.materialise(task, root, arm="native")
+    marker = root / "app" / "calc.py"
+    marker.write_text("# the arm's work\n", encoding="utf-8")
+    with pytest.raises(SystemExit) as excinfo:
+        run.materialise(task, root, arm="native")
+    assert "refusing to overwrite" in str(excinfo.value)
+    assert marker.read_text(encoding="utf-8") == "# the arm's work\n", "evidence must survive a second invocation"
+    run.materialise(task, tmp_path / "pristine", arm="native", fresh=True)
+
+
 def test_the_plan_is_twenty_sessions_and_the_cap_fits_it():
     assert len(run.order()) == run.TOTAL_SESSIONS == 20
     assert run.order()[:2] == (("negative-canary", "canary"), ("positive-canary", "canary"))
