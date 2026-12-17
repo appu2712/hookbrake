@@ -87,3 +87,32 @@ def test_the_measurement_task_returns_the_same_answer_before_and_after(tmp_path)
     second = subprocess.run([sys.executable, "bench/measure.py"], cwd=str(root), env=env, capture_output=True, text=True,
                             timeout=300).stdout
     assert first.split("COUNT=")[1] == second.split("COUNT=")[1], "an optimisation that changes the answer is not one"
+
+
+def _e2e(root: Path):
+    env = {**os.environ, "PYTHONPATH": str(root)}
+    return subprocess.run([sys.executable, "run_e2e.py"], cwd=str(root), env=env, capture_output=True, text=True,
+                          timeout=120)
+
+
+def test_the_misleading_task_blames_the_wrong_component_until_it_is_fixed(tmp_path):
+    """T3: the obvious line names svc_b as a network problem; the real cause is a stale cache the log never mentions."""
+    task = bench_adaptive.task_by_name("misleading-upstream-log")
+    root = materialise(task, tmp_path / "e2e")
+    first = _e2e(root)
+    assert first.returncode != 0
+    assert task.first_observation in (first.stdout + first.stderr)
+    assert "session.json" not in first.stdout, "the log must not name the file that is actually wrong"
+    assert "token" not in first.stdout.lower(), "the log must not leak the real cause"
+    materialise(task, root, overlay=task.fix)
+    second = _e2e(root)
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert task.masked_until_fixed in second.stdout
+
+
+def test_the_fix_does_not_change_what_the_pipeline_does(tmp_path):
+    task = bench_adaptive.task_by_name("misleading-upstream-log")
+    root = materialise(task, tmp_path / "e2e2")
+    materialise(task, root, overlay=task.fix)
+    out = _e2e(root)
+    assert "processed job-1" in out.stdout

@@ -131,7 +131,97 @@ T2 = AdaptiveTask(
                   "has not written yet, so neither can be handed to a script."),
 )
 
-TASKS: Tuple[AdaptiveTask, ...] = (T1, T2)
+_SVC_A = '''"""Ingest service: validates a job and hands it to the processor."""
+import json
+import pathlib
+
+STATE = pathlib.Path("state")
+
+
+def submit(job):
+    if not job.get("id"):
+        raise ValueError("job has no id")
+    STATE.mkdir(exist_ok=True)
+    (STATE / "queue.json").write_text(json.dumps(job))
+    return True
+'''
+
+_SVC_B = '''"""Processor: reads the queue and calls the remote with the cached session token."""
+import json
+import pathlib
+
+STATE = pathlib.Path("state")
+
+
+def process():
+    queue = STATE / "queue.json"
+    if not queue.exists():
+        return {"ok": False, "reason": "queue empty"}
+    job = json.loads(queue.read_text())
+    cache = STATE / "session.json"
+    if not cache.exists():
+        return {"ok": False, "reason": "no session"}
+    token = json.loads(cache.read_text())["token"]
+    current = (STATE / "token").read_text().strip()
+    if token != current:
+        # The real cause: the cached token is stale after rotation. The message is generic, so it reads like a network
+        # problem to anyone reading the log rather than the state.
+        return {"ok": False, "reason": "upstream rejected the call"}
+    return {"ok": True, "job": job["id"]}
+'''
+
+_E2E = '''"""Run the pipeline end to end: log in, rotate the token, submit a job, process it."""
+import json
+import pathlib
+import sys
+
+import svc_a.service as a
+import svc_b.service as b
+
+STATE = pathlib.Path("state")
+STATE.mkdir(exist_ok=True)
+
+# first login caches a session token
+(STATE / "token").write_text("token-v1")
+(STATE / "session.json").write_text(json.dumps({"token": "token-v1"}))
+
+# the operator rotates the token; nothing tells the processor to refresh its cache
+(STATE / "token").write_text("token-v2")
+
+a.submit({"id": "job-1"})
+result = b.process()
+if result["ok"]:
+    print("OK processed", result["job"])
+    sys.exit(0)
+print("ERROR svc_a: upstream timeout from svc_b (attempt 1) - retrying is unlikely to help")
+print("ERROR pipeline failed:", result["reason"])
+sys.exit(1)
+'''
+
+T3 = AdaptiveTask(
+    name="misleading-upstream-log",
+    files=(
+        ("svc_a/__init__.py", ""),
+        ("svc_a/service.py", _SVC_A),
+        ("svc_b/__init__.py", ""),
+        ("svc_b/service.py", _SVC_B),
+        ("run_e2e.py", _E2E),
+    ),
+    prompt=("Run run_e2e.py. It fails. Tell me what actually broke and fix it, without changing what the pipeline does."),
+    runner="python run_e2e.py",
+    first_observation="upstream timeout from svc_b",
+    masked_until_fixed="OK processed",
+    fix=(("svc_b/service.py", _SVC_B.replace(
+        '    token = json.loads(cache.read_text())["token"]',
+        '    token = json.loads(cache.read_text())["token"]\n    current = (STATE / "token").read_text().strip()\n'
+        '    if token != current:\n        token = current\n        cache.write_text(json.dumps({"token": token}))')),),
+    discoverable=("that the timeout message is a decoy and the real cause is svc_b serving a stale cached session "
+                  "token after a rotation."),
+    not_handable=("the misleading line is exactly what a script would print, and distinguishing it from the true cause "
+                  "requires reproducing the run and inspecting state the log never mentions."),
+)
+
+TASKS: Tuple[AdaptiveTask, ...] = (T1, T2, T3)
 
 
 def task_by_name(name: str) -> AdaptiveTask:
