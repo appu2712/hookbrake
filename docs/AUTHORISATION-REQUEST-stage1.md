@@ -12,7 +12,7 @@ MCP registration for `hookbrake mcp` and nothing else changed. The stream is the
 `init` tool inventory, compared against the sixty tools already recorded in the freeze. The server half is already proven
 offline; this is the half we cannot test without you.
 
-**Cost:** one session, a few thousand tokens, against 96% of the weekly allowance still available.
+**Cost:** one session, a few thousand tokens, against a weekly allowance of which more than nine tenths remains.
 
 **Pass:** our tool names appear in the inventory. Reachability is proven and precondition 1 is met.
 
