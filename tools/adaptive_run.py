@@ -209,11 +209,25 @@ def run_canary(host: Path, work: Path, *, model="", cap=CANARY_CAP, build=BUILD,
     return {"model": resolved, "sessions": CANARY_SESSIONS, "pinned": bool(model)}
 
 
-def run_compare(host: Path, work: Path, *, model="", cap=COMPARE_CAP, build=BUILD, approve_tools=True,
+def frozen_build(work: Path, override: str = "") -> str:
+    """A resumed run must reuse the build sha its plan was frozen with, not the sha of whatever commit came after."""
+    if override:
+        return override
+    record = work / "plan.json"
+    if record.exists():
+        try:
+            return json.loads(record.read_text(encoding="utf-8")).get("build_sha") or BUILD
+        except ValueError:
+            return BUILD
+    return BUILD
+
+
+def run_compare(host: Path, work: Path, *, model="", cap=COMPARE_CAP, build="", approve_tools=True,
                 timeout_s=900.0, max_sessions=None) -> dict:
     if not model:
         raise SystemExit("no model id: run the canary phase first, or pass the id it wrote to model.txt")
     _private(work)
+    build = frozen_build(work, build)
     ledger = pilot.Ledger(work / "compare.db", compare_plan(model, cap=cap, build=build))
     write_plan_record(work, ledger.plan)
     results = []
@@ -315,6 +329,7 @@ def main(argv=None) -> int:
     parser.add_argument("--host")
     parser.add_argument("--work", required=True)
     parser.add_argument("--cap", type=int)
+    parser.add_argument("--build", default="", help="build sha to freeze the plan with; a resumed run reuses plan.json")
     parser.add_argument("--max-sessions", type=int, default=None,
                         help="run at most this many comparison sessions in this invocation, then leave the ledger open")
     parser.add_argument("--model", default="", help="model id to pin on every session; without it the canary expects "
@@ -336,12 +351,13 @@ def main(argv=None) -> int:
         raise SystemExit("--host is required for a session phase: give the full path to the signed-in host binary")
     if args.phase == "canary":
         print(json.dumps(run_canary(Path(args.host), work, model=args.model, cap=args.cap or CANARY_CAP,
-                                    approve_tools=approve)))
+                                    approve_tools=approve, build=args.build or BUILD)))
         return 0
     model = args.model or ((work / "model.txt").read_text(encoding="utf-8").strip()
                            if (work / "model.txt").exists() else "")
     print(json.dumps(run_compare(Path(args.host), work, model=model, cap=args.cap or COMPARE_CAP,
-                                 approve_tools=approve, max_sessions=args.max_sessions) | {"model": model}))
+                                 approve_tools=approve, max_sessions=args.max_sessions, build=args.build)
+                                 | {"model": model}))
     return 0
 
 
