@@ -83,6 +83,5 @@ def test_a_local_answer_that_is_found_never_contradicts_the_fixture(tmp_path):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content, encoding="utf-8")
         answer = agenttools.answer(task.prompt, root)
-        if answer.found:
-            rendered = answer.render()
-            assert all(token in rendered for token in task.expect), (task.name, rendered[:400])
+        assert answer.found, (task.name, answer.render()[:400])
+        assert all(token in answer.render() for token in task.expect), (task.name, answer.render()[:400])

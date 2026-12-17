@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Tuple
 
-from . import deps, repoindex
+from . import deps, factjoin, repoindex
 
 _INTENTS = (
     ("where", re.compile(r"(?i)\bwhere\s+(?:is|are)\s+`?([A-Za-z_][A-Za-z0-9_]*)`?\s+(?:defined|declared)")),
@@ -23,6 +23,35 @@ _INTENTS = (
     ("callers", re.compile(r"(?i)\b(?:callers?|call\s+sites?|uses?)\s+(?:of\s+)?`?([A-Za-z_][A-Za-z0-9_]*)`?")),
     ("breaks", re.compile(r"(?i)\bbreaks?\b(.*)$")),
 )
+
+
+#: Two joins with an explicit grammar: a route and a setting, or a declaration and a package. They are matched before
+#: the ambiguity guard because their phrasing contains ordinary conjunctions ("and what does the trace say").
+_JOINS = (
+    ("route-setting",
+     re.compile(r"(?i)which\s+module\s+sets\s+(?:the\s+)?`?([A-Za-z_][A-Za-z0-9_]*)`?\s+for\s+route\s+(/[A-Za-z0-9_/.-]+)")),
+    ("lockfile-conflict",
+     re.compile(r"(?i)which\s+lockfile\s+contradicts\s+(\S+)\s+for\s+`?([A-Za-z0-9_.-]+)`?")),
+)
+
+
+def _join_intent(query: str, root: Path):
+    for kind, pattern in _JOINS:
+        m = pattern.search(query)
+        if not m:
+            continue
+        if kind == "route-setting":
+            setting, route = m.group(1), m.group(2)
+            joined = factjoin.module_setting_for_route(root, route, setting)
+            lines = list(joined.lines) + ([joined.note] if joined.note else [])
+            return Answer(kind, f"{route} {setting}", lines, joined.looked_at, joined.found,
+                          "route-to-module mapping read from the tree")
+        requirements, package = m.group(1), m.group(2)
+        joined = factjoin.lockfile_conflict(root, requirements, package)
+        lines = list(joined.lines) + ([joined.note] if joined.note else [])
+        return Answer(kind, f"{package} in {requirements}", lines, joined.looked_at, joined.found,
+                      "declared pin compared against every lockfile")
+    return None
 
 
 _FILLER = {"if", "when", "we", "i", "the", "a", "an", "this", "that", "it", "its", "changes", "change", "add",
@@ -79,6 +108,9 @@ def answer(query: str, root: Path) -> Answer:
     if query.strip().startswith("reach "):
         from .semantic import answer as semantic_answer
         return semantic_answer(query, root)
+    joined = _join_intent(query, root)
+    if joined is not None:
+        return joined
     if re.search(r"\b(?:or|and)\b", query, re.I):
         return Answer("unknown", "", ["UNKNOWN: ambiguous query; ask about one symbol at a time"], 0, False)
     intent, subject = "", ""
