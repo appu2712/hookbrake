@@ -63,24 +63,27 @@ constraint was that the mechanism was not reachable, not that the local engine c
 
 Tests: `tests/test_end_to_end_path.py` (2).
 
-## Two fixture defects found while verifying T1-T4
+## Three checks that were in the wrong place
 
-Both were found by checking the fixtures rather than assuming them, and both would have made a live result untrustworthy.
-They are one defect seen from two sides.
+All three were found by verifying rather than assuming, all three would have made a live result untrustworthy, and they
+are one failure seen from three sides: the check was measuring the wrong thing.
 
 **T1's reference solution did not solve T1.** Its declared fix repaired the divide-by-zero defect and left the rounding
 defect in place, so the task's own "solved" state still failed its own suite. A fixture in that state grades a partial
-solution as a success, and it is exactly how a plausible negative gets produced: the arm that stops after the first fix
-looks correct and cheap.
+solution as success, which is exactly how a plausible negative gets produced: the arm that stops after the first fix looks
+correct and cheap. Found by running the reference solution and grading it, rather than by reading it.
 
-**No task declared what a solution may not edit.** Rewriting `tests/test_calc.py` to `assert True` made T1 pass. Grading
-now carries a `frozen` list per task, compares those files against the fixture, and returns `correct: False` with the
-tampered file named if one changed. `tests/test_task_verification.py` exercises the cheat for all four tasks.
+**Nothing declared what a solution may not edit.** Rewriting `tests/test_calc.py` to `assert True` made T1 pass, so a
+fixture that cannot tell a partial fix from a complete one also could not tell a fix from a tampered test. Grading now
+carries a `frozen` list per task, compares those files against the fixture, and returns `correct: False` naming the
+tampered file. `tests/test_task_verification.py` exercises the cheat for all four tasks.
 
-The archived comparison was checked against both defects afterwards, from the streams rather than from the ratios: in all
-fourteen recorded sessions, no edit tool named a frozen file, and the only calls naming one were `read_file` and the
-harness being run. The six pairs stand. The defect was a door that stood open all night and nobody walked through it.
+**A workspace audit read the wrong artefact.** Checking the archived sessions for frozen-file tampering by reading the
+workspaces on disk reported one session as unchanged when the stream showed it had edited `app/calc.py` and passed the
+suite. The workspace was unchanged because a later driver invocation had re-created it before failing at the reserve - so
+the check destroyed the evidence it was checking. `materialise()` now refuses to overwrite a recorded attempt's workspace,
+and only a throwaway baseline copy may be destroyed. The streams are the evidence; the workspaces are a convenience copy.
 
-One process defect was found at the same time and fixed: a second driver invocation re-materialised an already-recorded
-attempt's workspace, destroying the evidence of what that session had done. `materialise()` now refuses to overwrite one,
-so an audit can trust the workspace as well as the stream.
+The archived comparison was re-checked against all three, from the streams: in all fourteen recorded sessions no edit tool
+named a frozen file, and the only calls naming one were `read_file` and the harness being run. The six pairs stand. The
+grading defect was a door that stood open all night and nobody walked through it.
