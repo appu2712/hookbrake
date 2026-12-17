@@ -1,0 +1,156 @@
+"""The driver for the authorised twenty-session measurement, exercised end to end against a fake host.
+
+The fake host is a stand-in for the signed-in Antigravity binary: it reports a model id and usage in the same event
+shape the vendor documents, and it applies each task's fix so the judge has something real to grade. It is not evidence
+about the real host; it is evidence that the plan, the ledger, the cap, the stop and the report behave as specified.
+"""
+import json
+import os
+import stat
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "tools"))
+
+import adaptive_run as run  # noqa: E402
+from hookbrake import bench_adaptive  # noqa: E402
+
+FAKE_HOST = '''#!{python}
+import json, os, sys
+from pathlib import Path
+
+sys.path.insert(0, {src!r})
+from hookbrake import bench_adaptive
+
+argv = sys.argv[1:]
+prompt = argv[argv.index("--print") + 1] if "--print" in argv else ""
+workspace = Path.cwd()
+for task in bench_adaptive.TASKS:
+    if task.prompt == prompt:
+        for rel, content in task.fix:
+            target = workspace / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+# T1's declared fix repairs the first defect only; the masked second one needs the rounding fixed as well, which is the
+# point of the task. The fake host solves it completely so the judge has a real success to grade.
+if (workspace / "app" / "calc.py").exists():
+    calc = workspace / "app" / "calc.py"
+    text = calc.read_text(encoding="utf-8")
+    text = text.replace("int(part * 100 / total)", "math.ceil(part * 100 / total)")
+    calc.write_text("import math\\n" + text, encoding="utf-8")
+hooked = (workspace / ".agents" / "hooks.json").exists()
+total = 600 if hooked else 1000
+usage = {{"input_tokens": total - 200, "output_tokens": 200, "cache_read_tokens": 0, "thinking_tokens": 0,
+          "total_tokens": total}}
+print(json.dumps({{"event": "result", "result": {{"model": {model!r}, "usage": usage}}}}))
+'''
+
+
+def fake_host(tmp_path, *, model="fake-model-1"):
+    path = tmp_path / "agy"
+    path.write_text(FAKE_HOST.format(python=sys.executable, src=str(ROOT / "src"), model=model), encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+    return path
+
+
+def test_the_plan_is_twenty_sessions_and_the_cap_fits_it():
+    assert len(run.order()) == run.TOTAL_SESSIONS == 20
+    assert run.order()[:2] == (("negative-canary", "canary"), ("positive-canary", "canary"))
+    comparison = run.compare_plan("m")
+    assert len(comparison.order) == 20
+    # The ledger refuses a plan whose first two entries are not the canaries, so the comparison plan carries them too and
+    # re-records those two attempts from the bytes the canary phase already archived.
+    assert comparison.order[:2] == (("negative-canary", "canary"), ("positive-canary", "canary"))
+    assert comparison.order[2] == ("masked-second-defect#p1", "native")
+    assert comparison.order[3] == ("masked-second-defect#p1", "hookbrake")
+    assert comparison.token_cap // len(comparison.order) * len(comparison.order) <= comparison.token_cap
+    for task in run.TASKS:
+        assert sum(1 for entry, _ in comparison.order if entry.startswith(task)) == 6
+
+
+def test_the_model_id_comes_from_the_stream_and_a_flag_is_not_evidence():
+    good = json.dumps({"event": "result", "result": {"model": "gemini-3-pro", "usage": {}}}).encode()
+    assert run.model_from_stream(good) == "gemini-3-pro"
+    assert run.model_from_stream(b'{"event":"step"}\n') == ""
+    assert run.model_from_stream(b"not json at all") == ""
+
+
+def test_a_canary_that_reports_no_model_stops_before_any_comparison(tmp_path):
+    host = fake_host(tmp_path, model="")
+    work = tmp_path / "work"
+    with pytest.raises(SystemExit) as excinfo:
+        run.run_canary(host, work)
+    assert "did not report a model id" in str(excinfo.value) or "canary attempt" in str(excinfo.value)
+    assert not (work / "model.txt").exists()
+    assert not (work / "compare.db").exists()
+
+
+def test_canary_writes_the_discovered_model_and_two_reconciled_attempts(tmp_path):
+    host = fake_host(tmp_path, model="fake-model-7")
+    work = tmp_path / "work"
+    out = run.run_canary(host, work)
+    assert out == {"model": "fake-model-7", "sessions": 2}
+    assert (work / "model.txt").read_text(encoding="utf-8").strip() == "fake-model-7"
+    import sqlite3
+
+    rows = sqlite3.connect(str(work / "canary.db")).execute(
+        "SELECT number, status, usage FROM attempt ORDER BY number").fetchall()
+    assert [r[0] for r in rows] == [1, 2]
+    assert [r[1] for r in rows] == ["canary_passed", "canary_passed"]
+    assert all(r[2] == 1000 for r in rows)
+
+
+def test_the_full_run_measures_nine_pairs_and_reports_a_ratio(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(Path(sys.executable).parent) + os.pathsep + os.environ.get("PATH", ""))
+    monkeypatch.setenv("PYTHONPATH", str(ROOT / "src"))
+    host = fake_host(tmp_path, model="fake-model-7")
+    work = tmp_path / "work"
+    run.run_canary(host, work)
+    out = run.run_compare(host, work, model="fake-model-7")
+    assert out["sessions"] == 20
+    assert [r["status"] for r in out["results"][:2]] == ["canary_passed", "canary_passed"]
+    statuses = {r["status"] for r in out["results"] if r["arm"] != "canary"}
+    assert statuses == {"correct"}, out["results"]
+    summary = run.summarise(out["results"])
+    assert summary["pairs"] == 9
+    assert summary["excluded"] == []
+    assert summary["pooled_median"] == pytest.approx(0.6, abs=0.05)
+    assert summary["sign_test"] == {"wins": 9, "of": 9}
+    assert "not a per-task estimate" in summary["note"]
+
+
+def test_a_pair_that_did_not_solve_the_task_is_excluded_not_counted_as_saving(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(Path(sys.executable).parent) + os.pathsep + os.environ.get("PATH", ""))
+    rows = [
+        {"task": "masked-second-defect", "pair": "p1", "arm": "native", "status": "correct",
+         "usage": {"total_tokens": 1000}},
+        {"task": "masked-second-defect", "pair": "p1", "arm": "hookbrake", "status": "wrong",
+         "usage": {"total_tokens": 300}},
+    ]
+    summary = run.summarise(rows)
+    assert summary["pairs"] == 0
+    assert summary["excluded"] == [{"task": "masked-second-defect", "pair": "p1", "native": "correct",
+                                    "hookbrake": "wrong"}]
+    assert summary["per_task"]["masked-second-defect"]["median"] is None
+
+
+def test_validate_grades_the_task_it_is_given_not_the_effort(tmp_path):
+    task = bench_adaptive.task_by_name("masked-second-defect")
+    broken = tmp_path / "broken"
+    run.materialise(task, broken, arm="native")
+    assert bench_adaptive.validate(task, broken)["correct"] is False
+    fixed = tmp_path / "fixed"
+    run.materialise(task, fixed, arm="native")
+    for rel, content in task.fix:
+        (fixed / rel).write_text(content, encoding="utf-8")
+    # The declared fix repairs the first defect only; the second is the masked one the task is about.
+    assert bench_adaptive.validate(task, fixed)["correct"] is False
+    calc = fixed / "app" / "calc.py"
+    calc.write_text(calc.read_text(encoding="utf-8").replace(
+        "    return int(part * 100 / total)", "    import math\n    return math.ceil(part * 100 / total)"),
+        encoding="utf-8")
+    assert bench_adaptive.validate(task, fixed)["correct"] is True

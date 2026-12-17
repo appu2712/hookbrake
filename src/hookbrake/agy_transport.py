@@ -22,20 +22,27 @@ class TransportError(RuntimeError):
     """A session that did not complete. The ledger keeps its reservation, so no retry happens by accident."""
 
 
-def build_command(host, prompt: str, *, model: str, approve_tools: bool, extra: Sequence[str] = ()) -> list:
-    """The exact argv for one non-interactive session. No shell, no interpolation, no hidden defaults."""
-    if not model:
+def build_command(host, prompt: str, *, model, approve_tools: bool, extra: Sequence[str] = ()) -> list:
+    """The exact argv for one non-interactive session. No shell, no interpolation, no hidden defaults.
+
+    `model=None` is only for the canary: the model id does not exist yet, so no --model is passed and the host answers
+    with whatever it would use by default, which the stream then reports. Every comparison session passes an explicit
+    id, because by then the canary has established it and the plan is frozen with it.
+    """
+    if model is not None and not str(model).strip():
         raise TransportError("a model id is required: the plan must name the model the canary reported")
     if not prompt.strip():
         raise TransportError("an empty prompt is not a session")
-    cmd = [str(host), "--print", prompt, "--output-format", "stream-json", "--model", model]
+    cmd = [str(host), "--print", prompt, "--output-format", "stream-json"]
+    if model is not None:
+        cmd.extend(["--model", str(model)])
     if approve_tools:
         cmd.append("--dangerously-skip-permissions")
     cmd.extend(extra)
     return cmd
 
 
-def run_session(host, workspace: Path, prompt: str, *, model: str, approve_tools: bool = False,
+def run_session(host, workspace: Path, prompt: str, *, model=None, approve_tools: bool = False,
                 timeout_s: float = 900.0, env: Optional[dict] = None) -> bytes:
     """Run one session and return its raw stdout bytes, unmodified.
 

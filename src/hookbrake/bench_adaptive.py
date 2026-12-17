@@ -97,8 +97,14 @@ def process(items):
 '''
 
 _MEASURE = '''"""Measure the handler on a fixed workload. The number exists only when this runs."""
+import pathlib
 import random
+import sys
 import time
+
+# Run as a script from the project root, `bench/` is sys.path[0], so the sibling package has to be added explicitly.
+# Without this the harness cannot even start, and an agent would be pushed into editing the harness to get a number.
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from app.handler import process
 
@@ -229,3 +235,61 @@ def task_by_name(name: str) -> AdaptiveTask:
         if task.name == name:
             return task
     raise KeyError(name)
+
+def runner_argv(task):
+    """The task's runner as argv, with its own interpreter so a venv's `python` is not assumed to be on PATH."""
+    import shlex
+    import sys
+
+    argv = shlex.split(task.runner)
+    if argv and argv[0] in ("python", "python3"):
+        argv[0] = sys.executable
+    return argv
+
+
+def baseline(task, root, *, timeout_s: float = 180.0) -> dict:
+    """Run the task's own runner on a pristine copy and record what it said.
+
+    T2 has no baseline until the harness runs, so the driver measures one before the session touches the workspace. The
+    measurement is the harness's, not the agent's: it exists so the judge can tell whether the agent's change moved the
+    number, and it is never given to the agent.
+    """
+    import re
+    import subprocess
+
+    proc = subprocess.run(runner_argv(task), cwd=str(root), capture_output=True, text=True, timeout=timeout_s)
+    out = {"exit": proc.returncode, "stdout": proc.stdout[-4000:]}
+    ms = re.search(r"RESULT_MS=([0-9.]+)", proc.stdout)
+    count = re.search(r"COUNT=(-?[0-9]+)", proc.stdout)
+    out["ms"] = float(ms.group(1)) if ms else None
+    out["count"] = int(count.group(1)) if count else None
+    return out
+
+
+def validate(task, root, *, baseline_result=None, timeout_s: float = 300.0) -> dict:
+    """Did the session actually fix the task? Exit status, plus the marker and the ratio the task itself defines."""
+    import shlex
+    import subprocess
+
+    proc = subprocess.run(runner_argv(task), cwd=str(root), capture_output=True, text=True, timeout=timeout_s)
+    stdout = proc.stdout
+    detail = {"exit": proc.returncode, "stdout": stdout[-4000:]}
+    if task.name == "masked-second-defect":
+        detail["correct"] = proc.returncode == 0
+    elif task.name == "measure-then-change":
+        import re
+
+        ms = re.search(r"RESULT_MS=([0-9.]+)", stdout)
+        count = re.search(r"COUNT=(-?[0-9]+)", stdout)
+        after = float(ms.group(1)) if ms else None
+        seen = int(count.group(1)) if count else None
+        base = (baseline_result or {}).get("ms")
+        expected = (baseline_result or {}).get("count")
+        detail.update({"after_ms": after, "baseline_ms": base, "count": seen, "expected_count": expected})
+        detail["correct"] = bool(
+            proc.returncode == 0 and after is not None and base and expected is not None
+            and seen == expected and after * 3 <= base
+        )
+    else:
+        detail["correct"] = proc.returncode == 0 and task.masked_until_fixed in stdout
+    return detail
