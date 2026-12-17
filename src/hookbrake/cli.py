@@ -801,6 +801,33 @@ def _handle_ceiling(args: argparse.Namespace) -> int:
     return rc
 
 
+def _select_surface_candidate(text: str, comp: "CompactionResult", cfg) -> "CompactionResult":
+    """Choose among the rendered candidates exactly as the hook and wrapper paths do.
+
+    The standalone command used to stop at the compactor's own strategy, so the same capture produced a different payload
+    from `hookbrake compact` than from `hookbrake wrap` or a hook. Directive 01.7 allows differences only where a host
+    contract differs, and two local CLI surfaces do not. This is the one selection step, shared.
+    """
+    if not (comp.was_compacted or comp.preservation):
+        return comp
+    from . import candidate as _cand
+
+    preservation = (_cand.LEXICAL if "json" in comp.strategy.split("+")
+                    else (_cand.ARTIFACT if (comp.artifact_path is not None or comp.preservation) else _cand.LOSSY))
+    candidates = _cand.post_tool_candidates(text, comp.strategy, comp.text, preservation,
+                                            str(comp.artifact_path) if comp.artifact_path else None,
+                                            True, comp.handle, getattr(cfg, "recovery_pointer", "path"))
+    if not candidates:
+        return comp
+    selected = _cand.select(text, candidates, original=text)
+    if selected.name == "baseline" or selected.payload == comp.text:
+        return comp
+    return CompactionResult(text=selected.payload, was_compacted=True, original_chars=len(text),
+                            final_chars=len(selected.payload), strategy=selected.name,
+                            artifact_path=comp.artifact_path, handle=comp.handle,
+                            preservation=comp.preservation)
+
+
 def _handle_compact(args: argparse.Namespace) -> int:
     raw = _read_text_input(args.target)
     cfg = load_config()
@@ -822,6 +849,7 @@ def _handle_compact(args: argparse.Namespace) -> int:
         shapes=cfg.compact_shapes and not feature_disabled("shapes"),
         pointer_mode=cfg.recovery_pointer,
     )
+    res = _select_surface_candidate(raw, res, cfg)
     if args.json:
         out = {
             "was_compacted": res.was_compacted,

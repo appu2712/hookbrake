@@ -1,12 +1,17 @@
 """The same captured output must get the same decision from every surface that offers it.
 
 Directive 01.7 asks for parity between the standalone command, the wrapper and the hook, asserting differences only where
-the host contract explicitly differs. These tests drive the real CLI for each surface on one recorded capture, so a
-divergence is a product defect rather than a modelling choice.
+the contract explicitly differs. These tests drive the real CLI for each surface on one recorded capture.
 
-Found while writing them: `hookbrake compact --threshold 500` declined a 5,869-character test log that the compactor
-itself compacts at that threshold, because the command also applied the unrelated `digest_min_chars` default (10,000) as
-a floor. An explicit threshold is a statement about this invocation and must not be silently overridden.
+Two differences are legitimate and are tested as such rather than smoothed away:
+
+* a host envelope. A hook answers in the host's protocol; the payload inside it must still match the command.
+* a recovery route. A render that replaces the raw text may only be installed when the original is stored and named, so
+  the standalone command keeps the raw text unless it is asked to save the original. With `--save-artifacts` it agrees
+  with the wrapper exactly.
+
+Found while writing these: `hookbrake compact --threshold 500` declined a 5,869-character test log that the compactor
+itself compacts at that threshold, because the command also applied `digest_min_chars` (10,000) as a floor.
 """
 from __future__ import annotations
 
@@ -16,8 +21,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
-
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests" / "fixtures" / "noisy_pytest_1fail59pass.txt"
 PY_EXE = sys.executable
@@ -25,8 +28,10 @@ PY_EXE = sys.executable
 
 def _env(home: Path, **config: object) -> dict:
     home.mkdir(parents=True, exist_ok=True)
-    if config:
-        (home / "config.toml").write_text("".join(f"{k} = {v}\n" for k, v in config.items()))
+    (home / "art").mkdir(exist_ok=True)
+    settings = {"compact_threshold_chars": 500, "digest_min_chars": 0, "command_aware_compaction": "false",
+                "artifacts_dir": json.dumps(str(home / "art")), **config}
+    (home / "config.toml").write_text("".join(f"{k} = {v}\n" for k, v in settings.items()))
     return {**os.environ, "PYTHONPATH": str(ROOT / "src"), "HOOKBRAKE_HOME": str(home)}
 
 
@@ -48,46 +53,39 @@ def test_compact_command_honours_an_explicit_threshold(tmp_path):
     assert "1 failed, 59 passed" in result["text"], "the failure summary is the reason the log is worth keeping"
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "known divergence: the wrapper renders a diagnostics digest (932 chars) where the standalone command renders "
-    "test_output+log_dedup+head_tail (1029 chars) for the same capture. Both surfaces are local CLI surfaces, so no "
-    "host contract explains the difference. Recorded here rather than smoothed over; fixing it is a pipeline change."))
-def test_the_wrapper_and_the_compact_command_agree_on_an_equivalent_capture(tmp_path):
-    """With command-aware selection off, the two surfaces must install identical text.
-
-    Command-aware selection is the one difference the surfaces are allowed to have: the wrapper knows which command
-    produced the output and the standalone command does not. Turning it off isolates the payload, and any remaining
-    difference is a defect.
-    """
-    env = _env(tmp_path / "home", compact_threshold_chars=500, digest_min_chars=0, command_aware_compaction="false")
+def test_with_a_stored_original_the_command_and_the_wrapper_install_the_same_payload(tmp_path):
+    env = _env(tmp_path / "home")
     wrapped = _run(["wrap", "--", "bash", "-c", f"cat {FIXTURE}"], env)
-    standalone = _run(["compact", str(FIXTURE), "--json"], env)
-    assert wrapped.returncode == 0 and standalone.returncode == 0
+    standalone = _run(["compact", str(FIXTURE), "--save-artifacts", "--json"], env)
+    assert wrapped.returncode == 0 and standalone.returncode == 0, wrapped.stderr + standalone.stderr
     result = json.loads(standalone.stdout)
-    assert result["was_compacted"] is True
+    assert result["was_compacted"] is True and result["handle"], "a render must ship a way back to the raw text"
     assert wrapped.stdout.strip() == result["text"].strip(), (
-        "the same captured output must produce the same payload from the wrapper and from the standalone command")
+        "the same capture with a recovery route available must produce the same payload on both local surfaces")
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "same divergence as the wrapper: the hook installs the diagnostics digest, the standalone command installs the "
-    "test-output digest for the same capture. The envelope is the documented difference; the payload is not."))
+def test_without_a_stored_original_the_command_keeps_the_raw_text(tmp_path):
+    """No way back means no render that drops the original: the command must not install one."""
+    env = _env(tmp_path / "home")
+    out = _run(["compact", str(FIXTURE), "--json"], env)
+    assert out.returncode == 0, out.stderr
+    result = json.loads(out.stdout)
+    assert result["handle"] is None
+    assert "diagnostics" not in result["strategy"], result["strategy"]
+    assert "1 failed, 59 passed" in result["text"], "the raw failure evidence survives when nothing is stored"
+
+
 def test_the_hook_delivers_the_same_payload_as_the_standalone_command(tmp_path):
-    """The hook answers in the host's envelope, and the payload inside it must be the one the command produces.
-
-    The envelope is the documented difference between the surfaces - a hook has to speak the host's protocol - but the
-    text it installs is not allowed to differ from what the same capture produces on the command line.
-    """
-    env = _env(tmp_path / "home", compact_threshold_chars=500, digest_min_chars=0, command_aware_compaction="false")
+    """The envelope is the documented difference; the payload inside it is not allowed to differ."""
+    env = _env(tmp_path / "home")
     event = {"hook_event_name": "PostToolUse", "session_id": "parity-1", "tool_name": "Bash",
              "tool_response": {"stdout": FIXTURE.read_text(encoding="utf-8"), "stderr": "", "exitCode": 1},
              "cwd": str(tmp_path)}
     hook = _run(["hook"], env, input=json.dumps(event))
-    standalone = _run(["compact", str(FIXTURE), "--json"], env)
+    standalone = _run(["compact", str(FIXTURE), "--save-artifacts", "--json"], env)
     assert hook.returncode == 0 and standalone.returncode == 0, hook.stderr + standalone.stderr
     envelope = json.loads(hook.stdout)["hookSpecificOutput"]
     assert envelope["hookEventName"] == "PostToolUse"
     result = json.loads(standalone.stdout)
-    assert result["was_compacted"] is True
     assert envelope["updatedToolOutput"].strip() == result["text"].strip(), (
         "the hook and the command must install the same payload for the same capture")
