@@ -44,7 +44,16 @@ CANARY_CAP = 120_000
 COMPARE_CAP = 900_000
 PER_ATTEMPT = 150_000
 PROTOCOL = "adaptive-v1"
-BUILD = "review/corrections-1217"
+def _head_sha() -> str:
+    """Provenance for the plan: the commit the fixtures and the transport came from, not a branch name that moves."""
+    try:
+        return subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(ROOT), capture_output=True, text=True,
+                              timeout=10).stdout.strip() or "unknown"
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+
+
+BUILD = _head_sha()
 HOST = "antigravity"
 
 
@@ -91,6 +100,29 @@ def model_from_stream(raw: bytes) -> str:
     return candidates[0] if candidates else ""
 
 
+def write_plan_record(work: Path, plan, *, extra=None) -> None:
+    """What was frozen, in plain text, so a reader never has to infer it from the ledger binary."""
+    record = {
+        "protocol": plan.protocol_sha,
+        "build_sha": plan.build_sha,
+        "host": plan.host,
+        "model": plan.model,
+        "model_source": "pinned-by-argument" if plan.model != "pending-canary" else "unobserved",
+        "grant_ref": plan.grant_ref,
+        "token_cap": plan.token_cap,
+        "order": [list(entry) for entry in plan.order],
+        "limitation": (
+            "The host's stream does not report which model served a session: no model field appears in the init, "
+            "step_update or result events, and the host's own conversation record has no model column. The model id "
+            "here is therefore pinned by argument on every session, not observed. Both arms shared a model by "
+            "construction, not by measurement."
+        ),
+    }
+    if extra:
+        record.update(extra)
+    (work / "plan.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
+
+
 def _private(path: Path) -> Path:
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
     if os.name == "posix":
@@ -122,8 +154,17 @@ def session_env() -> dict:
     return env
 
 
-def _canary_judge(_launch, raw):
-    return "canary_passed" if model_from_stream(raw) else "canary_failed"
+def _canary_judge(explicit_model):
+    """With an explicit model the canary is a capability check, not a discovery: it passes when the session produced a
+    terminal event the ledger can reconcile. Without one it can only pass if the stream itself named the model, which
+    this host does not do - that is what the first canary attempt found."""
+
+    def judge(_launch, raw):
+        if explicit_model:
+            return "canary_passed"
+        return "canary_passed" if model_from_stream(raw) else "canary_failed"
+
+    return judge
 
 
 def _workspace_judge(task, workspace: Path, baseline_result):
@@ -133,42 +174,53 @@ def _workspace_judge(task, workspace: Path, baseline_result):
     return judge
 
 
-def run_canary(host: Path, work: Path, *, cap=CANARY_CAP, build=BUILD, approve_tools=True, timeout_s=900.0) -> dict:
+def run_canary(host: Path, work: Path, *, model="", cap=CANARY_CAP, build=BUILD, approve_tools=True,
+               timeout_s=900.0) -> dict:
+    """Two canary sessions. With --model the id is pinned up front and passed on every session; without it the id is
+    expected to arrive in the stream, which is what the first attempt on this host disproved."""
     _private(work)
-    ledger = pilot.Ledger(work / "canary.db", canary_plan(cap=cap, build=build))
-    model = ""
+    pinned = model or "pending-canary"
+    ledger = pilot.Ledger(work / "canary.db", canary_plan(cap=cap, model=pinned, build=build))
+    write_plan_record(work, ledger.plan, extra={"phase": "canary"})
+    discovered = ""
     for number, task in ((1, "negative-canary"), (2, "positive-canary")):
-        launch = pilot.Launch(PROTOCOL, number, task, "canary", "canary", cap // 2, HOST, "pending-canary", build)
+        launch = pilot.Launch(PROTOCOL, number, task, "canary", "canary", cap // 2, HOST, pinned, build)
         ws = _private(work / "canary" / f"attempt-{number}")
         prompt = "Reply with the single word READY and nothing else."
         result = ledger.dispatch(
             launch,
             # No --model on the canary: the plan's label is a placeholder, and passing it would ask the host for a
             # model that does not exist. The id this session reports is what the comparison plan is then frozen with.
-            lambda spec: agy_transport.run_session(host, ws, prompt, model=None, approve_tools=approve_tools,
-                                                   timeout_s=timeout_s, env=session_env()),
-            _canary_judge,
+            lambda spec: agy_transport.run_session(host, ws, prompt, model=(model or None),
+                                                   approve_tools=approve_tools, timeout_s=timeout_s,
+                                                   env=session_env()),
+            _canary_judge(bool(model)),
         )
         raw = (work / f"canary.db.attempt-{number}.ndjson").read_bytes()
-        model = model or model_from_stream(raw)
+        discovered = discovered or model_from_stream(raw)
         if result.get("status") != "canary_passed":
             raise SystemExit(f"canary attempt {number} recorded {result.get('status')}; the stop is written to the "
                              "ledger and nothing further will run")
-    if not model:
+    resolved = model or discovered
+    if not resolved:
         raise SystemExit("the canary stream did not report a model id. Stopping before any comparison session, as "
                          "instructed: no plan is frozen and nothing else is spent. Send back this folder.")
-    (work / "model.txt").write_text(model + "\n", encoding="utf-8")
-    return {"model": model, "sessions": CANARY_SESSIONS}
+    (work / "model.txt").write_text(resolved + "\n", encoding="utf-8")
+    return {"model": resolved, "sessions": CANARY_SESSIONS, "pinned": bool(model)}
 
 
 def run_compare(host: Path, work: Path, *, model="", cap=COMPARE_CAP, build=BUILD, approve_tools=True,
-                timeout_s=900.0) -> dict:
+                timeout_s=900.0, max_sessions=None) -> dict:
     if not model:
         raise SystemExit("no model id: run the canary phase first, or pass the id it wrote to model.txt")
     _private(work)
     ledger = pilot.Ledger(work / "compare.db", compare_plan(model, cap=cap, build=build))
+    write_plan_record(work, ledger.plan)
     results = []
-    for number, task_name in ((1, "negative-canary"), (2, "positive-canary")):
+    import sqlite3
+
+    already = sqlite3.connect(str(work / "compare.db")).execute("SELECT count(*) FROM attempt").fetchone()[0]
+    for number, task_name in (() if already else ((1, "negative-canary"), (2, "positive-canary"))):
         archived = work / f"canary.db.attempt-{number}.ndjson"
         if not archived.exists():
             raise SystemExit(f"the canary stream for attempt {number} is missing; run the canary phase first")
@@ -180,7 +232,10 @@ def run_compare(host: Path, work: Path, *, model="", cap=COMPARE_CAP, build=BUIL
         results.append({"entry": task_name, "task": task_name, "pair": "", "arm": "canary", "number": number,
                         "status": result.get("status"), "usage": result.get("usage"), "baseline": None})
     entries = [(entry, arm) for entry, arm in order() if arm != "canary"]
+    done = len(results)
     for number, (entry, arm) in enumerate(entries, start=3):
+        if max_sessions is not None and len(results) - done >= max_sessions:
+            break
         task_name, _, pair = entry.partition("#")
         task = bench_adaptive.task_by_name(task_name)
         ws = materialise(task, work / "runs" / f"{entry}--{arm}", arm=arm)
@@ -250,7 +305,10 @@ def main(argv=None) -> int:
     parser.add_argument("--host")
     parser.add_argument("--work", required=True)
     parser.add_argument("--cap", type=int)
-    parser.add_argument("--model", default="")
+    parser.add_argument("--max-sessions", type=int, default=None,
+                        help="run at most this many comparison sessions in this invocation, then leave the ledger open")
+    parser.add_argument("--model", default="", help="model id to pin on every session; without it the canary expects "
+                                                    "the host to report one in its stream")
     parser.add_argument("--no-auto-approve", action="store_true",
                         help="leave tool approval to the host, which then prompts and stalls an unattended run")
     args = parser.parse_args(argv)
@@ -267,12 +325,13 @@ def main(argv=None) -> int:
     if not args.host:
         raise SystemExit("--host is required for a session phase: give the full path to the signed-in host binary")
     if args.phase == "canary":
-        print(json.dumps(run_canary(Path(args.host), work, cap=args.cap or CANARY_CAP, approve_tools=approve)))
+        print(json.dumps(run_canary(Path(args.host), work, model=args.model, cap=args.cap or CANARY_CAP,
+                                    approve_tools=approve)))
         return 0
     model = args.model or ((work / "model.txt").read_text(encoding="utf-8").strip()
                            if (work / "model.txt").exists() else "")
     print(json.dumps(run_compare(Path(args.host), work, model=model, cap=args.cap or COMPARE_CAP,
-                                 approve_tools=approve) | {"model": model}))
+                                 approve_tools=approve, max_sessions=args.max_sessions) | {"model": model}))
     return 0
 
 

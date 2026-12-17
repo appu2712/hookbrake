@@ -89,11 +89,24 @@ def test_a_canary_that_reports_no_model_stops_before_any_comparison(tmp_path):
     assert not (work / "compare.db").exists()
 
 
+def test_a_pinned_model_is_frozen_into_the_plan_and_passed_on_every_session(tmp_path):
+    host = fake_host(tmp_path, model="ignored-when-pinned")
+    work = tmp_path / "work"
+    out = run.run_canary(host, work, model="gemini-4-hydrogen-high")
+    assert out == {"model": "gemini-4-hydrogen-high", "sessions": 2, "pinned": True}
+    assert (work / "model.txt").read_text(encoding="utf-8").strip() == "gemini-4-hydrogen-high"
+    import sqlite3
+
+    rows = sqlite3.connect(str(work / "canary.db")).execute("SELECT status FROM attempt").fetchall()
+    assert [r[0] for r in rows] == ["canary_passed", "canary_passed"]
+    assert run.canary_plan(model="gemini-4-hydrogen-high").model == "gemini-4-hydrogen-high"
+
+
 def test_canary_writes_the_discovered_model_and_two_reconciled_attempts(tmp_path):
     host = fake_host(tmp_path, model="fake-model-7")
     work = tmp_path / "work"
     out = run.run_canary(host, work)
-    assert out == {"model": "fake-model-7", "sessions": 2}
+    assert out == {"model": "fake-model-7", "sessions": 2, "pinned": False}
     assert (work / "model.txt").read_text(encoding="utf-8").strip() == "fake-model-7"
     import sqlite3
 
