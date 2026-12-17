@@ -176,10 +176,15 @@ def test_validate_grades_the_task_it_is_given_not_the_effort(tmp_path):
     run.materialise(task, fixed, arm="native")
     for rel, content in task.fix:
         (fixed / rel).write_text(content, encoding="utf-8")
-    # The declared fix repairs the first defect only; the second is the masked one the task is about.
-    assert bench_adaptive.validate(task, fixed)["correct"] is False
-    calc = fixed / "app" / "calc.py"
-    calc.write_text(calc.read_text(encoding="utf-8").replace(
-        "    return int(part * 100 / total)", "    import math\n    return math.ceil(part * 100 / total)"),
-        encoding="utf-8")
     assert bench_adaptive.validate(task, fixed)["correct"] is True
+
+
+def test_editing_the_file_that_grades_the_task_is_not_solving_it(tmp_path):
+    task = bench_adaptive.task_by_name("masked-second-defect")
+    root = tmp_path / "cheat"
+    run.materialise(task, root, arm="native")
+    # The cheat: make the failing test pass by rewriting it rather than fixing the code.
+    (root / "tests" / "test_calc.py").write_text("def test_percent_rounds_up():\n    assert True\n", encoding="utf-8")
+    detail = bench_adaptive.validate(task, root)
+    assert detail["correct"] is False
+    assert detail["tampered"] == ["tests/test_calc.py"]

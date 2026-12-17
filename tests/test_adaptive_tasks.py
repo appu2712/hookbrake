@@ -37,9 +37,16 @@ def test_the_second_defect_does_not_exist_until_the_first_is_fixed(tmp_path):
     assert task.first_observation in first, first
     assert task.masked_until_fixed not in first, (
         "the masked failure must not be visible in the first observation, or a script could be written with it in hand")
-    materialise(task, root, overlay=task.fix)
+    # Repair the first defect only, by hand: the point of the fixture is that the second one is invisible until then.
+    calc = root / "app" / "calc.py"
+    calc.write_text(calc.read_text(encoding="utf-8").replace(
+        "    return a / b", "    if b == 0:\n        raise ValueError('division by zero')\n    return a / b"),
+        encoding="utf-8")
     second = run_suite(root)
     assert task.masked_until_fixed in second, second
+    # The declared fix is the complete reference solution, so the suite passes once it is applied.
+    materialise(task, root, overlay=task.fix)
+    assert task.masked_until_fixed not in run_suite(root)
 
 
 def test_the_task_states_what_must_be_discovered_and_why_it_cannot_be_handed_over():

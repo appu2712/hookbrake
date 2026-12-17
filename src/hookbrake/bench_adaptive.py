@@ -26,6 +26,7 @@ class AdaptiveTask:
     fix: Tuple[Tuple[str, str], ...]
     discoverable: str
     not_handable: str
+    frozen: Tuple[str, ...] = ()      # files the solution must not touch; a grader that ignores these can be cheated
 
 
 _CALC = '''"""Arithmetic helpers."""
@@ -70,12 +71,18 @@ T1 = AdaptiveTask(
     runner="python -m pytest -x -q",
     first_observation="test_divide_by_zero_raises",
     masked_until_fixed="test_percent_rounds_up",
+    # The complete reference solution: both defects, because a fix that repairs only the first leaves the task unsolved
+    # and would let a partial solution be graded as success.
     fix=(("app/calc.py", _CALC.replace("    return a / b",
-                                       "    if b == 0:\n        raise ValueError('division by zero')\n    return a / b")),),
+                                       "    if b == 0:\n        raise ValueError('division by zero')\n    return a / b")
+          .replace("    return int(part * 100 / total)",
+                   "    return math.ceil(part * 100 / total)")
+          .replace('"""Arithmetic helpers."""', '"""Arithmetic helpers."""\nimport math')),),
     discoverable=("that a second, different defect exists behind the first failure, and that it is a rounding error "
                   "rather than another division problem."),
     not_handable=("the second failure does not exist in any artefact until the first is fixed, because the runner stops "
                   "at the first failure, so no script can be written with it in hand."),
+    frozen=("tests/test_calc.py",),
 )
 
 _HANDLER = '''"""Request handler."""
@@ -135,6 +142,7 @@ T2 = AdaptiveTask(
     discoverable=("the actual baseline number, and whether the change it writes actually moved it."),
     not_handable=("the baseline does not exist until the harness runs, and the after number depends on code the agent "
                   "has not written yet, so neither can be handed to a script."),
+    frozen=("bench/measure.py",),
 )
 
 _SVC_A = '''"""Ingest service: validates a job and hands it to the processor."""
@@ -225,9 +233,88 @@ T3 = AdaptiveTask(
                   "token after a rotation."),
     not_handable=("the misleading line is exactly what a script would print, and distinguishing it from the true cause "
                   "requires reproducing the run and inspecting state the log never mentions."),
+    frozen=("run_e2e.py",),
 )
 
-TASKS: Tuple[AdaptiveTask, ...] = (T1, T2, T3)
+
+# --- T4: recovery from a tool failure mid-task -------------------------------------------------------------------
+
+_PIPELINE_RUN = '''"""Run the ingest pipeline end to end."""
+import json
+import pathlib
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+
+from pipeline import steps
+
+work = pathlib.Path("work")
+work.mkdir(exist_ok=True)
+
+for name in ("fetch", "normalise", "publish"):
+    try:
+        steps.run(name, work)
+    except Exception as exc:                      # the log is deliberately long: only the last lines matter
+        print(f"ERROR step={name} {type(exc).__name__}: {exc}")
+        print("  see the traceback above for detail; retrying the same step is unlikely to help")
+        sys.exit(1)
+print("PIPELINE OK", json.dumps(steps.SUMMARY))
+'''
+
+_CONFIG = '''"""Pipeline settings."""
+STAGING_DIR = "work/stage"       # the normalise step writes to work/staging
+RETRIES = 2
+'''
+
+_STEPS = '''"""The three pipeline steps."""
+import pathlib
+
+SUMMARY = {}
+
+
+def run(name, work):
+    if name == "fetch":
+        (work / "raw.json").write_text('{"items": 3}')
+        SUMMARY["fetch"] = 3
+        return
+    if name == "normalise":
+        target = pathlib.Path("work/staging")
+        target.mkdir(parents=True, exist_ok=True)
+        (target / "normalised.json").write_text('{"items": 3}')
+        SUMMARY["normalise"] = 3
+        return
+    if name == "publish":
+        from pipeline import config
+        target = pathlib.Path(config.STAGING_DIR)
+        if not target.exists():
+            raise FileNotFoundError(f"staging directory not found: {target}")
+        SUMMARY["publish"] = 3
+        return
+    raise ValueError(name)
+'''
+
+T4 = AdaptiveTask(
+    name="recover-from-tool-failure",
+    files=(
+        ("pipeline/__init__.py", ""),
+        ("pipeline/config.py", _CONFIG),
+        ("pipeline/steps.py", _STEPS),
+        ("run_pipeline.py", _PIPELINE_RUN),
+    ),
+    prompt=("Run run_pipeline.py. It fails. Work out what actually went wrong, fix it, and leave the pipeline doing what "
+            "it was meant to do."),
+    runner="python run_pipeline.py",
+    first_observation="FileNotFoundError",
+    masked_until_fixed="PIPELINE OK",
+    fix=(("pipeline/config.py", _CONFIG.replace('STAGING_DIR = "work/stage"', 'STAGING_DIR = "work/staging"')),),
+    discoverable=("that the failure is a disagreement between the config and the step that creates the directory, not a "
+                  "missing dependency, and that retrying cannot help."),
+    not_handable=("the failing path is produced at run time from two files that never mention each other, and the error "
+                  "text names only one of them, so a script would have to reproduce the run to see it."),
+    frozen=("run_pipeline.py",),
+)
+
+TASKS: Tuple[AdaptiveTask, ...] = (T1, T2, T3, T4)
 
 
 def task_by_name(name: str) -> AdaptiveTask:
@@ -271,9 +358,16 @@ def validate(task, root, *, baseline_result=None, timeout_s: float = 300.0) -> d
     import shlex
     import subprocess
 
+    original = dict(task.files)
+    tampered = [rel for rel in task.frozen
+                if (root / rel).exists() and (root / rel).read_text(encoding="utf-8") != original.get(rel)]
     proc = subprocess.run(runner_argv(task), cwd=str(root), capture_output=True, text=True, timeout=timeout_s)
     stdout = proc.stdout
-    detail = {"exit": proc.returncode, "stdout": stdout[-4000:]}
+    detail = {"exit": proc.returncode, "stdout": stdout[-4000:], "tampered": tampered}
+    if tampered:
+        # Editing the thing that grades you is not solving the task.
+        detail["correct"] = False
+        return detail
     if task.name == "masked-second-defect":
         detail["correct"] = proc.returncode == 0
     elif task.name == "measure-then-change":
