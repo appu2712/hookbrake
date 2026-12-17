@@ -42,6 +42,10 @@ COMPARE_SESSIONS = len(TASKS) * len(ARMS) * PAIRS
 TOTAL_SESSIONS = CANARY_SESSIONS + COMPARE_SESSIONS
 CANARY_CAP = 120_000
 COMPARE_CAP = 900_000
+# The remainder after the first ledger stopped on a host restart: T1 pairs 2 and 3, T2 pairs 2 and 3, T3 pair 2.
+CONTINUATION = (("masked-second-defect", "p2"), ("masked-second-defect", "p3"), ("measure-then-change", "p2"),
+                ("measure-then-change", "p3"), ("misleading-upstream-log", "p2"))
+CONTINUATION_CAP = 500_000
 PER_ATTEMPT = 150_000
 PROTOCOL = "adaptive-v1"
 def _head_sha() -> str:
@@ -76,6 +80,16 @@ def compare_plan(model, cap=COMPARE_CAP, build=BUILD):
     canaries, so the comparison ledger re-records the two canary attempts from the bytes already archived, rather than
     sending them again. The cap therefore covers all twenty sessions, not eighteen."""
     return pilot.Plan(PROTOCOL, build, HOST, model, "operator-grant", "2099-01-01T00:00:00+00:00", cap, order())
+
+
+def continuation_order(entries=CONTINUATION, arms=ARMS):
+    return (("negative-canary", "canary"), ("positive-canary", "canary")) + tuple(
+        (f"{task}#{pair}", arm) for task, pair in entries for arm in arms)
+
+
+def continuation_plan(model, cap=CONTINUATION_CAP, build=BUILD):
+    return pilot.Plan(PROTOCOL, build, HOST, model, "operator-grant", "2099-01-01T00:00:00+00:00", cap,
+                      continuation_order())
 
 
 def model_from_stream(raw: bytes) -> str:
@@ -223,13 +237,24 @@ def frozen_build(work: Path, override: str = "") -> str:
 
 
 def run_compare(host: Path, work: Path, *, model="", cap=COMPARE_CAP, build="", approve_tools=True,
-                timeout_s=900.0, max_sessions=None) -> dict:
+                timeout_s=900.0, max_sessions=None, continuation=False) -> dict:
     if not model:
         raise SystemExit("no model id: run the canary phase first, or pass the id it wrote to model.txt")
     _private(work)
     build = frozen_build(work, build)
-    ledger = pilot.Ledger(work / "compare.db", compare_plan(model, cap=cap, build=build))
-    write_plan_record(work, ledger.plan)
+    plan = continuation_plan(model, cap=cap, build=build) if continuation else compare_plan(model, cap=cap, build=build)
+    ledger = pilot.Ledger(work / "compare.db", plan)
+    extra = None
+    if continuation:
+        extra = {
+            "continuation": True,
+            "reason": ("A second ledger, not a rerun. The first stopped on a host restart with attempt 10 "
+                       "(masked-second-defect#p2 hookbrake) reserved and never reconciled: no stream, usage unknown, "
+                       "barred from every average. This plan covers the remainder of the same authorised design: "
+                       "T1 pairs 2 and 3, T2 pairs 2 and 3, T3 pair 2."),
+            "predecessor": str(work.parent / "run2" / "compare.db"),
+        }
+    write_plan_record(work, ledger.plan, extra=extra)
     results = []
     import sqlite3
 
@@ -245,7 +270,7 @@ def run_compare(host: Path, work: Path, *, model="", cap=COMPARE_CAP, build="", 
         result = ledger.reconcile(number, raw, status="canary_passed")
         results.append({"entry": task_name, "task": task_name, "pair": "", "arm": "canary", "number": number,
                         "status": result.get("status"), "usage": result.get("usage"), "baseline": None})
-    entries = [(entry, arm) for entry, arm in order() if arm != "canary"]
+    entries = [(entry, arm) for entry, arm in (continuation_order() if continuation else order()) if arm != "canary"]
     # Resume where the ledger stopped: the plan's order is fixed, so the next attempt is the first one not yet recorded.
     # `already` is the ledger's own count, which includes the two canaries however they were recorded.
     already = len(results) if results else already
@@ -329,6 +354,8 @@ def main(argv=None) -> int:
     parser.add_argument("--host")
     parser.add_argument("--work", required=True)
     parser.add_argument("--cap", type=int)
+    parser.add_argument("--continuation", action="store_true",
+                        help="freeze the remainder plan (T1 p2/p3, T2 p2/p3, T3 p2) in its own ledger")
     parser.add_argument("--build", default="", help="build sha to freeze the plan with; a resumed run reuses plan.json")
     parser.add_argument("--max-sessions", type=int, default=None,
                         help="run at most this many comparison sessions in this invocation, then leave the ledger open")
@@ -355,9 +382,11 @@ def main(argv=None) -> int:
         return 0
     model = args.model or ((work / "model.txt").read_text(encoding="utf-8").strip()
                            if (work / "model.txt").exists() else "")
-    print(json.dumps(run_compare(Path(args.host), work, model=model, cap=args.cap or COMPARE_CAP,
-                                 approve_tools=approve, max_sessions=args.max_sessions, build=args.build)
-                                 | {"model": model}))
+    print(json.dumps(run_compare(Path(args.host), work, model=model, approve_tools=approve,
+                                 max_sessions=args.max_sessions, build=args.build,
+                                 continuation=args.continuation,
+                                 cap=args.cap or (CONTINUATION_CAP if args.continuation else COMPARE_CAP))
+                     | {"model": model}))
     return 0
 
 
