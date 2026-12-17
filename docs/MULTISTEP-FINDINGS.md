@@ -50,3 +50,26 @@ mediated surface, where one call replaces several mediated calls that cannot be 
 That is a testable claim, and it changes what the adoption experiment is for. It cannot be settled from documentation:
 it needs a live host session to see whether the model can chain mediated calls, which is exactly the authorization this
 programme does not have. Until then it stays a hypothesis, and no reduction is claimed for either task family.
+
+## Why a third fixture would lose the same way
+
+The two measurements above are not bad luck; the result is structural for a shell-capable host. For any question the
+local engine can answer deterministically, a competent agent can write a one-line script that computes the same thing
+and prints exactly the answer it needs. The model reads one result either way, and the script's result is often smaller
+than the engine's rendered answer because the agent chooses the output shape and the engine cannot.
+
+The three cases where that stops being true are worth stating precisely, because they are the only places a round-trip
+claim can be made honestly:
+
+1. **The agent has no shell.** On a mediated tool surface, calls cannot be chained, so one call that answers a question
+   replaces several calls that cannot be combined. This is the Antigravity case, and it is unverified here.
+2. **The data is outside the agent's reach.** If the index covers files the host sandbox will not let the agent read,
+   the engine can answer where a script cannot run. Nothing in this programme has established such a boundary.
+3. **The computation needs state that outlives one call.** An index built once can answer repeated questions without
+   rescanning, but the agent can also write a script that rescans cheaply, so the saving is wall time, not round trips,
+   and only on corpora large enough for the rescan to hurt.
+
+None of the three is a round-trip saving in the family these fixtures belong to. The honest conclusion for item 4 is
+therefore narrower than the directive assumed: in a shell-capable host, this product's measured saving is the one
+already established for compaction - large tool output kept out of the model's context - and the round-trip saving is a
+hypothesis about mediated surfaces, not a result.
