@@ -126,6 +126,12 @@ The audit is what turns a silent inventory into a FAIL rather than an INCONCLUSI
 rule: it cannot see the lazy `call_mcp_tool` path, which is why that path is named above and left untested rather than
 assumed away.
 
+The rule itself is now a separate function with tests (`tests/test_probe_stage1.py`): no init event is INCONCLUSIVE,
+an inventory holding one of our four tools is PASS, an unchanged or empty inventory is FAIL with the boundary wording,
+and a lookalike name such as `hookbrake_check_command_v2` does not pass. The probe also copies the host's own session
+log into the evidence directory on every run now, so the spawn evidence this document quotes by hand is captured
+automatically next time.
+
 ## Why the answer is "not discovered" and not "the check could not tell"
 
 The host's own embedded documentation for `mcp_config.json` states the expected behaviour: once a server is

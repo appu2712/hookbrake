@@ -67,6 +67,37 @@ def inventory_from(stream: Path):
     return None
 
 
+def classify(inventory):
+    """The decision rule, separated so it can be tested rather than trusted.
+
+    None means the session produced no init event: the inventory is unknown, so the run is INCONCLUSIVE and condition 8
+    forbids spending another session to find out. A list that holds one of our tools is PASS. A list without them is
+    FAIL, and the wording carries the boundary: non-discovery under the tested configuration.
+    """
+    if inventory is None:
+        return "INCONCLUSIVE", "the session produced no init event, so the inventory is unknown"
+    if set(OUR_TOOLS) & set(inventory):
+        return "PASS", "our tools appear in the host's own init inventory"
+    return "FAIL", ("the inventory is unchanged, so the host did not surface our server under this configuration - "
+                    "non-discovery here, not universal incompatibility")
+
+
+def preserve_host_log(work: Path):
+    """Copy the host's own session log into the evidence directory.
+
+    The log is where a spawn attempt or a preload failure would show, so it belongs with the raw evidence rather than
+    being fetched by hand afterwards. Best effort: a missing log directory is recorded, not raised.
+    """
+    log_dir = Path.home() / ".gemini" / "antigravity-cli" / "log"
+    try:
+        newest = max(log_dir.glob("cli-*.log"), key=lambda p: p.stat().st_mtime)
+    except (OSError, ValueError) as exc:
+        return {"captured": None, "error": f"{type(exc).__name__}: {exc}"}
+    target = work / "probe-session-host.log"
+    shutil.copyfile(newest, target)
+    return {"captured": str(target), "source": str(newest), "sha256": sha(target), "bytes": target.stat().st_size}
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", required=True)
@@ -153,14 +184,9 @@ def main(argv=None) -> int:
                        if before.get(k, {}).get("sha256") != restored.get(k, {}).get("sha256")),
     }
 
-    found = evidence["conditions"]["5_and_6_result"]["our_tools_present"]
-    if inventory is None:
-        verdict, why = "INCONCLUSIVE", "the session produced no init event, so the inventory is unknown"
-    elif found:
-        verdict, why = "PASS", "our tools appear in the host's own init inventory"
-    else:
-        verdict, why = "FAIL", ("the inventory is unchanged, so the host did not surface our server under this "
-                                "configuration - non-discovery here, not universal incompatibility")
+    host_log = preserve_host_log(work)
+    evidence["conditions"]["11_host_log"] = host_log
+    verdict, why = classify(inventory)
     evidence["verdict"] = {"result": verdict, "why": why,
                            "does_not_establish": ["adoption", "model invocation", "token reduction", "cost savings"]}
     (work / "evidence.json").write_text(json.dumps(evidence, indent=1), encoding="utf-8")
