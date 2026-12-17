@@ -179,6 +179,7 @@ none was measured. Provider requests remain unknown, not zero.
 | `suite-1217b` | 2,147 | 2,144 | 3 | 5,359 | exact node-ID match, 0 duplicates |
 | `suite-1217c` | 2,168 | 2,165 | 3 | 5,359 | exact node-ID match, 0 duplicates |
 | `suite-1217d` | 2,304 | 2,301 | 3 | 5,359 | run through `tools/overnight_suite.py`, 10 chunks, resolved package path stamped in every chunk log, 0 failed |
+| `suite-1217e` | 2,307 | 2,304 | 3 | 5,359 | same route, after the probe's classification-rule and second-run guard tests landed; 0 failed |
 
 One correction on the record: an early run in this round was contaminated because the virtualenv carries a `.pth` entry
 for `~/work/hb-arm/src`, so tests imported the wrong package. Those numbers were discarded, and the harness now binds
