@@ -39,6 +39,14 @@ measurable difference tonight, and the experiment should be organised around the
 
 Cost: four sessions.
 
+## Gate on stage 2 (added 2026-12-17, after the stage 1 probe)
+
+Stage 2 assumes the tool is present in both arms. The stage 1 probe found it is not: on `agy` 1.6.0 in print mode, a
+registered server did not appear in the session's tool inventory at all (see [STAGE1-PROBE.md](STAGE1-PROBE.md)).
+Running stage 2 on this host would count zero calls and measure the discovery gap, not adoption. Settle delivery
+first, either by testing the host's `call_mcp_tool` dispatch path or by running stage 2 on a host where the tool is
+known to reach the toolset.
+
 ## Stage 2 — adoption (two sessions)
 
 **Question:** when the tool is present, does the model use it?

@@ -68,3 +68,21 @@ no reservation step. Their live functions now refuse before they can build a com
 untouched. The only route that reserves before a transport is reached, archives the raw stream and reconciles it is
 `hookbrake.pilot.Ledger.dispatch`. A Python guard cannot stop someone running a host binary by hand, and it does not
 pretend to; it removes the second in-tree path to a provider.
+
+## Live result: Antigravity 1.6.0, print mode (stage 1, 2026-12-17)
+
+Full evidence and reproduction: [STAGE1-PROBE.md](STAGE1-PROBE.md). One authorised session, commit `797b12d`.
+
+| Question | Answer on this host |
+| --- | --- |
+| 1. Registration | **Yes.** `agy mcp add` exit 0, `mcp list` shows the server enabled with the exact command and env, and the only file changed is `~/.gemini/config/mcp_config.json`. |
+| 2. Permission | **Not exercised.** The session ran with `--dangerously-skip-permissions`, so the permission layer could not have gated the tool. Untested rather than answered. |
+| 3. Delivery | **No.** The session's `init.tools` is the 60-tool baseline, unchanged in both directions, with no `hookbrake` name and no namespaced variant. The host log shows no attempt to start the server. |
+
+The registration is not the problem, and neither is permission. On this configuration the tools never reach the
+toolset. Two paths stay untested, both of which need authorisation that stage 1 did not carry: invoking the host's
+built-in `call_mcp_tool` dispatcher (`serverName: hookbrake`), and an `agy acp` startup, which loads MCP servers
+without a model call and would show a spawn in its log for no quota.
+
+Consequence for the plan: stage 2 (adoption) presumes the tool is present. On this host and this configuration it is
+not, so a stage 2 run here would measure zero calls and prove nothing about HookBrake.
