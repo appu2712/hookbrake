@@ -33,7 +33,18 @@ binary behind `HB_AGY_REAL=1`), `tests/test_legacy_live_entrypoints.py`.
 **Stated plainly:** this is a *weaker* form of reversible than a configuration that is never written. It is not
 equivalent to the Claude Code route and is not presented as such.
 
-**Blocked on a supervisor decision.** Whether to run this against a real account at all, and under what scope.
+**Closed 23:35 IST with one authorised live session (stage 1).** Supervisor authorised exactly one session under
+eleven conditions; the result is in [STAGE1-PROBE.md](STAGE1-PROBE.md). Registration was accepted on the installed
+1.6.0 (`agy mcp add` exit 0, server listed enabled with the exact command and env, only `mcp_config.json` changed) and
+the session then ran with a 60-tool inventory byte-identical to the frozen baseline, no `hookbrake` name and no
+namespaced variant. The host log shows no spawn and no connect attempt. Classified FAIL: non-discovery under the
+tested configuration (global `mcp_config.json`, print mode, 1.6.0, pinned model), not universal host incompatibility.
+Configuration restored by byte copy and hash-verified; `agy mcp list` again reports none.
+
+The answer to the question this section was blocked on is therefore: registration is safe and reversible in a real
+home, and delivery is the open question. One path remains untested and could overturn the FAIL: the host's lazy
+`call_mcp_tool` dispatch, prepared as approval A in
+[APPROVALS-stage1-followups.md](APPROVALS-stage1-followups.md).
 
 ## 2. Native tool surfaces on the other hosts — closed as research, blocked as a decision
 

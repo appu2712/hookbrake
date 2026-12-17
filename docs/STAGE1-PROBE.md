@@ -9,8 +9,15 @@ session log contains no attempt to start the server.
 
 What that means, precisely: under this configuration (global `mcp_config.json`, print mode, `agy` 1.6.0, model
 `gemini-4-hydrogen-high`) the host did not surface our server's tools. It does not mean the host can never do so,
-and it does not touch adoption, model invocation, token reduction or cost. Two paths remain untested; they are
-listed under "Untested" below.
+and it does not touch adoption, model invocation, token reduction or cost.
+
+**The one thing that could overturn this.** The host carries a built-in `call_mcp_tool(serverName, toolName,
+arguments)` dispatcher, and its changelog says `agy acp` loads client-configured MCP servers lazily through it rather
+than injecting schemas eagerly. If print mode does the same, an unchanged tool inventory is exactly what a working
+lazy load looks like, and this FAIL would be a measurement artefact rather than a host fact. Nothing in this run
+distinguishes the two, because the session's prompt never invoked the dispatcher. Settling it needs one more session
+and is prepared as approval A in [APPROVALS-stage1-followups.md](APPROVALS-stage1-followups.md). Until that runs, read
+this document as "no eager discovery", not as "MCP does not work on this host".
 
 ## Conditions, one row each
 
@@ -100,6 +107,24 @@ The session's own host log (`~/hb-probe/probe-session-host.log`, 3,492 lines) ha
 That same line appears, identically, in the session log from 23:31, before any server was registered. It is routine,
 not a consequence of the probe. There is no "starting MCP server", no "Failed to preload the session's MCP servers",
 and no connect attempt for `hookbrake`. The host took no action on the registration.
+
+## Audit of the decision rule (why this is FAIL and not INCONCLUSIVE)
+
+The script's rule was mechanical: no `hookbrake` name in `init.tools` means FAIL. A mechanical rule is only as good as
+the artefact it reads, so the rule was audited before the verdict was reported, against four independent checks:
+
+1. The host's own embedded documentation states that a configured and connected server's tools are "automatically
+   added to the agent's toolset and listed in the system prompt". `init.tools` is that toolset.
+2. The host's permission rules name MCP tools as `mcp(<server>/<tool>)`, the shape a loaded server would have
+   produced.
+3. Permission cannot explain the absence: the session ran with `--dangerously-skip-permissions`, and the inventory is
+   fixed before permission is consulted.
+4. The host log contains no spawn, no preload attempt and no connect error for our server, only a routine
+   plugin-auth line that also appears in a pre-registration session.
+
+The audit is what turns a silent inventory into a FAIL rather than an INCONCLUSIVE. It also found the limit of the
+rule: it cannot see the lazy `call_mcp_tool` path, which is why that path is named above and left untested rather than
+assumed away.
 
 ## Why the answer is "not discovered" and not "the check could not tell"
 
