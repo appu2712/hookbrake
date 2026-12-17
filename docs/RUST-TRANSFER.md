@@ -98,3 +98,38 @@ when the machine got slower at midday.
 
 **This is a fixture, not a finding.** It produces the conditions under which the wait-hint mechanism could be tested on a
 family with long commands. It measures no model and no saving.
+
+## A real workload: this repository's own suite
+
+The adaptive fixtures cannot pull the lever because nothing in them takes longer than three seconds. This repository's
+suite is the opposite case, and it is a real workload rather than a synthetic sleep.
+
+`hookbrake.bench_longcmd` builds two tasks from it. Each seeds a break in one source file - one inverts the exit-code
+comparison in the failure classifier, the other inverts the drift comparison in the freeze check - and grades on the full
+suite. The prompt does not say where the break is and the tests are frozen, so the signal arrives with the suite rather
+than with a lucky targeted run.
+
+Measured on this machine, four runs, nothing else running:
+
+| task | broken | solved |
+| --- | ---: | ---: |
+| suite-break-interactions | 140.99 s, exit 1 (6 failed) | 137.22 s, exit 0 |
+| suite-break-freeze | 140.79 s, exit 1 (3 failed) | 137.00 s, exit 0 |
+
+**Every command crosses a ten-second inline threshold, by a factor of fourteen.** Where the adaptive family's slowest
+command was 2.85 s, these sit at 137 to 141 s, and the broken runs fail exactly as designed with the failure visible only
+in the suite output.
+
+What that establishes, and what it does not:
+
+- **Established:** this workload has the shape the Rust lever needs. A host with a ten-second inline-output threshold
+  cannot return these inline, so a session here either blocks or polls, and the difference between those two is the
+  mechanism the supervisor asked about.
+- **Not established:** that a wait instruction helps, that the host polls rather than blocks, or that the saving transfers.
+  Those need a live session, and the comparison is stopped.
+- **A limitation worth naming:** these commands sit so far above the threshold that they say nothing about the boundary
+  case. The Rust build crossed it by two tenths of a second, which is where machine speed decides the outcome. A family
+  that is decisively over the threshold tests the mechanism but not the marginal behaviour, and the marginal behaviour is
+  where a hint is most likely to be either useless or harmful.
+
+Four runs, as asked. This is a fixture and a distribution, not a finding.

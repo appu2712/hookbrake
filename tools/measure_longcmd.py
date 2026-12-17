@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import time
@@ -14,9 +15,11 @@ from hookbrake import bench_longcmd as fam  # noqa: E402
 
 
 def run_suite(root: Path, timeout: float = 600.0):
+    # The copy must import its own source, not whatever HookBrake this interpreter happens to have installed.
+    env = {**os.environ, "PYTHONPATH": str(root / "src")}
     started = time.perf_counter()
     proc = subprocess.run([sys.executable, "-m", "pytest", "tests", "-q", "-p", "no:randomly"], cwd=str(root),
-                          capture_output=True, text=True, timeout=timeout)
+                          capture_output=True, text=True, timeout=timeout, env=env)
     return round(time.perf_counter() - started, 2), proc.returncode, (proc.stdout or "")[-300:]
 
 
