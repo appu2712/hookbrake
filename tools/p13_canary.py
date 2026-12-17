@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from hookbrake import bench_tasks  # noqa: E402
+from hookbrake.pilot import Blocked, live_invocation_refused  # noqa: E402
 
 #: The five tasks: the two large-output families and all three negative controls. Controls carry equal weight - they
 #: are the tasks where the product must do nothing, and a canary that skipped them would measure nothing worth reading.
@@ -75,6 +76,7 @@ def usage_from_events(events: Sequence[dict]) -> Optional[Dict[str, int]]:
 
 
 def run_host(host: Path, workspace: Path, prompt: str, *, timeout_s: int = 900) -> tuple:
+    live_invocation_refused('p13_canary.run_host')
     import time
     started = time.time()
     proc = subprocess.run([str(host), "exec", "--json", "--skip-git-repo-check", prompt], cwd=str(workspace),

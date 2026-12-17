@@ -49,7 +49,7 @@ def test_the_commands_own_exit_code_is_preserved(tmp_path):
 
 
 def test_when_no_store_can_be_opened_at_all_it_runs_unwrapped_and_says_so(tmp_path, monkeypatch, capfd):
-    """Both the configured home and the fallback unreachable: the command still runs, unwrapped, and says so."""
+    """Both storage paths fail: the command still runs with stateless redaction."""
     import hookbrake.config as hbconfig
     from hookbrake import wrapper
 
@@ -66,7 +66,7 @@ def test_when_no_store_can_be_opened_at_all_it_runs_unwrapped_and_says_so(tmp_pa
     err = capfd.readouterr()
     assert rc == 0
     assert "still-runs" in err.out
-    assert "running the command unwrapped" in err.err
+    assert "running without state or optimization" in err.err
 
 
 def test_unavailable_store_does_not_skip_stateless_firewall(monkeypatch, tmp_path, capsys):
@@ -77,6 +77,39 @@ def test_unavailable_store_does_not_skip_stateless_firewall(monkeypatch, tmp_pat
                         lambda *_: FirewallResult(False, 'deny', 'synthetic refusal', 'test-policy'))
     def unexpected(*_):
         raise AssertionError('a refused command was dispatched')
-    monkeypatch.setattr(wrapper, '_run_unwrapped', unexpected)
+    monkeypatch.setattr(wrapper, '_run_without_store', unexpected)
     assert wrapper.run_wrapped_command(['echo','ordinary test input'],cwd=str(tmp_path))==2
     assert 'synthetic refusal' in capsys.readouterr().err
+
+
+def test_no_store_still_scrubs_both_streams_and_keeps_exit_code(monkeypatch, tmp_path, capfd):
+    from hookbrake import wrapper
+    monkeypatch.setattr(wrapper,'_open_state_store',lambda *_:None)
+    program=tmp_path/'task.py'
+    program.write_text('import sys\nprint("before password=hcOnlySyntheticPass9001")\n'
+                       'print("after api_key=localFixtureKey9002",file=sys.stderr)\nraise SystemExit(7)\n')
+    rc=wrapper.run_wrapped_command([sys.executable,str(program)],cwd=str(tmp_path))
+    out,err=capfd.readouterr()
+    assert rc==7 and 'before password=<REDACTED:' in out and 'after api_key=<REDACTED:' in err
+    assert 'hcOnlySyntheticPass9001' not in out+err and 'localFixtureKey9002' not in out+err
+    assert 'retrieve' not in out+err and list(tmp_path.iterdir())==[program]
+
+
+def test_no_store_withholds_oversize_or_non_utf8_not_partial_prefix(monkeypatch,tmp_path,capfd):
+    from hookbrake import wrapper
+    monkeypatch.setattr(wrapper,'_open_state_store',lambda *_:None)
+    monkeypatch.setattr(wrapper,'_STATELESS_STREAM_LIMIT',16)
+    code='import os; os.write(1,b"x"*40); os.write(2,bytes((255,))); raise SystemExit(9)'
+    assert wrapper.run_wrapped_command([sys.executable,'-c',code],cwd=str(tmp_path))==9
+    out,err=capfd.readouterr()
+    assert not out and 'stdout withheld' in err and 'stderr withheld' in err
+
+
+def test_no_store_opt_out_and_clean_bytes(monkeypatch,tmp_path,capfdbinary):
+    from hookbrake import wrapper
+    monkeypatch.setattr(wrapper,'_open_state_store',lambda *_:None)
+    code='import os; os.write(1,b"one\\r\\ntwo\\n")'
+    assert wrapper.run_wrapped_command([sys.executable,'-c',code],cwd=str(tmp_path))==0
+    assert capfdbinary.readouterr().out==b'one\r\ntwo\n'
+    assert wrapper.run_wrapped_command([sys.executable,'-c',code],cwd=str(tmp_path),redact=False)==0
+    assert capfdbinary.readouterr().out==b'one\r\ntwo\n'

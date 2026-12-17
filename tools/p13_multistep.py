@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from hookbrake import bench_multi, canary_guards as cg  # noqa: E402
+from hookbrake.pilot import Blocked, live_invocation_refused  # noqa: E402
 from hookbrake.runbudget import RunBudget  # noqa: E402
 
 HOST = os.environ.get("HB_HOST", "/home/sandbox/opt/codex/node_modules/.bin/codex")
@@ -62,6 +63,7 @@ def dry_run(tasks, repeats: int, estimate_per_run: int) -> int:
 
 
 def run_one(task: bench_multi.MultiStepTask, arm: str, ws: Path, timeout_s: int = 900) -> dict:
+    live_invocation_refused('p13_multistep.run_one')
     env = dict(os.environ)
     extra = []
     if arm == "A":

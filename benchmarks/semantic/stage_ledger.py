@@ -2,7 +2,7 @@
 import argparse
 import json
 from pathlib import Path
-from hookbrake.pilot import Ledger, Plan
+from hookbrake.pilot import Launch, Ledger, Plan
 from grade_stream import read_stream
 from pilot_plan import ORDER
 
@@ -18,6 +18,9 @@ def main():
     p.add_argument('--actual-host',choices=('codex','antigravity'))
     p.add_argument('--actual-model')
     p.add_argument('--actual-build')
+    p.add_argument('--actual-protocol-sha')
+    p.add_argument('--actual-kind',choices=('canary','comparison','diagnostic'))
+    p.add_argument('--actual-experiment',choices=('adoption','end-to-end'))
     args=p.parse_args()
     plan=Plan(**{**json.loads(args.plan.read_text()),'order':tuple(ORDER)})
     if plan.token_cap>600_000:
@@ -25,7 +28,8 @@ def main():
     ledger=Ledger(args.ledger,plan)
     task,arm=ORDER[args.number-1]
     if args.reserve is not None:
-        n=ledger.reserve(task,arm,args.reserve,host=args.actual_host,model=args.actual_model,build_sha=args.actual_build)
+        n=ledger.reserve(Launch(args.actual_protocol_sha,args.number,task,arm,args.actual_kind,args.reserve,
+                                args.actual_host,args.actual_model,args.actual_build,args.actual_experiment))
         assert n==args.number
         print(json.dumps({'reserved':n,'attempt_token_reservation':args.reserve,'arm':arm,'task':task}))
     else:

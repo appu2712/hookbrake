@@ -15,6 +15,17 @@ class Blocked(RuntimeError):
     pass
 
 
+def live_invocation_refused(tool: str) -> None:
+    """Legacy harness entry points are archival: they have no durable gate and must not call a host.
+
+    `Ledger.dispatch` is the only route that reserves before a transport is reached, archives the raw stream and
+    reconciles it. Keeping the old entry points callable without this refusal would leave a second, ungated path to a
+    provider in the tree, which is exactly the failure the gate exists to prevent.
+    """
+    raise Blocked(f"{tool}: live host invocation is disabled (archival harness, no durable gate); "
+                  "use hookbrake.pilot.Ledger.dispatch with an operator-supplied managed transport")
+
+
 def codex_usage(events):
     """Single-turn Codex exec usage. Missing, malformed or duplicate summaries are unknown."""
     complete = [e for e in events if isinstance(e, dict) and e.get('type') == 'turn.completed']
@@ -43,6 +54,26 @@ class Plan:
     expiry: str
     token_cap: int
     order: tuple[tuple[str,str], ...]  # (task/variant identity, arm), canaries included
+    experiment: str = 'adoption'  # distinct revisions/ledgers for diagnostics and end-to-end savings
+
+
+def kind_for(task: str) -> str:
+    return 'canary' if task in ('negative-canary','positive-canary') else 'comparison'
+
+
+@dataclass(frozen=True)
+class Launch:
+    protocol_sha: str
+    number: int
+    task: str
+    arm: str
+    kind: str
+    upper: int
+    host: str
+    model: str
+    build_sha: str
+    experiment: str = 'adoption'
+
 
 
 class Ledger:
@@ -50,6 +81,8 @@ class Ledger:
     def __init__(self, path: Path, plan: Plan):
         self.path = Path(path)
         self.plan = plan
+        if plan.experiment not in ('adoption', 'end-to-end'):
+            raise Blocked('unsupported experiment class')
         if plan.host not in ('codex', 'antigravity'):
             raise Blocked('unrecognised host')
         if not all((plan.grant_ref, plan.protocol_sha, plan.build_sha, plan.host, plan.model, plan.order)):
@@ -72,6 +105,7 @@ class Ledger:
         with closing(self._connect()) as db, db:
             db.execute('BEGIN IMMEDIATE')
             db.execute('CREATE TABLE IF NOT EXISTS manifest (sha TEXT NOT NULL)')
+            db.execute('CREATE TABLE IF NOT EXISTS stopped (id INTEGER PRIMARY KEY CHECK(id=1), reason TEXT NOT NULL)')
             db.execute('CREATE TABLE IF NOT EXISTS attempt (number INTEGER PRIMARY KEY, reserve INTEGER NOT NULL, '
                        'usage INTEGER, status TEXT NOT NULL, stream_sha TEXT)')
             actual = db.execute('SELECT sha FROM manifest').fetchone()
@@ -83,25 +117,60 @@ class Ledger:
     def _connect(self):
         return sqlite3.connect(str(self.path), timeout=5)
 
-    def reserve(self, task, arm, upper, *, host, model, build_sha):
-        if (host, model, build_sha) != (self.plan.host, self.plan.model, self.plan.build_sha):
+    def stop(self, reason: str) -> None:
+        """Durable operator stop (no provider call); never clear within this ledger."""
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError('a stop reason is required')
+        with closing(self._connect()) as db, db:
+            db.execute('INSERT OR IGNORE INTO stopped VALUES (1,?)',(reason[:120],))
+
+    def reserve(self, launch: Launch) -> int:
+        """Reject any request not exactly named by the immutable plan and its current cursor."""
+        if launch.protocol_sha != self.plan.protocol_sha or launch.experiment != self.plan.experiment:
+            raise Blocked('protocol revision or experiment class mismatch')
+        if launch.kind != kind_for(launch.task):
+            raise Blocked('attempt kind is not authorized by this plan')
+        if (launch.host, launch.model, launch.build_sha) != (self.plan.host, self.plan.model, self.plan.build_sha):
             raise Blocked('host/model/build drift')
         if datetime.now(timezone.utc) >= self.expiry:
             raise Blocked('stage expired')
-        if type(upper) is not int or upper <= 0:
+        if type(launch.upper) is not int or launch.upper <= 0:
             raise Blocked('a conservative positive reservation is required')
         with closing(self._connect()) as db, db:
             db.execute('BEGIN IMMEDIATE')
+            if db.execute('SELECT 1 FROM stopped').fetchone():
+                raise Blocked('stage stopped; no further launch in this ledger')
             rows=db.execute('SELECT number,reserve,usage,status FROM attempt ORDER BY number').fetchall()
             if any(r[2] is None or r[3] in ('integrity_failure','overrun','canary_failed') for r in rows):
                 raise Blocked('unreconciled or terminal attempt; stop')
             n=len(rows)
-            if n >= len(self.plan.order) or self.plan.order[n] != (task,arm):
+            if (type(launch.number) is not int or launch.number != n+1 or
+                n >= len(self.plan.order) or self.plan.order[n] != (launch.task,launch.arm)):
                 raise Blocked('attempt count exhausted or frozen scope/order mismatch')
-            if sum(r[2] for r in rows) + upper > self.plan.token_cap:
+            if sum(r[2] for r in rows) + launch.upper > self.plan.token_cap:
                 raise Blocked('token reservation would exceed remaining cap')
-            db.execute("INSERT INTO attempt VALUES (?, ?, NULL, 'pending', NULL)",(n+1,upper))
+            db.execute("INSERT INTO attempt VALUES (?, ?, NULL, 'pending', NULL)",(n+1,launch.upper))
             return n+1
+
+    def dispatch(self, launch: Launch, transport, judge) -> dict:
+        """Only managed transport entry: durable reserve -> send once -> archive -> reconcile.
+
+        A thrown exception or crash leaves the reservation pending, blocking every subsequent
+        attempt. Transport configuration/authority are validated by the operator; this class
+        does not bind a provider or prevent someone manually running an external binary.
+        """
+        if not callable(transport) or not callable(judge):
+            raise Blocked('missing transport or judge')
+        number = self.reserve(launch)
+        data = transport(launch)
+        if not isinstance(data, bytes):
+            raise Blocked('raw bytes missing; reservation retained')
+        target = self.path.with_name(f'{self.path.name}.attempt-{number}.ndjson')
+        with os.fdopen(os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), 'wb') as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        return self.reconcile(number, data, status=judge(launch, data))
 
     def reconcile(self, attempt, event_bytes: bytes, *, status, claimed_tokens=None):
         if status not in ('correct','wrong','void','canary_passed','canary_failed','integrity_failure'):
@@ -133,4 +202,6 @@ class Ledger:
                 status='overrun'
             db.execute('UPDATE attempt SET usage=?,status=?,stream_sha=? WHERE number=?',
                        (total,status,digest,attempt))
+            if status in ('integrity_failure','overrun','canary_failed'):
+                db.execute('INSERT OR IGNORE INTO stopped VALUES (1,?)',(status,))
         return {'usage':usage,'status':status,'stream_sha':digest}

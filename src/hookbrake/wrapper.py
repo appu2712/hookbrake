@@ -735,13 +735,67 @@ def _agent_tools_hint(cfg, store, session_id: str, execution) -> None:
         return
 
 
-def _run_unwrapped(cmd, cwd: str) -> int:
-    """Run the command with no optimisation at all, inheriting the caller's streams, and return its own exit code."""
+_STATELESS_STREAM_LIMIT = 1024 * 1024
+
+
+def _run_without_store(cmd, cwd: str, *, redact: bool, strict: bool) -> int:
+    """Run a firewall-allowed command without optimization or persistence.
+
+    Entire output streams are checked before emission. Never spool to a file or send a
+    truncated prefix: redaction patterns (e.g. multiline secrets) can cross read chunks.
+    Withhold an oversize, unreadable or non-UTF-8 stream when redaction is enabled.
+    """
     try:
-        return subprocess.run(list(cmd), cwd=cwd).returncode
-    except FileNotFoundError as exc:
-        sys.stderr.write(f"[hookbrake] cannot run {cmd[0]!r}: {exc}\n")
-        return 127
+        if not redact:
+            return execution.shell_exit_status(subprocess.run(list(cmd), cwd=cwd).returncode)
+        proc = subprocess.Popen(list(cmd), cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except OSError as exc:
+        rc, message = _launch_failure(cmd[0], cwd, exc)
+        execution.emit_text(message + "\n", "stderr")
+        return rc
+
+    results = {}
+
+    def drain(pipe, channel):
+        raw = bytearray()
+        failure = None
+        try:
+            with pipe:
+                while True:
+                    chunk = pipe.read(65536)
+                    if not chunk:
+                        break
+                    if failure:
+                        continue  # allow the child to finish without retaining this stream
+                    if len(raw) + len(chunk) > _STATELESS_STREAM_LIMIT:
+                        failure = "in-memory redaction limit exceeded"
+                        raw.clear()
+                    else:
+                        raw.extend(chunk)
+            if not failure and raw:
+                text = bytes(raw).decode("utf-8")
+                scrubbed = redact_secrets(text, strict=strict)
+                results[channel] = (scrubbed.text.encode("utf-8") if scrubbed.count else bytes(raw), None)
+                return
+        except Exception:  # an unreadable stream or unavailable redactor is not a reason to expose its bytes
+            failure = "cannot verify redaction"
+        results[channel] = (b"", failure)
+
+    with proc:
+        readers = [threading.Thread(target=drain, args=(proc.stdout, "stdout")),
+                   threading.Thread(target=drain, args=(proc.stderr, "stderr"))]
+        for reader in readers:
+            reader.start()
+        for reader in readers:
+            reader.join()
+        rc = proc.wait()
+    for channel in ("stdout", "stderr"):
+        blob, failure = results.get(channel, (b"", "cannot verify redaction"))
+        if failure:
+            execution.emit_text(f"[hookbrake] {channel} withheld: {failure}.\n", "stderr")
+        elif blob:
+            execution.emit_bytes(blob, channel)
+    return execution.shell_exit_status(rc)
 
 
 def run_wrapped_command(
@@ -792,14 +846,10 @@ def run_wrapped_command(
 
     # Only stateful optimization/accounting fail open. The stateless firewall has already run.
     if store is None:
-        # Fail open, loudly. A wrapper that cannot record its own state must still run the user's command: the
-        # alternative, which shipped until this was found, was an error line and a command that never ran. Inside a
-        # host sandbox the home directory is usually not writable, which is exactly the case this fallback is for.
-        from .config import fallback_state_dir as _fb
-        sys.stderr.write("[hookbrake] state store unavailable (tried "
-                         f"'{cfg.db_path}' and '{_fb(resolved_cwd)}'); "
-                         "running the command unwrapped, exit code and output passed through unchanged\n")
-        return _run_unwrapped(cmd, resolved_cwd)
+        enabled = bool(redact and cfg.redact_secrets)
+        sys.stderr.write("[hookbrake] state store unavailable; running without state or optimization; "
+                         + ("stateless redaction remains active.\n" if enabled else "redaction explicitly disabled.\n"))
+        return _run_without_store(cmd, resolved_cwd, redact=enabled, strict=_strict_redaction(cfg))
 
     from .caps import check_caps
     from .features import run_feature

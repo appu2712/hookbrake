@@ -17,12 +17,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import p13_multistep as ms  # noqa: E402
+from hookbrake.pilot import Blocked, live_invocation_refused  # noqa: E402
 from hookbrake import bench_multi, bench_tasks, canary_guards as cg  # noqa: E402
 
 OUT = Path("runs/p13-multistep/canary.json")
 
 
 def run_multi(task_name: str, arm: str) -> dict:
+    live_invocation_refused('p13_multistep_canary.run_multi')
     task = bench_multi.task_by_name(task_name)
     import tempfile
     ws = Path(tempfile.mkdtemp(prefix=f"hb-canary-{task_name}-{arm}-"))
@@ -35,6 +37,7 @@ def run_multi(task_name: str, arm: str) -> dict:
 
 def run_small(arm: str) -> dict:
     """The 3-character control, run through the same harness shape."""
+    live_invocation_refused('p13_multistep_canary.run_small')
     task = next(t for t in bench_tasks.TASKS if t.name == "short-output")
     import os
     import shlex

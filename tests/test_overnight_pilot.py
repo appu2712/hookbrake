@@ -5,7 +5,7 @@ from pathlib import Path
 import sqlite3
 
 import pytest
-from hookbrake.pilot import Blocked, Ledger, Plan, codex_usage
+from hookbrake.pilot import Blocked, Launch, Ledger, Plan, codex_usage, kind_for
 
 
 def stream(i=60,o=10,c=20):
@@ -21,8 +21,14 @@ def stage(tmp_path):
     return tmp_path/'ledger.db',plan
 
 
+def intent(task,arm,upper=75,number=None):
+    if number is None:
+        number = {('negative-canary','A'):1,('positive-canary','B'):2,('base','A'):3,('base','B'):4}[task,arm]
+    return Launch('abc',number,task,arm,kind_for(task),upper,'codex','fixed-model','build')
+
+
 def reserve(ledger,task,arm,upper=75):
-    return ledger.reserve(task,arm,upper,host='codex',model='fixed-model',build_sha='build')
+    return ledger.reserve(intent(task,arm,upper))
 
 
 def test_absent_or_invalid_usage_never_returns_zero():
@@ -88,3 +94,45 @@ def test_missing_tool_identity_is_partial_not_a_duplicate_count():
     assert row['telemetry_status']=='partial'
     assert row['tool_calls']==0  # no identifiable items; this is not the run's total
     assert 'not provider request bounds' in row['round_trip_scope']
+
+
+def test_managed_gate_never_reaches_transport_on_mismatch_or_stop(stage):
+    path,plan=stage; gate=Ledger(path,plan)
+    invoked=[]
+    def send(req):
+        invoked.append(req)
+        return stream()
+    def failed(_req,_raw):
+        return 'canary_failed'
+    req=intent('negative-canary','A')
+    for changed in (replace(req,protocol_sha='wrong'),replace(req,number=2),
+                    replace(req,kind='diagnostic'),replace(req,experiment='end-to-end'),
+                    intent('positive-canary','B')):
+        with pytest.raises(Blocked):
+            gate.dispatch(changed,send,failed)
+    assert invoked==[]
+    assert gate.dispatch(req,send,failed)['status']=='canary_failed'
+    for changed in (req,intent('positive-canary','B'),replace(req,kind='diagnostic')):
+        with pytest.raises(Blocked):
+            Ledger(path,plan).dispatch(changed,send,failed)
+    assert invoked==[req]
+    assert path.with_name('ledger.db.attempt-1.ndjson').read_bytes()==stream()
+
+
+def test_transport_error_retains_reservation_without_retry(stage):
+    path,plan=stage; gate=Ledger(path,plan); req=intent('negative-canary','A')
+    attempts=[]
+    def send(_req):
+        attempts.append(1)
+        raise ConnectionError('synthetic transport failed')
+    with pytest.raises(ConnectionError):
+        gate.dispatch(req,send,lambda *_:'canary_passed')
+    with pytest.raises(Blocked,match='unreconciled'):
+        Ledger(path,plan).dispatch(req,send,lambda *_:'canary_passed')
+    assert attempts==[1]
+
+
+def test_explicit_stop_persists_without_spending(stage):
+    path,plan=stage; gate=Ledger(path,plan); gate.stop('operator cancelled')
+    with pytest.raises(Blocked,match='stage stopped'):
+        reserve(Ledger(path,plan),'negative-canary','A')
