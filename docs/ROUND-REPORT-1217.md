@@ -209,6 +209,32 @@ interactions because it does not see them.
 That is the useful sentence: the lever the Rust wait-hint result identified - removing a poll, each worth a cached-context
 re-bill - is real, and HookBrake as configured is not pulling it on these tasks.
 
+### The cause, found after the run was stopped
+
+The per-turn trace of the two pairs where the hookbrake arm took three extra turns each found a mechanism rather than
+variance, and it was ours.
+
+Every `run_command` output in the hookbrake arm began with: *"A pre-tool hook changed the arguments of this tool call
+before it ran. Changed: CommandLine."* HookBrake's autowrap saved the command and substituted a wrapper invocation, and the
+host reported that substitution back to the model on every call. A model told that its command was changed checks its
+tooling. In T1 pair 3 the hookbrake arm's turns after the fix had already passed the suite were: `which pytest && head -n 5
+$(which pytest)`, a re-read of the file it had just edited, a `write_file` of `tests/__init__.py`, and a run of both
+spellings of the same command. The native arm did none of those things in either pair.
+
+Counts: the notice appeared on 13 of 13 and 12 of 12 `run_command` outputs in the hookbrake arm and on 0 of 11 and 0 of 9
+in the native arm. The alternative explanation was checked and rejected: the bare-`pytest` collection error appears on both
+arms, and in pair 3 both hit it exactly once, yet the hookbrake arm still took three more turns.
+
+**The substitution is now removed on this host** (commit `a7d959a`). The guard and the redaction are untouched: neither
+rewrites arguments, and both are what the mechanism exists for. The offline proof is a replay of the recorded tool calls
+through the current hook: 7 of 7 and 6 of 6 replayed commands carried the notice when recorded, 0 of them produce a rewrite
+now, and the guard still denies `rm -rf /` and `curl | sh` while allowing an ordinary test command. What that proves is the
+mechanism's behaviour; a turn count needs a model, and the live comparison is stopped.
+
+The consequence for reading the table above: the comparison did not show that compaction cannot work. It showed that our
+own hook was charging three turns a session for a wrapper nobody asked for, and that charge is larger than anything the
+mechanism was there to save.
+
 **Limitations.** The model is pinned by argument, not observed: the host does not report which model served a session, so
 the arms shared a model by construction, not by measurement. Six pairs over three tasks, with T3 at one, cannot estimate an
 effect. The host reports tokens per turn and every tool call, but not provider requests, model requests, billing or quota,

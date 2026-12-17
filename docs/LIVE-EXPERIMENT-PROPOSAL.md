@@ -21,6 +21,24 @@ tool inventory with the sixty-tool inventory already recorded in `freeze.json`.
 
 Cost: one session, a few thousand tokens. It is the cheapest question in the programme and the one that gates the rest.
 
+## Stage 1b — turn count with the wrapper removed (two pairs)
+
+**Question:** now that the argument-rewriting wrapper is gone, does the hookbrake arm stop paying for it?
+
+**Why this sits beside reachability rather than behind it:** the archived comparison found a self-inflicted three-turn
+penalty per session, larger than anything the mechanism was there to save. That is the change most likely to produce a
+measurable difference tonight, and the experiment should be organised around the thing we have actually fixed.
+
+**Method:** the same task as the archived pairs, two pairs, both arms, with the current commit. Turns from
+`agent_response` steps, notices from the tool outputs (`interactions`), tokens from the terminal result event.
+
+- **Pass:** no `run_command` output carries a changed-arguments notice in either arm, and the hookbrake arm's turn count is
+  no longer above the native arm's in either pair.
+- **Fail:** the notice is gone and the turns are still higher. That would mean the extra turns were not the wrapper after
+  all, and the trace work would have to start again from the new streams.
+
+Cost: four sessions.
+
 ## Stage 2 — adoption (two sessions)
 
 **Question:** when the tool is present, does the model use it?
@@ -54,6 +72,14 @@ this stage is allowed to claim.
 - Nothing about a model other than the pinned one, since the host does not report which model served a session.
 - Nothing about adoption under a different prompt, tool description or position in the tool list. Discoverability is the
   most likely cause of non-adoption and the least understood part of this design.
+
+## Open question — the Codex path
+
+The same argument rewriting exists on the Codex adapter and has deliberately not been changed. There is no Codex trace
+showing that its host reports the substitution to the model, and a mechanism edit made for consistency rather than evidence
+is the same error in reverse. Settling it needs one Codex session whose stream contains a `run_command` step: if the tool
+output carries a changed-arguments notice, the rewrite is costing the same turns there and should go; if it does not, there
+is nothing to fix. Until that trace exists, the question is open and recorded rather than missed.
 
 ## Why it is staged this way
 
