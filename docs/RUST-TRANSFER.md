@@ -70,3 +70,31 @@ cheapest question in this whole strand.
   without such a family.
 - Provider request counts, which the host does not report, so "one poll" is observable only as one turn, not as one
   request.
+
+## The fixture family that makes the duration question answerable
+
+`hookbrake.bench_durations` builds a command family whose durations deliberately straddle a threshold, and measures every
+case on the machine rather than trusting a nominal figure. Eight cases: three comfortably under, three around the
+threshold, two comfortably over.
+
+Measured on this machine at a ten-second threshold with a one-second margin:
+
+| case | target | measured | band |
+| --- | ---: | ---: | --- |
+| under-a | 1.0 s | 1.017 s | under |
+| under-b | 2.5 s | 2.519 s | under |
+| under-c | 4.5 s | 4.519 s | under |
+| near-low | 9.0 s | 9.020 s | near |
+| near-exact | 10.0 s | 10.023 s | near |
+| near-high | 11.0 s | 11.019 s | **over** |
+| over-a | 12.5 s | 12.520 s | over |
+| over-b | 14.0 s | 14.019 s | over |
+
+Half the family crosses the threshold and two cases sit inside the margin, which is the marginal band where a host's
+threshold decides whether a poll happens. Note `near-high`: designed as marginal, measured 11.019 against a 10-second
+threshold with a 1-second margin, and therefore classified `over`. The family reports that as drift rather than quietly
+re-labelling it, because a fixture that assumed its own durations would reproduce exactly the trap the Rust build fell into
+when the machine got slower at midday.
+
+**This is a fixture, not a finding.** It produces the conditions under which the wait-hint mechanism could be tested on a
+family with long commands. It measures no model and no saving.
