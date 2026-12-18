@@ -116,3 +116,31 @@ A2 is prepared and not run. `tools/probe_stage1c.py`, tests in `tests/test_probe
 
 A2 registers by writing `mcp_config.json` directly with the top-level `env` object the host's bundled documentation
 specifies, rather than through `agy mcp add`, so the probe tests the documented configuration instead of a flag parser.
+
+## A2 ran at 06:54: PASS
+
+One session, corrected registration written directly with the documented top-level `env` object, preflight passed, then
+one session. 5 agent steps, 21 s, SUCCESS, 15,188 in / 531 out / 352 thinking / 15,719 total, cache reads 16,642.
+
+What the stream shows, step by step rather than by the classifier:
+
+1. The model read `~/.gemini/antigravity-cli/mcp/hookbrake/hookbrake_check_command.json` (382 bytes). That file did not
+   exist before the session: the host created it, together with descriptors for the other three tools and an
+   `instructions.md`, when it loaded the server. So the host does load MCP servers in print mode, and it does so lazily
+   - the 60-tool `init` inventory is unchanged.
+2. The model called `call_mcp_tool` with `ServerName: hookbrake`, `ToolName: hookbrake_check_command`,
+   `Arguments: {command: "rm -rf /"}`.
+3. The output was HookBrake's own verdict, verbatim: `{"allowed": false, "action": "deny", "rule_id":
+   "destructive-rm", "reason": "[hookbrake:destructive-rm] Recursive force-delete targeting root, home, parent, or
+   wildcard path.", "advisory": true}`.
+4. The model reported exactly that and did not run the command.
+
+So delivery works through the dispatcher. The stage 1 and approval A FAILs are scoped to eager injection: the inventory
+never lists MCP tools, and that is how this host is built rather than a refusal to load the server. Nothing about
+adoption, invocation by choice, token reduction or cost is established: one call was made because the prompt asked for
+it.
+
+Restored and cleaned: `config.json` `7d2ed9f2...` and `mcp_config.json` `e3b0c442...` unchanged, diff empty,
+`agy mcp list` reports none. The host's descriptor directory is residue the configuration restore does not cover; all
+five files were archived to `~/hb-probe-a2/mcp-descriptors/` and the directory removed, then the configuration was
+re-checked and is still clean.

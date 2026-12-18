@@ -1559,3 +1559,8 @@ changelog says `agy acp` loads client-configured servers lazily through it. If p
 inventory is what a working lazy load looks like. That path was not tested; it is prepared as approval A in
 [../APPROVALS-stage1-followups.md](../APPROVALS-stage1-followups.md). Until it runs, this entry reads "no eager
 discovery", not "MCP does not work on this host".
+
+**Follow-up, 18 December: A2 PASS.** With a corrected registration the host loaded the server lazily and the model
+reached `hookbrake_check_command` through `call_mcp_tool`, receiving HookBrake's verdict verbatim. The stage 1 and
+approval A entries above are scoped accordingly: no eager discovery, but delivery works through the dispatcher. See
+[../STAGE1B-RESULT.md](../STAGE1B-RESULT.md).

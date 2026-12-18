@@ -417,3 +417,9 @@ the host stored the env pairs as command arguments, and `hookbrake.cli mcp --env
 arguments". The server could not have started. So the FAIL holds for what was tested and does not settle what a correct
 registration would do. Tooling fixed (`registration_argv`, `config_with_env`, tests); a corrected session (A2) is
 prepared and not authorised. Full record: [../STAGE1B-RESULT.md](../STAGE1B-RESULT.md).
+
+**Closed 18 December: delivery works, lazily.** A2 (corrected registration, one session, `5f83ab4`) returned PASS. The
+host wrote tool descriptors to `~/.gemini/antigravity-cli/mcp/hookbrake/` and the model reached the server through
+`call_mcp_tool` with `ServerName: hookbrake`; the output was HookBrake's own destructive-rm verdict. The earlier FAILs
+are therefore scoped to eager injection, not to the host's ability to load MCP servers. Adoption, invocation by choice
+and savings remain unmeasured and unauthorised. Record: [../STAGE1B-RESULT.md](../STAGE1B-RESULT.md).
