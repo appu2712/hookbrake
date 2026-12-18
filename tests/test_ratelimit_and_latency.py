@@ -45,7 +45,7 @@ def test_C10_a_write_arriving_during_a_trim_survives(tmp_path, monkeypatch):
     home = tmp_path / "hb"
     home.mkdir()
     log = home / "latency.log"
-    log.write_text("".join("%d old %d.0 \n" % (i, i) for i in range(60)), encoding="utf-8")
+    log.write_bytes(("".join("%d old %d.0 \n" % (i, i) for i in range(60))).encode("utf-8"))
 
     def slow_trim(fd, path):
         if _os.fstat(fd).st_size <= latency.MAX_BYTES:
@@ -54,7 +54,7 @@ def test_C10_a_write_arriving_during_a_trim_survives(tmp_path, monkeypatch):
             lines = fh.read().splitlines()[-latency.KEEP_LINES:]
         _time.sleep(0.25)  # the window the old code left open
         tmp = path.with_name(path.name + ".slow")
-        tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        tmp.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
         _os.replace(tmp, path)
 
     monkeypatch.setattr(latency, "_trim", slow_trim)

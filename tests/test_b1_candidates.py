@@ -63,7 +63,7 @@ def _run(tmp_path, monkeypatch, capsys, *, log: str, prefetch_block: str | None,
     # The payload lives in a file and a tiny script prints it, so the wrapped command line stays trivial and the
     # firewall is not asked to judge the fixture text.
     payload = tmp_path / "payload.log"
-    payload.write_text(log, encoding="utf-8")
+    payload.write_bytes((log).encode("utf-8"))
     script = tmp_path / "emit.py"
     script.write_text("import pathlib, sys\nsys.stdout.buffer.write(pathlib.Path(%r).read_bytes())\nsys.exit(1)\n"
                       % str(payload), encoding="utf-8")

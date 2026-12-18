@@ -85,7 +85,7 @@ def test_phase_a_prefetch_is_off_by_default(tmp_path, monkeypatch, capsys):
     """Speculative prefetch is a config switch, off by default; only an explicit opt-in appends it."""
     cfg = _cfg(tmp_path)
     src = tmp_path / "m.py"
-    src.write_text("def target():\n" + "\n".join(f"    x{i} = {i}" for i in range(300)) + "\n", encoding="utf-8")
+    src.write_bytes(("def target():\n" + "\n".join(f"    x{i} = {i}" for i in range(300)) + "\n").encode("utf-8"))
     monkeypatch.setattr(wrapper, "load_config", lambda *a, **k: cfg)
     # A command that is guaranteed to exist. This test is about the wrapper emitting what the command wrote, not about
     # ripgrep being installed: on the CI runners it is not, the wrapper's fail-closed path writes to stderr, and the
@@ -176,7 +176,7 @@ def test_phase_a_rotate_refuses_a_corrupted_chain(tmp_path):
     path = actionlog.log_path(home)
     lines = path.read_text(encoding="utf-8").splitlines()
     rec = json.loads(lines[1]); rec["summary"] = "TAMPERED"; lines[1] = json.dumps(rec)
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    path.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
     before = path.read_text(encoding="utf-8")
     res = actionlog.rotate(home)
     assert res["rotated"] is False
