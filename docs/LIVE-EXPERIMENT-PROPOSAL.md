@@ -47,6 +47,16 @@ Running stage 2 on this host would count zero calls and measure the discovery ga
 first, either by testing the host's `call_mcp_tool` dispatch path or by running stage 2 on a host where the tool is
 known to reach the toolset.
 
+## Result of the turn-count stage (18 December, four sessions)
+
+Run at `5f83ab4`, two pairs, both arms: the notice is gone and the turns are still higher, which is this stage's fail
+condition. Pair 1 (masked-second-defect): native 7 turns / 30,406 tokens, hookbrake 11 turns / 49,913. Pair 2
+(measure-then-change): native 6 turns / 25,602, hookbrake 7 turns / 30,391. Full record:
+[TURNCOUNT-RESULT.md](TURNCOUNT-RESULT.md).
+
+So the wrapper penalty was real and is fixed, but it was not the whole gap. The next step is a fresh trace rather than
+a new theory. Stage 2 remains gated on delivery and unauthorised.
+
 ## Stage 2 — adoption (two sessions)
 
 **Question:** when the tool is present, does the model use it?
