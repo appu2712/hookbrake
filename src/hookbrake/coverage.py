@@ -20,6 +20,39 @@ import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
+#: The diagnostic classes the gate can recognise by shape alone. A parser that claims a class not listed here is
+#: claiming something the gate cannot check, which the audit reports rather than hides.
+CLASS_COMPILER_LOCATION = "compiler-location"      # path:line[:col]: message
+CLASS_TSC_PAREN = "tsc-parenthesised"              # path(line,col): error TS1234: message
+CLASS_TEST_FAILURE = "test-failure"                # FAILED id / --- FAIL: name / FAIL pkg / bullet
+CLASS_ERROR_CODE = "error-code"                    # error[E0123]: ... / error: ...
+CLASS_TRACEBACK = "traceback"                      # Traceback (most recent call last):
+CLASS_MERGE_CONFLICT = "merge-conflict"            # CONFLICT (...) / <<<<<<< / fatal: ... 
+
+CLASS_BRACKETED = "bracketed-prefix"      # [error] path:line: msg  (sbt/scala, gradle)
+CLASS_MSBUILD = "msbuild-code"             # path(line,col): error CS1234: msg
+CLASS_JVM_FRAME = "jvm-stack-frame"        # at pkg.Cls.method(File.java:12)
+CLASS_KOTLIN = "kotlin-location"           # e: file:///x.kt:12:5 unresolved reference
+CLASS_RUBY_LOC = "ruby-location"           # x.rb:12:in `method': msg
+CLASS_ARROW_SPAN = "arrow-span"            # "  --> src/main.rs:4:9" (rustc full format)
+CLASS_MAKE = "make-error"                  # make: *** [Makefile:12: target] Error 1
+
+SHAPES: Tuple[Tuple[str, "re.Pattern[str]"], ...] = (
+    (CLASS_COMPILER_LOCATION, re.compile(r"^\s*[\w./\\-]+\.\w{1,6}:\d+(?::\d+)?:\s*\S")),
+    (CLASS_TSC_PAREN, re.compile(r"^\s*[\w./\\-]+\.\w{1,6}\(\d+,\d+\):\s*(?:error|warning)\s+TS\d+")),
+    (CLASS_TEST_FAILURE, re.compile(r"^(?:FAILED\s+\S|FAIL\s+\S|--- FAIL:|\s*●\s|\s*✕\s|\s*×\s)")),
+    (CLASS_ERROR_CODE, re.compile(r"^\s*(?:error\[E\d+\]|error:|fatal error:|ERROR:)\s*\S")),
+    (CLASS_TRACEBACK, re.compile(r"^\s*Traceback \(most recent call last\):")),
+    (CLASS_MERGE_CONFLICT, re.compile(r"^(?:CONFLICT\s|<<<<<<<\s|>>>>>>>\s|fatal:\s)")),
+    (CLASS_BRACKETED, re.compile(r"^\s*\[(?:error|ERROR|Error|warn|warning)\]\s+\S")),
+    (CLASS_MSBUILD, re.compile(r"^\s*[\w./\\-]+\.\w{1,6}\(\d+(?:,\d+)?\):\s*(?:error|warning)\s+[A-Z]{1,4}\d+")),
+    (CLASS_JVM_FRAME, re.compile(r"^\s*at\s+[\w.$]+\([\w.$]+\.\w{1,6}:\d+\)")),
+    (CLASS_KOTLIN, re.compile(r"^\s*e:\s+(?:file://)?\S+\.\w{1,6}:\d+:\d+")),
+    (CLASS_RUBY_LOC, re.compile(r"^\s*[\w./\\-]+\.rb:\d+:in\s")),
+    (CLASS_ARROW_SPAN, re.compile(r"^\s*-->\s*\S+\.\w{1,6}:\d+:\d+")),
+    (CLASS_MAKE, re.compile(r"^\s*make(?:\[\d+\])?: \*\*\*")),
+)
+
 #: What counts as "no value" in a render: empty, or one of the placeholders the renderers use.
 PLACEHOLDERS = frozenset({"", "-", "?", "n/a", "none", "null", "unknown", "…", "..."})
 
@@ -214,11 +247,88 @@ def _diagnostic_path(line: str) -> str:
     return m.group("path") if m else ""
 
 
+#: A line that announces a passing or skipped test. Its `path::id` is a name in a progress list, not a place where
+#: something went wrong, so it is not a fact the render has to keep. Without this, the per-item rule counted 59 passing
+#: test ids in a one-failure log as locations and refused every sane render - the calibration test caught it.
+_PASSING_LINE = re.compile(r"\b(?:PASSED|SKIPPED|XPASS|XFAIL|PASS|OK)\b|\bxfail\b", re.I)
+
+
 def _locations(text: str) -> List[str]:
     out: List[str] = []
     for line in text.splitlines():
+        if _PASSING_LINE.search(line):
+            continue
         for m in _LOCATION.finditer(line):
             out.append(m.group(0))
+    return out
+
+
+def _distinct(items: List[str]) -> List[str]:
+    """The same place named three times is one place: a loss count that triple-counts overstates what went missing."""
+    seen: set = set()
+    out: List[str] = []
+    for item in items:
+        if item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out
+
+
+def _place_carried(place: str, rendered: str) -> bool:
+    """Is this place still named in the render?
+
+    A place is a path and a line number, and there are two ways to write one: `path:12`, which is how a compiler names
+    it, and `File "path", line 12`, which is how a Python traceback names it. The first version of this rule compared
+    the spelled form, so a traceback frame could never match even its own original - a check measuring the wrong
+    artefact. The place is the path and the line; the spelling is not the place.
+    """
+    if place in rendered:
+        return True
+    m = re.match(r"^(?P<path>.+?):(?P<line>\d+)$", place)
+    if not m:
+        return False
+    path, line = m.group("path"), m.group("line")
+    return any(path in ln and re.search(r"(?<![\d])%s(?![\d])" % re.escape(line), ln)
+               for ln in rendered.splitlines())
+
+
+def _omission_disclosed(rendered: str) -> bool:
+    """Does the render say how many facts it left out, or declare itself an index with a way back?
+
+    One definition, used by every per-item rule. Two private spellings of "it told you what it dropped" is how two
+    rules end up disagreeing about the same render.
+    """
+    return bool(re.search(r"\b\d+ (?:facts?|values?|events?|locations?|lines?|diagnostics?|hunks?|changes?)\b"
+                          r"[^.\n]{0,40}\bleft out\b", rendered, re.I)
+                or re.search(r"index of \d+ events?\(?.*retrieve", rendered, re.I))
+
+
+#: A make target location: `make: *** [Makefile:12: test] Error 1`. The target has no file extension, so the generic
+#: location pattern never sees it.
+_MAKE_TARGET = re.compile(r"\[([\w./\\-]+:\d+):")
+
+#: Shapes that name a place. A line of one of these classes carries a location, and that location is defended per
+#: item like any other. Before this, seven of the thirteen classes were visible only to completeness, so a payload
+#: that dropped a jvm frame or a make target was lossy by one list and clean by the other.
+_SHAPE_LOCATION_CLASSES = frozenset({
+    CLASS_COMPILER_LOCATION, CLASS_TSC_PAREN, CLASS_MSBUILD, CLASS_BRACKETED, CLASS_JVM_FRAME, CLASS_KOTLIN,
+    CLASS_RUBY_LOC, CLASS_ARROW_SPAN, CLASS_MAKE,
+})
+
+
+def _shape_locations(text: str) -> List[str]:
+    """Locations carried by the shapes the shared list recognises, whichever class claims the line first."""
+    out: List[str] = []
+    for line in text.splitlines():
+        for name, rx in SHAPES:
+            if not rx.match(line):
+                continue
+            if name in _SHAPE_LOCATION_CLASSES:
+                m = (_MAKE_TARGET.search(line) if name == CLASS_MAKE else None) or \
+                    _LOCATION.search(line) or _PAREN_LOCATION.search(line)
+                if m:
+                    out.append(m.group(0))
+            break          # one line is one diagnostic, whichever shape claims it first
     return out
 
 
@@ -239,8 +349,8 @@ def extraction_coverage(original: str, rendered: str) -> Coverage:
     says so in the reason, so a caller can tell "checked and clean" from "nothing to check".
     """
     values = _value_lines(original) + _expected_received(original) + _compared_values(original)
-    locations = (_locations(original) + _traceback_frames(original) + _panic_sites(original)
-                 + _failed_identities(original))
+    locations = _distinct(_locations(original) + _traceback_frames(original) + _panic_sites(original)
+                          + _failed_identities(original) + _shape_locations(original))
     diagnostics = _build_diagnostics(original) + _paren_diagnostics(original)
     hunks = _hunks(original)
     if not values and not locations and not diagnostics and not hunks:
@@ -266,10 +376,12 @@ def extraction_coverage(original: str, rendered: str) -> Coverage:
             lost.append("%d of %d assertion value(s) in the original are neither shown nor counted in the render"
                         % (len(values) - carried, len(values)))
     if locations:
-        # A location is kept only if the render still names it; a placeholder slot or a silent drop both fail.
-        kept = sum(1 for loc in locations if loc in rendered)
-        if kept == 0:
-            lost.append("%d location(s) in the original are absent from the render" % len(locations))
+        # Per location, not in bulk. A render that keeps five of seven still lost two, and the two it lost are the ones
+        # a reader needed; counting only "none survived" is how a payload passes while carrying a hole.
+        missing = [loc for loc in locations if not _place_carried(loc, rendered)]
+        if missing and not _omission_disclosed(rendered):
+            lost.append("%d of %d location(s) in the original are absent from the render and no omission is stated"
+                        % (len(missing), len(locations)))
     if diagnostics:
         # A build diagnostic is a fact with a location and a message. The render keeps it either by carrying the line
         # or by naming the location and stating how many facts it left out; a silent drop is the loss this defends.

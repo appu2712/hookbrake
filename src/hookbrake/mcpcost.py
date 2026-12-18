@@ -16,7 +16,7 @@ import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-CHARS_PER_TOKEN = 4
+from .units import CHARS_PER_TOKEN  # one definition, in units.py
 
 
 def est_tokens(text: str) -> int:

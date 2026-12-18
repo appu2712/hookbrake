@@ -58,3 +58,8 @@ what was trimmed", and only one of them carries integrity and session scoping.
 The generalisable finding from cohort 6 is not "one verifier was wrong". It is that a rule can exist in several copies
 and only one gets the fix, so the defect survives in whichever copy a future path happens to call. Any merge that leaves
 two lists of the same shapes has not fixed it.
+
+
+## Status
+
+All four items are fixed in `docs/audit/one-rule-pass.md`, each with a test in `tests/test_one_rule.py`.

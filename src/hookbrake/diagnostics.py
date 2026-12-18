@@ -222,6 +222,29 @@ def factor_templates(events: Sequence[DiagnosticEvent]) -> List[str]:
     return lines
 
 
+def qualify_identities(text: str, events: Sequence[DiagnosticEvent]) -> List[DiagnosticEvent]:
+    """Give every event the fully qualified test id the original carries for it.
+
+    The pytest parser reads the header line `___ test_alpha ___` before the summary line that names the file, so the
+    first failure rendered as `id=test_alpha` while the second rendered as `id=tests/test_mod.py::test_gamma`. Under the
+    per-location rule that is a real loss - the first failure's place in the tree was dropped - and the old bulk rule
+    never noticed because one location had survived. One rule for every event: if the original names a qualified id
+    ending in this event's short id, render the qualified id.
+    """
+    from dataclasses import replace
+
+    qualified: Dict[str, str] = {}
+    for m in re.finditer(r"^(?:FAILED\s+)?([\w./\\-]+\.\w{1,5})::(\S+)", text, re.M):
+        qualified.setdefault(m.group(2), m.group(1) + "::" + m.group(2))
+    out: List[DiagnosticEvent] = []
+    for ev in events:
+        identity = getattr(ev, "identity", "") or ""
+        if identity and "::" not in identity and identity in qualified:
+            ev = replace(ev, identity=qualified[identity])
+        out.append(ev)
+    return out
+
+
 def render(text: str, events: Sequence[DiagnosticEvent], *, templates: bool = True) -> str:
     """A compact, complete rendering of the extracted events, in the canonical `[hbdiag]` form.
 
@@ -230,6 +253,7 @@ def render(text: str, events: Sequence[DiagnosticEvent], *, templates: bool = Tr
     """
     from .parsers.hbdiag import render_group_line, render_line
 
+    events = qualify_identities(text, events)
     groups = group_events(events)
     lines: List[str] = []
     for group in groups:

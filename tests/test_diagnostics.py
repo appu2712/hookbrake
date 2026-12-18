@@ -151,7 +151,9 @@ def test_the_render_is_smaller_and_keeps_every_fact():
 def test_verification_fails_when_a_fact_is_dropped():
     rendered = d.render(PYTEST_LOG, d.parse(PYTEST_LOG)).replace("test_gamma", "test_other")
     ok, note = d.facts_preserved(PYTEST_LOG, rendered)
-    assert not ok and "missing" in note
+    # The verdict is what this test is about; the note may say "missing" (the parse comparison) or "absent" (the text
+    # coverage check that now runs first). Either way it must be a refusal, and it must not claim the facts survived.
+    assert not ok and ("missing" in note or "absent" in note), note
 
 
 def test_the_controller_admits_the_candidate_on_the_complete_payload():

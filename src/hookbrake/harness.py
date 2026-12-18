@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence
 
-CHARS_PER_TOKEN = 4.0
+from .units import CHARS_PER_TOKEN  # one definition, in units.py
 
 
 @dataclass(frozen=True)

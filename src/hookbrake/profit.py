@@ -39,7 +39,7 @@ OUTPUT_USD_PER_M = 10.00
 # (0.975 * exp(-0.70 X)) cannot be reconciled with this one. Recorded, not hidden (see the module docstring).
 FIT_PROVENANCE = "unsupported: training rows absent, two reported variants unreconciled"
 
-CHARS_PER_TOKEN = 4.0
+from .units import CHARS_PER_TOKEN  # one definition, in units.py
 # Fit on the 28 Codex comparisons.
 TOKEN_RATIO_CEILING = 0.978
 TOKEN_RATIO_DECAY = 0.64

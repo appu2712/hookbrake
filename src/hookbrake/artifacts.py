@@ -138,10 +138,31 @@ def index_artifact(artifacts_dir: Path, handle: str, path: Path, text: str, *, s
         conn.close()
 
 
+def _handle_keys(handle: str) -> List[str]:
+    """The index keys a handle may be stored under, canonical form first.
+
+    The spelling rule is `retrieval.canonical_handle`, the same one the reader uses; the older spellings are tried
+    afterwards so a row written before this existed still resolves. One rule for "which artifact is this", with the
+    legacy spellings as data rather than as a second rule.
+    """
+    from .retrieval import HandleError, canonical_handle
+    try:
+        canon = canonical_handle(handle)
+    except HandleError:
+        return [handle]
+    keys = [canon]
+    for extra in (canon[len("hb-"):], canon + ".log", handle.strip()):
+        if extra and extra not in keys:
+            keys.append(extra)
+    return keys
+
+
 def meta(artifacts_dir: Path, handle: str) -> Optional[ArtifactMeta]:
+    keys = _handle_keys(handle)
     conn = _connect(artifacts_dir)
     try:
-        row = conn.execute("SELECT * FROM artifact WHERE handle = ?", (handle,)).fetchone()
+        row = conn.execute("SELECT * FROM artifact WHERE handle IN (%s)" % ",".join("?" * len(keys)),
+                           keys).fetchone()
     finally:
         conn.close()
     if row is None:
@@ -180,10 +201,12 @@ def _read_verified(artifacts_dir: Path, handle: str, *, session_id: Optional[str
 
 
 def events_of(artifacts_dir: Path, handle: str, *, errors_only: bool = False) -> List[sqlite3.Row]:
+    m = meta(artifacts_dir, handle)          # resolve the spelling once, through the same rule the reader uses
+    stored = m.handle if m is not None else handle
     conn = _connect(artifacts_dir)
     try:
         query = "SELECT * FROM event WHERE handle = ?"
-        params: List = [handle]
+        params: List = [stored]
         if errors_only:
             query += " AND status IN ('error','fail')"
         return list(conn.execute(query + " ORDER BY idx", params))

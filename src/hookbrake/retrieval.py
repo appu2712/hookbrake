@@ -31,6 +31,17 @@ def handle_for_path(path: Path) -> str:
     return HANDLE_PREFIX + Path(path).stem
 
 
+def canonical_handle(handle: str) -> str:
+    """The one spelling of a handle: `hb-<hex>`, as a compacted output prints it.
+
+    Every caller that needs to know "which artifact is this" asks this function. `resolve` below and
+    `artifacts.meta` used to answer that question with two different rules - one accepted `hb-<hex>`, `<hex>` and
+    `hb-<hex>.log`, the other matched the stored string exactly - so a handle could name a file for reading and no
+    artifact for indexing.
+    """
+    return HANDLE_PREFIX + normalize_handle(handle)
+
+
 def normalize_handle(handle: str) -> str:
     """Return the bare hex id for a handle, or raise HandleError."""
     m = HANDLE_RE.match((handle or "").strip().lower())

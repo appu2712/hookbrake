@@ -34,38 +34,12 @@ UNKNOWN = "unknown"
 #: output cannot hide a diagnostic class the gate knows nothing about.
 TRIVIAL_CHARS = 200
 
-#: The diagnostic classes the gate can recognise by shape alone. A parser that claims a class not listed here is
-#: claiming something the gate cannot check, which the audit reports rather than hides.
-CLASS_COMPILER_LOCATION = "compiler-location"      # path:line[:col]: message
-CLASS_TSC_PAREN = "tsc-parenthesised"              # path(line,col): error TS1234: message
-CLASS_TEST_FAILURE = "test-failure"                # FAILED id / --- FAIL: name / FAIL pkg / bullet
-CLASS_ERROR_CODE = "error-code"                    # error[E0123]: ... / error: ...
-CLASS_TRACEBACK = "traceback"                      # Traceback (most recent call last):
-CLASS_MERGE_CONFLICT = "merge-conflict"            # CONFLICT (...) / <<<<<<< / fatal: ... 
-
-CLASS_BRACKETED = "bracketed-prefix"      # [error] path:line: msg  (sbt/scala, gradle)
-CLASS_MSBUILD = "msbuild-code"             # path(line,col): error CS1234: msg
-CLASS_JVM_FRAME = "jvm-stack-frame"        # at pkg.Cls.method(File.java:12)
-CLASS_KOTLIN = "kotlin-location"           # e: file:///x.kt:12:5 unresolved reference
-CLASS_RUBY_LOC = "ruby-location"           # x.rb:12:in `method': msg
-CLASS_ARROW_SPAN = "arrow-span"            # "  --> src/main.rs:4:9" (rustc full format)
-CLASS_MAKE = "make-error"                  # make: *** [Makefile:12: target] Error 1
-
-SHAPES: Tuple[Tuple[str, "re.Pattern[str]"], ...] = (
-    (CLASS_COMPILER_LOCATION, re.compile(r"^\s*[\w./\\-]+\.\w{1,6}:\d+(?::\d+)?:\s*\S")),
-    (CLASS_TSC_PAREN, re.compile(r"^\s*[\w./\\-]+\.\w{1,6}\(\d+,\d+\):\s*(?:error|warning)\s+TS\d+")),
-    (CLASS_TEST_FAILURE, re.compile(r"^(?:FAILED\s+\S|FAIL\s+\S|--- FAIL:|\s*●\s|\s*✕\s|\s*×\s)")),
-    (CLASS_ERROR_CODE, re.compile(r"^\s*(?:error\[E\d+\]|error:|fatal error:|ERROR:)\s*\S")),
-    (CLASS_TRACEBACK, re.compile(r"^\s*Traceback \(most recent call last\):")),
-    (CLASS_MERGE_CONFLICT, re.compile(r"^(?:CONFLICT\s|<<<<<<<\s|>>>>>>>\s|fatal:\s)")),
-    (CLASS_BRACKETED, re.compile(r"^\s*\[(?:error|ERROR|Error|warn|warning)\]\s+\S")),
-    (CLASS_MSBUILD, re.compile(r"^\s*[\w./\\-]+\.\w{1,6}\(\d+(?:,\d+)?\):\s*(?:error|warning)\s+[A-Z]{1,4}\d+")),
-    (CLASS_JVM_FRAME, re.compile(r"^\s*at\s+[\w.$]+\([\w.$]+\.\w{1,6}:\d+\)")),
-    (CLASS_KOTLIN, re.compile(r"^\s*e:\s+(?:file://)?\S+\.\w{1,6}:\d+:\d+")),
-    (CLASS_RUBY_LOC, re.compile(r"^\s*[\w./\\-]+\.rb:\d+:in\s")),
-    (CLASS_ARROW_SPAN, re.compile(r"^\s*-->\s*\S+\.\w{1,6}:\d+:\d+")),
-    (CLASS_MAKE, re.compile(r"^\s*make(?:\[\d+\])?: \*\*\*")),
-)
+#: The diagnostic classes and their shapes live in `coverage`, the one loss definition, so a payload cannot be
+#: complete by one list and lossy by another. Imported here, not redefined.
+from .coverage import (CLASS_ARROW_SPAN, CLASS_BRACKETED, CLASS_COMPILER_LOCATION,  # noqa: F401  (re-exported)
+                       CLASS_ERROR_CODE, CLASS_JVM_FRAME, CLASS_KOTLIN, CLASS_MAKE, CLASS_MERGE_CONFLICT,
+                       CLASS_MSBUILD, CLASS_RUBY_LOC, CLASS_TEST_FAILURE, CLASS_TRACEBACK, CLASS_TSC_PAREN,
+                       SHAPES)
 
 #: What each parser claims it can extract. This is a statement about the parser, not about the gate: the audit compares
 #: the two, and a class a parser claims that the gate cannot see is reported as unverifiable.

@@ -24,12 +24,20 @@ class Invariant:
 
 
 def _diag_facts(text: str) -> Optional[List[dict]]:
+    """The facts one side carries, with identities qualified by that side's own text.
+
+    Qualification happens per side, from the side's own bytes, so the comparison never credits a candidate for a place
+    it dropped: a candidate that keeps only `test_alpha` and no path cannot qualify it, while the original can, and the
+    missing place shows up as a missing fact. Without this, rendering the qualified id made the render disagree with the
+    original about the identity of the same failure - two spellings of one fact, compared as two facts.
+    """
+    from .diagnostics import qualify_identities
     from .parsers import parse
 
     result = parse(text, minimum=1)
     if result is None:
         return None
-    return [ev.facts() for ev in result.events]
+    return [ev.facts() for ev in qualify_identities(text, result.events)]
 
 
 def diagnostic_invariants(original: str, candidate: str) -> Tuple[bool, str, List[Invariant]]:
@@ -46,16 +54,23 @@ def diagnostic_invariants(original: str, candidate: str) -> Tuple[bool, str, Lis
     # runs first and can only make the verdict stricter.
     from .coverage import extraction_coverage
     _cov = extraction_coverage(original, candidate)
-    if not _cov.ok:
-        return False, "text coverage: " + _cov.reason, [Invariant("loss-definition", False, _cov.reason)]
 
     want = _diag_facts(original)
     got = _diag_facts(candidate)
     if want is None:
         return False, "original produced no diagnostic events", [Invariant("parse-original", False, "no events")]
     if got is None:
-        return False, "candidate could not be re-parsed as diagnostics", [Invariant("parse-candidate", False)]
+        # Still report the text check when it ran and failed: the two are different findings and the caller reads both.
+        detail = "candidate could not be re-parsed as diagnostics"
+        if not _cov.ok:
+            detail = "text coverage: " + _cov.reason + "; " + detail
+        return False, detail, [Invariant("parse-candidate", False)]
     checks: List[Invariant] = []
+    if not _cov.ok:
+        # Recorded, not returned early: the parse comparison still runs, because its count is what the controller
+        # states when it discloses an omission. Returning here lost that count and turned a stated-omission route into
+        # a bare refusal - the stricter rule silently removing the disclosure it was meant to protect.
+        checks.append(Invariant("loss-definition", False, "text coverage: " + _cov.reason))
 
     def counts(facts: List[dict]) -> Dict[tuple, int]:
         out: Dict[tuple, int] = {}
