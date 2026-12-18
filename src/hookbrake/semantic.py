@@ -52,7 +52,11 @@ class Trace:
         if not re.fullmatch(_ID, module):
             raise Unsupported('module name outside scope')
         path = self.root / (module + '.py')
-        flags = os.O_RDONLY | os.O_NONBLOCK
+        # Both of these are POSIX-only: Windows has neither O_NOFOLLOW nor O_NONBLOCK. Naming either one directly made
+        # every read raise AttributeError there, which is the same platform hole in a different costume.
+        flags = os.O_RDONLY
+        for flag in ('O_NOFOLLOW', 'O_NONBLOCK'):
+            flags |= getattr(os, flag, 0)
         nofollow = getattr(os, 'O_NOFOLLOW', None)
         if nofollow is not None:
             flags |= nofollow

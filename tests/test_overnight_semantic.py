@@ -139,8 +139,11 @@ def test_the_trace_reads_sources_where_the_platform_has_no_o_nofollow(tmp_path, 
     fixture.materialise(root, 'base')
     assert Trace(root).verdict('engines.Local.render', 'flows.entry_a', 'local')[0] == 'REACHABLE'
 
-    monkeypatch.delattr(semantic.os, 'O_NOFOLLOW', raising=False)
-    assert not hasattr(semantic.os, 'O_NOFOLLOW')
+    # Both POSIX-only flags go: hiding only O_NOFOLLOW left the next one to fail on the runner, which is exactly the
+    # mistake this test is here to prevent.
+    for flag in ('O_NOFOLLOW', 'O_NONBLOCK'):
+        monkeypatch.delattr(semantic.os, flag, raising=False)
+    assert not hasattr(semantic.os, 'O_NOFOLLOW') and not hasattr(semantic.os, 'O_NONBLOCK')
     assert Trace(root).verdict('engines.Local.render', 'flows.entry_a', 'local')[0] == 'REACHABLE'
     # The answer's "looked at N indexed files" is len(trace.hashes), so the refusal showed up there as zero too.
     # Pinning it stops a future refusal from reading as "the repository has no files".
@@ -151,6 +154,9 @@ def test_the_trace_reads_sources_where_the_platform_has_no_o_nofollow(tmp_path, 
     target = root / 'engines.py'
     real = root / 'engines_real.py'
     target.rename(real)
-    target.symlink_to(real)
+    try:
+        target.symlink_to(real)
+    except (OSError, NotImplementedError):
+        pytest.skip("this platform will not create a symlink for the test: the second half cannot be built here")
     verdict, evidence = Trace(root).verdict('engines.Local.render', 'flows.entry_a', 'local')
     assert verdict == 'UNKNOWN' and 'symlink' in evidence[0]
