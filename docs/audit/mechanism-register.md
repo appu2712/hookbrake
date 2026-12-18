@@ -1,0 +1,164 @@
+# Mechanism register
+
+One entry per optimisation mechanism, with the seven fields the supervisor asked for. This is the deliverable: not an
+architecture document, a register a reader can check. Every field is grounded in a code path, a test, or a measurement
+that exists; where a number has not been measured, the field says **unmeasured** rather than estimating.
+
+No mechanism here has a measured saving on real work. Every benefit figure in this register is characters on synthetic
+fixtures, and the only two live sessions we have (the turn-count pairs) show the hookbrake arm above native. That
+statement belongs at the top of the register, not at the bottom.
+
+Legend for **measurable benefit**: `chars-only` means the figure comes from fixture payloads and is characters, not
+tokens, on generated files. `unmeasured` means no number exists.
+
+---
+
+## 1. Command-output compaction (`compact_output`, hold mode)
+
+- **Supported integration surface.** Any shell command run through `hookbrake wrap -- <cmd>`; also the pre-tool hook
+  path for hosts whose hooks can replace a tool result (`hookbrake hook --harness <host>`).
+- **Actual invocation path.** `cli.py wrap` → `wrapper.run_wrapped_command` → `compactor.compact_output` →
+  `_write_artifact` (store) + render → emitted through `execution.emit_exact`.
+- **Adoption requirements.** Install the wrapper around the commands the model runs, or install the host hook. Needs a
+  writable artifact store (`HOOKBRAKE_HOME` or the state directory); no provider access; no extra model call.
+- **Correctness guarantees.** The original is stored byte-exactly and reachable by handle (`_write_artifact`, hard-link,
+  0600); the payload names the route (`hookbrake retrieve <handle>`); a payload that drops a fact the loss definition
+  can see is refused (`coverage.extraction_coverage`); a rejection emits the original byte for byte
+  (`tests/test_b1_candidates.py`, `test_stream_invariants.py`); pass-through adds zero bytes
+  (`tools/passthrough_baseline.py`, 31 fixtures x 2 configurations).
+- **Total overhead.** Characters: the pointer line, ~90-140 characters depending on mode. Calls: none added. Ledger:
+  one local decision row per call. Measured: pass-through delta 0 on every fixture.
+- **Measurable benefit.** chars-only, and contested. On the four cohort families the event render was refused or the
+  compactor declined; where a payload was chosen, the net after one retrieval was positive on some files and negative on
+  others (`docs/audit/index-net-costing.md`). On real sessions, unmeasured.
+- **Abandonment criteria.** Remove the mechanism if, in a live comparison with its own scoped authorisation, the arm
+  with compaction is not better on total task consumption across at least 9 pairs, or if any payload is found to drop a
+  fact the oracle can see. Either condition is sufficient; neither is a tuning signal.
+
+## 2. Stream mode with cutoff (`HOOKBRAKE_WRAP_MODE=stream`)
+
+- **Supported integration surface.** Long-running commands whose output would otherwise flood the context.
+- **Actual invocation path.** `wrapper.run_wrapped_command` with mode `stream` → incremental read → cutoff marker →
+  digest of the held remainder.
+- **Adoption requirements.** Opt-in by environment variable; nothing else changes.
+- **Correctness guarantees.** Byte-identical below the cutoff (`test_stream_under_cutoff_stays_byte_identical`); the
+  full output is still stored and retrievable; the marker states the cutoff and the digest follows at the end.
+- **Total overhead.** The marker text, ~200 characters, once per crossing. Calls: none.
+- **Measurable benefit.** chars-only: on the 46,472-byte fixture the held remainder is the saving; the exact figure is
+  in `tests/test_stream_invariants.py`. Real-work effect unmeasured.
+- **Abandonment criteria.** Abandon if the marker or the partial emission ever changes the bytes of a payload under the
+  cutoff, or if a live comparison shows no improvement in total consumption.
+
+## 3. Diagnostics event render (`diagnostics-events`)
+
+- **Supported integration surface.** Test-runner and compiler output: pytest, jest, tsc, go test, rustc, clang, gcc,
+  MSBuild/Roslyn, and the generic `path:line: message` form.
+- **Actual invocation path.** `controller._build("diagnostics-events")` → `diagnostics.candidates` →
+  `diagnostics.render` → `invariants.verify("diagnostic-facts")` → chosen only if it clears the standard.
+- **Adoption requirements.** None beyond the wrapper or hook; the parser registry picks the format.
+- **Correctness guarantees.** Every value, place, build diagnostic and diff hunk the original carried is shown, counted
+  or routable (`coverage.extraction_coverage`); identities are qualified from each side's own text; the renderer's own
+  claims are checked against a re-parse.
+- **Total overhead.** Zero added calls; the payload is smaller than the original by construction or it is not offered.
+- **Measurable benefit.** chars-only, and negative in the net: on cohort 8 this render was refused on three of four
+  files for dropping facts; where it was offered and chosen (cohorts 6, 7) the verifier of the time was blind to the
+  shapes it dropped. Net after retrieval was never positive for it on these fixtures.
+- **Abandonment criteria.** Abandon if, after the loss definition has been stable for two consecutive cohorts, the
+  render is refused on more than half the files it is built for. That is a refusal-rate criterion, not a size one.
+
+## 4. Diagnostics index (`diagnostics-indexed`) and artifact retrieval
+
+- **Supported integration surface.** The same diagnostic payloads, where the model's question can be answered from an
+  index plus one bounded retrieval.
+- **Actual invocation path.** `controller._build("diagnostics-indexed")` → `_write_artifact` → `artifacts.index_artifact`
+  → payload names `hookbrake retrieve <handle> --event <id>`; `_verify` **uses** that route and refuses an index whose
+  only reader returns the whole original.
+- **Adoption requirements.** A writable artifact store and an indexed artifact. The model must be willing to make a
+  retrieval call; nothing forces it.
+- **Correctness guarantees.** The stored original is verified against the payload's source before admission; the route
+  is checked by using it and comparing its size with the original; `facts_verified` stays `None` because nothing is
+  compared fact by fact, so the candidate is never reported as if it had been.
+- **Total overhead.** One retrieval call per question that needs detail. That call is the whole cost and it is not
+  free: the net is positive only when the question is narrow enough for one event to answer it.
+- **Measurable benefit.** chars-only, net: cohort 10 showed +1,518, +484 and +1,123 characters net for one retrieval,
+  and negative (-317, -394, -298) if the whole original is read. Two retrievals leave +156 and +920; four leave -427 and
+  +485. Real-work effect unmeasured, and the assumption that a model reading an index answers as well as one reading
+  the render has never been tested (`unresolved-risk-register.md`, specified experiment, 24 sessions).
+- **Abandonment criteria.** Abandon the branch outright, not tune it, if in that experiment the index arm misses the
+  assertion values or the failure message in 2 of 12 runs, averages more than one retrieval per run, or is wrong about
+  identity or location in any run.
+
+## 5. Shape compaction (`compact_shapes`: JSON, tables)
+
+- **Supported integration surface.** JSON documents and table-shaped output.
+- **Actual invocation path.** `compactor` with the `shapes` switch, chosen by the same controller path as (1).
+- **Adoption requirements.** The switch, off by default.
+- **Correctness guarantees.** JSON is whitespace-only (lossless); table row elision is disabled, which is containment
+  rather than a solution (`unresolved-risk-register.md`, C15).
+- **Total overhead.** None added; a shape that cannot be compacted losslessly is not offered.
+- **Measurable benefit.** chars-only, and small: JSON whitespace removal rarely earns its place (C15). Unmeasured on
+  real work.
+- **Abandonment criteria.** Abandon if a shape ever needs a lossy transform to earn its place; the register already
+  records that any future structured-data optimiser must preserve exact literals, order and escapes.
+
+## 6. Controller (strategy selection under a safety standard)
+
+- **Supported integration surface.** All of the above; it is the chooser, not a mechanism itself.
+- **Actual invocation path.** `controller.decide` → per-strategy `_build` → `_verify` → post-gates → gain floor →
+  `apply_safety_standard` → `Choice`. Reasons are recorded for every rejection.
+- **Adoption requirements.** `controller_enabled` is **false** by default; it is off unless configured on.
+- **Correctness guarantees.** Never raises: an internal fault becomes a recorded decline with the original emitted.
+  Three distinct decline reasons (nothing built, every candidate refused, verified but too small). The oracle
+  (`invariants`) is called by the controller, not owned by it; see the note below.
+- **Total overhead.** Zero characters when it declines; a decision row when it chooses.
+- **Measurable benefit.** None demonstrated. Cohorts 6 to 10 are the evidence, and they are declines or net-negative
+  choices on every file measured.
+- **Abandonment criteria.** If a live comparison with its own authorisation shows the controller's choices are not
+  better than native on total task consumption, remove the controller and keep the mechanisms available individually.
+
+## 7. MCP tool surface (`hookbrake mcp`, reached by `call_mcp_tool`)
+
+- **Supported integration surface.** Hosts with MCP dispatch: proven on Antigravity through the lazy `call_mcp_tool`
+  path (approval A2, 5 steps, 15,719 tokens, PASS).
+- **Actual invocation path.** Host → MCP server → `mcp_server.py` tools (`check_command`, `retrieve`, …).
+- **Adoption requirements.** Registration in the host's MCP configuration; the host must dispatch lazily or eagerly.
+  Eager injection was not observed to work (stage 1 and approval A FAILs, both scoped to that path).
+- **Correctness guarantees.** The server exposes only the documented tools; the destructive-command verdict returned to
+  the model in A2 was HookBrake's own; no credentials in the tool surface (checked in `conditions.3_exposure`).
+- **Total overhead.** Tool descriptors in the host's context; the schema text is the cost and it is charged whether the
+  model uses the tool or not.
+- **Measurable benefit.** unmeasured. Delivery is proven; adoption, invocation by choice and any saving are not.
+- **Abandonment criteria.** Abandon the MCP surface for a host if a live session shows the model does not invoke the
+  tools when they would apply, in 2 consecutive scoped experiments on that host.
+
+## 8. Local answer engine (`hookbrake ask`, repotools)
+
+- **Supported integration surface.** Repository questions that can be answered from a local index instead of a tool
+  round trip.
+- **Actual invocation path.** `cli.py ask` → `localquery`/`repotools` → index over the workspace.
+- **Adoption requirements.** A built index; the model or the user must ask the question through it.
+- **Correctness guarantees.** An answer is labelled with what it looked at and how many files it examined; an
+  unsupported question is `UNKNOWN`, never a guess.
+- **Total overhead.** Index build and refresh, local only; one call avoided when it answers.
+- **Measurable benefit.** unmeasured. The mechanism's purpose is to remove a model interaction, so its benefit is in
+  calls, not characters, and no live measurement exists.
+- **Abandonment criteria.** Abandon if a scoped live comparison shows the model's total consumption is not lower when
+  the engine is available, or if any answer is wrong in a way the labels did not disclose.
+
+---
+
+## The oracle's independence, stated honestly
+
+The supervisor asked whether the generator can influence its own check. Today's merge unified **two oracles**; it did
+not put the oracle inside the generator. Concretely:
+
+- `coverage.extraction_coverage` reads the original's own text with grammar-agnostic detectors and never consults the
+  parser or the renderer. `invariants.diagnostic_invariants` calls it before parsing either side.
+- The candidate path (`candidate.py`) calls `invariants.verify`, so the same oracle judges the generator's output.
+- **What is not independent:** `diagnostics.render` and the parsers are the generator, and the renderer's own
+  `facts_preserved` is a *second* reading that the tests use. It is not the oracle the controller consults, but it lives
+  in the generator's module and reads the generator's output. A defect that made both the renderer and its fact reader
+  wrong in the same direction would be invisible to it. That is why the loss definition reads text, not parsed events.
+- **Named defect to fix:** `diagnostics._index_entries` decides whether a payload is an index and routes verification to
+  `index_verifiable`, which is code in the generator's module choosing which check applies to its own output. The check
+  itself is independent; the *choice* is not. It should move into `invariants`.
