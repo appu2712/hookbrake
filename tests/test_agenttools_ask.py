@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from conftest import same_path  # noqa: E402
+from conftest import same_path, same_paths  # noqa: E402
 import pytest
 
 from hookbrake import agenttools, bench_multi
@@ -35,7 +35,7 @@ def test_callers_finds_call_sites_across_packages(repo):
     assert got.found
     text = got.render()
     assert same_path("pkg/plugins/a.py", text) and same_path("pkg/plugins/b.py", text)
-    assert "tests/test_core.py" in text
+    assert same_path("tests/test_core.py", text)
 
 
 def test_breaks_lists_direct_callers_and_importers(repo):

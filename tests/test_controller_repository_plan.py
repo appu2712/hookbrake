@@ -4,6 +4,7 @@ from __future__ import annotations
 import pytest
 
 from hookbrake import bench_multi, controller
+from conftest import same_path, same_paths  # noqa: E402
 
 
 @pytest.fixture()
@@ -21,7 +22,7 @@ def test_it_chooses_the_local_answer_and_carries_its_gates(repo):
     choice = controller.repository_plan("what breaks if resolve_target changes", repo)
     assert choice.action == "choose"
     assert choice.strategy == "local-answer"
-    assert "pkg/core.py" in choice.payload
+    assert same_path("pkg/core.py", choice.payload)
     names = {g.name for g in choice.gates}
     assert {"index-freshness", "answer-available", "read-only"} <= names
     assert all(g.state == "pass" for g in choice.gates)

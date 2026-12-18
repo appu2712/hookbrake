@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from hookbrake import factjoin
+from conftest import same_path, same_paths  # noqa: E402
 
 
 def _repo(tmp_path: Path) -> Path:
@@ -37,7 +38,7 @@ def test_a_symlinked_file_outside_the_root_is_never_read(tmp_path):
     os.symlink(outside, root / "svc" / "linked.py")
     joined = factjoin.module_setting_for_route(root, "/r1", "timeout")
     assert "svc.evil" not in joined.render(), "a symlink out of the tree must not contribute a mapping"
-    assert joined.found and "svc/a.py" in joined.render()
+    assert joined.found and same_path("svc/a.py", joined.render())
     assert "linked.py" not in joined.render()
 
 

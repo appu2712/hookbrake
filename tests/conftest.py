@@ -82,3 +82,8 @@ def same_path(needle: str, haystack: str) -> bool:
     posix_needle = needle.replace("\\", "/")
     posix_hay = haystack.replace("\\", "/")
     return posix_needle in posix_hay
+
+
+def same_paths(needle: str, items) -> bool:
+    """`same_path` against a collection of paths (a list, a tuple, a set of Path or str)."""
+    return any(same_path(needle, str(item)) for item in items)

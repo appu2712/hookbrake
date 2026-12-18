@@ -80,17 +80,26 @@ def _trim(fd: int, path: Path) -> None:
         return
     with os.fdopen(os.dup(fd), "r", encoding="utf-8", errors="replace") as fh:
         lines = fh.read().splitlines()[-KEEP_LINES:]
+    data = ("\n".join(lines) + "\n").encode("utf-8")
     fd_tmp, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".", suffix=".tmp")
     try:
-        with os.fdopen(fd_tmp, "w", encoding="utf-8", newline="") as fh:
-            fh.write("\n".join(lines) + "\n")
+        with os.fdopen(fd_tmp, "wb") as fh:
+            fh.write(data)
         os.replace(tmp_name, path)
+        return
     except OSError:
         try:
             os.unlink(tmp_name)
         except OSError:
             pass
-        raise
+        # Windows refuses to replace a file that is open, so the atomic swap cannot happen there while the caller holds
+        # the descriptor. Rewriting in place under the same lock keeps the trim working; without this the failure was
+        # swallowed by the caller and the log grew without bound (12,290 bytes against a 4,000-byte cap on the Windows
+        # runner). The in-place path is not atomic for a concurrent reader, which is why it is the fallback and not the
+        # first choice, and it still happens under the exclusive lock.
+        os.lseek(fd, 0, os.SEEK_SET)
+        os.write(fd, data)
+        os.ftruncate(fd, len(data))
 
 
 def record(home: Path, phase: str, started: float, outcome: str = "") -> None:

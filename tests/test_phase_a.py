@@ -62,7 +62,9 @@ def test_phase_a_recorded_chars_saved_equals_the_payload_the_model_got(tmp_path,
     monkeypatch.setattr(wrapper, "StateStore", lambda path: state.StateStore(path))
 
     rc = wrapper.run_wrapped_command(
-        cmd=["python3", "-c", "import sys;sys.stdout.write(" + repr(log) + ");sys.exit(1)"],
+        # Bytes, not text: a text stdout translates newlines on Windows and the accounting identity below is about the
+        # bytes the command produced.
+        cmd=["python3", "-c", "import sys;sys.stdout.buffer.write((" + repr(log) + ").encode());sys.exit(1)"],
         session_id="sess-a", compact=True, redact=True, threshold=None,
     )
     emitted = capsys.readouterr().out

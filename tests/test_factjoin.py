@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from hookbrake import agenttools, bench_multi, factjoin  # noqa: E402
 import obstruction_audit as audit  # noqa: E402
+from conftest import same_path, same_paths  # noqa: E402
 
 
 def materialise(task: bench_multi.MultiStepTask, root: Path) -> Path:
@@ -52,7 +53,7 @@ def test_route_setting_join_names_module_line_and_trace(trace_repo):
     rendered = joined.render()
     assert joined.found
     assert "svc/m017.py:8" in rendered and "timeout=0" in rendered
-    assert "svc/router.py" in rendered and "test_fetch_uses_default_timeout" in rendered
+    assert same_path("svc/router.py", rendered) and "test_fetch_uses_default_timeout" in rendered
     assert joined.looked_at >= 40
 
 

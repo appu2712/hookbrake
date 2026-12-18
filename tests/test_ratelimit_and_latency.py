@@ -78,3 +78,26 @@ def test_C10_the_log_stays_bounded(tmp_path, monkeypatch):
         latency.record(home, "post_tool", __import__("time").perf_counter(), "x%d" % i)
     size = (home / "latency.log").stat().st_size
     assert size <= 4_000 + 200, f"log grew to {size} bytes past its cap"
+
+
+def test_the_trim_still_happens_when_the_atomic_replace_is_refused(tmp_path, monkeypatch):
+    """Windows refuses to replace a file that is open, so the atomic swap cannot work there.
+
+    Before this fallback the failure was swallowed by the caller and the log grew without bound: the Windows runner
+    reported 12,290 bytes against a 4,000-byte cap. The trim must still happen, in place, under the same lock.
+    """
+    import os as _os
+
+    monkeypatch.setattr(latency, "MAX_BYTES", 4_000)
+    monkeypatch.setattr(latency, "KEEP_LINES", 40)
+    home = tmp_path / "hb-fallback"
+    home.mkdir()
+
+    def refuse(*_a, **_k):
+        raise OSError("the process cannot access the file because it is being used by another process")
+
+    monkeypatch.setattr(_os, "replace", refuse)
+    for i in range(400):
+        latency.record(home, "post_tool", __import__("time").perf_counter(), "x%d" % i)
+    size = (home / "latency.log").stat().st_size
+    assert size <= 4_000 + 200, f"log grew to {size} bytes past its cap even though the trim ran"
