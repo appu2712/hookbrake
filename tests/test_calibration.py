@@ -6,6 +6,8 @@ checked against values that were worked out by hand rather than against the esti
 
 from __future__ import annotations
 
+import os
+
 import json
 import subprocess
 import sys
@@ -124,7 +126,9 @@ def test_the_default_install_stays_standard_library_only():
     code = ("import sys; import hookbrake.calibration; "
             "print('tiktoken' in sys.modules, 'transformers' in sys.modules)")
     out = subprocess.run([sys.executable, "-c", code], cwd=str(REPO), capture_output=True, text=True,
-                         env={"PYTHONPATH": str(REPO / "src"), "PATH": "/usr/bin:/bin"})
+                         # The real environment, with only PYTHONPATH overridden: a POSIX-shaped stub has no
+                         # SYSTEMROOT or TEMP on Windows, and a child Python cannot start there.
+                         env={**os.environ, "PYTHONPATH": str(REPO / "src")})
     assert out.returncode == 0, out.stderr
     assert out.stdout.strip() == "False False"
 

@@ -8,6 +8,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+import os
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = str(ROOT / "src")
@@ -18,7 +19,11 @@ def session(messages):
     proc = subprocess.run([sys.executable, "-m", "hookbrake.cli", "mcp"], cwd=str(ROOT),
                           input="\n".join(json.dumps(m) for m in messages) + "\n",
                           capture_output=True, text=True, timeout=120,
-                          env={"PATH": "/usr/bin:/bin", "PYTHONPATH": SRC, "HOME": "/tmp"})
+                          # Built from the real environment, not a POSIX-shaped stub: with PATH=/usr/bin:/bin, no
+                          # SYSTEMROOT and no TEMP, a child Python cannot initialise on Windows at all ("Fatal Python
+                          # error: _Py_HashRandomization_Init"). The isolation this test wants is its own HOME.
+                          env={**os.environ, "PYTHONPATH": SRC, "HOME": os.environ.get("TEMP", "/tmp"),
+                               "USERPROFILE": os.environ.get("TEMP", "/tmp")})
     replies = []
     for line in proc.stdout.splitlines():
         line = line.strip()
