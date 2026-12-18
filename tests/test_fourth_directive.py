@@ -96,7 +96,11 @@ def test_a_pointer_without_a_valid_artifact_is_rejected(tmp_path):
     """The recovery artifact must be valid before a candidate carrying its pointer is emitted."""
     doc = _doc(200)
     kept = "\n".join(doc.splitlines()[:20])
-    payload = kept + "\n[hookbrake: raw log: .hookbrake/artifacts/abc.log]"
+    # An absolute path that cannot exist. A relative one resolved against the process's working directory, so on a
+    # runner where an earlier test had left a .hookbrake/artifacts/abc.log in the repository root the "missing artifact"
+    # case was not missing, and the candidate was accepted.
+    absent = tmp_path / "absent" / "abc.log"
+    payload = kept + f"\n[hookbrake: raw log: {absent}]"
     assert len(payload) < len(doc)
     missing = cand.select(doc, [cand.Candidate("digest", payload, len(doc) - 10, cand.ARTIFACT, None)],
                           same_class_ok=True)
