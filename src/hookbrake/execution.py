@@ -77,13 +77,58 @@ class Streams:
     raw_stderr: bytes = b""
 
 
-def decode_streams(raw_out: bytes, raw_err: bytes) -> Streams:
-    """Decode both streams strictly. On failure, keep the bytes and a lossy view for scanning, never a rewrite."""
+#: Byte-order marks for the encodings a Windows console command actually emits. A child on Windows writes UTF-16LE
+#: (with or without a BOM) or the ANSI code page; treating that as "not utf-8" made the whole stream binary and handed
+#: the model NUL-separated mojibake. HookBrake runs on Windows for a real user, so this is a product path, not a test
+#: artefact.
+_UTF16_LE_BOM = b"\xff\xfe"
+_UTF16_BE_BOM = b"\xfe\xff"
+_UTF8_BOM = b"\xef\xbb\xbf"
+
+
+def _looks_like_utf16(raw: bytes) -> bool:
+    """True for the NUL-interleaved pattern a BOM-less Windows command produces, in either byte order."""
+    if len(raw) < 8 or len(raw) % 2:
+        return False
+    odd_zero = sum(1 for i in range(1, len(raw), 2) if raw[i] == 0)
+    even_zero = sum(1 for i in range(0, len(raw), 2) if raw[i] == 0)
+    half = len(raw) // 2
+    return odd_zero == half or even_zero == half
+
+
+def _decode_one(raw: bytes) -> Tuple[str, bool]:
+    """(text, binary) for one stream. `binary` means we could not decode it as text at all."""
+    if not raw:
+        return "", False
+    # A BOM alone is not enough to call a stream text: a binary payload can begin with one, and the contract for an
+    # undecodable payload is byte-for-byte passthrough. UTF-16 is recognised by the NUL interleave a Windows console
+    # command produces, with the BOM only choosing the byte order when it is there.
+    if _looks_like_utf16(raw):
+        if raw.startswith(_UTF16_LE_BOM):
+            return raw.decode("utf-16", "replace"), False
+        if raw.startswith(_UTF16_BE_BOM):
+            return raw.decode("utf-16", "replace"), False
+        order = "utf-16-le" if raw[1] == 0 else "utf-16-be"
+        return raw.decode(order, "replace"), False
+    if raw.startswith(_UTF8_BOM):
+        return raw[len(_UTF8_BOM):].decode("utf-8", "replace"), False
     try:
-        return Streams(raw_out.decode("utf-8"), raw_err.decode("utf-8"), False, "", raw_out, raw_err)
+        return raw.decode("utf-8"), False
     except UnicodeDecodeError:
-        return Streams(raw_out.decode("utf-8", "replace"), raw_err.decode("utf-8", "replace"), True,
-                       "output is not valid utf-8", raw_out, raw_err)
+        return raw.decode("utf-8", "replace"), True
+
+
+def decode_streams(raw_out: bytes, raw_err: bytes) -> Streams:
+    """Decode both streams. On a stream we cannot read as text, keep the bytes and a lossy view, never a rewrite.
+
+    The strict-UTF-8-first order is kept for text: a stream that decodes cleanly is not touched. What changed is that
+    UTF-16, which Windows writes for a text stream, is recognised as text rather than being called binary.
+    """
+    out_text, out_binary = _decode_one(raw_out)
+    err_text, err_binary = _decode_one(raw_err)
+    binary = out_binary or err_binary
+    note = "" if not binary else "output is not valid utf-8"
+    return Streams(out_text, err_text, binary, note, raw_out, raw_err)
 
 
 def merge_streams(stdout_text: str, stderr_text: str, host: str) -> str:

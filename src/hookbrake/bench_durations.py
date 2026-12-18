@@ -49,7 +49,7 @@ def cases(threshold: float = 10.0, margin: float = 1.0) -> tuple:
 
 def measure_one(case: Case) -> float:
     started = time.perf_counter()
-    subprocess.run([sys.executable, "-c", WORKER, f"{case.target_seconds:.3f}"], capture_output=True, text=True,
+    subprocess.run([sys.executable, "-c", WORKER, f"{case.target_seconds:.3f}"], capture_output=True, text=True, encoding="utf-8", errors="replace",
                    timeout=max(30.0, case.target_seconds * 3))
     return round(time.perf_counter() - started, 3)
 

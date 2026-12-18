@@ -56,3 +56,27 @@ def test_the_same_capture_produces_identical_bytes_from_two_fresh_sessions(tmp_p
     assert first.returncode == second.returncode == 0
     assert hashlib.sha256(first.stdout).hexdigest() == hashlib.sha256(second.stdout).hexdigest(), (
         "emission must be deterministic for the same capture, which is what makes a hash check meaningful")
+
+
+def test_a_windows_console_stream_is_text_not_binary():
+    """A Windows console command writes UTF-16LE. Reading it as 'not utf-8' handed the model NUL-separated mojibake."""
+    from hookbrake.execution import decode_streams
+
+    with_bom = "Windows Subsystem for Linux\n".encode("utf-16-le")
+    streams = decode_streams(with_bom, b"")
+    assert streams.binary is False
+    assert "Windows Subsystem for Linux" in streams.stdout_text
+
+    no_bom = "error: 2 files\n".encode("utf-16-le")
+    streams = decode_streams(no_bom, b"")
+    assert streams.binary is False and "error: 2 files" in streams.stdout_text
+
+
+def test_a_bom_alone_does_not_make_a_binary_payload_text():
+    """The passthrough contract wins: a payload that merely starts with a BOM is still undecodable, and is not rewritten."""
+    from hookbrake.execution import decode_streams
+
+    raw = b"\xff\xfe hello \x80 world\n"
+    streams = decode_streams(raw, b"")
+    assert streams.binary is True
+    assert streams.raw_stdout == raw
