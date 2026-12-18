@@ -69,6 +69,13 @@ Diff set empty across all four files in `~/.gemini/config/`; `agy mcp list` repo
 The single-session guard was exercised after the run, as instructed: a second invocation against `~/hb-probe-a` refuses
 before touching anything and names the files it found. The configuration was still clean afterwards.
 
+**The guard held, and the manual restore was verified by hash.** Both are worth stating plainly because they are what
+makes the rest of the night's evidence usable even where a result is weak: the refusal fired on the used directory
+(`refusing to run: /home/sandbox/hb-probe-a already holds a probe run (evidence.json, probe.db,
+probe.db.attempt-1.ndjson)`), `mcp_config.json` was still `e3b0c442...` afterwards, and `agy mcp list` still reported no
+servers; and the restore made by hand after the validation error was checked with `sha256sum` against the preserved
+bytes rather than assumed from a successful copy.
+
 ## What this establishes, and what it does not
 
 **Establishes.** With this registration, on this host, in print mode: no MCP tool reached the session's inventory, the
@@ -90,3 +97,22 @@ eleven-condition discipline and the same no-retry rule.
 
 `~/hb-probe-a/`, mode 0700: `evidence.json`, `evidence-before.json`, `probe.db`, `probe.db.attempt-1.ndjson`,
 `probe-session-host.log` (795 KB), `config-before.json` and the four preserved configuration files.
+
+## A2 readiness: the three preconditions, settled before it spends anything
+
+A2 is prepared and not run. `tools/probe_stage1c.py`, tests in `tests/test_probe_stage1c.py`.
+
+1. **The stored config reads back as an env object.** `assert_config_shape()` parses the file it just wrote and refuses
+   a missing entry, a missing top-level `env` object, a `--env` left inside `args`, or a missing command. Three tests
+   cover the refusals and one covers the documented shape round-tripping.
+2. **Ordering is fixed.** The plan and ledger are built before the host is touched, and register, session, remove and
+   restore run inside `try`/`finally`, so a validation error can no longer leave a registration behind. This is the
+   same restructure applied to the A script after its validation error.
+3. **Our own CLI starts under the env it will be given.** `preflight_server()` spawns the server with exactly the
+   environment the host would provide and completes `initialize` + `tools/list` before any session is spent. Verified
+   live: exit 0, stderr empty, and all four tools returned
+   (`hookbrake_check_command`, `hookbrake_redact_text`, `hookbrake_retrieve`, `hookbrake_ask`). If it ever fails, the
+   script reports BLOCKED and does not run a session, so the result cannot be our failure mistaken for the host's.
+
+A2 registers by writing `mcp_config.json` directly with the top-level `env` object the host's bundled documentation
+specifies, rather than through `agy mcp add`, so the probe tests the documented configuration instead of a flag parser.
