@@ -22,18 +22,45 @@ rewrite did not bring the hookbrake arm down to the native arm; it is above it i
 Turns are `agent_response` steps in state DONE, counted from the archived stream. Tokens are the terminal result
 event's total. Both per `docs/ACCOUNTING.md`.
 
-## The notice check
+## The notice check: corrected
 
-Zero occurrences of the changed-arguments notice in all four streams: no "changed argument", no "arguments were
-changed", no "rewrote", no `hookbrake wrap` text. The rewrite removal did what it was meant to do. The extra turns are
-therefore not the notice, which is what this stage was built to test.
+**This section was wrong when first written, and the correction is the important part of the stage.** The original
+check grepped for "changed argument", "arguments were changed", "rewrote" and "hookbrake wrap", and reported zero. The
+actual notice reads:
+
+    A pre-tool hook changed the arguments of this tool call before it ran. Changed: CommandLine.
+
+so the check missed it. Counted with the real text:
+
+| Run | Session | Arm | Notices |
+| --- | --- | --- | ---: |
+| run3 (pre-fix) | compare attempt 4 | hookbrake | 7 |
+| run3 | compare attempt 6 | hookbrake | 6 |
+| run3 | compare attempt 8 | hookbrake | 5 |
+| run4 (post-fix) | compare attempt 4 | hookbrake | 5 |
+| run4 | compare attempt 6 | hookbrake | 4 |
+
+Native sessions: zero in both runs, as expected. So the rewrite removal reduced the notice count (7 to 5, 6 to 4) and
+did **not** remove the notice. The hookbrake arm's installed `.agents/hooks.json` is a `PreToolUse` hook on
+`run_command`, `write_file` and `edit_file` that runs `hookbrake hook --harness antigravity`, and that path still
+rewrites the command line and still announces it.
+
+**Consequence for this stage: its premise was not met.** It was built to ask "is the notice gone, and are the turns
+still higher?", and the answer to the first half is no. The turn counts below are real measurements, but they are
+measurements of a comparison that still carries the notice, so they do not test what the stage intended. The earlier
+statement that the notice was gone is withdrawn.
 
 ## What this means
 
-The wrapper's self-inflicted penalty was a real defect and it is fixed, but fixing it did not close the gap. Something
-else in the hookbrake arm costs turns: the most likely candidate is the model reacting to compacted tool output, which
-that arm does by design, but that is a hypothesis and not a measurement. The next step is a fresh trace of a hookbrake
-session against its native pair, not another theory.
+With the correction above, the stage reads differently from the first report: the rewrite was reduced, not removed, so
+the hookbrake arm in these four sessions still paid a notice cost on every `run_command`. The turn gap (+4 and +1) is
+therefore consistent with the notice still being the mechanism, and this stage cannot separate "the notice" from
+"compaction" because both were present.
+
+What is established: the notice count fell from 7/6/5 to 5/4, and the turns are still above native in both pairs. What
+is not established: that compaction costs turns, that the notice is the remaining cause, or any effect size. Settling
+it needs a build where the notice is genuinely absent (or an arm with compaction disabled), which is engineering before
+it is measurement.
 
 ## What this does not establish
 
