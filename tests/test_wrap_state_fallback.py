@@ -68,16 +68,15 @@ def test_when_no_store_can_be_opened_at_all_it_runs_unwrapped_and_says_so(tmp_pa
     import hookbrake.config as hbconfig
     from hookbrake import wrapper
 
+    # Neither path can be created on any platform: both sit under a *file*. chmod(0o500) was the earlier premise and it
+    # holds only on POSIX - a Windows process can still create a directory inside a read-only one, so the store opened,
+    # nothing fell back, and the test failed on its premise instead of on the behaviour it is named for.
     blocked = tmp_path / "blocked"
-    blocked.mkdir()
-    blocked.chmod(0o500)
+    blocked.write_text("not a directory\n", encoding="utf-8")
     monkeypatch.setenv("HOME", str(blocked / "home"))
     monkeypatch.setenv("HOOKBRAKE_HOME", str(blocked / "home" / ".hookbrake"))
     monkeypatch.setattr(hbconfig, "fallback_state_dir", lambda cwd=None: blocked / "alt")
-    try:
-        rc = wrapper.run_wrapped_command([PY_EXE, "-c", "print('still-runs')"], cwd=str(blocked))
-    finally:
-        blocked.chmod(0o700)
+    rc = wrapper.run_wrapped_command([PY_EXE, "-c", "print('still-runs')"], cwd=str(tmp_path))
     err = capfd.readouterr()
     assert rc == 0
     assert "still-runs" in err.out

@@ -10,6 +10,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -17,7 +18,20 @@ from conftest import requires_posix_permissions  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 PY_EXE = sys.executable
-UNWRITABLE = "/nonexistent-readonly"
+def _unwritable_home() -> str:
+    """A home that cannot be created on any platform, without relying on permission bits.
+
+    "/nonexistent-readonly" is only unwritable where "/" is not writable by the user; a Windows runner can create a
+    directory at the drive root, so the store opened there, the fallback never ran, and the test failed on its premise
+    rather than on the behaviour. A path under a *file* cannot be created anywhere.
+    """
+    root = Path(tempfile.mkdtemp(prefix="hb-unwritable-"))
+    blocker = root / "blocker"
+    blocker.write_text("not a directory\n", encoding="utf-8")
+    return str(blocker / "home")
+
+
+UNWRITABLE = _unwritable_home()
 
 
 def _env(home: str = UNWRITABLE, **extra) -> dict:

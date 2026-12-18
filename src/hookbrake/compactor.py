@@ -8,6 +8,7 @@ import os
 import re
 import shlex
 import stat
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional, Set, Tuple
@@ -1030,6 +1031,18 @@ def _raw_log_hint(path: Path) -> str:
     return f"[hookbrake: some failures are not shown here. {how}. {tail}]"
 
 
+def _artifact_failure(reason: str) -> None:
+    """Say why a save failed safe, but only when HOOKBRAKE_ARTIFACT_DEBUG is set.
+
+    The marker the caller prints does not change: it still says the output could not be saved. Without the reason,
+    though, a failure on one platform and not another is a guess - the reuse path, the fallback path and a refused
+    rename all end in the same sentence. The suite sets this variable, so a failing leg names the path it took; a user
+    never sees it unless they ask.
+    """
+    if os.environ.get("HOOKBRAKE_ARTIFACT_DEBUG"):
+        print(f"[hookbrake] artifact not saved: {reason}", file=sys.stderr)
+
+
 def _write_artifact(text: str, artifacts_dir: Path) -> Optional[Path]:
     """
     Save already-redacted text under artifacts_dir as <sha256 prefix>.log, mode 0600, and return its path, or None
@@ -1051,6 +1064,7 @@ def _write_artifact(text: str, artifacts_dir: Path) -> Optional[Path]:
     tmp = None
     try:
         if artifacts_dir.is_symlink():
+            _artifact_failure(f"{artifacts_dir} is a symlink")
             return None
         existed = artifacts_dir.exists()
         artifacts_dir.mkdir(parents=True, exist_ok=True)
@@ -1077,6 +1091,7 @@ def _write_artifact(text: str, artifacts_dir: Path) -> Optional[Path]:
                 # written through a partial file (the bytes are complete in the temp before the rename), and an
                 # existing name is not overwritten - checked here, and refused by rename itself on Windows.
                 if path.exists():
+                    _artifact_failure(f"link refused ({exc!r}) and {path} already exists")
                     return None
                 os.rename(str(tmp), str(path))
                 tmp = None
@@ -1089,13 +1104,16 @@ def _write_artifact(text: str, artifacts_dir: Path) -> Optional[Path]:
             # untouched and the write fails safe with None.
             try:
                 efd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
-            except OSError:
+            except OSError as exc:
+                _artifact_failure(f"cannot open {path} for reuse: {exc!r}")
                 return None
             try:
                 est = os.fstat(efd)
                 if not stat.S_ISREG(est.st_mode):
+                    _artifact_failure(f"{path} is not a regular file")
                     return None
                 if os.name == "posix" and est.st_uid != os.geteuid():
+                    _artifact_failure(f"{path} belongs to another user")
                     return None
                 existing = b""
                 while True:
@@ -1104,8 +1122,10 @@ def _write_artifact(text: str, artifacts_dir: Path) -> Optional[Path]:
                         break
                     existing += chunk
                     if len(existing) > len(data):
+                        _artifact_failure(f"{path} is longer than the content it is named for")
                         return None
                 if existing != data:
+                    _artifact_failure(f"{path} holds different content")
                     return None  # different content at the id: never clobber, advertise no file
                 if os.name == "posix" and stat.S_IMODE(est.st_mode) != 0o600:
                     os.fchmod(efd, 0o600)  # same content, our file: tighten legacy loose mode
@@ -1119,7 +1139,8 @@ def _write_artifact(text: str, artifacts_dir: Path) -> Optional[Path]:
                 pass
             tmp = None
         return path
-    except OSError:
+    except OSError as exc:
+        _artifact_failure(f"writing into {artifacts_dir} failed: {exc!r}")
         return None
     finally:
         if tmp is not None:

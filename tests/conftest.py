@@ -17,6 +17,11 @@ import hookbrake
 REPO_ROOT = Path(__file__).resolve().parents[1]
 _PKG = Path(hookbrake.__file__).resolve()
 
+# The artifact writer says WHY a save failed safe, but only when asked: the marker a user sees is unchanged. The suite
+# asks, so a leg that fails because the raw log could not be saved names the path it took instead of leaving
+# "could not be saved" as a guess between the reuse path, the rename fallback and a refused write.
+os.environ.setdefault("HOOKBRAKE_ARTIFACT_DEBUG", "1")
+
 
 def _foreign_checkout(pkg: Path, root: Path) -> bool:
     """Is this package installed from a *different* working tree than the one under test?
