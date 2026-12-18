@@ -55,6 +55,19 @@ evidence than A and is offered only because it is free.
 **Fail condition.** If `agy acp` requires a client handshake to load MCP servers, the log will be silent for reasons
 that have nothing to do with our server, and the result is INCONCLUSIVE rather than FAIL.
 
+## Result of A, 18 December 06:51
+
+**FAIL, with a defect in the registration.** No MCP tool reached the session's inventory, the model could not call one
+through the dispatcher, and the host made no attempt to start the server. But the registration stored the env pairs as
+command arguments instead of environment, because `--env` came after the server name, and our own CLI rejects those
+flags outright. So the server could not have run even if the host had started it. Full record:
+[STAGE1B-RESULT.md](STAGE1B-RESULT.md).
+
+**A2, not authorised.** One session, identical except the registration is correct: write `mcp_config.json` directly with
+the top-level `env` object the host documents, read it back to confirm the host parses it, then run the same prompt.
+Same cost as A, same eleven-condition discipline, same no-retry rule. A2 is what would turn "no eager discovery under a
+broken registration" into an answer about a correct one.
+
 ## What neither approval covers
 
 Adoption, invocation by choice, token reduction, cost, or stages 2 and 3. A pass on A establishes that the tool is

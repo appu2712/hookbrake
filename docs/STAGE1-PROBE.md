@@ -16,7 +16,13 @@ arguments)` dispatcher, and its changelog says `agy acp` loads client-configured
 than injecting schemas eagerly. If print mode does the same, an unchanged tool inventory is exactly what a working
 lazy load looks like, and this FAIL would be a measurement artefact rather than a host fact. Nothing in this run
 distinguishes the two, because the session's prompt never invoked the dispatcher. Settling it needs one more session
-and is prepared as approval A in [APPROVALS-stage1-followups.md](APPROVALS-stage1-followups.md). Until that runs, read
+and is prepared as approval A in [APPROVALS-stage1-followups.md](APPROVALS-stage1-followups.md).
+
+**Update, 18 December:** approval A ran. It returned FAIL, and it also found that this probe's registration was
+malformed: `--env` came after the server name, so the host stored the env pairs as command arguments and our CLI would
+reject them, meaning the server could not have started. Stage 1's "no eager discovery" finding is unaffected, but it
+cannot distinguish a host that ignores MCP configuration from a server that would have crashed. See
+[STAGE1B-RESULT.md](STAGE1B-RESULT.md). Until that runs, read
 this document as "no eager discovery", not as "MCP does not work on this host".
 
 ## Conditions, one row each

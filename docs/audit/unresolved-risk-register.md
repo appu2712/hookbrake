@@ -409,3 +409,11 @@ than what the host can do. Settling it needs one more authorised session (approv
 [../APPROVALS-stage1-followups.md](../APPROVALS-stage1-followups.md)); a free `agy acp` startup (approval B) would show
 only whether the process is ever spawned. Neither is authorised. Consequence while this stays open: stage 2 (adoption)
 cannot run on this host, because a stage 2 run here would count zero calls and measure the discovery gap.
+
+**Updated 18 December: approval A ran and returned FAIL, but the registration was malformed.** The session (21 steps,
+44,573 tokens) found no MCP tool in the inventory and the model reported the tool unavailable after investigating the
+host's own documentation; the host log shows no spawn attempt. The defect: `--env` was placed after the server name, so
+the host stored the env pairs as command arguments, and `hookbrake.cli mcp --env …` exits with "unrecognized
+arguments". The server could not have started. So the FAIL holds for what was tested and does not settle what a correct
+registration would do. Tooling fixed (`registration_argv`, `config_with_env`, tests); a corrected session (A2) is
+prepared and not authorised. Full record: [../STAGE1B-RESULT.md](../STAGE1B-RESULT.md).
