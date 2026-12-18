@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from hookbrake import agy_transport, pilot, runtime, workflow  # noqa: E402
+from conftest import same_path  # noqa: E402
 
 PROTOCOL = "test-protocol"
 BUILD = "test-build"
@@ -126,8 +127,8 @@ def test_the_documented_transport_uses_the_frozen_model_and_never_a_shell(tmp_pa
     wire = request().serialise()
     raw = transport(launch(model="frozen-model"), wire)
     assert raw == result_event()
-    assert seen["host"] == "/usr/bin/agy"
+    assert same_path("/usr/bin/agy", str(seen["host"]))
     assert seen["prompt"] == wire, "the prepared request must travel unmodified"
     assert seen["model"] == "frozen-model", "the model comes from the reservation, not from the caller"
     argv = agy_transport.build_command("/usr/bin/agy", wire, model="frozen-model", approve_tools=False)
-    assert argv[:1] == ["/usr/bin/agy"] and "shell" not in " ".join(argv).lower()
+    assert same_path("/usr/bin/agy", argv[0]) and "shell" not in " ".join(argv).lower()

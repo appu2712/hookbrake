@@ -83,9 +83,15 @@ def _run(tmp_path: Path, fixture: Path, *, compact: bool, threshold: int):
     rows = []
     db = Path(cfg.db_path)
     if db.exists():
-        with sqlite3.connect(str(db)) as conn:
+        # Closed explicitly: `with sqlite3.connect(...)` commits but does not close, and on Windows the temp directory
+        # cannot be removed while the handle is open, which failed this tool's own tests on the Windows runner
+        # (WinError 32 on state.db).
+        conn = sqlite3.connect(str(db))
+        try:
             conn.row_factory = sqlite3.Row
             rows = [dict(r) for r in conn.execute("SELECT * FROM metrics")]
+        finally:
+            conn.close()
     return {"code": code, "out": out.getvalue(), "err": err.getvalue(), "rows": rows}
 
 
