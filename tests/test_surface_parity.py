@@ -55,7 +55,9 @@ def test_compact_command_honours_an_explicit_threshold(tmp_path):
 
 def test_with_a_stored_original_the_command_and_the_wrapper_install_the_same_payload(tmp_path):
     env = _env(tmp_path / "home")
-    wrapped = _run(["wrap", "--", "bash", "-c", f"cat {FIXTURE}"], env)
+    # `cat` is not a command on Windows, and `bash` there is WSL: the child writes the bytes in Python.
+    wrapped = _run(["wrap", "--", PY_EXE, "-c",
+                    "import sys;sys.stdout.buffer.write(open(sys.argv[1],'rb').read())", str(FIXTURE)], env)
     standalone = _run(["compact", str(FIXTURE), "--save-artifacts", "--json"], env)
     assert wrapped.returncode == 0 and standalone.returncode == 0, wrapped.stderr + standalone.stderr
     result = json.loads(standalone.stdout)

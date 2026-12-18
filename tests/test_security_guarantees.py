@@ -32,9 +32,25 @@ def _home(tmp_path: Path, name: str) -> Path:
     return home
 
 
-def _wrap(home: Path, command: str) -> subprocess.CompletedProcess:
+def _child(command: str) -> list:
+    """The argv that runs `command`, on the shell this platform actually has.
+
+    These tests are about how the firewall classifies a command string, so the string has to reach the wrapper as a
+    command. `bash -c` is WSL on Windows, where the runner has no distribution and every call failed with WSL's error
+    rather than the firewall's decision. cmd is the shell there, the same choice test_redirect_birth_digest makes.
+    """
+    return ["cmd", "/c", command] if os.name == "nt" else ["bash", "-c", command]
+
+
+def _read_argv(path) -> list:
+    """A child that writes the file's bytes, portable: `cat` is not a command on Windows."""
+    return [PY_EXE, "-c", "import sys;sys.stdout.buffer.write(open(sys.argv[1],'rb').read())", str(path)]
+
+
+def _wrap(home: Path, command) -> subprocess.CompletedProcess:
+    argv = command if isinstance(command, list) else _child(command)
     env = {**os.environ, "PYTHONPATH": str(ROOT / "src"), "HOOKBRAKE_HOME": str(home)}
-    return subprocess.run([PY_EXE, "-m", "hookbrake.cli", "wrap", "--", "bash", "-c", command],
+    return subprocess.run([PY_EXE, "-m", "hookbrake.cli", "wrap", "--", *argv],
                           env=env, capture_output=True, text=True, timeout=120)
 
 
@@ -42,7 +58,7 @@ def test_no_raw_secret_reaches_any_stored_file(tmp_path):
     home = _home(tmp_path, "store")
     capture = tmp_path / "with-secret.log"
     capture.write_text(FIXTURE.read_text(encoding='utf-8') + f"token {AWS_EXAMPLE}\n", encoding="utf-8")
-    out = _wrap(home, f"cat {capture}")
+    out = _wrap(home, _read_argv(capture))
     assert out.returncode == 0, out.stderr
     stored = [p for p in home.rglob("*") if p.is_file()]
     assert stored, "the run must store something, or this test proves nothing"

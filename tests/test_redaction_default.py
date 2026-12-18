@@ -27,8 +27,10 @@ def test_the_config_default_is_strict_redaction_and_not_strict_policy():
 def test_generic_assignments_are_redacted_by_default_in_a_real_wrap(tmp_path):
     env = {**os.environ, "HOME": str(tmp_path), "HOOKBRAKE_HOME": str(tmp_path / ".hb"),
            "PYTHONPATH": str(ROOT / "src"), "PATH": os.environ.get("PATH", "")}
-    script = "printf 'password=hunter2-supersecret-value\\nAKIAIOSFODNN7EXAMPLE\\n'"
-    out = subprocess.run([sys.executable, "-m", "hookbrake.cli", "wrap", "--", "bash", "-c", script],
+    # A Python child, not `bash -c`: on Windows `bash` is WSL, and the runner has no distribution, so the test
+    # measured WSL's error instead of the redaction.
+    script = "import sys;sys.stdout.write('password=hunter2-supersecret-value\\nAKIAIOSFODNN7EXAMPLE\\n')"
+    out = subprocess.run([sys.executable, "-m", "hookbrake.cli", "wrap", "--", sys.executable, "-c", script],
                          cwd=str(tmp_path), env=env, capture_output=True, text=True, timeout=90)
     assert out.returncode == 0, out.stderr
     assert "hunter2-supersecret-value" not in out.stdout
@@ -42,8 +44,8 @@ def test_the_loose_policy_is_reachable_as_an_explicit_opt_out(tmp_path):
     (home / "config.toml").write_text("strict_redaction = false\n")
     env = {**os.environ, "HOME": str(home), "HOOKBRAKE_HOME": str(home),
            "PYTHONPATH": str(ROOT / "src"), "PATH": os.environ.get("PATH", "")}
-    out = subprocess.run([sys.executable, "-m", "hookbrake.cli", "wrap", "--", "bash", "-c",
-                          "printf 'password=hunter2-supersecret-value\\n'"],
+    out = subprocess.run([sys.executable, "-m", "hookbrake.cli", "wrap", "--", sys.executable, "-c",
+                          "import sys;sys.stdout.write('password=hunter2-supersecret-value\\n')"],
                          cwd=str(tmp_path), env=env, capture_output=True, text=True, timeout=90)
     assert out.returncode == 0, out.stderr
     assert "hunter2-supersecret-value" in out.stdout, "the opt-out must still work"

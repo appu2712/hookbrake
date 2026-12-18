@@ -196,7 +196,7 @@ def test_when_no_store_can_be_opened_the_command_runs_and_no_pointer_is_printed(
     monkeypatch.setenv("HOOKBRAKE_HOME", str(blocked / "home" / ".hookbrake"))
     monkeypatch.setattr(hbconfig, "fallback_state_dir", lambda cwd=None: None)
     try:
-        rc = wrapper.run_wrapped_command(["bash", "-c", "echo still-runs"], cwd=str(blocked))
+        rc = wrapper.run_wrapped_command([PY_EXE, "-c", "print('still-runs')"], cwd=str(blocked))
     finally:
         blocked.chmod(0o700)
     got = capfd.readouterr()
