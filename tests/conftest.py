@@ -109,3 +109,21 @@ requires_posix_permissions = pytest.mark.skipif(
     reason="the test makes a directory unwritable with chmod, which Windows ignores, so the premise it needs cannot be "
            "created there. Declared rather than silently skipped; unchanged on a POSIX machine.",
 )
+
+
+# --- leftover state in the repository root ------------------------------------------------------------------------
+@pytest.fixture(scope="session", autouse=True)
+def _no_state_written_into_the_repository():
+    """A test that writes into the repository root leaves state the next run can read.
+
+    Two tests today depended on a path that resolved against the process's working directory, and one of them passed on
+    Linux and failed on Windows only because an earlier test had left the file behind. This guard makes the leftover
+    itself a failure: the repository root must not gain a `.hookbrake` directory while the suite runs.
+    """
+    root = Path(__file__).resolve().parents[1]
+    before = {p.name for p in root.iterdir()}
+    yield
+    after = {p.name for p in root.iterdir()}
+    added = after - before
+    assert ".hookbrake" not in added, (
+        "a test wrote .hookbrake into the repository root; state belongs in the test's own home, not in the checkout")

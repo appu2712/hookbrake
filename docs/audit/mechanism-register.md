@@ -255,9 +255,13 @@ forces a re-read. The rule is `compactor.command_compaction_class`.
    "unknown", were compacted, and were re-read.
 5. **Total overhead.** A regular expression per command segment. No file reads, no state, no model calls.
 6. **Measurable benefit.** On POSIX: the token difference between the compacted form and the raw read for each read
-   command, already measured in the p08 traces. On Windows it was the opposite sign - a cost - because the read was
-   compacted and then re-read. That is stated as the mechanism's measured effect on the platform he runs, not as a
-   correctness footnote: **every file read on Windows was paying the compaction and then paying the re-read.**
+   command, measured in the p08 traces. On Windows, **nothing was measured before the fix** - the cost below is inferred
+   from the classification path, not observed in a run. What is established: `type`, `Get-Content`/`gc`, `findstr` and
+   `Select-String`/`sls` matched neither list, so they classified "unknown" and were compacted. What follows from the
+   code rather than from a trace: a compacted read is elided output the agent then has to re-read, so the read pays
+   compaction and then pays retrieval. What would settle it as measured: one Windows run over the p08 traces with the
+   old lists, comparing tokens for a read command against the raw form. Until that run exists, this entry states an
+   inferred cost and says so.
 7. **Explicit abandonment criteria.** If a recognised reader's output is never reviewed in full by the model, the class
    is wrong for it and the name comes off the list. If `command_aware_hard_cap_chars` caps a read below the size the
    agent needs, the cap is the thing to raise or the class is meaningless for that command.
