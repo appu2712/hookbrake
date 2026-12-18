@@ -49,9 +49,21 @@ class Trace:
         self.methods = set()
 
     def read(self, module):
-        if not re.fullmatch(_ID, module) or not hasattr(os, 'O_NOFOLLOW'):
-            raise Unsupported('module name or platform outside scope')
-        with os.fdopen(os.open(self.root / (module + '.py'), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+        if not re.fullmatch(_ID, module):
+            raise Unsupported('module name outside scope')
+        path = self.root / (module + '.py')
+        flags = os.O_RDONLY | os.O_NONBLOCK
+        nofollow = getattr(os, 'O_NOFOLLOW', None)
+        if nofollow is not None:
+            flags |= nofollow
+        elif path.is_symlink():
+            # Windows has no O_NOFOLLOW. Treating that as "platform outside scope" refused every read there, so every
+            # reach query answered UNKNOWN on Windows - a platform-shaped hole, not a safety property. The link is
+            # checked before the open instead, and the regular-file check after it stays. The residual race is a file
+            # replaced by a symlink between the check and the open, which the fstat check narrows to a link pointing at
+            # a regular file; POSIX, which can do better, keeps O_NOFOLLOW.
+            raise Unsupported('module is a symlink')
+        with os.fdopen(os.open(path, flags), 'rb') as stream:
             if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
                 raise Unsupported('module is not a regular source file')
             raw = stream.read(MAX_BYTES + 1)

@@ -124,3 +124,29 @@ def test_stream_grading_requires_visible_expected_canary_payloads():
     assert read_stream(raw([init,neg,terminal]),'antigravity','negative-canary')['correct']
     assert not read_stream(raw([neg,terminal]),'antigravity','negative-canary')['gradeable']
     assert read_stream(raw([init,neg]),'antigravity','base')['usage'] is None
+
+
+def test_the_trace_reads_sources_where_the_platform_has_no_o_nofollow(tmp_path, monkeypatch):
+    """Windows has no os.O_NOFOLLOW, and the tracer used to refuse every read there.
+
+    That refusal turned every reach query on Windows into UNKNOWN - a platform-shaped hole rather than a safety
+    property, and invisible on Linux because the attribute exists. Hiding the attribute here runs the fallback path on
+    a POSIX machine: the trace must still answer, and a symlinked module must still be refused.
+    """
+    import hookbrake.semantic as semantic
+
+    root = tmp_path / 'fixture'
+    fixture.materialise(root, 'base')
+    assert Trace(root).verdict('engines.Local.render', 'flows.entry_a', 'local')[0] == 'REACHABLE'
+
+    monkeypatch.delattr(semantic.os, 'O_NOFOLLOW', raising=False)
+    assert not hasattr(semantic.os, 'O_NOFOLLOW')
+    assert Trace(root).verdict('engines.Local.render', 'flows.entry_a', 'local')[0] == 'REACHABLE'
+
+    # The safety property survives the fallback: a module that is a symlink is refused, not followed.
+    target = root / 'engines.py'
+    real = root / 'engines_real.py'
+    target.rename(real)
+    target.symlink_to(real)
+    verdict, evidence = Trace(root).verdict('engines.Local.render', 'flows.entry_a', 'local')
+    assert verdict == 'UNKNOWN' and 'symlink' in evidence[0]
