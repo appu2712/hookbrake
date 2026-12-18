@@ -142,6 +142,10 @@ def test_the_trace_reads_sources_where_the_platform_has_no_o_nofollow(tmp_path, 
     monkeypatch.delattr(semantic.os, 'O_NOFOLLOW', raising=False)
     assert not hasattr(semantic.os, 'O_NOFOLLOW')
     assert Trace(root).verdict('engines.Local.render', 'flows.entry_a', 'local')[0] == 'REACHABLE'
+    # The answer's "looked at N indexed files" is len(trace.hashes), so the refusal showed up there as zero too.
+    # Pinning it stops a future refusal from reading as "the repository has no files".
+    answer = semantic.answer('reach engines.Local.render from flows.entry_a with local', root)
+    assert answer.looked_at > 0, 'the trace read no modules with O_NOFOLLOW absent'
 
     # The safety property survives the fallback: a module that is a symlink is refused, not followed.
     target = root / 'engines.py'
