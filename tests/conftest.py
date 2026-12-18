@@ -49,6 +49,10 @@ TIMING_NODES = (
     "test_redactor_json_keys.py::TestEscapedJsonInsideJsonString::test_runtime",
     "test_url_credentials.py::TestUrlCredentials::test_strict_is_fast_on_keyword_free_text",
     "test_new_features.py::InjectionScanTests::test_huge_input_is_bounded",
+    # Added when the pre-push gate ran the suite twenty-way: it asserts a compaction finishes in under 3 seconds, which
+    # is a wall-clock assertion and fails on a loaded box. Same class as the four above.
+    "test_compactor_failure_ids.py::TestHugeLines::test_clipping_is_linear",
+    "test_new_features.py::SecretScanTests::test_huge_input_bounded",
 )
 
 

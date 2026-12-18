@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 TESTS = ROOT / "tests"
 TOOLS = ROOT / "tools"
-CHUNKS = 14
+CHUNKS = 20
 
 
 def compile_everything() -> list:
@@ -47,12 +47,15 @@ def _chunks() -> list:
     return [" ".join(files[i * per:(i + 1) * per]) for i in range(CHUNKS) if files[i * per:(i + 1) * per]]
 
 
-def run_suite(verbose: bool = True) -> int:
+def run_suite(verbose: bool = True, half=None) -> int:
     """The whole suite, in parallel chunks so the gate is usable. Returns the number of failing chunks."""
     env = dict(os.environ, PYTHONPATH=str(SRC))
     with tempfile.TemporaryDirectory() as tmp:
         procs = []
-        for i, chunk in enumerate(_chunks()):
+        chunks = _chunks()
+        if half is not None:
+            chunks = chunks[:len(chunks) // 2] if half == 1 else chunks[len(chunks) // 2:]
+        for i, chunk in enumerate(chunks):
             log = open(Path(tmp) / f"chunk{i}.log", "w")
             procs.append((i, log, subprocess.Popen(
                 [sys.executable, "-m", "pytest", *chunk.split(), "-q", "-m", "not timing"],
@@ -79,6 +82,8 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--compile-only", action="store_true")
     ap.add_argument("--quiet", action="store_true")
+    # For a shell with a two-minute ceiling: the same gate, in two halves. The wrapper and the hook always run it whole.
+    ap.add_argument("--half", type=int, choices=(1, 2), default=None)
     args = ap.parse_args(argv)
 
     print("[pregate] compiling every Python file under src/, tests/ and tools/ ...")
@@ -93,7 +98,7 @@ def main(argv=None) -> int:
         return 0
 
     print("[pregate] running the whole suite (timing tests deselected; they run serially elsewhere) ...")
-    failed = run_suite(verbose=not args.quiet)
+    failed = run_suite(verbose=not args.quiet, half=args.half)
     if failed:
         print(f"[pregate] REFUSED: {failed} chunk(s) failed")
         return 1
