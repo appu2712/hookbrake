@@ -69,8 +69,19 @@ def test_an_empty_trace_is_not_a_crash_and_not_a_claim():
 
 def test_the_committed_report_matches_a_fresh_generation():
     committed = report.DOC.read_text(encoding='utf-8')
-    assert committed == report.render(), (
-        "docs/audit/p08-efficiency-traces.md is stale: run `python tools/p08_efficiency.py --write`")
+    fresh = report.render()
+    if committed != fresh:
+        # Say WHERE it differs, not just that it does. The report regenerates identically on a POSIX box, so a Windows
+        # failure needs the differing lines in the log to be diagnosable at all - and the answer is not to regenerate
+        # the committed file, which would bake one machine's numbers into a document the other leg then rejects.
+        old_lines, new_lines = committed.splitlines(), fresh.splitlines()
+        first = next((i for i, (a, b) in enumerate(zip(old_lines, new_lines)) if a != b), min(len(old_lines), len(new_lines)))
+        context = [
+            f"first difference at line {first + 1} of {len(old_lines)} committed / {len(new_lines)} fresh",
+            f"  committed: {old_lines[first] if first < len(old_lines) else '<end>'!r}",
+            f"  fresh:     {new_lines[first] if first < len(new_lines) else '<end>'!r}",
+        ]
+        raise AssertionError("docs/audit/p08-efficiency-traces.md is stale:\n" + "\n".join(context))
 
 
 def test_the_report_labels_its_numbers_as_modelled_and_names_the_live_gap():
