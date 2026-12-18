@@ -20,6 +20,8 @@ from hookbrake import diagnostics  # noqa: E402
 FIXTURES = ROOT / "tests" / "fixtures"
 COHORT = ["holdout6/pytest_tracebacks.txt", "holdout6/jest_failures.txt",
           "holdout6/dotnet_build_errors.txt", "holdout6/cargo_test_failures.txt"]
+COHORT7 = ["holdout7/pytest_tracebacks.txt", "holdout7/jest_failures.txt",
+           "holdout7/dotnet_build_errors.txt", "holdout7/cargo_test_failures.txt"]
 
 LOSS = [
     re.compile(r"^\s*[\w./\\-]+\.\w{1,6}:\d+(?::\d+)?:\s*\S"),
@@ -74,8 +76,10 @@ def payloads(text: str):
 
 
 def main() -> int:
+    import sys as _sys
+    cohort = COHORT7 if "--cohort7" in _sys.argv else COHORT
     report = {}
-    for name in COHORT:
+    for name in cohort:
         text = (FIXTURES / name).read_text(encoding="utf-8")
         rows = []
         for label, payload in payloads(text):
@@ -87,7 +91,7 @@ def main() -> int:
             mark = "PASS" if r["rule1"] else "FAIL"
             print(f"  {mark} {r['payload']:18} chars={r['chars']:>5}  {r['why']}")
     fails = [n for n, d in report.items() for p in d["payloads"] if not p["rule1"]]
-    print(f"\nrule 1 (zero tolerance): {'FAILS' if fails else 'HOLDS'} across {len(COHORT)} files")
+    print(f"\nrule 1 (zero tolerance): {'FAILS' if fails else 'HOLDS'} across {len(cohort)} files")
     print(json.dumps({"rule1_holds": not fails, "report": report}, indent=1))
     return 0
 

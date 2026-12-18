@@ -51,6 +51,10 @@ COHORT5 = ["holdout5/go_test_failures.txt", "holdout5/tsc_errors.txt",
 #: cargo test panics. Preregistered in docs/audit/p11-holdout6-preregistration.md and run ONCE.
 COHORT6 = ["holdout6/pytest_tracebacks.txt", "holdout6/jest_failures.txt",
            "holdout6/dotnet_build_errors.txt", "holdout6/cargo_test_failures.txt"]
+#: Cohort 7: fresh files in cohort 6's four families, testing the merged verifier rather than the strategy.
+#: Preregistered in docs/audit/p11-holdout7-preregistration.md and run ONCE.
+COHORT7 = ["holdout7/pytest_tracebacks.txt", "holdout7/jest_failures.txt",
+           "holdout7/dotnet_build_errors.txt", "holdout7/cargo_test_failures.txt"]
 #: The comparator strategies, simplest first. diagnostics-indexed is excluded: it was measured at 2,746 against 1,399
 #: earlier in this project and the recorded decision was not to wire a mechanism that loses by 2x.
 COMPARATORS = ["native", "compactor", "diagnostics-events"]
@@ -231,7 +235,7 @@ def render(result: Dict[str, Any]) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--split", choices=["dev", "holdout", "both", "cohort2", "cohort3", "cohort4", "cohort5", "cohort6"], default="dev")
+    ap.add_argument("--split", choices=["dev", "holdout", "both", "cohort2", "cohort3", "cohort4", "cohort5", "cohort6", "cohort7"], default="dev")
     ap.add_argument("--shapes", choices=["on", "off"], default="off",
                     help="pass the compact_shapes switch the way the wrapper does; cohort 3 runs both conditions")
     ap.add_argument("--standard", choices=list(ctl.SAFETY_STANDARDS), default=ctl.DEFAULT_SAFETY_STANDARD)
@@ -253,6 +257,8 @@ def main() -> int:
         out["cohort5"] = evaluate(COHORT5, standard=args.standard)
     if args.split == "cohort6":
         out["cohort6"] = evaluate(COHORT6, standard=args.standard)
+    if args.split == "cohort7":
+        out["cohort7"] = evaluate(COHORT7, standard=args.standard)
     if args.json:
         print(json.dumps(out, indent=2))
         return 0
