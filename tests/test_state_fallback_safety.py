@@ -14,16 +14,29 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PY_EXE = sys.executable
-UNWRITABLE = "/nonexistent-readonly"
+def _unwritable(tmp_path: Path) -> str:
+    """A home that cannot be created on any platform, without relying on permission bits.
+
+    "/nonexistent-readonly" is only unwritable where "/" is not writable by the user; on a Windows runner the process
+    can create a directory at the drive root, so the fallback never triggered and the state landed outside the
+    repository. A path under a *file* cannot be created anywhere (ENOTDIR on POSIX, ERROR_DIRECTORY on Windows), which
+    makes the premise the test needs without a chmod.
+    """
+    # Beside the workspace, never inside it: these tests assert the working tree's contents exactly.
+    outside = tmp_path.parent / (tmp_path.name + "-home")
+    outside.mkdir(exist_ok=True)
+    blocker = outside / "blocker"
+    blocker.write_text("not a directory\n", encoding="utf-8")
+    return str(blocker / "home")
 
 
-def _env(home: str = UNWRITABLE) -> dict:
-    return {**os.environ, "HOME": home, "HOOKBRAKE_HOME": f"{home}/.hookbrake",
+def _env(home: str) -> dict:
+    return {**os.environ, "HOME": home, "HOOKBRAKE_HOME": str(Path(home) / ".hookbrake"),
             "PYTHONPATH": str(ROOT / "src"), "PATH": os.environ.get("PATH", "")}
 
 
 def _cli(*args: str, cwd: Path) -> subprocess.CompletedProcess:
-    return subprocess.run([PY_EXE, "-m", "hookbrake.cli", *args], cwd=str(cwd), env=_env(),
+    return subprocess.run([PY_EXE, "-m", "hookbrake.cli", *args], cwd=str(cwd), env=_env(_unwritable(cwd)),
                           capture_output=True, text=True, timeout=90)
 
 
