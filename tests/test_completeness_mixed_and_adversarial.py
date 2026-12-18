@@ -27,7 +27,7 @@ FIXTURES = sorted(MIXED.glob("*.txt"))
 
 
 def _text(path: Path) -> str:
-    return path.read_text(encoding="utf-8")
+    return path.read_text(encoding='utf-8')
 
 
 @pytest.mark.parametrize("path", FIXTURES, ids=lambda p: p.name)
@@ -132,7 +132,7 @@ def test_the_blind_spot_is_recorded_not_hidden():
     payload = "src/api.ts(12,5): error TS2322: Type 'string' is not assignable to type 'number'.\n"
     verdict = cp.assess(text, payload)
     assert verdict.status == cp.COMPLETE, "if this now declines, the blind spot closed: update the audit document"
-    doc = (ROOT / "docs" / "audit" / "item3-completeness-gate.md").read_text(encoding="utf-8")
+    doc = (ROOT / "docs" / "audit" / "item3-completeness-gate.md").read_text(encoding='utf-8')
     assert "blind spot" in doc, "the limitation must stay documented next to the gate that has it"
 
 

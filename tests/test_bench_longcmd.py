@@ -11,13 +11,13 @@ from hookbrake import bench_longcmd as fam  # noqa: E402
 def test_every_task_seeds_a_real_break_and_its_fix_reverses_it(tmp_path):
     for task in fam.TASKS:
         root = fam.materialise(task, tmp_path / task.name)
-        original = (ROOT / task.file).read_text(encoding="utf-8")
-        seeded = (root / task.file).read_text(encoding="utf-8")
+        original = (ROOT / task.file).read_text(encoding='utf-8')
+        seeded = (root / task.file).read_text(encoding='utf-8')
         assert seeded != original, f"{task.name} did not change anything"
         for old, new in task.seed:
             assert new in seeded and old not in seeded
         fam.solve(task, root)
-        assert (root / task.file).read_text(encoding="utf-8") == original, f"{task.name} did not restore the file"
+        assert (root / task.file).read_text(encoding='utf-8') == original, f"{task.name} did not restore the file"
 
 
 def test_the_prompt_does_not_say_where_the_break_is():
@@ -34,9 +34,9 @@ def test_the_family_grades_on_the_full_suite_not_a_targeted_run():
 
 
 def test_materialise_leaves_the_repository_untouched(tmp_path):
-    before = (ROOT / fam.L1.file).read_text(encoding="utf-8")
+    before = (ROOT / fam.L1.file).read_text(encoding='utf-8')
     fam.materialise(fam.L1, tmp_path / "copy")
-    assert (ROOT / fam.L1.file).read_text(encoding="utf-8") == before
+    assert (ROOT / fam.L1.file).read_text(encoding='utf-8') == before
 
 
 def test_the_task_family_copies_the_tree_under_test():

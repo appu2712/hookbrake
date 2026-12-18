@@ -39,7 +39,7 @@ def test_a_dry_run_spends_nothing_and_still_writes_the_ten_rows(tmp_path):
     code = canary.main(["--host", str(tmp_path / "codex-that-does-not-exist"), "--out", str(tmp_path / "out"),
                         "--dry-run"])
     assert code == 0
-    rows = [json.loads(line) for line in (tmp_path / "out" / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
+    rows = [json.loads(line) for line in (tmp_path / "out" / "runs.jsonl").read_text(encoding='utf-8').splitlines()]
     assert len(rows) == 10
     assert all(r["tokens"] is None for r in rows), "a dry run must not claim a token figure"
     assert all("no host call" in r["note"] for r in rows)

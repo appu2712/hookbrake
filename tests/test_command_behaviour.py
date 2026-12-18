@@ -89,11 +89,11 @@ def test_install_writes_hook_entries_and_uninstall_removes_them(tmp_path):
         code, _out, err = _run(["install", "--claude"], tmp_path)
         assert code == 0, err
         assert settings.exists(), "install wrote no settings file"
-        text = settings.read_text(encoding="utf-8")
+        text = settings.read_text(encoding='utf-8')
         assert "hookbrake" in text and "PostToolUse" in text
         code, _out, err = _run(["install", "--claude", "--uninstall"], tmp_path)
         assert code == 0, err
-        after = settings.read_text(encoding="utf-8") if settings.exists() else "{}"
+        after = settings.read_text(encoding='utf-8') if settings.exists() else "{}"
         assert "hookbrake" not in after, after
 
 

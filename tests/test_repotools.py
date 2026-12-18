@@ -61,7 +61,7 @@ def test_symbol_search_is_bounded_and_offers_a_cursor(repo):
 def test_a_symbol_read_is_byte_exact_against_a_native_read(repo):
     sym = rt.symbol_search(repo, "Thing", kind="class").items[0]
     result = rt.read_symbol(repo, sym.path, sym.line, sym.end_line)
-    native = "\n".join((repo / sym.path).read_text(encoding="utf-8").splitlines()[sym.line - 1:sym.end_line]) + "\n"
+    native = "\n".join((repo / sym.path).read_text(encoding='utf-8').splitlines()[sym.line - 1:sym.end_line]) + "\n"
     assert result.items[0] == native
     assert result.provenance[0].freshness == rt.VERIFIED_NOW
     assert len(result.provenance[0].content_hash) == 64

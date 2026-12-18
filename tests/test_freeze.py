@@ -16,7 +16,7 @@ TOOLS = ["run_command", "read_file", "write_file"]
 def captured(**over):
     kwargs = dict(commit="abc123", host="antigravity", host_version="1.6.0", model="m-1",
                   model_source="pinned-by-argument", tasks=bench_adaptive.TASKS,
-                  grading_source=(ROOT / "src" / "hookbrake" / "bench_adaptive.py").read_text(encoding="utf-8"),
+                  grading_source=(ROOT / "src" / "hookbrake" / "bench_adaptive.py").read_text(encoding='utf-8'),
                   methodology="three pairs per task, native then hookbrake, graded by the task's own runner",
                   tool_inventory=TOOLS)
     kwargs.update(over)

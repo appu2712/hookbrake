@@ -43,7 +43,7 @@ def fixing_transport(workspace: Path):
         for rel, content in task.fix:
             (workspace / rel).write_text(content, encoding="utf-8")
         calc = workspace / "app" / "calc.py"
-        text = calc.read_text(encoding="utf-8").replace("int(part * 100 / total)", "math.ceil(part * 100 / total)")
+        text = calc.read_text(encoding='utf-8').replace("int(part * 100 / total)", "math.ceil(part * 100 / total)")
         calc.write_text("import math\n" + text, encoding="utf-8")
         return result_event()
     return transport

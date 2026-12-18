@@ -17,7 +17,7 @@ FIX = Path(__file__).resolve().parent / "fixtures"
 
 
 def load(name):
-    return (FIX / name).read_text(encoding="utf-8")
+    return (FIX / name).read_text(encoding='utf-8')
 
 
 class TestRealOutputs(unittest.TestCase):

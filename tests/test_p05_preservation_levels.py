@@ -18,7 +18,7 @@ LEVELS = {candidate.LEXICAL, candidate.ARTIFACT, candidate.DIAGNOSTIC, candidate
 
 
 def _rows():
-    text = DOC.read_text(encoding="utf-8")
+    text = DOC.read_text(encoding='utf-8')
     rows = {}
     for line in text.splitlines():
         if not line.startswith("| `"):

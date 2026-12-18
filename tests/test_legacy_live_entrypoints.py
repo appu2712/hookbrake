@@ -59,5 +59,5 @@ def test_dry_run_paths_still_plan_without_a_host(no_host, capsys, tmp_path):
     assert "multi-build-log" in out and "estimate_total" in out
     import p13_canary
     assert p13_canary.main(["--host", "/bin/true", "--out", str(tmp_path / "runs"), "--dry-run"]) == 0
-    rows = [json.loads(line) for line in (tmp_path / "runs" / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
+    rows = [json.loads(line) for line in (tmp_path / "runs" / "runs.jsonl").read_text(encoding='utf-8').splitlines()]
     assert rows and all(r["tokens"] is None for r in rows)

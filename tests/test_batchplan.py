@@ -123,7 +123,7 @@ def test_a_node_that_depends_on_another_is_not_grouped_ahead_of_it():
 
 def test_the_plan_never_builds_a_shell_string():
     """By construction: the module imports no shell and joins nothing into a command."""
-    source = (ROOT / "src" / "hookbrake" / "batchplan.py").read_text(encoding="utf-8")
+    source = (ROOT / "src" / "hookbrake" / "batchplan.py").read_text(encoding='utf-8')
     for forbidden in ("subprocess", "os.system", "shell=True", "popen", "shlex"):
         assert forbidden not in source, f"batchplan must not reach a shell: found {forbidden}"
 

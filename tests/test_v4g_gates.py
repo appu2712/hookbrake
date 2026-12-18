@@ -102,7 +102,7 @@ def test_switches_evidence_file_written(tmp_path):
     _run_spew(tmp_path, 30000)
     files = list((tmp_path / "hb").glob("switches-*.json"))
     assert files, "switches-*.json missing"
-    rec = json.loads(files[0].read_text(encoding="utf-8"))
+    rec = json.loads(files[0].read_text(encoding='utf-8'))
     # schema matches the original v4g's per-run evidence files
     assert rec["wrap_mode"] == "stream" and rec["compact_threshold_chars"] == 12000
     assert rec["stream_digest"] is True and rec["digest_gate"] == "profit"

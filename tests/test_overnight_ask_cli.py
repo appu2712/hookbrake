@@ -31,7 +31,7 @@ def test_real_ask_definition_and_freshness(product):
     root, run, fixture = product
     result = run('ask', 'where is resolve_target defined')
     assert result.returncode == 0 and 'definition pkg/core.py:4:' in result.stdout
-    assert {str(p.relative_to(root)): p.read_text(encoding="utf-8") for p in root.rglob('*') if p.is_file()} == fixture
+    assert {str(p.relative_to(root)): p.read_text(encoding='utf-8') for p in root.rglob('*') if p.is_file()} == fixture
     (root / 'pkg/core.py').write_text('\n' + fixture['pkg/core.py'])
     result = run('ask', 'where is resolve_target defined')
     assert result.returncode == 0 and 'definition pkg/core.py:5:' in result.stdout

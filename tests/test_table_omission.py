@@ -20,9 +20,9 @@ from hookbrake.compactor import compact_output, table_like, table_row_like  # no
 from hookbrake.retrieval import read as read_handle, search_dirs  # noqa: E402
 
 FIXTURES = ROOT / "tests" / "fixtures"
-PS = (FIXTURES / "holdout2" / "table_ps_aux.txt").read_text(encoding="utf-8")
-PODS = (FIXTURES / "holdout2" / "table_kubectl_pods.txt").read_text(encoding="utf-8")
-LOG = (FIXTURES / "noisy_pytest_1fail59pass.txt").read_text(encoding="utf-8")
+PS = (FIXTURES / "holdout2" / "table_ps_aux.txt").read_text(encoding='utf-8')
+PODS = (FIXTURES / "holdout2" / "table_kubectl_pods.txt").read_text(encoding='utf-8')
+LOG = (FIXTURES / "noisy_pytest_1fail59pass.txt").read_text(encoding='utf-8')
 STATED = re.compile(r"\[hookbrake: (\d+) of (\d+) table rows left out of this view; all recoverable with handle (hb-[0-9a-f]+)\]")
 
 

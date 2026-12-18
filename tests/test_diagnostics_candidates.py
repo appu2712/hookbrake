@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from hookbrake import candidate as cand  # noqa: E402
 
 FIXTURES = ROOT / "tests" / "fixtures"
-LOG = (FIXTURES / "noisy_pytest_1fail59pass.txt").read_text(encoding="utf-8")
+LOG = (FIXTURES / "noisy_pytest_1fail59pass.txt").read_text(encoding='utf-8')
 
 
 def _stored(tmp_path):
@@ -44,7 +44,7 @@ def test_a_handle_with_no_stored_artifact_is_not_a_recovery_route(tmp_path):
 def test_the_index_is_not_offered_and_the_reason_is_recorded():
     names = [i.name for i in cand.diagnostics_candidates(LOG)]
     assert "diagnostics-indexed" not in names
-    doc = (ROOT / "docs" / "audit" / "preservation-levels.md").read_text(encoding="utf-8")
+    doc = (ROOT / "docs" / "audit" / "preservation-levels.md").read_text(encoding='utf-8')
     assert "not enabled" in doc and "2,746" in doc, "the recorded loss must stay in the preservation table"
 
 

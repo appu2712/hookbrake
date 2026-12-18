@@ -65,7 +65,7 @@ def test_C10_a_write_arriving_during_a_trim_survives(tmp_path, monkeypatch):
     latency.record(home, "post_tool", _time.perf_counter(), "concurrent")
     trimmer.join()
 
-    text = log.read_text(encoding="utf-8")
+    text = log.read_text(encoding='utf-8')
     assert "concurrent" in text, "a write that arrived during the trim was lost"
 
 

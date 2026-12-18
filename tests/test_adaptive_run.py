@@ -39,7 +39,7 @@ for task in bench_adaptive.TASKS:
 # point of the task. The fake host solves it completely so the judge has a real success to grade.
 if (workspace / "app" / "calc.py").exists():
     calc = workspace / "app" / "calc.py"
-    text = calc.read_text(encoding="utf-8")
+    text = calc.read_text(encoding='utf-8')
     text = text.replace("int(part * 100 / total)", "math.ceil(part * 100 / total)")
     calc.write_text("import math\\n" + text, encoding="utf-8")
 hooked = (workspace / ".agents" / "hooks.json").exists()
@@ -75,7 +75,7 @@ def test_a_finished_attempt_workspace_is_never_overwritten(tmp_path):
     with pytest.raises(SystemExit) as excinfo:
         run.materialise(task, root, arm="native")
     assert "refusing to overwrite" in str(excinfo.value)
-    assert marker.read_text(encoding="utf-8") == "# the arm's work\n", "evidence must survive a second invocation"
+    assert marker.read_text(encoding='utf-8') == "# the arm's work\n", "evidence must survive a second invocation"
     run.materialise(task, tmp_path / "pristine", arm="native", fresh=True)
 
 
@@ -116,7 +116,7 @@ def test_a_pinned_model_is_frozen_into_the_plan_and_passed_on_every_session(tmp_
     work = tmp_path / "work"
     out = run.run_canary(host, work, model="gemini-4-hydrogen-high")
     assert out == {"model": "gemini-4-hydrogen-high", "sessions": 2, "pinned": True}
-    assert (work / "model.txt").read_text(encoding="utf-8").strip() == "gemini-4-hydrogen-high"
+    assert (work / "model.txt").read_text(encoding='utf-8').strip() == "gemini-4-hydrogen-high"
     import sqlite3
 
     rows = sqlite3.connect(str(work / "canary.db")).execute("SELECT status FROM attempt").fetchall()
@@ -129,7 +129,7 @@ def test_canary_writes_the_discovered_model_and_two_reconciled_attempts(tmp_path
     work = tmp_path / "work"
     out = run.run_canary(host, work)
     assert out == {"model": "fake-model-7", "sessions": 2, "pinned": False}
-    assert (work / "model.txt").read_text(encoding="utf-8").strip() == "fake-model-7"
+    assert (work / "model.txt").read_text(encoding='utf-8').strip() == "fake-model-7"
     import sqlite3
 
     rows = sqlite3.connect(str(work / "canary.db")).execute(
@@ -170,7 +170,7 @@ def test_a_staged_run_resumes_where_the_ledger_stopped(tmp_path, monkeypatch):
     assert second["sessions"] == 12, second["sessions"]
     assert second["total_sessions"] == 20, second["total_sessions"]
     assert [r["number"] for r in second["results"]] == list(range(9, 21))
-    summary = run.summarise(json.loads((work / "progress.json").read_text(encoding="utf-8")))
+    summary = run.summarise(json.loads((work / "progress.json").read_text(encoding='utf-8')))
     assert summary["pairs"] == 9
 
 

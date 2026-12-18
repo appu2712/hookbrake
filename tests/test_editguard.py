@@ -78,7 +78,7 @@ def test_fire_log(tmp_path, monkeypatch):
     monkeypatch.setenv("HOOKBRAKE_GUARD_LOG", str(f))
     log_fire("s1", "HookBrake notice: this patch edits a, a test file or test helper. x")
     log_fire("s1", "")
-    assert f.read_text(encoding="utf-8").count("kind=test-file") == 1
+    assert f.read_text(encoding='utf-8').count("kind=test-file") == 1
     monkeypatch.setenv("HOOKBRAKE_GUARD_LOG", str(tmp_path / "no" / "dir" / "g.log"))
     log_fire("s1", "x")  # must not raise
 
@@ -87,15 +87,15 @@ def test_full_mode_installs_both_entries(tmp_path, monkeypatch):
     monkeypatch.setenv("HOOKBRAKE_CODEX_MODE", "full")
     f = tmp_path / ".codex" / "hooks.json"
     _upsert_codex(f)
-    data = json.loads(f.read_text(encoding="utf-8"))
+    data = json.loads(f.read_text(encoding='utf-8'))
     assert sorted(g["matcher"] for g in data["hooks"]["PreToolUse"]) == ["Bash", "apply_patch"]
     monkeypatch.setenv("HOOKBRAKE_CODEX_MODE", "guard")
     _upsert_codex(f)
-    data = json.loads(f.read_text(encoding="utf-8"))
+    data = json.loads(f.read_text(encoding='utf-8'))
     assert [g["matcher"] for g in data["hooks"]["PreToolUse"]] == ["apply_patch"]
     monkeypatch.delenv("HOOKBRAKE_CODEX_MODE")
     _upsert_codex(f)
-    assert [g["matcher"] for g in json.loads(f.read_text(encoding="utf-8"))["hooks"]["PreToolUse"]] == ["Bash"]
+    assert [g["matcher"] for g in json.loads(f.read_text(encoding='utf-8'))["hooks"]["PreToolUse"]] == ["Bash"]
 
 def test_full_mode_rewrites_bash_and_guards_patch(tmp_path):
     env = dict(os.environ, HOOKBRAKE_CODEX_MODE="full", HOME=str(tmp_path), USERPROFILE=str(tmp_path), XDG_DATA_HOME=str(tmp_path), LOCALAPPDATA=str(tmp_path))

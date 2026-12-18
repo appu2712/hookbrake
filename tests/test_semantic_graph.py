@@ -29,7 +29,7 @@ collected 2 items
 _TAIL = """=========================== short test summary info ============================
 ========================= 1 failed, 1 passed in 0.12s =========================
 """
-_REAL = (ROOT / "tests" / "fixtures" / "noisy_pytest_1fail59pass.txt").read_text(encoding="utf-8")
+_REAL = (ROOT / "tests" / "fixtures" / "noisy_pytest_1fail59pass.txt").read_text(encoding='utf-8')
 #: Two stored outputs that share a failing identity: the same log, and the same log with one line changed.
 FAIL_A = _REAL
 FAIL_B = _REAL.replace("test session starts", "test session starts (re-run)")
@@ -112,7 +112,7 @@ def test_no_local_path_reaches_the_graph(tmp_path):
 
 
 def test_a_log_whose_events_carry_a_location_gets_file_nodes(tmp_path):
-    text = (ROOT / "tests" / "fixtures" / "long_traceback.txt").read_text(encoding="utf-8")
+    text = (ROOT / "tests" / "fixtures" / "long_traceback.txt").read_text(encoding='utf-8')
     p = tmp_path / "trace.log"
     p.write_text(text, encoding="utf-8")
     index_artifact(tmp_path, "hb-dddddddddddd", p, text, session_id="s1", command="pytest",

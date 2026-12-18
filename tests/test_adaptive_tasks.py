@@ -39,7 +39,7 @@ def test_the_second_defect_does_not_exist_until_the_first_is_fixed(tmp_path):
         "the masked failure must not be visible in the first observation, or a script could be written with it in hand")
     # Repair the first defect only, by hand: the point of the fixture is that the second one is invisible until then.
     calc = root / "app" / "calc.py"
-    calc.write_text(calc.read_text(encoding="utf-8").replace(
+    calc.write_text(calc.read_text(encoding='utf-8').replace(
         "    return a / b", "    if b == 0:\n        raise ValueError('division by zero')\n    return a / b"),
         encoding="utf-8")
     second = run_suite(root)

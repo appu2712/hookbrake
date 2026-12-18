@@ -41,7 +41,7 @@ def _wrap(home: Path, command: str) -> subprocess.CompletedProcess:
 def test_no_raw_secret_reaches_any_stored_file(tmp_path):
     home = _home(tmp_path, "store")
     capture = tmp_path / "with-secret.log"
-    capture.write_text(FIXTURE.read_text(encoding="utf-8") + f"token {AWS_EXAMPLE}\n", encoding="utf-8")
+    capture.write_text(FIXTURE.read_text(encoding='utf-8') + f"token {AWS_EXAMPLE}\n", encoding="utf-8")
     out = _wrap(home, f"cat {capture}")
     assert out.returncode == 0, out.stderr
     stored = [p for p in home.rglob("*") if p.is_file()]

@@ -16,7 +16,7 @@ SYNTHETIC = ROOT / "tests" / "fixtures" / "traces" / "synthetic.jsonl"
 
 
 def _report():
-    return ef.analyse(ef.parse_corpus(SYNTHETIC.read_text(encoding="utf-8").splitlines()))
+    return ef.analyse(ef.parse_corpus(SYNTHETIC.read_text(encoding='utf-8').splitlines()))
 
 
 def test_the_synthetic_trace_is_classified_the_way_it_was_built():
@@ -68,13 +68,13 @@ def test_an_empty_trace_is_not_a_crash_and_not_a_claim():
 
 
 def test_the_committed_report_matches_a_fresh_generation():
-    committed = report.DOC.read_text(encoding="utf-8")
+    committed = report.DOC.read_text(encoding='utf-8')
     assert committed == report.render(), (
         "docs/audit/p08-efficiency-traces.md is stale: run `python tools/p08_efficiency.py --write`")
 
 
 def test_the_report_labels_its_numbers_as_modelled_and_names_the_live_gap():
-    text = report.DOC.read_text(encoding="utf-8")
+    text = report.DOC.read_text(encoding='utf-8')
     assert "Modelled, not measured" in text
     assert "BLOCKED" in text
     assert "Not a token or latency saving" in text

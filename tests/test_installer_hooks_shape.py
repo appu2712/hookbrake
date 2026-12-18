@@ -30,7 +30,7 @@ class TestInstallerHooksShape(unittest.TestCase):
                     self.assertEqual(rc, 1)
                     self.assertIn("'hooks'", err)
                     self.assertNotIn("Traceback", err)
-                    self.assertEqual(f.read_text(encoding="utf-8"), original)
+                    self.assertEqual(f.read_text(encoding='utf-8'), original)
 
     def test_object_hooks_still_installs(self):
         with tempfile.TemporaryDirectory() as home:
@@ -39,7 +39,7 @@ class TestInstallerHooksShape(unittest.TestCase):
             f.write_text(json.dumps({"hooks": {}, "model": "m"}), encoding="utf-8")
             rc, _out, _err = self._run(home, "install", "--claude")
             self.assertEqual(rc, 0)
-            data = json.loads(f.read_text(encoding="utf-8"))
+            data = json.loads(f.read_text(encoding='utf-8'))
             self.assertEqual(data["model"], "m")
             self.assertIn("PreToolUse", data["hooks"])
 

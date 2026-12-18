@@ -46,7 +46,7 @@ def test_concurrent_writers_do_not_lose_or_split_records(tmp_path):
     for tag in range(writers):
         assert _record_worker(str(tmp_path), tag, per_writer) == 0
     path = tmp_path / "latency.log"
-    lines = [ln for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    lines = [ln for ln in path.read_text(encoding='utf-8').splitlines() if ln.strip()]
     assert len(lines) == writers * per_writer, f"{len(lines)} lines for {writers * per_writer} records"
     for line in lines:
         parts = line.split()
@@ -75,7 +75,7 @@ def test_the_lock_is_a_no_op_without_fcntl_and_still_appends_whole_lines(tmp_pat
     monkeypatch.setattr("builtins.__import__", _no_fcntl)
     latency.record(tmp_path, "pre_tool", time.time(), outcome="no-fcntl")
     monkeypatch.undo()
-    lines = [ln for ln in (tmp_path / "latency.log").read_text(encoding="utf-8").splitlines() if ln.strip()]
+    lines = [ln for ln in (tmp_path / "latency.log").read_text(encoding='utf-8').splitlines() if ln.strip()]
     assert lines and lines[-1].endswith("no-fcntl"), lines
 
 
@@ -244,5 +244,5 @@ def test_a_platform_without_either_lock_still_records(tmp_path, monkeypatch):
 
     monkeypatch.setitem(_sys.modules, "msvcrt", None)  # `import msvcrt` raises ImportError
     latency.record(tmp_path, "pre_tool", time.time(), outcome="no-lock")
-    lines = [ln for ln in (tmp_path / "latency.log").read_text(encoding="utf-8").splitlines() if ln.strip()]
+    lines = [ln for ln in (tmp_path / "latency.log").read_text(encoding='utf-8').splitlines() if ln.strip()]
     assert lines[-1].endswith("no-lock")

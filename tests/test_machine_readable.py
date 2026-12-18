@@ -23,8 +23,8 @@ from hookbrake.compactor import compact_output, machine_readable  # noqa: E402
 from hookbrake.config import HookBrakeConfig  # noqa: E402
 
 HOLDOUT2 = ROOT / "tests" / "fixtures" / "holdout2"
-ISSUES = (HOLDOUT2 / "json_github_issues.json").read_text(encoding="utf-8")
-AUDIT = (HOLDOUT2 / "json_npm_audit.json").read_text(encoding="utf-8")
+ISSUES = (HOLDOUT2 / "json_github_issues.json").read_text(encoding='utf-8')
+AUDIT = (HOLDOUT2 / "json_npm_audit.json").read_text(encoding='utf-8')
 
 
 def _pretty(obj) -> str:
@@ -61,7 +61,7 @@ def test_both_cohort2_json_fixtures_stay_parseable(tmp_path):
 
 # -- negative control ----------------------------------------------------------------------------------------------
 def test_a_log_payload_is_not_treated_as_machine_readable(tmp_path):
-    log = (ROOT / "tests" / "fixtures" / "noisy_pytest_1fail59pass.txt").read_text(encoding="utf-8")
+    log = (ROOT / "tests" / "fixtures" / "noisy_pytest_1fail59pass.txt").read_text(encoding='utf-8')
     assert machine_readable(log) is None
     res = compact_output(log, threshold_chars=4000, artifacts_dir=tmp_path, shapes=True)
     assert res.strategy != "json_whitespace"
@@ -153,4 +153,4 @@ def test_the_failed_cohort_evidence_is_unchanged():
     import make_holdout_cohort as gen
 
     for name, fn in gen.FILES.items():
-        assert (gen.OUT / name).read_text(encoding="utf-8") == fn(), name
+        assert (gen.OUT / name).read_text(encoding='utf-8') == fn(), name

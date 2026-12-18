@@ -22,7 +22,7 @@ FAILED TestBudget
 
 
 def test_the_gate_counts_shapes_from_the_raw_text_not_from_the_parser():
-    inv = cp.inventory(GO_FILE.read_text(encoding="utf-8"))
+    inv = cp.inventory(GO_FILE.read_text(encoding='utf-8'))
     # 45 Go build diagnostics plus the two test-failure detail lines, which carry the same shape and are equally real.
     assert inv.by_class[cp.CLASS_COMPILER_LOCATION] == 47, inv.by_class
     assert sum(1 for line in inv.lines[cp.CLASS_COMPILER_LOCATION] if "unused variable" in line) == 45
@@ -30,21 +30,21 @@ def test_the_gate_counts_shapes_from_the_raw_text_not_from_the_parser():
 
 
 def test_the_cohort5_payload_is_incomplete_and_the_native_output_stands():
-    verdict = cp.assess(GO_FILE.read_text(encoding="utf-8"), GO_PAYLOAD, parser="go")
+    verdict = cp.assess(GO_FILE.read_text(encoding='utf-8'), GO_PAYLOAD, parser="go")
     assert verdict.status == cp.INCOMPLETE
     assert verdict.allows_optimization is False
     assert "45" in verdict.reason or "diagnostic line" in verdict.reason
 
 
 def test_a_payload_that_states_how_many_it_left_out_is_complete():
-    original = GO_FILE.read_text(encoding="utf-8")
+    original = GO_FILE.read_text(encoding='utf-8')
     payload = GO_PAYLOAD + "\n[hookbrake: 47 diagnostic facts left out of this view; all recoverable]\n"
     verdict = cp.assess(original, payload)
     assert verdict.status == cp.COMPLETE and verdict.allows_optimization is True
 
 
 def test_a_stated_count_that_does_not_cover_the_loss_does_not_pass():
-    original = GO_FILE.read_text(encoding="utf-8")
+    original = GO_FILE.read_text(encoding='utf-8')
     payload = GO_PAYLOAD + "\n[hookbrake: 3 diagnostic facts left out of this view]\n"
     assert cp.assess(original, payload).status == cp.INCOMPLETE
 
@@ -90,7 +90,7 @@ def test_a_multiline_error_is_counted_once_per_diagnostic_line():
 
 
 def test_the_audit_reports_unverifiable_claims_and_unclaimed_classes():
-    rows = {r["parser"]: r for r in cp.audit({"go-test": GO_FILE.read_text(encoding="utf-8")})}
+    rows = {r["parser"]: r for r in cp.audit({"go-test": GO_FILE.read_text(encoding='utf-8')})}
     assert rows["go-test"]["claims"] and rows["go-test"]["gate_can_see"]
     assert all(isinstance(r["unverifiable_claims"], tuple) for r in rows.values())
 
@@ -108,7 +108,7 @@ def test_the_gate_is_wired_into_the_candidate_offering_not_only_available(tmp_pa
     from hookbrake import candidate as cand
     from hookbrake import compactor
 
-    original = GO_FILE.read_text(encoding="utf-8")
+    original = GO_FILE.read_text(encoding='utf-8')
     assert cp.assess(original, GO_PAYLOAD).status == cp.INCOMPLETE
     assert cp.assess(original, GO_PAYLOAD).missing, "the cohort 5 payload must still be short of the build diagnostics"
 

@@ -118,7 +118,7 @@ def test_compact_output_with_would_grow_line(tmp_path: Path):
     assert r.final_chars < r.original_chars
     assert "x" * 410 in r.text
     assert r.artifact_path is not None
-    assert Path(r.artifact_path).read_text(encoding="utf-8") == text
+    assert Path(r.artifact_path).read_text(encoding='utf-8') == text
 
 # unittest discovery collects only TestCase classes; expose the module-level
 # pytest-style functions above to `python -m unittest discover` via the

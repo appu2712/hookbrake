@@ -56,7 +56,7 @@ def test_a_handle_that_does_not_resolve_fails_loudly_with_a_reason(tmp_path):
 
 def test_two_different_payloads_never_share_a_recovery_handle(tmp_path):
     env = _env(tmp_path)
-    base = FIXTURE.read_text(encoding="utf-8")
+    base = FIXTURE.read_text(encoding='utf-8')
     handles = []
     for name, failing in (("a", "test_alpha_case"), ("b", "test_beta_case")):
         target = tmp_path / f"{name}.log"

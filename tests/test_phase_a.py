@@ -174,14 +174,14 @@ def test_phase_a_rotate_refuses_a_corrupted_chain(tmp_path):
     for i in range(3):
         actionlog.append(home, session="s", tool="Bash", summary=f"cmd{i}", decision="allow", rule="")
     path = actionlog.log_path(home)
-    lines = path.read_text(encoding="utf-8").splitlines()
+    lines = path.read_text(encoding='utf-8').splitlines()
     rec = json.loads(lines[1]); rec["summary"] = "TAMPERED"; lines[1] = json.dumps(rec)
     path.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
-    before = path.read_text(encoding="utf-8")
+    before = path.read_text(encoding='utf-8')
     res = actionlog.rotate(home)
     assert res["rotated"] is False
     assert res["reason"]
-    assert path.read_text(encoding="utf-8") == before
+    assert path.read_text(encoding='utf-8') == before
     assert actionlog.verify(home)["ok"] is False
 
 

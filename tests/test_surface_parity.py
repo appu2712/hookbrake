@@ -79,7 +79,7 @@ def test_the_hook_delivers_the_same_payload_as_the_standalone_command(tmp_path):
     """The envelope is the documented difference; the payload inside it is not allowed to differ."""
     env = _env(tmp_path / "home")
     event = {"hook_event_name": "PostToolUse", "session_id": "parity-1", "tool_name": "Bash",
-             "tool_response": {"stdout": FIXTURE.read_text(encoding="utf-8"), "stderr": "", "exitCode": 1},
+             "tool_response": {"stdout": FIXTURE.read_text(encoding='utf-8'), "stderr": "", "exitCode": 1},
              "cwd": str(tmp_path)}
     hook = _run(["hook"], env, input=json.dumps(event))
     standalone = _run(["compact", str(FIXTURE), "--save-artifacts", "--json"], env)

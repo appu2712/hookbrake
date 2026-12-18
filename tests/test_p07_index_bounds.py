@@ -85,6 +85,6 @@ def test_the_index_does_not_touch_native_reads():
     """The module is an index; it must not sit on the path of an ordinary file read."""
     import subprocess
 
-    src = Path(repoindex.__file__).read_text(encoding="utf-8")
+    src = Path(repoindex.__file__).read_text(encoding='utf-8')
     assert "compact_output" not in src, "the index module reached into the compaction path"
     assert "run_wrapped_command" not in src, "the index module reached into the wrapper path"

@@ -39,7 +39,7 @@ class TestWrapRecovery(unittest.TestCase):
             # "handle" since the sixth directive; the handle route has its own coverage in test_artifact_retrieval.
             (home / "config.toml").write_text('recovery_pointer = "path"\n', encoding="utf-8")
             fixture = FIX / "noisy_pytest_1fail59pass.txt"
-            expected_raw = fixture.read_text(encoding="utf-8") + f"export key={CANARY}\n"
+            expected_raw = fixture.read_text(encoding='utf-8') + f"export key={CANARY}\n"
             self.assertGreater(len(expected_raw), 4_000)  # compaction must fire
             cmdfile = Path(d) / "cmd.sh"
             cmdfile.write_text(f"cat '{fixture}'\necho 'export key={CANARY}'\n", encoding="utf-8")
@@ -65,7 +65,7 @@ class TestWrapRecovery(unittest.TestCase):
             self.assertEqual(raw_path.parent, home / "artifacts")
             if os.name == "posix":  # mode bits are POSIX-only; skip elsewhere
                 self.assertEqual(stat.S_IMODE(raw_path.stat().st_mode), 0o600)
-            recovered = raw_path.read_text(encoding="utf-8")
+            recovered = raw_path.read_text(encoding='utf-8')
             # redacted value is not recoverable, by design
             self.assertNotIn(CANARY, recovered)
             token = TOKEN_RE.search(recovered)

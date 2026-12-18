@@ -33,7 +33,7 @@ def test_every_parser_has_its_own_sample():
 
 
 def test_the_committed_audit_document_matches_a_fresh_generation():
-    committed = audit.DOC.read_text(encoding="utf-8")
+    committed = audit.DOC.read_text(encoding='utf-8')
     assert committed == audit.render(), (
         "docs/audit/item1-parser-audit.md is stale: run `python tools/build_item1_audit.py --write`")
 
@@ -55,7 +55,7 @@ def test_go_build_diagnostics_are_extracted_and_go_compression_returns(tmp_path)
     from hookbrake import compactor
     from hookbrake.parsers import parse
 
-    cohort = (ROOT / "tests" / "fixtures" / "holdout5" / "go_test_failures.txt").read_text(encoding="utf-8")
+    cohort = (ROOT / "tests" / "fixtures" / "holdout5" / "go_test_failures.txt").read_text(encoding='utf-8')
     result = parse(cohort)
     kinds = [e.kind for e in result.events]
     assert kinds.count("compile_error") == 45, kinds

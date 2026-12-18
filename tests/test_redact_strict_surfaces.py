@@ -121,7 +121,7 @@ class CompactArtifactStrict(unittest.TestCase):
         assert proc.returncode == 0, proc.stderr[:300]
         artifacts = list((home / "artifacts").glob("*"))
         self.assertEqual(len(artifacts), 1, "expected exactly one saved artifact")
-        return proc.stdout, artifacts[0].read_text(encoding="utf-8")
+        return proc.stdout, artifacts[0].read_text(encoding='utf-8')
 
     def test_compact_artifact_strict_config_redacts(self):
         home = _make_home("strict_policy = true\ndigest_min_chars = 0\n")

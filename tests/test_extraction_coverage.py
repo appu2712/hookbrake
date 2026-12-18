@@ -80,7 +80,7 @@ def test_a_payload_that_is_not_a_diagnostic_payload_is_not_consulted():
 
 
 def test_the_gate_does_not_block_the_payloads_it_handles_well():
-    log = (ROOT / "tests" / "fixtures" / "noisy_pytest_1fail59pass.txt").read_text(encoding="utf-8")
+    log = (ROOT / "tests" / "fixtures" / "noisy_pytest_1fail59pass.txt").read_text(encoding='utf-8')
     from hookbrake import diagnostics
 
     render = [p for n, p in diagnostics.candidates(log) if n == "diagnostics-events"][0]
@@ -130,7 +130,7 @@ FAILED TestBudget
 
 def test_the_gate_refuses_the_cohort5_payload_that_shipped_45_errors_short():
     """The regression fixture the supervisor asked for: the exact payload cohort 5 emitted must now be refused."""
-    original = GO_FILE.read_text(encoding="utf-8")
+    original = GO_FILE.read_text(encoding='utf-8')
     ok, reason = gate(original, GO_PAYLOAD_THAT_SHIPPED)
     assert ok is False, "the payload that dropped 45 Go compile errors must not pass the gate"
     assert "build diagnostic" in reason
@@ -147,7 +147,7 @@ def test_the_gate_defends_build_diagnostics_as_a_category_not_as_a_go_case():
 
 
 def test_a_render_that_states_how_many_it_left_out_passes():
-    original = GO_FILE.read_text(encoding="utf-8")
+    original = GO_FILE.read_text(encoding='utf-8')
     stated = GO_PAYLOAD_THAT_SHIPPED + ("\n[hookbrake: 45 diagnostic facts left out of this view; all recoverable "
                                         "from the stored original named above]\n")
     ok, reason = gate(original, stated)

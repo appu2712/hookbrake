@@ -33,7 +33,7 @@ def _wrap(tmp_path: Path, name: str, target: Path) -> subprocess.CompletedProces
 
 def _capture(tmp_path: Path) -> Path:
     target = tmp_path / "with-secret.log"
-    target.write_text(FIXTURE.read_text(encoding="utf-8") + f"token {AWS_EXAMPLE}\n", encoding="utf-8")
+    target.write_text(FIXTURE.read_text(encoding='utf-8') + f"token {AWS_EXAMPLE}\n", encoding="utf-8")
     return target
 
 

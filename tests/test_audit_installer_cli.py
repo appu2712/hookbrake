@@ -161,13 +161,13 @@ class TestAuditInstallerAndCLI(unittest.TestCase):
 
             # Second install must not duplicate entries
             install_hooks(claude=True, home_override=home)
-            loaded = json.loads(claude_settings.read_text(encoding="utf-8"))
+            loaded = json.loads(claude_settings.read_text(encoding='utf-8'))
             self.assertEqual(len(loaded["hooks"]["PreToolUse"]), 1)
             self.assertEqual(loaded["theme"], "dark")
 
             # Clean uninstall
             install_hooks(claude=True, uninstall=True, home_override=home)
-            loaded_after = json.loads(claude_settings.read_text(encoding="utf-8"))
+            loaded_after = json.loads(claude_settings.read_text(encoding='utf-8'))
             self.assertNotIn("hooks", loaded_after)
             self.assertEqual(loaded_after["theme"], "dark")
 

@@ -71,7 +71,7 @@ class TestRealOutputInterleavedSecret(unittest.TestCase):
     FIXTURE = Path(__file__).resolve().parent / "fixtures" / "build_gcc_interleaved_canary.txt"
 
     def test_redact_compact_through_real_cli(self):
-        text = self.FIXTURE.read_text(encoding="utf-8")
+        text = self.FIXTURE.read_text(encoding='utf-8')
         self.assertGreater(len(text), 4_000)
         with tempfile.TemporaryDirectory() as d:
             home = Path(d) / "hb-home"
@@ -94,7 +94,7 @@ class TestRealOutputInterleavedSecret(unittest.TestCase):
             self.assertLess(len(p.stdout), len(text))            # compaction fired
             m = re.search(r"raw log: (\S+?)\]?[\r\n]", p.stdout)
             self.assertIsNotNone(m, "recovery pointer missing")
-            self.assertRegex(Path(m.group(1)).read_text(encoding="utf-8"), TOKEN_RE)
+            self.assertRegex(Path(m.group(1)).read_text(encoding='utf-8'), TOKEN_RE)
 
 
 if __name__ == "__main__":

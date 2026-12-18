@@ -152,7 +152,7 @@ def test_retrieval_refuses_a_path_outside_the_artifact_store(tmp_path):
     store.mkdir(parents=True, exist_ok=True)
     outside = tmp_path / "secret.txt"
     outside.write_text("unintended file contents\n", encoding="utf-8")
-    artifacts.index_artifact(store, "hb-outside", outside, outside.read_text(encoding="utf-8"), session_id="s4")
+    artifacts.index_artifact(store, "hb-outside", outside, outside.read_text(encoding='utf-8'), session_id="s4")
     with pytest.raises(artifacts.ArtifactError, match="outside the artifact store"):
         artifacts.retrieve(store, "hb-outside", mode="full")
 
@@ -164,7 +164,7 @@ def test_retrieval_refuses_a_symlink_leading_out_of_the_store(tmp_path):
     outside.write_text("unintended file contents\n", encoding="utf-8")
     link = store / "link.log"
     link.symlink_to(outside)
-    artifacts.index_artifact(store, "hb-link", link, outside.read_text(encoding="utf-8"), session_id="s4")
+    artifacts.index_artifact(store, "hb-link", link, outside.read_text(encoding='utf-8'), session_id="s4")
     with pytest.raises(artifacts.ArtifactError, match="outside the artifact store"):
         artifacts.retrieve(store, "hb-link", mode="full")
 

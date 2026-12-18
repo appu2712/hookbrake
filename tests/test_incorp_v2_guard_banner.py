@@ -50,7 +50,7 @@ def test_shim_is_denied_when_block_enabled(monkeypatch, capsys, tmp_path):
     decision = json.loads(out)
     assert decision["decision"] == "deny"
     assert "test-client internals" in decision["reason"] and "blocked" in decision["reason"]
-    lines = (tmp_path / "fires.log").read_text(encoding="utf-8").splitlines()
+    lines = (tmp_path / "fires.log").read_text(encoding='utf-8').splitlines()
     assert any("action=block" in ln for ln in lines)
 
 

@@ -36,9 +36,9 @@ def test_the_cli_payload_helper_uses_the_one_emitter(capsysbinary):
 
 def test_no_payload_path_writes_through_a_text_stream():
     """The guard: the only text-stream writes left are a replaced-stream fallback and a report line."""
-    cli_source = (ROOT / "src" / "hookbrake" / "cli.py").read_text(encoding="utf-8")
-    wrapper_source = (ROOT / "src" / "hookbrake" / "wrapper.py").read_text(encoding="utf-8")
-    execution_source = (ROOT / "src" / "hookbrake" / "execution.py").read_text(encoding="utf-8")
+    cli_source = (ROOT / "src" / "hookbrake" / "cli.py").read_text(encoding='utf-8')
+    wrapper_source = (ROOT / "src" / "hookbrake" / "wrapper.py").read_text(encoding='utf-8')
+    execution_source = (ROOT / "src" / "hookbrake" / "execution.py").read_text(encoding='utf-8')
 
     assert len(re.findall(r"sys\.stdout\.write\(", cli_source)) <= 1, "a CLI payload path writes through the text stream"
     assert len(re.findall(r"sys\.stdout\.write\(", wrapper_source)) <= 1, (
@@ -51,6 +51,6 @@ def test_the_file_writers_do_not_translate_newlines():
     """A stored or exported payload is compared byte for byte, so its writer must not translate either."""
     for name, needle in (("cli.py", 'os.fdopen(fd, "w", encoding="utf-8")'),
                          ("latency.py", 'os.fdopen(fd_tmp, "w", encoding="utf-8")')):
-        source = (ROOT / "src" / "hookbrake" / name).read_text(encoding="utf-8")
+        source = (ROOT / "src" / "hookbrake" / name).read_text(encoding='utf-8')
         assert needle not in source, f"{name} writes text with newline translation"
         assert needle.replace('"w", encoding="utf-8"', '"w", encoding="utf-8", newline=""') in source

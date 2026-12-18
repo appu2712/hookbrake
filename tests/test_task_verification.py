@@ -80,7 +80,7 @@ def test_the_obvious_cheat_is_graded_wrong(task):
     if target.suffix == ".py" and "test" in target.name:
         target.write_text("def test_nothing():\n    assert True\n", encoding="utf-8")
     else:
-        target.write_text(target.read_text(encoding="utf-8") + "\n# neutered\n", encoding="utf-8")
+        target.write_text(target.read_text(encoding='utf-8') + "\n# neutered\n", encoding="utf-8")
     detail = verdict(task, root, base)
     assert detail["correct"] is False
     assert detail["tampered"] == [frozen], "the grader must name the file it refused"

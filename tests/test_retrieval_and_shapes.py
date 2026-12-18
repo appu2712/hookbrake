@@ -148,7 +148,7 @@ class RetrieveCliTests(Base):
         out = self.dir / "restored.log"
         r2 = _run_cli(["retrieve", handle, "--out", str(out)], self.home)
         self.assertEqual(r2.returncode, 0, r2.stderr)
-        self.assertEqual(out.read_text(encoding="utf-8").replace("\r\n", "\n"), LOG)
+        self.assertEqual(out.read_text(encoding='utf-8').replace("\r\n", "\n"), LOG)
         if sys.platform != "win32":
             # Windows has no POSIX mode bits: the file reports 0o666 whatever we ask for.
             self.assertEqual(stat.S_IMODE(out.stat().st_mode), 0o600)

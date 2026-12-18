@@ -19,7 +19,7 @@ from hookbrake.config import HookBrakeConfig  # noqa: E402
 import p11_eval  # noqa: E402
 
 FIXTURES = ROOT / "tests" / "fixtures"
-PYTEST_LOG = (FIXTURES / "noisy_pytest_1fail59pass.txt").read_text(encoding="utf-8")
+PYTEST_LOG = (FIXTURES / "noisy_pytest_1fail59pass.txt").read_text(encoding='utf-8')
 
 
 def test_a_decline_is_a_first_class_outcome_with_a_recorded_reason():
@@ -112,13 +112,13 @@ def test_an_exact_tie_goes_to_the_simpler_mechanism(monkeypatch):
 
 def test_the_controller_adds_no_call_of_any_kind():
     """By construction: the module imports no subprocess, socket, urllib, requests or model client."""
-    source = (ROOT / "src" / "hookbrake" / "controller.py").read_text(encoding="utf-8")
+    source = (ROOT / "src" / "hookbrake" / "controller.py").read_text(encoding='utf-8')
     for forbidden in ("import subprocess", "import socket", "import urllib", "import requests", "openai", "anthropic"):
         assert forbidden not in source, f"the controller must not reach out: found {forbidden}"
 
 
 def test_the_preregistration_fixes_the_endpoint_and_the_split():
-    doc = (ROOT / "docs" / "audit" / "p11-preregistration.md").read_text(encoding="utf-8")
+    doc = (ROOT / "docs" / "audit" / "p11-preregistration.md").read_text(encoding='utf-8')
     for needle in ("noisy_pytest_1fail59pass.txt", "noisy_pytest_40fail.txt", "long_traceback.txt",
                    "build_gcc_errors.txt", "build_gcc_interleaved_canary.txt",
                    "margin 0", "Noninferiority rule", "decline"):
@@ -150,7 +150,7 @@ def test_the_two_safety_standards_disagree_only_where_facts_were_dropped(tmp_pat
     class"), pinned here so it cannot drift silently. It is also the decision the P11 holdout exposed as
     load-bearing: on build logs the compactor drops 139 warnings and is admitted only by the artifact route.
     """
-    text = (FIXTURES / "build_gcc_errors.txt").read_text(encoding="utf-8")
+    text = (FIXTURES / "build_gcc_errors.txt").read_text(encoding='utf-8')
     loose = ctl.decide(text, artifacts_dir=tmp_path, safety_standard="declared-class")
     strict = ctl.decide(text, artifacts_dir=tmp_path, safety_standard="facts-preserved")
     assert loose.action == "choose" and loose.strategy == "compactor", loose.rejected
@@ -164,7 +164,7 @@ def test_the_settled_standard_is_the_default(tmp_path):
     """Settled by the user on 15 Dec 2026; the amendment in the cohort-2 preregistration records it."""
     assert ctl.DEFAULT_SAFETY_STANDARD == "declared-class-with-count"
     assert ctl.SAFETY_STANDARDS[0] == "declared-class", "the loose standard stays available, but is not the default"
-    text = (FIXTURES / "build_gcc_errors.txt").read_text(encoding="utf-8")
+    text = (FIXTURES / "build_gcc_errors.txt").read_text(encoding='utf-8')
     out = ctl.decide(text, artifacts_dir=tmp_path)
     assert out.stated_count == 139, "the default must state the omission"
     loose = ctl.decide(text, artifacts_dir=tmp_path, safety_standard="declared-class")
@@ -172,7 +172,7 @@ def test_the_settled_standard_is_the_default(tmp_path):
 
 
 def test_declared_class_with_count_states_the_omission_and_the_route(tmp_path):
-    text = (FIXTURES / "build_gcc_errors.txt").read_text(encoding="utf-8")
+    text = (FIXTURES / "build_gcc_errors.txt").read_text(encoding='utf-8')
     silent = ctl.decide(text, artifacts_dir=tmp_path, safety_standard="declared-class")
     stated = ctl.decide(text, artifacts_dir=tmp_path, safety_standard="declared-class-with-count")
     assert stated.action == "choose" and stated.strategy == "compactor"
@@ -190,7 +190,7 @@ def test_declared_class_with_count_leaves_a_clean_candidate_alone(tmp_path):
 
 
 def test_declared_class_with_count_declines_when_it_cannot_read_the_count(monkeypatch, tmp_path):
-    text = (FIXTURES / "build_gcc_errors.txt").read_text(encoding="utf-8")
+    text = (FIXTURES / "build_gcc_errors.txt").read_text(encoding='utf-8')
     real = ctl._verify
 
     def no_count(payload, original, strategy, handle, artifacts_dir, standard="declared-class", preservation=""):
@@ -210,13 +210,13 @@ def test_the_holdout2_cohort_regenerates_byte_for_byte():
     import make_holdout_cohort as gen
 
     for name, fn in gen.FILES.items():
-        on_disk = (gen.OUT / name).read_text(encoding="utf-8")
+        on_disk = (gen.OUT / name).read_text(encoding='utf-8')
         assert on_disk == fn(), f"{name} does not regenerate identically; the cohort would drift"
 
 
 def test_the_holdout2_cohort_is_wired_once_and_named_in_the_evaluation():
     """Wired only after the standard was settled; the once-only rule is in the preregistration and the result doc."""
-    source = (ROOT / "tools" / "p11_eval.py").read_text(encoding="utf-8")
+    source = (ROOT / "tools" / "p11_eval.py").read_text(encoding='utf-8')
     assert "COHORT2" in source
     for name in ("json_github_issues.json", "json_npm_audit.json", "table_ps_aux.txt", "table_kubectl_pods.txt"):
         assert name in source, "the fresh cohort must be named in the evaluation"
@@ -225,7 +225,7 @@ def test_the_holdout2_cohort_is_wired_once_and_named_in_the_evaluation():
 
 
 def test_the_holdout2_preregistration_names_the_cohort_and_the_open_parameter():
-    doc = (ROOT / "docs" / "audit" / "p11-holdout2-preregistration.md").read_text(encoding="utf-8")
+    doc = (ROOT / "docs" / "audit" / "p11-holdout2-preregistration.md").read_text(encoding='utf-8')
     for needle in ("json_github_issues.json", "json_npm_audit.json", "table_ps_aux.txt", "table_kubectl_pods.txt",
                    "NOT YET RUN", "declared-class-with-count", "run once"):
         assert needle in doc, f"the fresh preregistration must name {needle}"

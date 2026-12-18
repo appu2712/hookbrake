@@ -87,7 +87,7 @@ class TestArtifactRetrieval(unittest.TestCase):
             art_id = _make_artifact(home, work, FIX / "noisy_pytest_1fail59pass.txt")
             p = _cli(home, "artifact", art_id, "--full")
             self.assertEqual(p.returncode, 0, p.stderr[:300])
-            self.assertEqual(p.stdout, (FIX / "noisy_pytest_1fail59pass.txt").read_text(encoding="utf-8"))
+            self.assertEqual(p.stdout, (FIX / "noisy_pytest_1fail59pass.txt").read_text(encoding='utf-8'))
 
     def test_full_is_byte_exact_for_non_utf8_and_crlf(self):
         raw = b"ok line\r\ninvalid utf-8: \xff\xfe\x80 end\nctrl: \x0b\x0c\x85\n"

@@ -121,7 +121,7 @@ def test_stale_cache_rescanned(store, tmp_path):
     _rollout(logs / "r1.jsonl", "/work/proj", 30_000, 5_000)
     project_token_totals(store, 120, [logs])
     cache = store.db_path.parent / "budget-cache.json"
-    blob = json.loads(cache.read_text(encoding="utf-8"))
+    blob = json.loads(cache.read_text(encoding='utf-8'))
     blob["ts"] = time.time() - 10_000  # force stale
     cache.write_text(json.dumps(blob))
     _rollout(logs / "r2.jsonl", "/work/proj", 10_000, 0)

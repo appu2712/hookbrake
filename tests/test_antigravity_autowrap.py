@@ -117,13 +117,13 @@ def test_install_and_uninstall_antigravity(tmp_path):
     hooks.parent.mkdir()
     hooks.write_text(json.dumps({"other": {"PostToolUse": []}}))
     assert install_hooks(antigravity=True, project_dir=tmp_path) == {"antigravity": "installed"}
-    d = json.loads(hooks.read_text(encoding="utf-8"))
+    d = json.loads(hooks.read_text(encoding='utf-8'))
     assert "other" in d and [e["matcher"] for e in d["hookbrake"]["PreToolUse"]] == ["run_command", "write_file", "edit_file"]
     assert not (tmp_path / ".gemini").exists()
     install_hooks(antigravity=True, project_dir=tmp_path)
-    assert json.loads(hooks.read_text(encoding="utf-8")) == d
+    assert json.loads(hooks.read_text(encoding='utf-8')) == d
     install_hooks(antigravity=True, uninstall=True, project_dir=tmp_path)
-    assert json.loads(hooks.read_text(encoding="utf-8")) == {"other": {"PostToolUse": []}}
+    assert json.loads(hooks.read_text(encoding='utf-8')) == {"other": {"PostToolUse": []}}
 
 
 def test_install_resolves_workspace_root(tmp_path, monkeypatch):

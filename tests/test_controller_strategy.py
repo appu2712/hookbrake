@@ -16,7 +16,7 @@ FIX = Path(__file__).resolve().parent / "fixtures"
 
 
 def _text(name: str) -> str:
-    return (FIX / name).read_text(encoding="utf-8")
+    return (FIX / name).read_text(encoding='utf-8')
 
 
 def test_the_indexed_candidate_is_in_the_strategy_list_and_ranks_last():

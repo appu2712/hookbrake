@@ -29,9 +29,9 @@ def test_negative_controls_exist_and_are_not_counted_as_family_coverage():
 def test_pinned_state_is_written_and_is_deterministic(tmp_path):
     task = next(t for t in bench_tasks.TASKS if t.files)
     bench_tasks.materialise(task, tmp_path)
-    first = {rel: (tmp_path / rel).read_text(encoding="utf-8") for rel, _ in task.files}
+    first = {rel: (tmp_path / rel).read_text(encoding='utf-8') for rel, _ in task.files}
     bench_tasks.materialise(task, tmp_path)
-    second = {rel: (tmp_path / rel).read_text(encoding="utf-8") for rel, _ in task.files}
+    second = {rel: (tmp_path / rel).read_text(encoding='utf-8') for rel, _ in task.files}
     assert first == second == {rel: content for rel, content in task.files}
 
 

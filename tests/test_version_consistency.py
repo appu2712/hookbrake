@@ -15,7 +15,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 
 
 def _pyproject_version() -> str:
-    text = (_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    text = (_ROOT / "pyproject.toml").read_text(encoding='utf-8')
     match = re.search(r'^version\s*=\s*"([^"]+)"', text, re.M)
     assert match, "pyproject.toml has no version line"
     return match.group(1)

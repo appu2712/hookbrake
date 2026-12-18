@@ -65,7 +65,7 @@ INPUTS = {
 
 
 def _input_text(key: str) -> str:
-    return NOISE_INPUT if INPUTS[key] is None else (FIX / INPUTS[key]).read_text(encoding="utf-8")
+    return NOISE_INPUT if INPUTS[key] is None else (FIX / INPUTS[key]).read_text(encoding='utf-8')
 
 
 def _norm(text: str) -> str:
@@ -100,7 +100,7 @@ class TestCompactionGoldens(unittest.TestCase):
             self.assertTrue(r.was_compacted)
             self.assertIsNotNone(r.artifact_path)
             _assert_self_consistent_count(self, r.text)
-            golden = (FIX / f"golden_compact_{key}_pathmode.txt").read_text(encoding="utf-8")
+            golden = (FIX / f"golden_compact_{key}_pathmode.txt").read_text(encoding='utf-8')
             self.assertEqual(_norm(r.text.replace(str(artdir), "{ARTDIR}")), _norm(golden),
                              f"compacted output drifted from golden_compact_{key}_pathmode.txt")
             return r
@@ -134,7 +134,7 @@ class TestHandleModeGoldens(unittest.TestCase):
                                pointer_mode="handle")
             self.assertTrue(r.was_compacted)
             _assert_self_consistent_count(self, r.text)
-            golden = (FIX / f"golden_compact_{key}_handlemode.txt").read_text(encoding="utf-8")
+            golden = (FIX / f"golden_compact_{key}_handlemode.txt").read_text(encoding='utf-8')
             self.assertEqual(_norm(r.text.replace(str(artdir), "{ARTDIR}")), _norm(golden),
                              f"handle-mode output drifted from golden_compact_{key}_handlemode.txt")
             self.assertNotIn(str(artdir), r.text)
@@ -198,7 +198,7 @@ class TestRealWrapStdoutGoldens(unittest.TestCase):
             self.assertEqual(len(str(home / "artifacts")), FIXED_ART_LEN)
             p = self._run_wrap(home, Path(d))
             self.assertEqual(p.returncode, 0, p.stderr[:500])
-            golden = (FIX / "golden_wrap_stdout_pathmode.txt").read_text(encoding="utf-8")
+            golden = (FIX / "golden_wrap_stdout_pathmode.txt").read_text(encoding='utf-8')
             stdout = _norm(p.stdout.replace(str(home), "{HBHOME}"))
             self.assertEqual(stdout, _norm(golden),
                              "wrap stdout drifted from golden_wrap_stdout_pathmode.txt")
@@ -213,7 +213,7 @@ class TestRealWrapStdoutGoldens(unittest.TestCase):
             (home / "config.toml").write_text('recovery_pointer = "handle"\n', encoding="utf-8")
             p = self._run_wrap(home, Path(d))
             self.assertEqual(p.returncode, 0, p.stderr[:500])
-            golden = (FIX / "golden_wrap_stdout_handlemode.txt").read_text(encoding="utf-8")
+            golden = (FIX / "golden_wrap_stdout_handlemode.txt").read_text(encoding='utf-8')
             stdout = _norm(p.stdout.replace(str(home), "{HBHOME}"))
             self.assertEqual(stdout, _norm(golden),
                              "wrap stdout drifted from golden_wrap_stdout_handlemode.txt")

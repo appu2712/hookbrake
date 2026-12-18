@@ -257,10 +257,10 @@ def test_the_grok_adapter_is_disabled_until_the_operator_opts_in(tmp_path):
     with mock.patch.dict(os.environ, {"HOOKBRAKE_GROK_EXPERIMENTAL": "1"}):
         res = installer.install_hooks(grok=True, project_dir=tmp_path)
     assert "experimental" in res["grok"]
-    written = json.loads((tmp_path / ".grok" / "hooks").read_text(encoding="utf-8"))
+    written = json.loads((tmp_path / ".grok" / "hooks").read_text(encoding='utf-8'))
     assert set(written["hookbrake"]) == {"PreToolUse", "PostToolUse"}
     assert "hook --harness grok" in json.dumps(written)
 
     res = installer.install_hooks(grok=True, project_dir=tmp_path, uninstall=True)
     assert res["grok"] == "uninstalled"
-    assert "hookbrake" not in json.loads((tmp_path / ".grok" / "hooks").read_text(encoding="utf-8"))
+    assert "hookbrake" not in json.loads((tmp_path / ".grok" / "hooks").read_text(encoding='utf-8'))

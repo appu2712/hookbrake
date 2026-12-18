@@ -20,7 +20,7 @@ CHAIN = ROOT / "tests" / "fixtures" / "mixed" / "chained_traceback.txt"
 
 
 def _text() -> str:
-    return CHAIN.read_text(encoding="utf-8")
+    return CHAIN.read_text(encoding='utf-8')
 
 
 def test_the_chain_marker_is_recorded_on_the_exception_it_introduces():
