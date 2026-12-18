@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 TESTS = ROOT / "tests"
 TOOLS = ROOT / "tools"
-CHUNKS = 6
+CHUNKS = 10
 
 
 def compile_everything() -> list:
@@ -62,7 +62,12 @@ def run_suite(verbose: bool = True, half=None) -> int:
         procs = []
         chunks = _chunks()
         if half is not None:
-            chunks = chunks[:len(chunks) // 2] if half == 1 else chunks[len(chunks) // 2:]
+            # A half is a contiguous slice of the file list: on one CPU the balanced round robin puts every heavy file in
+            # the first chunk, so the slices would not be halves of the work.
+            files = sorted(str(p) for p in TESTS.glob("test_*.py"))
+            per = (len(files) + 1) // 2
+            half_files = files[:per] if half == 1 else files[per:]
+            chunks = [" ".join(half_files[i:i + 10]) for i in range(0, len(half_files), 10)]
         for i, chunk in enumerate(chunks):
             log = open(Path(tmp) / f"chunk{i}.log", "w")
             procs.append((i, log, subprocess.Popen(
