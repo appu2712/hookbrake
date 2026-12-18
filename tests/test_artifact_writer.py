@@ -41,6 +41,20 @@ class TestArtifactWriter(unittest.TestCase):
             self.assertEqual(p1, p2)
             self.assertEqual(p2.read_bytes(), before)
 
+    def test_identical_content_with_crlf_is_reused_too(self):
+        # A Windows log carries CRLF. The reuse path reads the existing file back to compare it, and a text-mode fd
+        # translates CRLF to LF, so the comparison failed and the second save of the same output was refused - the raw
+        # log was lost on exactly the runs that repeat, which is when a harness needs it most. "same\n" above cannot
+        # catch that: it has no CRLF to translate.
+        with tempfile.TemporaryDirectory() as d:
+            art = Path(d) / "artifacts"
+            text = "line one\r\nline two\r\n"
+            p1 = _write_artifact(text, art)
+            self.assertIsNotNone(p1)
+            p2 = _write_artifact(text, art)
+            self.assertEqual(p1, p2, "the second save of identical content must reuse the file, not refuse it")
+            self.assertEqual(p2.read_bytes(), text.encode("utf-8"))
+
     def test_different_content_at_id_is_never_clobbered(self):
         with tempfile.TemporaryDirectory() as d:
             art = Path(d) / "artifacts"

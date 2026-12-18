@@ -48,7 +48,9 @@ def test_command_aware_hard_cap_chars_changes_read_passthrough(tmp_path, monkeyp
     p.write_text('ordinary fixture record\n' * 600)
     cmd = [*READ_CMD, str(p)]
     assert wrapper.run_wrapped_command(cmd, cwd=str(tmp_path)) == 0
-    assert capfd.readouterr().out == p.read_text(encoding='utf-8')
+    # The reader passes the file through unchanged, and on Windows the file itself is CRLF; the comparison is
+    # about the read passing through, not about which line ending the platform writes.
+    assert capfd.readouterr().out.replace('\r\n', '\n') == p.read_text(encoding='utf-8')
     (home/'config.toml').write_text('digest_min_chars=0\ncommand_aware_hard_cap_chars=1000\n')
     assert wrapper.run_wrapped_command(cmd, cwd=str(tmp_path)) == 0
     got = capfd.readouterr().out

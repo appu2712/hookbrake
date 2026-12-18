@@ -1103,7 +1103,11 @@ def _write_artifact(text: str, artifacts_dir: Path) -> Optional[Path]:
             # (hash-prefix collision or plant), a symlink, another user's file - is left
             # untouched and the write fails safe with None.
             try:
-                efd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+                # O_BINARY: on Windows a text-mode fd translates CRLF to LF on read, so the identical-content
+                # comparison failed for any log carrying the platform's own line endings and the second save of the
+                # same output was refused - the raw log was lost on exactly the runs that repeat.
+                efd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+                              | getattr(os, "O_BINARY", 0))
             except OSError as exc:
                 _artifact_failure(f"cannot open {path} for reuse: {exc!r}")
                 return None

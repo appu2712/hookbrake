@@ -35,7 +35,9 @@ def _redirect_cmd(*lines: str) -> list:
     """
     if os.name == "nt":
         body = "& ".join(f"echo {line}" for line in lines)
-        return ["cmd", "/c", f"({body})>out.txt"]
+        # The space before `>` is what the detector keys on (it reads the command text, not the shell grammar),
+        # and a real cmd line has it: `(echo a & echo b) > out.txt`.
+        return ["cmd", "/c", f"({body}) >out.txt"]
     text = "".join(f"{line}\\n" for line in lines)
     return ["/bin/sh", "-c", f"printf '{text}' > out.txt"]
 

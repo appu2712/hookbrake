@@ -236,6 +236,27 @@ it protects is the user's log being discarded, which is exactly the failure the 
 test now asserts the log is saved and no orphan temporary file remains. This is a behaviour change recorded deliberately,
 not a test bent to fit the code: the design's own properties are unchanged.
 
+## The reuse read of an artifact is binary, so a repeated save is not refused
+
+`compactor._write_artifact` names the file after the content hash. When that name already exists it reads the existing
+file back and reuses it only if the bytes are identical; anything else is left untouched and the write fails safe. The
+read used `os.O_RDONLY` without `os.O_BINARY`, and on Windows a text-mode descriptor translates CRLF to LF, so the
+comparison saw different content for any log that carried the platform's own line endings. The second save of the same
+output was therefore refused, and the raw log was lost on exactly the runs that repeat - the case a harness needs it for.
+
+**What changed:** the reuse read opens with `O_BINARY` where the platform defines it. Nothing about the reuse rule moved:
+identical bytes are reused, different bytes are never overwritten.
+
+**Why the existing test did not catch it:** `test_identical_content_is_reused_not_rewritten` reuses `"same\n"`, which has
+no CRLF to translate, so a text-mode read returns it unchanged and the test passes on every platform.
+`test_identical_content_with_crlf_is_reused_too` now reuses CRLF content, which is the shape a Windows log actually has.
+
+**How it was found, and why that matters:** not by a test and not by reading the code in the abstract. The Windows legs
+said "full output could not be saved" for two tests that run the wrapper twice, and the marker alone cannot say which of
+the writer's four failure returns fired. The writer now prints its reason to stderr when `HOOKBRAKE_ARTIFACT_DEBUG` is
+set, which the suite sets. One leg later the branch was named. A failure marker that says only "could not be saved" is a
+guess waiting to be made; a reason is one CI cycle.
+
 ## Read-command pass-through
 
 A read the agent will review in full is passed through byte-identical instead of being compacted, because eliding it

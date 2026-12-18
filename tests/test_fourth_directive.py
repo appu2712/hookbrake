@@ -114,7 +114,8 @@ def test_a_pointer_without_a_valid_artifact_is_rejected(tmp_path):
     assert "pointer without an artifact" in missing.rejected[0]["verification"]
 
     artifact = tmp_path / "abc.log"
-    artifact.write_text(doc)
+    artifact.write_bytes(doc.encode("utf-8"))  # binary: write_text would make it CRLF on Windows, and the
+    # verifier compares the original bytes, so the artifact would be refused for a reason the test did not mean
     ok = cand.select(doc, [cand.Candidate("digest", payload, len(doc) - 10, cand.ARTIFACT, str(artifact))],
                      same_class_ok=True)
     assert ok.name == "digest"
