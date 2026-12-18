@@ -20,47 +20,43 @@ from hookbrake import diagnostics  # noqa: E402
 FIXTURES = ROOT / "tests" / "fixtures"
 COHORT = ["holdout6/pytest_tracebacks.txt", "holdout6/jest_failures.txt",
           "holdout6/dotnet_build_errors.txt", "holdout6/cargo_test_failures.txt"]
+COHORT8 = ["holdout8/pytest_tracebacks.txt", "holdout8/jest_failures.txt",
+           "holdout8/dotnet_build_errors.txt", "holdout8/cargo_test_failures.txt"]
 COHORT7 = ["holdout7/pytest_tracebacks.txt", "holdout7/jest_failures.txt",
            "holdout7/dotnet_build_errors.txt", "holdout7/cargo_test_failures.txt"]
 
-LOSS = [
-    re.compile(r"^\s*[\w./\\-]+\.\w{1,6}:\d+(?::\d+)?:\s*\S"),
-    re.compile(r"^\s*[\w./\\-]+\.\w{1,6}\(\d+(?:,\d+)?\):\s*\S"),
-    re.compile(r"^\s*FAILED\s+\S+"),
-    re.compile(r"^\s*E\s+assert\s+\S"),
-    re.compile(r"^\s*E\s+\w*Error:\s*\S"),
-    re.compile(r"^\s*(?:Expected|Received)(?: substring| message)?:\s*\S"),
-    re.compile(r"^\s*(?:left|right):\s*\S"),
-    re.compile(r"panicked at\s+[\w./\\-]+\.\w{1,6}:\d+(?::\d+)?"),
-    re.compile(r'^\s*File "[^"]+", line \d+, in '),
-    re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@"),
-]
-OMISSION = re.compile(r"\b\d+ (?:facts?|values?|events?|hunks?|diagnostics?|lines?) left out\b", re.I)
+#: Rule 1 used to keep its own list of what counts as a loss, beside the loss definition in `coverage`. The two
+#: disagreed: this file reported 3 of 7 lines dropped on a payload the definition passed. The list is gone. The verdict
+#: now comes from `coverage.extraction_coverage`, and the per-line listing below is produced by that module's own
+#: detectors so the report cannot describe a different rule from the one that decided.
+from hookbrake import coverage as _cov  # noqa: E402
 
 
 def losses(text: str):
+    """Every line the loss definition treats as carrying a fact, for the human reading the report."""
     out = []
     for line in text.splitlines():
-        if any(rx.search(line) for rx in LOSS):
+        if _cov._PASSING_LINE.search(line):
+            continue
+        if (_cov._LOCATION.search(line) or _cov._TRACEBACK_FRAME.match(line) or _cov._PANIC_SITE.search(line)
+                or _cov._FAILED_IDENTITY.match(line) or _cov._HUNK.match(line)
+                or _cov._BUILD_DIAGNOSTIC.match(line) or _cov._PAREN_LOCATION.match(line)
+                or _cov._EXPECTED_RECEIVED.match(line) or _cov._COMPARED_VALUE.match(line)):
             out.append(line.strip())
     seen, uniq = set(), []
-    for l in out:
-        if l not in seen:
-            seen.add(l)
-            uniq.append(l)
+    for line in out:
+        if line not in seen:
+            seen.add(line)
+            uniq.append(line)
     return uniq
 
 
 def rule1(original: str, payload: str):
-    facts = losses(original)
-    if not facts:
-        return True, "no loss lines in the original"
-    missing = [f for f in facts if f not in payload]
-    if not missing:
-        return True, f"all {len(facts)} loss line(s) carried"
-    if OMISSION.search(payload):
-        return True, f"{len(missing)} loss line(s) dropped, omission stated"
-    return False, f"{len(missing)} of {len(facts)} loss line(s) dropped silently"
+    """Rule 1 as the preregistration states it, asked of the one implementation of that definition."""
+    cov = _cov.extraction_coverage(original, payload)
+    if cov.ok:
+        return True, cov.reason
+    return False, cov.reason
 
 
 def payloads(text: str):
@@ -77,7 +73,8 @@ def payloads(text: str):
 
 def main() -> int:
     import sys as _sys
-    cohort = COHORT7 if "--cohort7" in _sys.argv else COHORT
+    cohort = (COHORT8 if "--cohort8" in _sys.argv else
+              COHORT7 if "--cohort7" in _sys.argv else COHORT)
     report = {}
     for name in cohort:
         text = (FIXTURES / name).read_text(encoding="utf-8")

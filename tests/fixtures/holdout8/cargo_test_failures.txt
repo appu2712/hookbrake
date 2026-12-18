@@ -1,0 +1,53 @@
+   Compiling svc v0.4.2 (/work/svc)
+   Compiling dep01 v0.1.0
+   Compiling dep02 v0.2.0
+   Compiling dep03 v0.3.0
+   Compiling dep04 v0.4.0
+   Compiling dep05 v0.5.0
+   Compiling dep06 v0.6.0
+   Compiling dep07 v0.7.0
+   Compiling dep08 v0.8.0
+   Compiling dep09 v0.9.0
+   Compiling dep10 v0.10.0
+   Compiling dep11 v0.11.0
+   Compiling dep12 v0.12.0
+   Compiling dep13 v0.13.0
+   Compiling dep14 v0.14.0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 12.41s
+     Running unittests src/lib.rs (target/debug/deps/svc-3f2a)
+
+running 21 tests
+test window::tests::ok_01 ... ok
+test window::tests::ok_02 ... ok
+test window::tests::ok_03 ... ok
+test window::tests::ok_04 ... ok
+test window::tests::ok_05 ... ok
+test window::tests::ok_06 ... ok
+test window::tests::ok_07 ... ok
+test window::tests::ok_08 ... ok
+test window::tests::ok_09 ... ok
+test window::tests::ok_10 ... ok
+test window::tests::ok_11 ... ok
+test window::tests::ok_12 ... ok
+test window::tests::ok_13 ... ok
+test window::tests::ok_14 ... ok
+test window::tests::rounds_up ... FAILED
+test budget::tests::rejects_zero ... FAILED
+
+failures:
+
+---- window::tests::rounds_up stdout ----
+thread 'window::tests::rounds_up' panicked at src/window.rs:66:9:
+assertion `left == right` failed
+  left: 63
+ right: 64
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+---- budget::tests::rejects_zero stdout ----
+thread 'budget::tests::rejects_zero' panicked at src/budget.rs:19:3:
+budget 3 exceeded: got 4
+
+failures:
+    window::tests::rounds_up
+    budget::tests::rejects_zero
+
+test result: FAILED. 16 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out
