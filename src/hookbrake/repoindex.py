@@ -171,7 +171,10 @@ def index_repo(root: Path, *, extra_ignores: Sequence[str] = (), force: bool = F
     seen: set = set()
     try:
         for path in _walk(root, extra_ignores):
-            rel = str(path.relative_to(root))
+            # The index stores POSIX-relative paths on every platform. Storing the native form meant a Windows index
+            # held "pkg\\mod.py" while every caller asks for "pkg/mod.py", so the lookup missed, the re-index produced
+            # the same native row, and source_of raised FileNotFoundError for a file that was right there.
+            rel = path.relative_to(root).as_posix()
             seen.add(rel)
             try:
                 data = path.read_bytes()
@@ -220,6 +223,7 @@ def index_repo(root: Path, *, extra_ignores: Sequence[str] = (), force: bool = F
 
 def _refresh_file(conn: sqlite3.Connection, root: Path, rel: str) -> Optional[str]:
     """Re-read one file and re-index it if it changed. Returns the current text, or None when it is gone."""
+    rel = Path(rel).as_posix()  # the caller may hand a native path; the index speaks POSIX on every platform
     path = Path(root) / rel
     try:
         data = path.read_bytes()

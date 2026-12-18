@@ -88,3 +88,25 @@ def test_the_index_does_not_touch_native_reads():
     src = Path(repoindex.__file__).read_text(encoding='utf-8')
     assert "compact_output" not in src, "the index module reached into the compaction path"
     assert "run_wrapped_command" not in src, "the index module reached into the wrapper path"
+
+
+def test_the_index_stores_posix_relative_paths_on_every_platform(repo):
+    """A Windows index used to hold "pkg\\mod.py" while callers asked for "pkg/mod.py".
+
+    The lookup missed, the re-index produced the same native row, and source_of raised FileNotFoundError for a file that
+    was right there. The stored form is POSIX everywhere, so the index is portable and a caller's path matches.
+    """
+    import sqlite3
+
+    repoindex.index_repo(repo)
+    conn = sqlite3.connect(str(repoindex.index_path(repo)))
+    try:
+        paths = [r[0] for r in conn.execute("SELECT path FROM file")]
+    finally:
+        conn.close()
+    assert paths, "the index is empty"
+    assert all("\\" not in p for p in paths), paths
+    assert any(p.endswith("pkg/mod.py") for p in paths), paths
+    # and the round trip works from the POSIX form the caller uses
+    sym = repoindex.definitions(repo, "beta")[0]
+    assert repoindex.source_of(repo, "pkg/mod.py", sym.line, sym.end_line).strip()
