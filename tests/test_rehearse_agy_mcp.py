@@ -26,7 +26,7 @@ path = Path(os.environ["HOME"]) / ".gemini" / "config" / "mcp_config.json"
 def load():
     if not path.exists():
         return {{"mcpServers": {{}}}}
-    raw = path.read_text()
+    raw = path.read_text(encoding="utf-8")
     return json.loads(raw) if raw else {{"mcpServers": {{}}}}
 def save(doc):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -133,7 +133,7 @@ def test_a_colliding_registration_is_refused_before_any_change(tmp_path):
     (home / ".gemini" / "config" / "mcp_config.json").write_text('{"mcpServers": {"hookbrake": {}}}')
     with pytest.raises(RuntimeError, match="collides"):
         _run_with_home(module, binary, home)
-    assert (home / ".gemini" / "config" / "mcp_config.json").read_text() == '{"mcpServers": {"hookbrake": {}}}'
+    assert (home / ".gemini" / "config" / "mcp_config.json").read_text(encoding="utf-8") == '{"mcpServers": {"hookbrake": {}}}'
 
 
 def _run_with_home(module, binary, home):

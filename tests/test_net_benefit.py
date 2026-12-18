@@ -139,7 +139,7 @@ def test_shadow_pass_records_a_verdict_without_changing_output(tmp_path):
     payload = tmp_path / "log.txt"
     payload.write_text(raw)
     script = tmp_path / "emit.py"
-    script.write_text(f"import pathlib,sys\nsys.stdout.write(pathlib.Path({str(payload)!r}).read_text())\n")
+    script.write_text(f"import pathlib,sys\nsys.stdout.write(pathlib.Path({str(payload)!r}).read_text(encoding="utf-8"))\n")
 
     def run(shadow: bool):
         cfg = HookBrakeConfig(home_dir=tmp_path / f"hb{int(shadow)}")

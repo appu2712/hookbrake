@@ -55,7 +55,7 @@ def test_duplicate_binding_and_unsupported_call_are_not_negative(tmp_path):
     root = tmp_path / 'fixture'
     fixture.materialise(root,'base')
     p=root/'flows.py'
-    src=p.read_text()
+    src=p.read_text(encoding="utf-8")
     p.write_text(src + '\ndef entry_a(mode):\n    return "another"\n')
     result=Trace(root).verdict('engines.Local.render','flows.entry_a','local')
     assert result[0]=='UNKNOWN' and 'duplicate' in result[1][0]

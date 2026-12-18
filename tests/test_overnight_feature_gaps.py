@@ -37,11 +37,11 @@ def test_command_aware_hard_cap_chars_changes_read_passthrough(tmp_path, monkeyp
     p.write_text('ordinary fixture record\n' * 600)
     cmd = ['cat', str(p)]
     assert wrapper.run_wrapped_command(cmd, cwd=str(tmp_path)) == 0
-    assert capfd.readouterr().out == p.read_text()
+    assert capfd.readouterr().out == p.read_text(encoding="utf-8")
     (home/'config.toml').write_text('digest_min_chars=0\ncommand_aware_hard_cap_chars=1000\n')
     assert wrapper.run_wrapped_command(cmd, cwd=str(tmp_path)) == 0
     got = capfd.readouterr().out
-    assert len(got) < len(p.read_text()) and 'hookbrake' in got
+    assert len(got) < len(p.read_text(encoding="utf-8")) and 'hookbrake' in got
 
 
 def test_profit_gate_calls_after_controls_model_decision(tmp_path, monkeypatch):

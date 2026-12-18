@@ -19,6 +19,6 @@ def test_no_fixture_has_a_crlf_line_ending():
 
 
 def test_the_attributes_file_pins_lf_and_leaves_fixtures_alone():
-    attributes = (ROOT / ".gitattributes").read_text()
+    attributes = (ROOT / ".gitattributes").read_text(encoding="utf-8")
     assert "text=auto eol=lf" in attributes
     assert "tests/fixtures/** -text" in attributes

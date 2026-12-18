@@ -13,7 +13,7 @@ def _tasks(tmp_path):
     good = tmp_path / "good.txt"
     good.write_text("".join(f"tests/t.py::{i} FAILED\n" for i in range(300)))
     emit = tmp_path / "emit.py"
-    emit.write_text(f"import pathlib,sys\nsys.stdout.write(pathlib.Path({str(good)!r}).read_text())\n")
+    emit.write_text(f"import pathlib,sys\nsys.stdout.write(pathlib.Path({str(good)!r}).read_text(encoding="utf-8"))\n")
     boom = tmp_path / "boom.py"
     boom.write_text("import sys\nsys.stderr.write('kaboom\\n')\nsys.exit(3)\n")
     return [
@@ -63,7 +63,7 @@ def test_one_arm_produces_a_rate_and_a_reconciliation_row(tmp_path):
     tasks = _tasks(tmp_path)
     r = harness.run_arm(
         tasks, arm="wrapped", wrap=True, cwd=str(tmp_path), session_prefix="t", session_id="sess-1",
-        usage_collector=lambda: uc.ingest_claude_transcript(transcript.read_text().splitlines())[0],
+        usage_collector=lambda: uc.ingest_claude_transcript(transcript.read_text(encoding="utf-8").splitlines())[0],
         provider_usage=lambda: provider)
     assert r.usage is not None
     assert r.reconciliation is not None
@@ -84,7 +84,7 @@ def test_a_disagreement_is_recorded_on_the_arm_not_swallowed(tmp_path):
                                           "cache_creation_input_tokens": 0, "output_tokens": 50}}}) + "\n")
     r = harness.run_arm(
         _tasks(tmp_path), arm="wrapped", wrap=True, cwd=str(tmp_path), session_prefix="t",
-        usage_collector=lambda: uc.ingest_claude_transcript(transcript.read_text().splitlines())[0],
+        usage_collector=lambda: uc.ingest_claude_transcript(transcript.read_text(encoding="utf-8").splitlines())[0],
         provider_usage=lambda: Usage(fresh_input=100, cache_read=900, cache_write=0, output=150,
                                      source="provider", coverage="complete"))
     assert r.reconciliation.reconciled is False

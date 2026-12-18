@@ -80,7 +80,7 @@ def _wrapper_run(tmp_path, raw):
     payload = tmp_path / "log.txt"
     payload.write_text(raw)
     script = tmp_path / "emit.py"
-    script.write_text(f"import pathlib,sys\nsys.stdout.write(pathlib.Path({str(payload)!r}).read_text())\n")
+    script.write_text(f"import pathlib,sys\nsys.stdout.write(pathlib.Path({str(payload)!r}).read_text(encoding="utf-8"))\n")
     cfg = HookBrakeConfig(home_dir=tmp_path / "hb")
     cfg.compact_threshold_chars = 2_000
     cfg.digest_min_chars = 0

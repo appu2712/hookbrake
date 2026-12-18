@@ -556,7 +556,7 @@ class ActionLogTests(Base):
         _run_hook(self.home, _pre("rm -rf /", cwd=str(self.cwd)))
         code, res = self._verify()
         self.assertEqual((code, res["ok"], res["records"]), (0, True, 4))
-        rows = json.loads(io.StringIO(json.dumps([json.loads(l) for l in (self.home / "actions.log").read_text().splitlines()])).read())
+        rows = json.loads(io.StringIO(json.dumps([json.loads(l) for l in (self.home / "actions.log").read_text(encoding="utf-8").splitlines()])).read())
         self.assertEqual(rows[-1]["decision"], "deny")
         self.assertTrue(rows[-1]["rule"])
         self.assertEqual(rows[0]["decision"], "allow")
@@ -565,7 +565,7 @@ class ActionLogTests(Base):
         self.write_cfg("action_log = true\n")
         self._fill(5)
         p = self.home / "actions.log"
-        lines = p.read_text().splitlines()
+        lines = p.read_text(encoding="utf-8").splitlines()
         lines[2] = lines[2].replace("echo 2", "echo X")
         p.write_text("\n".join(lines) + "\n")
         code, res = self._verify()
@@ -576,7 +576,7 @@ class ActionLogTests(Base):
         self.write_cfg("action_log = true\n")
         self._fill(5)
         p = self.home / "actions.log"
-        lines = p.read_text().splitlines()
+        lines = p.read_text(encoding="utf-8").splitlines()
         del lines[1]
         p.write_text("\n".join(lines) + "\n")
         code, res = self._verify()
@@ -588,7 +588,7 @@ class ActionLogTests(Base):
         _, res = self._verify()
         head = res["head"]
         p = self.home / "actions.log"
-        p.write_text("\n".join(p.read_text().splitlines()[:-1]) + "\n")
+        p.write_text("\n".join(p.read_text(encoding="utf-8").splitlines()[:-1]) + "\n")
         self.assertEqual(self._verify()[0], 0)  # undetectable alone, as documented
         code, res2 = self._verify("--expect-head", head)
         self.assertEqual(code, 1)
@@ -598,7 +598,7 @@ class ActionLogTests(Base):
         self.write_cfg("action_log = true\n")
         secret = "ghp_" + "a1B2c3D4e5F6g7H8i9J0" * 2
         _run_hook(self.home, _pre("echo " + secret + " " + "x" * 1000, cwd=str(self.cwd)))
-        txt = (self.home / "actions.log").read_text()
+        txt = (self.home / "actions.log").read_text(encoding="utf-8")
         self.assertNotIn(secret, txt)
         self.assertLess(len(json.loads(txt.splitlines()[0])["summary"]), 301)
 

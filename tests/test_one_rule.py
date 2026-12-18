@@ -48,7 +48,7 @@ def test_a_traceback_frame_is_judged_by_its_path_and_line_not_its_spelling():
 @pytest.mark.parametrize("fixture", sorted(str(p.relative_to(FIXTURES)) for p in FIXTURES.glob("holdout*/*.txt")))
 def test_every_cohort_fixture_passes_against_itself(fixture):
     """The calibration that keeps the rule honest: an identity render is never a loss, on every file we ever scored."""
-    text = (FIXTURES / fixture).read_text()
+    text = (FIXTURES / fixture).read_text(encoding="utf-8")
     cov = coverage.extraction_coverage(text, text)
     assert cov.ok, f"{fixture}: {cov.reason}"
 
@@ -76,7 +76,7 @@ def test_one_constant():
     for path in sorted((ROOT / "src" / "hookbrake").glob("*.py")):
         if path.name == "units.py":
             continue
-        for n, line in enumerate(path.read_text().splitlines(), 1):
+        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             if re.match(r"\s*CHARS_PER_TOKEN\s*(?::[^=]+)?=", line):
                 offenders.append(f"{path.name}:{n}: {line.strip()}")
     assert not offenders, "CHARS_PER_TOKEN defined outside units.py: " + "; ".join(offenders)
@@ -149,7 +149,7 @@ def test_the_oracle_decides_which_check_applies_and_the_generator_does_not():
     assert not ok and checks[0].name == "index-verifiable", reason
 
     # The generator's own verifier carries no routing of its own: it asks the oracle.
-    source = (ROOT / "src" / "hookbrake" / "diagnostics.py").read_text()
+    source = (ROOT / "src" / "hookbrake" / "diagnostics.py").read_text(encoding="utf-8")
     body = source.split("def facts_preserved(")[1].split("\ndef ")[0]
     assert "_index_entries(rendered)" not in body, "diagnostics is choosing which check applies again"
     assert "diagnostic_invariants(" in body

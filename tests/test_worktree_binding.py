@@ -61,7 +61,7 @@ def test_the_harness_binds_its_own_worktree_even_with_a_foreign_pythonpath(tmp_p
 
 def test_recorded_chunk_logs_name_the_imported_package(tmp_path):
     """Every log line the harness writes carries the resolved package path, so a log cannot be read out of context."""
-    harness = (ROOT / "tools" / "overnight_suite.py").read_text()
+    harness = (ROOT / "tools" / "overnight_suite.py").read_text(encoding="utf-8")
     assert 'log.write(f"ARGS ' in harness and "IMPORTED {resolved}" in harness
 
 

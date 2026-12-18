@@ -28,7 +28,7 @@ def _streams():
     out = []
     for p in paths:
         try:
-            data = json.loads(Path(p).read_text())
+            data = json.loads(Path(p).read_text(encoding="utf-8"))
         except Exception:  # noqa: BLE001 - a malformed archived stream is not a test failure of the instrument
             continue
         if isinstance(data, list) and data and isinstance(data[0], dict):
