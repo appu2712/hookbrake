@@ -1,4 +1,5 @@
 """Correction 9: no host call without a live reservation, and no way to forge one."""
+import os
 import sys
 from pathlib import Path
 
@@ -8,6 +9,14 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from hookbrake import agy_transport, livegate, pilot  # noqa: E402
+#: These drive the Antigravity host binary, which is a POSIX shell script in the tests. Windows cannot execute it
+#: (WinError 193) and the real host binary is not on the runner, so the behaviour under test cannot be exercised there.
+#: Declared rather than silently skipped; unchanged on a POSIX machine.
+POSIX_HOST = pytest.mark.skipif(
+    os.name == "nt",
+    reason="drives a fake host binary written as a POSIX shell script; Windows cannot execute it and the real host "
+           "binary is not present on the runner",
+)
 
 PROTOCOL, BUILD = "p", "b"
 
@@ -47,6 +56,7 @@ def test_a_host_call_outside_a_reservation_is_refused_before_the_host_starts(tmp
         agy_transport.run_session(host, tmp_path, "hello", model="m", token=("x", 1))
 
 
+@POSIX_HOST
 def test_a_held_reservation_lets_the_call_through_and_is_dropped_afterwards(tmp_path):
     host = fake_host(tmp_path)
     with livegate.hold(tmp_path / "l.db", 1) as token:
@@ -55,6 +65,7 @@ def test_a_held_reservation_lets_the_call_through_and_is_dropped_afterwards(tmp_
         agy_transport.run_session(host, tmp_path, "hello", model="m", token=token)
 
 
+@POSIX_HOST
 def test_the_token_is_scoped_to_one_attempt(tmp_path):
     host = fake_host(tmp_path)
     with livegate.hold(tmp_path / "l.db", 1) as token:
@@ -63,6 +74,7 @@ def test_the_token_is_scoped_to_one_attempt(tmp_path):
         assert agy_transport.run_session(host, tmp_path, "hello", model="m", token=token)
 
 
+@POSIX_HOST
 def test_dispatch_holds_the_reservation_for_exactly_the_attempt_it_runs(tmp_path):
     tmp_path.chmod(0o700)
     host = fake_host(tmp_path)

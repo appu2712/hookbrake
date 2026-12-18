@@ -69,6 +69,15 @@ if args[:2] == ["mcp", "remove"]:
 print("unsupported invocation", file=sys.stderr); raise SystemExit(2)
 '''
 
+#: These drive the Antigravity host binary, which is a POSIX shell script in the tests. Windows cannot execute it
+#: (WinError 193) and the real host binary is not on the runner, so the behaviour under test cannot be exercised there.
+POSIX_HOST = pytest.mark.skipif(
+    os.name == "nt",
+    reason="drives a fake host binary written as a POSIX shell script; Windows cannot execute it and the real host "
+           "binary is not present on the runner",
+)
+
+
 
 def load_module():
     spec = importlib.util.spec_from_file_location("rehearse_agy_mcp", ROOT / "tools" / "rehearse_agy_mcp.py")
@@ -85,6 +94,7 @@ def fake_agy(tmp_path):
     return binary
 
 
+@POSIX_HOST
 def test_all_three_scenarios_register_verify_and_restore(fake_agy):
     module = load_module()
     for scenario in ("missing", "empty", "existing"):
@@ -96,6 +106,7 @@ def test_all_three_scenarios_register_verify_and_restore(fake_agy):
         assert result["provider_attempts"] == 0 and result["live_account_changed"] is False
 
 
+@POSIX_HOST
 def test_only_allowlisted_offline_invocations_are_made(fake_agy, monkeypatch):
     module = load_module()
     seen = []
@@ -112,6 +123,7 @@ def test_only_allowlisted_offline_invocations_are_made(fake_agy, monkeypatch):
             or (len(args) == 4 and args[0] == "--settings" and args[2:] == ["mcp", "list"]), args
 
 
+@POSIX_HOST
 def test_restore_is_byte_and_mode_exact_and_refuses_to_lie(tmp_path):
     module = load_module()
     path = tmp_path / "mcp_config.json"

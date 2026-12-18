@@ -183,3 +183,25 @@ measured on, and the gate is what keeps that tree compiling.
   gate exists), and two wall-clock tests that fail only under load (`test_compactor_failure_ids::TestHugeLines::
   test_clipping_is_linear`, `test_new_features::SecretScanTests::test_huge_input_bounded`), both now marked `timing`
   with their reasons and still run in the default suite.
+
+## Caught in time: the arm-flag leak
+
+`harness.apply_arm_flags` set `diagnostics.TEMPLATES_ENABLED` and never put it back, so anything that ran after an arm in
+the same process rendered through the summary renderer. It was found by the pre-push gate, which runs the whole suite in
+one process, and it failed a chained-cause test that passes in isolation.
+
+Nothing measured was affected, and that is pinned by tests rather than argued:
+
+- The pass-through baseline cannot depend on the flag. The same fixture measured with `TEMPLATES_ENABLED` forced True and
+  forced False gives identical numbers, because the baseline runs with nothing active and no candidate is ever rendered.
+- No arm could inherit a previous arm's value. `settings_for_arm` decides the flag for every wrapped arm - True when the
+  arm declares templates, False when it does not - so each arm sets it before its own run. The unwrapped arm sets no
+  module flag and runs with compaction and redaction off, so the renderer is not in its path.
+- `templates` is the only feature whose switch is module state; every other switch is a wrapper setting passed per call,
+  always on, or unwired at this commit. So there was one leak, not a family of them.
+- The other two module-level caches in the tree, `wrapper._STREAM_SWITCH_CACHE` and `config._TOMLI_BROKEN`, are keyed by
+  what they cache and are not in a rendering path. They are named in `tests/test_measurement_isolation.py` so a future
+  one has to be considered rather than discovered.
+
+The fix: `run_arm` restores the flags it set, in a `finally`, and a test pins both the restore and the three answers
+above.

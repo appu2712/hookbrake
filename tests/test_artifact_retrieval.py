@@ -52,7 +52,10 @@ def _make_artifact(home: Path, work: Path, fixture: Path) -> str:
     """Wrap `cat <fixture>` in handle mode; return the recovery id from the marker."""
     (home / "config.toml").write_text('recovery_pointer = "handle"\n', encoding="utf-8")
     cmdfile = work / "cmd.sh"
-    cmdfile.write_text(f"cat '{fixture}'\n", encoding="utf-8")
+    # A Python child rather than `cat`: the command file is executed by a shell, and on Windows that shell has no
+    # `cat` (and `bash` is WSL with no distribution), so the artifact was never created there.
+    reader = "import sys,pathlib;sys.stdout.buffer.write(pathlib.Path(sys.argv[1]).read_bytes())"
+    cmdfile.write_text(f'"{sys.executable}" -c "{reader}" "{fixture}"\n', encoding="utf-8")
     p = _cli(home, "wrap", "--cmd-file", str(cmdfile))
     assert p.returncode == 0, p.stderr[:500]
     m = MARKER_ID_RE.search(p.stdout)
@@ -85,9 +88,11 @@ class TestArtifactRetrieval(unittest.TestCase):
             home, work = Path(d) / "home", Path(d) / "work"
             home.mkdir(); work.mkdir()
             art_id = _make_artifact(home, work, FIX / "noisy_pytest_1fail59pass.txt")
-            p = _cli(home, "artifact", art_id, "--full")
-            self.assertEqual(p.returncode, 0, p.stderr[:300])
-            self.assertEqual(p.stdout, (FIX / "noisy_pytest_1fail59pass.txt").read_text(encoding='utf-8'))
+            # Bytes, not text: a text-mode pipe translates newlines on Windows, so this compared the platform's
+            # translation against the file rather than the product's bytes against the file.
+            p = _cli(home, "artifact", art_id, "--full", text=False)
+            self.assertEqual(p.returncode, 0, p.stderr[:300].decode("utf-8", "replace"))
+            self.assertEqual(p.stdout, (FIX / "noisy_pytest_1fail59pass.txt").read_bytes())
 
     def test_full_is_byte_exact_for_non_utf8_and_crlf(self):
         raw = b"ok line\r\ninvalid utf-8: \xff\xfe\x80 end\nctrl: \x0b\x0c\x85\n"
