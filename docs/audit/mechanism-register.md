@@ -217,3 +217,21 @@ The rule that follows: **a fix to a representation is followed by a sweep of its
 static tests exist so the sweep does not depend on remembering it - `tests/test_no_posix_only_attributes.py` for
 POSIX-only os attributes and imports, and `tests/test_path_representation.py` for relative paths that are stringified
 instead of `.as_posix()`. Both fail on a new instance rather than waiting for a runner to find it.
+
+## Deliberate behaviour change: the raw log is saved where hard links are unavailable
+
+`compactor._write_artifact` writes the payload to a temporary name and hard-links it to a content-derived final name, so
+the final name never holds a partial file and an existing name is never overwritten. Where `os.link` is refused - a
+privilege or a filesystem Windows may not provide - the function returned `None`, and every compaction on that host said
+"full output could not be saved". The recovery pointer pointed at nothing and the raw log was gone.
+
+**What changed:** a refused link now falls back to `os.rename`, guarded by an existence check. Both documented properties
+survive: the bytes are complete in the temporary file before the final name appears, and an existing name is not
+overwritten (checked first, and refused by `rename` itself on Windows).
+
+**The assertion that was replaced, and why it was wrong:**
+`tests/test_artifact_writer.py::TestArtifactWriter::test_hardlink_unsupported_fails_safe` asserted that a refused link
+leaves no file, raises nothing, and leaves no orphan. Its comment called that "fail safe". It is the opposite: the state
+it protects is the user's log being discarded, which is exactly the failure the recovery pointer exists to prevent. The
+test now asserts the log is saved and no orphan temporary file remains. This is a behaviour change recorded deliberately,
+not a test bent to fit the code: the design's own properties are unchanged.
