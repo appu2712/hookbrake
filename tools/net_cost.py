@@ -72,7 +72,7 @@ def main() -> int:
     print("%-34s %7s %7s %6s %6s %6s %9s %9s %9s" %
           ("fixture", "native", "payload", "one", "whole", "net A", "net B", "net C", "route"))
     for r in rows:
-        print("%-34s %7d %7d %6d %6d %9+d %9+d %9+d  %s" %
+        print("%-34s %7d %7d %6d %6d %+9d %+9d %+9d  %s" %
               (r["fixture"], r["native"], r["payload"], r["one"], r["whole"],
                r["net_a"], r["net_b"], r["net_c"],
                ("bounded" if r["bounded"] else "whole-file") if r["action"] == "choose" else "declined"))

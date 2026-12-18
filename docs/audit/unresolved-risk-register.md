@@ -446,5 +446,36 @@ closed it, or with what is still open. Detail: [one-rule-pass.md](one-rule-pass.
 | The controller's decline reason reported an unsafe refusal as a gain-floor miss | FIXED `b525872` | three distinct reasons: nothing built, every candidate refused, verified but too small |
 | **The indexed candidate is a net loss on every file where the model needs the detail** | **OPEN** | costed in [index-net-costing.md](index-net-costing.md): -314, -368, -288 as shipped. Closing it means event-indexing the artifact so one retrieval is bounded (+1,521, +510, +1,132), which needs its own cohort |
 | **The controller cannot tell a triage read from a diagnostic one** | **OPEN, policy** | recorded behaviour, no preference built in. The index pays in case A and costs in case B; the choice is the user's |
-| **Whether a model reading an index answers as well as one reading the render** | **NOT_YET_INVESTIGATED** | a different experiment: an index-only vs render-only answer comparison. Never run |
+| **Whether a model reading an index answers as well as one reading the render** | **SPECIFIED, NOT RUN** | see the experiment below. Needs a live session and a spend approval; neither is authorised |
 | Four timing tests measure wall-clock and fail under parallel load | CONTAINED `5e1c0fc` | marked `timing`; parallel runs deselect them, they still run by default and serially |
+
+
+## Specified but unrun: does an index answer as well as a render?
+
+This is the assumption the whole index branch rests on. It cannot be tested offline, so it is written down rather than
+left as a gap for someone to find later. **Nothing here authorises it.**
+
+**Question.** Given a failing test log and a question about the failure, does a model that reads an index (and can
+retrieve one event) answer as accurately as a model that reads the event render?
+
+**Design.** Two arms, same four cohort-10 fixtures, same model, same tools, same prompt:
+
+- arm R: the event render as the tool result, no retrieval available;
+- arm I: the routed index as the tool result, with `hookbrake retrieve <handle> --event <id>` available.
+
+Three runs per file per arm: 24 sessions. Blind scoring by a second model against a key built from the original, on
+four items per run - the failing test's identity, the failing location, the expected and actual values, and the failure
+message - plus a count of retrievals made in arm I.
+
+**Cost.** 24 sessions. At the measured Antigravity cost (A2: 21 steps, 44,573 tokens), roughly 1.1M tokens of session
+time, plus the scoring model's calls. Two hosts if the result is to generalise beyond Antigravity: 48 sessions.
+
+**What would abandon the index branch.** Any of these, and the strategy is removed rather than tuned:
+
+1. arm I misses the assertion values or the failure message in 2 or more of its 12 runs;
+2. arm I's mean retrieval count exceeds one per run, which puts it in net case C or worse on these files;
+3. arm I is wrong about the failing identity or location in any run.
+
+**What would keep it.** Arm I matches arm R on all four items in every run, with at most one retrieval per run.
+
+**Status.** Specified 18 December 2026. Not run, not scheduled, not authorised.
