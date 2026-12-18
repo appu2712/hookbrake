@@ -79,11 +79,12 @@ def _run_hook(monkeypatch, capsys, tmp_path, raw):
 
 
 def test_the_hook_never_rewrites_a_command_on_this_host(monkeypatch, capsys, tmp_path):
-    """The rewrite cost more than it bought, and the host tells the model it happened.
+    """The rewrite changed the model's commands without being asked to, so it is gone on this host.
 
-    Measured in the archived comparison: every run_command output in the hookbrake arm carried "A pre-tool hook changed
-    the arguments of this tool call before it ran", none did in the native arm, and the arm spent three extra turns per
-    session inspecting its own tooling. So the substitution is gone on this host. The guard and the redaction stay.
+    What the archived streams show, read turn by turn (docs/TURN-TRACE.md): the host announces a hook's answer on every
+    run_command in the hookbrake arm and on none in the native arm; the notice costs about 23 tokens and no turn is
+    spent on it; and the extra turns in that arm came from the model's own choices, not from inspecting its tooling.
+    The guard and the redaction stay.
     """
     code, out = _run_hook(monkeypatch, capsys, tmp_path, _pre("printf 'hello\\n'; echo done"))
     assert code == 0
@@ -139,3 +140,35 @@ def test_hook_post_tool_prints_empty_object(monkeypatch, capsys, tmp_path):
     raw = json.dumps({"hookEventName": "PostToolUse", "toolCall": {"id": "t", "name": "run_command", "args": {}}, "conversationId": "c"})
     code, out = _run_hook(monkeypatch, capsys, tmp_path, raw)
     assert code == 0 and json.loads(out) == {}
+
+
+def test_a_clean_call_is_silent_when_the_gate_is_on(monkeypatch, capsys, tmp_path):
+    """Silence on a clean call: nothing to say, so nothing is printed and the host has nothing to banner."""
+    monkeypatch.setenv("HOOKBRAKE_AGY_SILENT_ON_CLEAN", "1")
+    code, out = _run_hook(monkeypatch, capsys, tmp_path, _pre("printf 'hello\\n'; echo done"))
+    assert code == 0
+    assert out == "", f"expected no output on a clean call, got {out!r}"
+
+
+def test_a_clean_call_still_answers_by_default(monkeypatch, capsys, tmp_path):
+    """The gate is off unless asked for, so the existing contract is unchanged by default."""
+    monkeypatch.delenv("HOOKBRAKE_AGY_SILENT_ON_CLEAN", raising=False)
+    code, out = _run_hook(monkeypatch, capsys, tmp_path, _pre("printf 'hello\\n'; echo done"))
+    assert code == 0
+    assert json.loads(out) == {"decision": "allow"}
+
+
+def test_a_warning_still_speaks_when_the_gate_is_on(monkeypatch, capsys, tmp_path):
+    monkeypatch.setenv("HOOKBRAKE_AGY_SILENT_ON_CLEAN", "1")
+    code, out = _run_hook(monkeypatch, capsys, tmp_path,
+                          _pre("git remote add upstream git@example.com:x/y && git push upstream main"))
+    payload = json.loads(out)
+    assert payload["decision"] == "allow"
+    assert "remote-add-then-push" in payload["reason"], payload
+
+
+def test_a_deny_still_speaks_when_the_gate_is_on(monkeypatch, capsys, tmp_path):
+    monkeypatch.setenv("HOOKBRAKE_AGY_SILENT_ON_CLEAN", "1")
+    code, out = _run_hook(monkeypatch, capsys, tmp_path, _pre("rm -rf /"))
+    payload = json.loads(out)
+    assert payload["decision"] == "deny" and payload["reason"]

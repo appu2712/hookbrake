@@ -96,3 +96,54 @@ extra turns are the model's own command and edit choices; pair 1's token gap is 
 **What would settle the cache question:** one pair on the same task with the hook answering silently on clean calls,
 which is a code change first. If run as sessions: 2 sessions, 150,000-token ceiling each at the frozen cap, about
 80,000 tokens observed for a comparable pair.
+
+## Hypothesis check 1: could anything of ours have caused turn 9's cache reset?
+
+Labelled hypothesis except where a count is given.
+
+What HookBrake can put into the transcript on this host, exhaustively, from the code and the archived streams:
+
+| Channel | Present in these sessions? |
+| --- | --- |
+| A deny payload | no: no call was denied |
+| A warning `reason` (firewall warn, cap, budget, style, edit guard, rate limit) | no: `[hookbrake:` appears zero times in either hookbrake stream |
+| An `overwrite` of the arguments | no: rewriting is off for this harness, `rewritten = None` |
+| A per-turn instruction or style note | no: style notes are Claude-only in `stylenote.py` |
+| `instructions.md` or tool descriptions (MCP) | no: these arms use hooks, not the MCP server; zero occurrences |
+| A file created in the workspace | yes, one: `.agents/hooks.json`, from `hookbrake install --antigravity` |
+| The host's own banner on each hook answer | yes, on every `run_command` |
+
+The one file we create was never read: `hooks.json` appears zero times in either hookbrake stream, and `.agents` appears
+once per stream, in a directory listing. No file we add entered the model's context.
+
+So nothing of ours injected text between turns. The only thing we cause is the host's banner, which is the host's own
+words attached to our answer. Whether that banner shifts a prompt-cache boundary is not measurable from these streams;
+what is measurable is that the reset happened on a turn whose input was 13,813 tokens with zero cache reads, and that no
+warning, injection, file read or rewrite of ours preceded it. My reading: the reset is not attributable to HookBrake on
+this evidence, and calling it a cache effect of the banner would be a guess.
+
+## Hypothesis check 2: does anything we put in front of the model ask for more verification?
+
+Labelled hypothesis. The complete list of HookBrake-caused text in these two hookbrake sessions is one line, repeated
+by the host on each `run_command`:
+
+    A pre-tool hook changed the arguments of this tool call before it ran. Changed: CommandLine.
+
+It does not say what changed or to what. It tells the model that the command it wrote is not the command that ran. That
+is the only candidate in the transcript for "verify more, try alternatives", and it is a plausible one: a model told
+its command was altered has a reason to check the result again or try the other spelling. It is also not proof: the
+model never mentions the banner in its own text, and the extra turns in both pairs were ordinary engineering choices.
+
+Nothing else qualifies: no instruction file, no tool description, no injected note, no warning text. If the banner is
+what invites the extra verification, then silencing a clean call removes the invitation as well as the tokens, which is
+the reason to measure it rather than argue about it.
+
+## Implemented and unmeasured: silence on a clean call
+
+`cli.py` now has `silent_on_clean()`, gated by `HOOKBRAKE_AGY_SILENT_ON_CLEAN=1` and off by default. With it on, the
+Antigravity hook prints nothing when it has nothing to say (no deny, no warning), and still prints a deny or a warning
+exactly as before. Four tests in `tests/test_antigravity_autowrap.py`: silent on a clean call, unchanged default, a
+warning still speaks, a deny still speaks.
+
+**Unmeasured.** Whether the host treats silence as allow is a contract this repository cannot verify offline. It is
+implemented, tested at the hook boundary, and not measured against a live host.

@@ -350,12 +350,14 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
 
         if event.harness == HarnessType.ANTIGRAVITY:
             # No argument rewriting on this host. Autowrap substituted every run_command with a wrapper invocation, and
-            # the host reports that substitution to the model on every call: "A pre-tool hook changed the arguments of
-            # this tool call before it ran." In the archived comparison that notice appeared on every run_command output
-            # in the hookbrake arm (13 of 13 and 12 of 12) and on none in the native arm, and the arm spent three extra
-            # turns per session inspecting its own tooling - `which pytest`, the head of the pytest script, writing
-            # tests/__init__.py, re-running both spellings of the same command. The guard and the redaction are
-            # untouched: neither rewrites arguments, and they are what the mechanism exists for.
+            # the host announces a hook's answer to the model on every call: "A pre-tool hook changed the arguments of
+            # this tool call before it ran." What the archived streams show, read turn by turn (docs/TURN-TRACE.md):
+            # the notice appeared on every run_command output in the hookbrake arm and on none in the native arm; it
+            # costs about 23 tokens per occurrence and no turn is spent on it; and the extra turns in that arm came
+            # from the model's own choices - a second invocation spelling in one pair, a second edit in the other -
+            # not from inspecting its own tooling. The rewriting was removed because it changed the model's commands
+            # without being asked to, not because of the notice. The guard and the redaction are untouched: neither
+            # rewrites arguments, and they are what the mechanism exists for.
             rewritten = None
             note = ""
             if event.tool_name.strip().lower() in ("edit_file", "write_file"):
@@ -399,6 +401,10 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                             sys.stderr.write(reason + "\n")
                         return code
             warn = "\n".join(p for p in (fw.reason if fw.action == "warn" else "", cap_warning, budget_warning, style, rl, note) if p)
+            if not warn and silent_on_clean():
+                # Nothing to say, so say nothing: the host banners any answer, and that banner reads as a change to the
+                # model's own command. Off by default; see silent_on_clean().
+                return 0
             code, out = format_hook_decision(event, "allow", warning=warn, rewritten_args=rewritten)
             if out:
                 print(out)
@@ -1115,6 +1121,19 @@ def _handle_mcp(args: argparse.Namespace) -> int:
     from .mcp_server import serve
 
     return serve()
+
+
+
+def silent_on_clean() -> bool:
+    """Whether the Antigravity hook stays silent when it has nothing to say.
+
+    The host announces any hook answer to the model ("A pre-tool hook changed the arguments of this tool call before it
+    ran"), so a bare allow payload is not free: it reads as a change to the model's own command even when nothing was
+    rewritten. With this on, a clean call emits nothing and only a deny or a warning speaks. Off by default because
+    whether the host treats silence as allow is a contract this repository cannot verify offline; set
+    HOOKBRAKE_AGY_SILENT_ON_CLEAN=1 to turn it on.
+    """
+    return os.environ.get("HOOKBRAKE_AGY_SILENT_ON_CLEAN") == "1"
 
 
 def _expand_cmd_file(path: str, windows: Optional[bool] = None) -> List[str]:
