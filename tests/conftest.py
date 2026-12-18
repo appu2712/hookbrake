@@ -53,6 +53,7 @@ TIMING_NODES = (
     # is a wall-clock assertion and fails on a loaded box. Same class as the four above.
     "test_compactor_failure_ids.py::TestHugeLines::test_clipping_is_linear",
     "test_new_features.py::SecretScanTests::test_huge_input_bounded",
+    "test_firewall_performance.py::TestFirewallPerformance::test_long_input_is_bounded_and_explicit",
 )
 
 
