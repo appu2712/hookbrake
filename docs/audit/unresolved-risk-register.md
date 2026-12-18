@@ -479,3 +479,22 @@ time, plus the scoring model's calls. Two hosts if the result is to generalise b
 **What would keep it.** Arm I matches arm R on all four items in every run, with at most one retrieval per run.
 
 **Status.** Specified 18 December 2026. Not run, not scheduled, not authorised.
+
+## Open: the index finds no files on Windows (evidence, not a diagnosis)
+
+On the Windows runner (commit 6257408, job `windows-latest 3.12`), seven tests in `tests/test_overnight_semantic.py`
+fail with `UNKNOWN` where the frozen oracle says `REACHABLE`. The product's own output carries the reason:
+
+    [looked at 0 indexed files; source re-read; changed source declines]
+
+"0 indexed files" is the load-bearing part: the index walked a fixture repository that has files and found none. If that
+is what happens on a normal Windows checkout, then `ask`, `repo read` and `join` return nothing useful for every Windows
+user, which is a larger finding than the test count suggests.
+
+What has been ruled out: CRLF. On Linux, materialising the same fixture and rewriting every source with CRLF still
+returns `REACHABLE`, so the parser is not line-ending blind.
+
+What has not been established: why the walk yields nothing. `repoindex._walk` itself reads as platform-neutral (os.walk,
+suffix filter, symlink check, ignored directories), so the next step is to run the walk on a Windows machine against a
+known directory and print what it yields, rather than reasoning further from a Linux box. Until then this stays open and
+is not to be closed by changing the test.
