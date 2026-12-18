@@ -341,8 +341,7 @@ def _run_stream(
             f"digest follows when the command ends. The full raw output is saved under "
             f".hookbrake/artifacts/.]\n"
         )
-        sys.stdout.write(text)
-        sys.stdout.flush()
+        execution.emit_exact(text)
         marker_chars += len(text)
 
     try:
@@ -379,8 +378,7 @@ def _run_stream(
                 continue
             emit, carry = pending[:-_STREAM_CARRY_CHARS], pending[-_STREAM_CARRY_CHARS:]
             if streamed + len(emit) <= cutoff or not digest_enabled or not compact:
-                sys.stdout.write(emit)
-                sys.stdout.flush()
+                execution.emit_exact(emit)
                 streamed += len(emit)
             else:
                 crossed = True
@@ -406,8 +404,7 @@ def _run_stream(
 
     if not crossed and carry:
         if streamed + len(carry) <= cutoff or not digest_enabled or not compact:
-            sys.stdout.write(carry)
-            sys.stdout.flush()
+            execution.emit_exact(carry)
             streamed += len(carry)
         else:
             crossed = True
@@ -616,10 +613,9 @@ def _run_stream(
         chars_saved = len(combined) - emitted_chars
 
     if tail_emit:
-        sys.stdout.write(("\n" if streamed and not tail_emit.startswith("\n") else "") + tail_emit)
+        execution.emit_exact(("\n" if streamed and not tail_emit.startswith("\n") else "") + tail_emit)
         if not tail_emit.endswith("\n"):
-            sys.stdout.write("\n")
-        sys.stdout.flush()
+            execution.emit_exact("\n")
 
     if crossed:
         try:

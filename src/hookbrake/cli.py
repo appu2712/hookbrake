@@ -1856,24 +1856,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def emit_payload(text: str) -> None:
-    """Write a payload exactly as it is, byte for byte.
+    """Write a payload exactly as it is. One implementation, in `execution`, so the CLI and the wrapper cannot differ."""
+    from .execution import emit_exact
 
-    `sys.stdout` is a text stream, and on Windows a text stream translates every "\n" to "\r\n" on the way out. An
-    1,800-line payload therefore left the process 1,800 characters longer than it arrived, and every recorded saving
-    was compared against a number that measured the platform's line endings rather than the payload. That is a
-    measurement defect, not a display one: the same number is quoted in the pointer line and in the ledger.
-
-    Writing bytes to the underlying buffer avoids the translation without touching what a POSIX user gets, because on
-    POSIX the text stream does not translate in the first place.
-    """
-    data = text.encode("utf-8")
-    buf = getattr(sys.stdout, "buffer", None)
-    if buf is not None:
-        buf.write(data)
-        buf.flush()
-    else:  # a replaced stream in a test, or a host without a binary buffer
-        sys.stdout.write(text)
-        sys.stdout.flush()
+    emit_exact(text)
 
 
 def main(argv: Optional[List[str]] = None) -> int:

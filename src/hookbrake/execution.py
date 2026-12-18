@@ -139,6 +139,25 @@ def merge_streams(stdout_text: str, stderr_text: str, host: str) -> str:
     return "\n".join(parts)
 
 
+def emit_exact(text: str, stream: str = "stdout") -> None:
+    """Write text to a stream byte for byte, without newline translation.
+
+    `sys.stdout` is a text stream, and on Windows a text stream turns every "\n" into "\r\n" on write. A payload that
+    crossed the cutoff at 1,800 lines therefore left the process 1,800 characters longer than it arrived, and the
+    character counts recorded beside it described the platform's line endings rather than the payload. Writing bytes to
+    the buffer leaves a POSIX user's output identical, because the POSIX text stream never translated in the first place.
+    """
+    data = text.encode("utf-8")
+    target = sys.stdout if stream == "stdout" else sys.stderr
+    buf = getattr(target, "buffer", None)
+    if buf is not None:
+        buf.write(data)
+        buf.flush()
+    else:  # a replaced stream in a test, or a host without a binary buffer
+        target.write(text)
+        target.flush()
+
+
 def emit_bytes(data: bytes, stream: str = "stdout") -> None:
     """Write raw bytes to a stream without decoding them, so nothing is rewritten on the way out."""
     target = sys.stdout if stream == "stdout" else sys.stderr
