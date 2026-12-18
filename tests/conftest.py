@@ -19,3 +19,27 @@ if os.environ.get("HB_ALLOW_FOREIGN_PACKAGE") != "1" and REPO_ROOT not in _PKG.p
         f"tests are running against {_PKG}, which is outside this checkout ({REPO_ROOT}). "
         f"Run with PYTHONPATH=src, or set HB_ALLOW_FOREIGN_PACKAGE=1 if that is deliberate."
     )
+
+
+# --- tests that measure elapsed time -----------------------------------------------------------------------------
+#: These four assert that a fast path is fast, so they measure wall-clock time and fail when the machine is loaded.
+#: They are real tests and stay in the default run; they are marked so a parallel or chunked run can deselect them and
+#: run them serially afterwards, instead of reporting a flaky pass or a load-induced failure as a property of the code.
+TIMING_NODES = (
+    "test_redactor_assignment_equivalence.py::TestEquivalence::test_keyword_at_end_is_fast",
+    "test_redactor_json_keys.py::TestEscapedJsonInsideJsonString::test_runtime",
+    "test_url_credentials.py::TestUrlCredentials::test_strict_is_fast_on_keyword_free_text",
+    "test_new_features.py::InjectionScanTests::test_huge_input_is_bounded",
+)
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "timing: measures elapsed time; deselect for parallel runs")
+
+
+def pytest_collection_modifyitems(config, items):
+    import pytest
+
+    for item in items:
+        if any(item.nodeid.endswith(node) for node in TIMING_NODES):
+            item.add_marker(pytest.mark.timing)

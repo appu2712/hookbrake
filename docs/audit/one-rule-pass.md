@@ -60,6 +60,14 @@ A stricter rule refuses more. On cohort 7 the controller now declines on all fou
 and it is not a win. Which of the four refusals are "the payload drops a place" and which are "the payload cannot state
 its count" is not yet established per file; that diagnosis comes before cohort 8.
 
+## Cohort 8
+
+Scored once under this rule (`p11-holdout8-result.md`). All four files decline; total equals native. The gate refuses
+every candidate the controller builds, and `diagnostics-indexed` - which clears the gate on three of the four - is never
+built. The scoring script's separate loss list is gone; it now asks the definition, and on the three disputed lines the
+old checker was right about one (a dropped traceback frame) and too strict about two (whole-line matching on FAILED
+lines whose identity and reason were both carried).
+
 ## Suite
 
 2,364 passed, 2 skipped, 5,359 subtests, 0 failed, run in ten chunks. Three timing tests
