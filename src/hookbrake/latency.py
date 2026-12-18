@@ -82,7 +82,7 @@ def _trim(fd: int, path: Path) -> None:
         lines = fh.read().splitlines()[-KEEP_LINES:]
     fd_tmp, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".", suffix=".tmp")
     try:
-        with os.fdopen(fd_tmp, "w", encoding="utf-8") as fh:
+        with os.fdopen(fd_tmp, "w", encoding="utf-8", newline="") as fh:
             fh.write("\n".join(lines) + "\n")
         os.replace(tmp_name, path)
     except OSError:

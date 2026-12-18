@@ -909,7 +909,7 @@ def _artifact_indexed_view(args: argparse.Namespace) -> int:
     except ArtifactError as exc:
         sys.stderr.write(f"[hookbrake] Error: {exc}\n")
         return 2
-    sys.stdout.write(text if text.endswith("\n") else text + "\n")
+    emit_payload(text if text.endswith("\n") else text + "\n")
     return 0
 
 
@@ -1377,7 +1377,7 @@ def _handle_retrieve(args: argparse.Namespace) -> int:
         target = Path(args.out)
         try:
             fd = os.open(str(target), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
                 fh.write(text)
         except OSError as exc:
             sys.stderr.write(f"[hookbrake] Error: cannot write '{target}': {exc}\n")
@@ -1399,12 +1399,12 @@ def _handle_retrieve(args: argparse.Namespace) -> int:
             print(json.dumps({"handle": args.handle, "chars": total, "offset": getattr(args, "offset", 0),
                               "next_offset": nxt, "text": body}, indent=2))
             return 0
-        sys.stdout.write(body)
+        emit_payload(body)
         return 0
     if args.json:
         print(json.dumps({"handle": args.handle, "chars": len(text), "text": text}, indent=2))
         return 0
-    sys.stdout.write(text)
+    emit_payload(text)
     return 0
 
 
@@ -1853,6 +1853,27 @@ def build_parser() -> argparse.ArgumentParser:
                          help="Apply a preset without the interactive prompts.")
 
     return parser
+
+
+def emit_payload(text: str) -> None:
+    """Write a payload exactly as it is, byte for byte.
+
+    `sys.stdout` is a text stream, and on Windows a text stream translates every "\n" to "\r\n" on the way out. An
+    1,800-line payload therefore left the process 1,800 characters longer than it arrived, and every recorded saving
+    was compared against a number that measured the platform's line endings rather than the payload. That is a
+    measurement defect, not a display one: the same number is quoted in the pointer line and in the ledger.
+
+    Writing bytes to the underlying buffer avoids the translation without touching what a POSIX user gets, because on
+    POSIX the text stream does not translate in the first place.
+    """
+    data = text.encode("utf-8")
+    buf = getattr(sys.stdout, "buffer", None)
+    if buf is not None:
+        buf.write(data)
+        buf.flush()
+    else:  # a replaced stream in a test, or a host without a binary buffer
+        sys.stdout.write(text)
+        sys.stdout.flush()
 
 
 def main(argv: Optional[List[str]] = None) -> int:
