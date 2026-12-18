@@ -53,7 +53,7 @@ def _emit_script(tmp_path: Path, *parts: str, pause: float = 0.2) -> str:
     paths = []
     for i, part in enumerate(parts):
         f = tmp_path / f"part{i}.txt"
-        f.write_text(part)
+        f.write_bytes(part.encode('utf-8'))
         paths.append(str(f))
     body = ["import pathlib, sys, time"]
     for i, path in enumerate(paths):
