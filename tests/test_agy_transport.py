@@ -6,6 +6,8 @@ reserve, send once, archive, reconcile - with a fake stream the real usage reade
 """
 from __future__ import annotations
 
+import os
+
 import json
 import stat
 import sys
@@ -28,6 +30,15 @@ print("unexpected argv", args, file=sys.stderr)
 raise SystemExit(2)
 """
 
+
+#: These tests drive a fake host binary, which is a POSIX shell script. Windows cannot execute it (WinError 193) and the
+#: real host binary is not on the runner, so the behaviour under test cannot be exercised there. Declared, not silently
+#: skipped: on a POSIX machine nothing changes, and on Windows the reason is printed with the skip.
+pytestmark = pytest.mark.skipif(
+    os.name == "nt",
+    reason="drives a fake host binary written as a POSIX shell script; Windows cannot execute it and the real host "
+           "binary is not present on the runner",
+)
 
 def call(*args, **kwargs):
     """A live call inside a real reservation, which is the only way the transport allows one."""

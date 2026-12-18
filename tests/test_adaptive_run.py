@@ -50,6 +50,15 @@ print(json.dumps({{"event": "result", "result": {{"model": {model!r}, "usage": u
 '''
 
 
+#: These tests drive a fake host binary, which is a POSIX shell script. Windows cannot execute it (WinError 193) and the
+#: real host binary is not on the runner, so the behaviour under test cannot be exercised there. Declared, not silently
+#: skipped: on a POSIX machine nothing changes, and on Windows the reason is printed with the skip.
+pytestmark = pytest.mark.skipif(
+    os.name == "nt",
+    reason="drives a fake host binary written as a POSIX shell script; Windows cannot execute it and the real host "
+           "binary is not present on the runner",
+)
+
 def fake_host(tmp_path, *, model="fake-model-1"):
     path = tmp_path / "agy"
     path.write_text(FAKE_HOST.format(python=sys.executable, src=str(ROOT / "src"), model=model), encoding="utf-8")
