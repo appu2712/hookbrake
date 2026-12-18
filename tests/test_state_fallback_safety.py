@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from conftest import requires_posix_permissions  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 PY_EXE = sys.executable
@@ -66,6 +67,7 @@ def test_state_goes_into_the_git_directory_and_not_the_working_tree(tmp_path):
     assert sorted(p.name for p in tmp_path.iterdir()) == [".git", "task.py"]
 
 
+@requires_posix_permissions
 def test_state_and_artifacts_are_owner_only(tmp_path):
     _repo(tmp_path)
     _big_task(tmp_path)
@@ -75,6 +77,7 @@ def test_state_and_artifacts_are_owner_only(tmp_path):
     assert _mode(base / "state.db") == 0o600
 
 
+@requires_posix_permissions
 def test_a_workspace_that_is_not_a_repository_gets_a_private_temp_store(tmp_path):
     _big_task(tmp_path)
     out = _cli("wrap", "--", PY_EXE, "task.py", cwd=tmp_path)

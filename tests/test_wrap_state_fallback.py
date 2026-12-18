@@ -24,20 +24,33 @@ def _wrap(cwd: Path, env: dict, *cmd: str) -> subprocess.CompletedProcess:
 
 
 def _env(home: str, tmp_path: Path) -> dict:
-    return {**os.environ, "HOME": home, "HOOKBRAKE_HOME": f"{home}/.hookbrake",
+    return {**os.environ, "HOME": home, "HOOKBRAKE_HOME": str(Path(home) / ".hookbrake"),
             "PYTHONPATH": str(ROOT / "src"), "PATH": os.environ.get("PATH", "")}
+
+def _unwritable(tmp_path: Path) -> str:
+    """A home that cannot be created on any platform, without relying on permission bits.
+
+    "/nonexistent-readonly" is only unwritable where "/" is not writable by the user; on a Windows runner the process
+    can create a directory at the drive root, so the fallback never triggered. A path under a *file* cannot be created
+    anywhere, which is the premise these tests need.
+    """
+    outside = tmp_path.parent / (tmp_path.name + "-home")
+    outside.mkdir(exist_ok=True)
+    blocker = outside / "blocker"
+    blocker.write_text("not a directory\n", encoding="utf-8")
+    return str(blocker / "home")
 
 
 @requires_posix_permissions
 def test_the_command_runs_when_the_home_directory_is_unwritable(tmp_path):
-    out = _wrap(tmp_path, _env("/nonexistent-readonly", tmp_path), PY_EXE, "-c", "print('hello-from-task')")
+    out = _wrap(tmp_path, _env(_unwritable(tmp_path), tmp_path), PY_EXE, "-c", "print('hello-from-task')")
     assert "hello-from-task" in out.stdout, out.stderr
     assert out.returncode == 0
 
 
 def test_it_falls_back_to_a_state_directory_outside_the_working_tree(tmp_path):
     """The fallback must be writable and must not sit in the working tree: `<cwd>/.hookbrake` is stageable by git."""
-    _wrap(tmp_path, _env("/nonexistent-readonly", tmp_path), PY_EXE, "-c", "print('x')")
+    _wrap(tmp_path, _env(_unwritable(tmp_path), tmp_path), PY_EXE, "-c", "print('x')")
     assert not (tmp_path / ".hookbrake").exists()
     from hookbrake.config import fallback_state_dir
 
@@ -46,7 +59,7 @@ def test_it_falls_back_to_a_state_directory_outside_the_working_tree(tmp_path):
 
 
 def test_the_commands_own_exit_code_is_preserved(tmp_path):
-    out = _wrap(tmp_path, _env("/nonexistent-readonly", tmp_path), PY_EXE, "-c", "import sys;sys.exit(3)")
+    out = _wrap(tmp_path, _env(_unwritable(tmp_path), tmp_path), PY_EXE, "-c", "import sys;sys.exit(3)")
     assert out.returncode == 3
 
 

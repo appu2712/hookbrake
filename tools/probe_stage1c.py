@@ -53,7 +53,10 @@ def preflight_server(server: dict, timeout_s: int = 60):
     """Start our server exactly as the host would and complete a handshake, before blaming the host for anything."""
     if "mcpServers" in server:  # accept either the whole config or the single entry
         server = server["mcpServers"]["hookbrake"]
-    env = {"PATH": "/usr/bin:/bin", "HOME": os.environ.get("HOME", "/tmp")}
+    # The real environment, with the server's own env layered on top. A POSIX-shaped stub has no SYSTEMROOT or TEMP on
+    # Windows, where the server cannot start at all ("Fatal Python error: _Py_HashRandomization_Init") - and that
+    # failure would then be blamed on the host rather than on this preflight.
+    env = dict(os.environ)
     env.update({k: str(v) for k, v in (server.get("env") or {}).items()})
     argv = [server["command"], *[str(a) for a in server.get("args") or []]]
     requests = [
