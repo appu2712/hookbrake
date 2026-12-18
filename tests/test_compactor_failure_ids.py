@@ -588,3 +588,23 @@ class TestActualOutputOfNestedPytestRun(unittest.TestCase):
                     self.assertLessEqual(len(missing_last), int(m.group(2)) - int(m.group(1)))
                 else:
                     self.assertEqual(missing_last, [])
+
+
+def test_the_raw_log_is_still_saved_where_hard_links_are_unavailable(tmp_path, monkeypatch):
+    """Windows may refuse os.link (privilege or filesystem), and then the save returned None.
+
+    Every compaction on such a host said "full output could not be saved" and the raw log was lost, which is the
+    opposite of the guarantee the pointer exists to make. The fallback is an atomic replace of a content-derived name.
+    """
+    import os as _os
+
+    from hookbrake import compactor
+
+    def refuse(*_a, **_k):
+        raise OSError("hard links are not supported here")
+
+    monkeypatch.setattr(_os, "link", refuse)
+    target = tmp_path / "artifacts"
+    saved = compactor._write_artifact("line one\nline two\n", target)
+    assert saved is not None, "the save fell back to None when the hard link was refused"
+    assert saved.exists() and saved.read_text(encoding="utf-8") == "line one\nline two\n"

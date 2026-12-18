@@ -1069,7 +1069,15 @@ def _write_artifact(text: str, artifacts_dir: Path) -> Optional[Path]:
             fh.write(data)
         try:
             os.link(str(tmp), str(path))  # atomic, fails instead of overwriting
-        except FileExistsError:
+        except OSError as exc:
+            if not isinstance(exc, FileExistsError):
+                # A hard link needs a privilege or a filesystem Windows may not have, and when it failed the whole save
+                # returned None: every compaction on such a host said "full output could not be saved" and the raw log
+                # was lost. rename is atomic on one volume; the name is content-derived, so replacing it with the same
+                # bytes is harmless.
+                os.replace(str(tmp), str(path))
+                tmp = None
+                return path
             # Something already sits at the content-derived name. Inspect it through a
             # no-follow fd: only a regular file owned by this user with identical content is
             # reused (a concurrent or repeated write of the same output); its mode is tightened
