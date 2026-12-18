@@ -34,7 +34,7 @@ from hookbrake import wrapper  # noqa: E402
 FIXTURES = ROOT / "tests" / "fixtures"
 #: Every fixture the cohorts were scored on, plus the noisy log the goldens use. The baseline is only a baseline if it
 #: covers all of them: a fixture that changes under pass-through is a defect the cohorts would have hidden.
-DEFAULT_FIXTURES = sorted(str(p.relative_to(FIXTURES)) for p in FIXTURES.glob("holdout*/*.txt")) + [
+DEFAULT_FIXTURES = sorted(p.relative_to(FIXTURES).as_posix() for p in FIXTURES.glob("holdout*/*.txt")) + [
     "noisy_pytest_1fail59pass.txt",
 ]
 

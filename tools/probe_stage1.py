@@ -29,7 +29,7 @@ def sha(path: Path) -> str:
 
 
 def config_state() -> dict:
-    return {str(p.relative_to(CONFIG_DIR)): {"sha256": sha(p), "bytes": p.stat().st_size}
+    return {p.relative_to(CONFIG_DIR).as_posix(): {"sha256": sha(p), "bytes": p.stat().st_size}
             for p in sorted(CONFIG_DIR.rglob("*")) if p.is_file()}
 
 

@@ -37,7 +37,7 @@ def compile_everything() -> list:
             try:
                 py_compile.compile(str(path), cfile=str(target), doraise=True)
             except py_compile.PyCompileError as exc:
-                failures.append(f"{path.relative_to(ROOT)}: {exc.msg.strip().splitlines()[-1]}")
+                failures.append(f"{path.relative_to(ROOT).as_posix()}: {exc.msg.strip().splitlines()[-1]}")
     return failures, len(files)
 
 

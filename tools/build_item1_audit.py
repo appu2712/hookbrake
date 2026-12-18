@@ -132,7 +132,7 @@ def main(argv: List[str]) -> int:
     text = render()
     if "--write" in argv:
         DOC.write_text(text, encoding="utf-8")
-        print(f"wrote {DOC.relative_to(ROOT)}")
+        print(f"wrote {DOC.relative_to(ROOT).as_posix()}")
     else:
         sys.stdout.write(text)
     return 0

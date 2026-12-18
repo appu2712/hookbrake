@@ -15,10 +15,35 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src" / "hookbrake"
+TOOLS = ROOT / "tools"
 
 
 def _modules():
-    return sorted(p for p in SRC.glob("*.py"))
+    # The generators under tools/ write the documents the suite compares, so they are in the rule too: the p08 report
+    # differed on Windows in exactly one line, and that line was a relative path interpolated into text.
+    return sorted(p for p in SRC.glob("*.py")) + sorted(p for p in TOOLS.glob("*.py"))
+
+
+def test_no_relative_path_is_interpolated_into_text():
+    """An f-string calls str() implicitly, which the rule below cannot see.
+
+    `f"{p.relative_to(root)}"` is the same defect as `str(p.relative_to(root))`: native separators on Windows, POSIX
+    everywhere else. The first version of this file only caught the explicit str() call, so the p08 generator kept the
+    native form and the committed report mismatched on the Windows legs while every POSIX leg stayed green.
+    """
+    offenders = []
+    for path in _modules():
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.FormattedValue):
+                continue
+            inner = node.value
+            if (isinstance(inner, ast.Call) and isinstance(inner.func, ast.Attribute)
+                    and inner.func.attr == "relative_to"):
+                offenders.append(f"{path.name}:{node.lineno}")
+    assert not offenders, (
+        "a relative path is interpolated into text instead of .as_posix(): " + ", ".join(offenders) +
+        " - the native form differs on Windows, so a committed document or a printed path stops matching")
 
 
 def test_no_relative_path_is_stringified():
@@ -52,5 +77,5 @@ def test_the_index_and_its_readers_all_use_the_posix_form():
 
 def test_os_path_join_is_still_allowed_where_it_builds_a_path_to_open():
     """The rule must not push anyone into hand-building a filesystem path: os.path.join stays correct for I/O."""
-    joined = sum((SRC / p.name).read_text(encoding="utf-8").count("os.path.join(") for p in _modules())
+    joined = sum(p.read_text(encoding="utf-8").count("os.path.join(") for p in _modules())
     assert joined > 0, "os.path.join disappeared from the tree; the rule above should not have caused that"
