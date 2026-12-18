@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import diagnostics, invariants
+from . import artifacts
 from .compactor import _write_artifact, compact_output
 from .retrieval import read as read_handle, search_dirs
 
@@ -167,6 +168,15 @@ def _diagnostic(text: str) -> bool:
         return False
 
 
+def _first_event_identity(artifacts_dir: Path, handle: str) -> str:
+    """The identity of the first indexed event, so the payload can name a bounded read rather than a whole-file read."""
+    try:
+        rows = artifacts.events_of(artifacts_dir, handle)
+    except Exception:  # noqa: BLE001 - no index means no bounded route
+        return ""
+    return str(rows[0]["identity"]) if rows else ""
+
+
 def _build(name: str, text: str, artifacts_dir: Optional[Path], threshold_chars: int,
            shapes: bool = False) -> Tuple[Optional[str], Optional[str], str]:
     """(payload, handle, preservation) for one strategy, or (None, None, "") when the mechanism produces nothing."""
@@ -199,10 +209,23 @@ def _build(name: str, text: str, artifacts_dir: Optional[Path], threshold_chars:
         handle = path.stem
         if handle in payload:
             return payload, handle, "index"
+        # Index the artifact as well as storing it, so the route the payload names is a bounded read: one event, not
+        # the whole original. Without this the payload's own instruction costs the model the entire file back, which
+        # measured as a net loss on every file where the detail was needed.
+        try:
+            parsed = diagnostics.parse(text) or []
+            artifacts.index_artifact(artifacts_dir, handle, path, text, events=parsed)
+        except Exception:  # noqa: BLE001 - an artifact that cannot be indexed has no bounded route; _verify refuses it
+            pass
         count = re.search(r"index of (\d+) events?", payload)
+        first = _first_event_identity(artifacts_dir, handle)
+        if first:
+            route = "hookbrake retrieve %s --event %s" % (handle, first)
+        else:
+            route = "hookbrake artifact %s" % handle
         routed = (payload.rstrip("\n") + "\n"
-                  + "[hookbrake: index only - the %s event(s) above are named, not shown; every fact is in the stored "
-                    "original: hookbrake artifact %s]\n" % (count.group(1) if count else "listed", handle))
+                  + "[hookbrake: index only - the %s event(s) above are named, not shown; read one with: %s]\n"
+                    % (count.group(1) if count else "listed", route))
         return routed, handle, "index"
     if name == "diagnostics-events":
         try:
@@ -246,8 +269,21 @@ def _verify(payload: str, original: str, strategy: str, handle: Optional[str], a
         if handle not in payload:
             return {"verified": False, "route": "none", "artifact_verified": True, "facts_verified": None,
                     "note": "the index does not name the handle that reaches the stored original"}
+        # The claim is that one retrieval is bounded. Use the route and check: an index whose only reader returns the
+        # whole original is not a bounded route, and it measured as a net loss when it was offered as one.
+        identity = _first_event_identity(artifacts_dir, handle)
+        bounded = False
+        if identity:
+            try:
+                block = artifacts.retrieve(artifacts_dir, handle, mode="event", event_id=identity, context=3)
+                bounded = bool(block) and len(block) < len(original)
+            except Exception:  # noqa: BLE001 - an unreadable route is not a route
+                bounded = False
+        if not bounded:
+            return {"verified": False, "route": "none", "artifact_verified": True, "facts_verified": None,
+                    "note": "the index names no bounded route: one retrieval returns the whole original"}
         return {"verified": True, "route": "index-with-route", "artifact_verified": True, "facts_verified": None,
-                "note": "an index: the model reads names and places, and every fact is reachable through the handle"}
+                "note": "an index: the model reads names and places, and one retrieval returns the event it names"}
 
     if preservation == "stated-omission":
         # A table: rows were left out, so the candidate's claim is that it says how many and where they are. Both halves

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from hookbrake import controller as ctl, coverage, diagnostics
+from hookbrake import artifacts, controller as ctl, coverage, diagnostics
 
 FIX = Path(__file__).resolve().parent / "fixtures"
 
@@ -29,7 +29,7 @@ def test_the_controller_chooses_the_index_and_the_payload_names_its_route(tmp_pa
     text = _text("holdout8/pytest_tracebacks.txt")
     out = ctl.decide(text, artifacts_dir=tmp_path, safety_standard="declared-class-with-count")
     assert out.action == "choose" and out.strategy == "diagnostics-indexed"
-    assert "index of" in out.payload and "hookbrake artifact " in out.payload
+    assert "index of" in out.payload and "hookbrake retrieve " in out.payload
     assert any("index" in r for r in out.reasons), out.reasons
     # Never claimed as fact-verified: the facts are reachable, not shown.
     chosen = [c for c in out.candidates if c["strategy"] == "diagnostics-indexed"][0]
@@ -97,3 +97,26 @@ def test_a_dense_log_where_every_line_matters(tmp_path):
     assert out.action == "choose", out.reasons
     # Whatever is chosen must say what it left out and how to get it back; nothing may be dropped silently.
     assert ("left out" in out.payload or "index of" in out.payload), out.payload[:400]
+
+
+def test_the_payload_names_a_bounded_read_and_one_really_is_bounded(tmp_path):
+    """The route must cost one event, not the whole original: that difference is the whole net figure."""
+    text = _text("holdout9/pytest_tracebacks.txt")
+    out = ctl.decide(text, artifacts_dir=tmp_path, safety_standard="declared-class-with-count")
+    assert out.strategy == "diagnostics-indexed"
+    assert "hookbrake retrieve " in out.payload and "--event " in out.payload, out.payload
+    chosen = [c for c in out.candidates if c["strategy"] == "diagnostics-indexed"][0]
+    block = artifacts.retrieve(tmp_path, chosen["handle"], mode="event",
+                               event_id="test_parse_window", context=3)
+    assert len(block) < len(text), "one retrieval must be smaller than the original"
+    assert len(out.payload) + len(block) < len(text), "the net must be positive on a file the index was chosen for"
+
+
+def test_an_index_with_no_bounded_route_is_refused(tmp_path, monkeypatch):
+    """If the artifact cannot be indexed, one retrieval costs the whole original, and the candidate is refused."""
+    monkeypatch.setattr(ctl.artifacts, "index_artifact", lambda *a, **k: None)
+    text = _text("holdout9/pytest_tracebacks.txt")
+    out = ctl.decide(text, artifacts_dir=tmp_path, safety_standard="declared-class-with-count")
+    assert out.strategy != "diagnostics-indexed"
+    refused = [r for r in out.rejected if r["strategy"] == "diagnostics-indexed"]
+    assert refused and "bounded" in refused[0]["why"], out.rejected
