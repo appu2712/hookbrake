@@ -235,3 +235,29 @@ leaves no file, raises nothing, and leaves no orphan. Its comment called that "f
 it protects is the user's log being discarded, which is exactly the failure the recovery pointer exists to prevent. The
 test now asserts the log is saved and no orphan temporary file remains. This is a behaviour change recorded deliberately,
 not a test bent to fit the code: the design's own properties are unchanged.
+
+## Read-command pass-through
+
+A read the agent will review in full is passed through byte-identical instead of being compacted, because eliding it
+forces a re-read. The rule is `compactor.command_compaction_class`.
+
+1. **Supported integration surface.** Every wrapped command. The class is decided from the command string before the
+   output is touched, so it applies to `wrap`, `wrap --cmd-file`, and anything that reaches the wrapper.
+2. **Actual invocation path.** `wrapper.run_wrapped_command` -> `compactor.command_compaction_class(cmd)` -> a `never`
+   class passes the payload through unchanged (up to `command_aware_hard_cap_chars`). No separate switch; it is the same
+   path for every host.
+3. **Adoption requirements.** None beyond the wrapper being in the path. `command_aware_compaction` must be on, which it
+   is by default.
+4. **Correctness guarantees.** A recognised reader's output reaches the model byte-identical, so a read is never
+   replaced by a summary that forces a second read. The guarantee is only as wide as the recognised names, which is the
+   defect this entry records: the lists were POSIX-only (`cat|bat|head|tail|less|more|sed -n|awk|perl -n` and
+   `rg|grep|egrep|fgrep|ag|ack`), so on Windows `type`, `Get-Content`/`gc`, `findstr` and `Select-String`/`sls` fell to
+   "unknown", were compacted, and were re-read.
+5. **Total overhead.** A regular expression per command segment. No file reads, no state, no model calls.
+6. **Measurable benefit.** On POSIX: the token difference between the compacted form and the raw read for each read
+   command, already measured in the p08 traces. On Windows it was the opposite sign - a cost - because the read was
+   compacted and then re-read. That is stated as the mechanism's measured effect on the platform he runs, not as a
+   correctness footnote: **every file read on Windows was paying the compaction and then paying the re-read.**
+7. **Explicit abandonment criteria.** If a recognised reader's output is never reviewed in full by the model, the class
+   is wrong for it and the name comes off the list. If `command_aware_hard_cap_chars` caps a read below the size the
+   agent needs, the cap is the thing to raise or the class is meaningless for that command.
