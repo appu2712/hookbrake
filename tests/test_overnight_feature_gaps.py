@@ -13,13 +13,9 @@ from hookbrake.state import StateStore
 
 
 
-#: The command-aware read rule is exercised through `cat`. Windows has no `cat`; whether its own read command
-#: (`type`) should be recognised is a product question that is open, so this is declared rather than rewritten
-#: into a different test with a different premise.
-POSIX_READ_COMMAND = pytest.mark.skipif(
-    os.name == "nt",
-    reason="the read-command rule under test is `cat`, which Windows does not have; whether `type` should be recognised is an open product question",
-)
+#: The read command this test drives, named per platform. `type` is the Windows shell's reader and is recognised by
+#: `compactor._READ_CMD_RE` alongside `cat`, so the rule is exercised on both platforms rather than declared POSIX-only.
+READ_CMD = "type" if os.name == "nt" else "cat"
 
 def _home(tmp_path, monkeypatch, cfg=''):
     home=tmp_path/'hb'
@@ -43,13 +39,12 @@ def test_action_log_keep_archives_applies_to_cli_rotation(tmp_path, monkeypatch)
     assert len(actionlog.archives(home)) == 1
 
 
-@POSIX_READ_COMMAND
 def test_command_aware_hard_cap_chars_changes_read_passthrough(tmp_path, monkeypatch, capfd):
     home = _home(tmp_path, monkeypatch, 'digest_min_chars=0\n')
     p = tmp_path/'ordinary.txt'
     # Repetitive file data, not classified as a build or test log.
     p.write_text('ordinary fixture record\n' * 600)
-    cmd = ['cat', str(p)]
+    cmd = [READ_CMD, str(p)]
     assert wrapper.run_wrapped_command(cmd, cwd=str(tmp_path)) == 0
     assert capfd.readouterr().out == p.read_text(encoding='utf-8')
     (home/'config.toml').write_text('digest_min_chars=0\ncommand_aware_hard_cap_chars=1000\n')

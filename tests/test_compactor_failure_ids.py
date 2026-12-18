@@ -608,3 +608,32 @@ def test_the_raw_log_is_still_saved_where_hard_links_are_unavailable(tmp_path, m
     saved = compactor._write_artifact("line one\nline two\n", target)
     assert saved is not None, "the save fell back to None when the hard link was refused"
     assert saved.exists() and saved.read_text(encoding="utf-8") == "line one\nline two\n"
+
+
+class TestWindowsReadersAreReads(unittest.TestCase):
+    """A read command must pass through on every platform, not only where the command names are POSIX ones.
+
+    `_READ_CMD_RE` listed cat/bat/head/tail/less/more/sed/awk/perl and `_SEARCH_CONTENT_RE` listed rg/grep/ag/ack. On
+    Windows `type` is the shell's reader and `Get-Content`/`gc` are PowerShell's; `findstr` and `Select-String`/`sls`
+    are the searches. None were recognised, so a read was classified "unknown", compacted, and forced a re-read - a
+    correctness gap and a token cost on the platform whose commands those are. The test runs on every platform because
+    the classifier is a pure function of the command string.
+    """
+
+    def test_windows_read_commands_are_never_elided(self):
+        from hookbrake.compactor import command_compaction_class
+
+        for cmd in ("type notes.txt", "Type notes.txt", "Get-Content notes.txt", "gc notes.txt", "more notes.txt"):
+            self.assertEqual(command_compaction_class(cmd), "never", cmd)
+
+    def test_windows_search_commands_are_never_elided(self):
+        from hookbrake.compactor import command_compaction_class
+
+        for cmd in ("findstr foo notes.txt", "Select-String foo notes.txt", "sls foo notes.txt"):
+            self.assertEqual(command_compaction_class(cmd), "never", cmd)
+
+    def test_a_bulk_command_is_still_bulk(self):
+        from hookbrake.compactor import command_compaction_class
+
+        for cmd in ("pytest -q", "pip install requests", "npm test"):
+            self.assertEqual(command_compaction_class(cmd), "bulk", cmd)

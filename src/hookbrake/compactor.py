@@ -1569,10 +1569,17 @@ def digestable_log(text: str) -> bool:
 # +2.5 calls/round on Flask-WTF (ratio 1.181, a significant loss). Test-runner digests were
 # the real win (Flask-Login 0.880). So: compact bulk/test output, never elide content the
 # agent edits or reviews.
+#: Readers whose output is content the agent reviews in full. The list is not POSIX-only: `type` is the Windows
+#: shell's reader and `Get-Content` (with its `gc` alias) is PowerShell's, and without them a Windows read was
+#: classified "unknown", compacted, and forced a re-read - a correctness gap and a token cost on the platform where the
+#: command names differ. Matching is case-insensitive because Windows command names are.
 _READ_CMD_RE = re.compile(
-    r"^\s*(cat|bat|head|tail|less|more|sed\s+-[a-zA-Z]*n\b|sed\s+--quiet\b|awk\b|perl\s+-[a-zA-Z]*n)"
+    r"^\s*(cat|bat|head|tail|less|more|type|get-content|gc|sed\s+-[a-zA-Z]*n\b|sed\s+--quiet\b|awk\b|"
+    r"perl\s+-[a-zA-Z]*n)\b",
+    re.IGNORECASE,
 )
-_SEARCH_CONTENT_RE = re.compile(r"^\s*(rg|grep|egrep|fgrep|ag|ack)\b")
+#: Content search, the same way: `findstr` is the Windows shell's, `Select-String` (with its `sls` alias) PowerShell's.
+_SEARCH_CONTENT_RE = re.compile(r"^\s*(rg|grep|egrep|fgrep|ag|ack|findstr|select-string|sls)\b", re.IGNORECASE)
 _GIT_REVIEW_RE = re.compile(r"^\s*git\s+(diff|show|blame|log)\b")
 _BULK_RE = re.compile(
     r"(^|[\s/\\])(python[\d.]*\s+-m\s+)(pytest|py\.test|pip|build|unittest|coverage)\b"
