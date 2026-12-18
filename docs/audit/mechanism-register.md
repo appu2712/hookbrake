@@ -205,3 +205,15 @@ Nothing measured was affected, and that is pinned by tests rather than argued:
 
 The fix: `run_arm` restores the flags it set, in a `finally`, and a test pins both the restore and the three answers
 above.
+
+## The lesson the Windows work keeps teaching
+
+A shared representation - a path form, a flag set - gets assumed rather than swept. Two fixes today were correct and
+incomplete for exactly that reason: `os.O_NOFOLLOW` was fixed and `os.O_NONBLOCK` was left beside it, and the repo index
+was taught POSIX paths while `deps` and `repotools` kept comparing native ones. Both were found by a CI cycle rather than
+by the change that caused them.
+
+The rule that follows: **a fix to a representation is followed by a sweep of its consumers in the same change.** Two
+static tests exist so the sweep does not depend on remembering it - `tests/test_no_posix_only_attributes.py` for
+POSIX-only os attributes and imports, and `tests/test_path_representation.py` for relative paths that are stringified
+instead of `.as_posix()`. Both fail on a new instance rather than waiting for a runner to find it.

@@ -166,7 +166,7 @@ def module_setting_for_route(root: Path, route: str, setting: str, *, log_suffix
         if text is None:
             continue
         for match in mapping.finditer(text):
-            declared.append((str(path.relative_to(root)), match.group(1)))
+            declared.append((path.relative_to(root).as_posix(), match.group(1)))
     if not declared:
         return _finish(Join("route-setting", False, note=f"no file maps {route} to a module"),
                        root, files, declined, unreadable)
@@ -185,7 +185,7 @@ def module_setting_for_route(root: Path, route: str, setting: str, *, log_suffix
     target = next((p for p in files if p.relative_to(root).as_posix() in _module_candidates(module)), None)
     setting_hits: List[str] = []
     if target is not None:
-        rel = str(target.relative_to(root))
+        rel = target.relative_to(root).as_posix()
         body = _read(target)
         if body is None:
             return _finish(Join("route-setting", False, lines + [f"{rel}: declined, not valid UTF-8"]),
@@ -204,7 +204,7 @@ def module_setting_for_route(root: Path, route: str, setting: str, *, log_suffix
         body = _read(path)
         if body is None:
             continue
-        rel = str(path.relative_to(root))
+        rel = path.relative_to(root).as_posix()
         for lineno, line in enumerate(body.splitlines(), 1):
             if route in line and re.search(r"\b(?:error|fail|warn|fatal)", line, re.I):
                 lines.append(f"{rel}:{lineno}: {line.strip()[:220]}")
@@ -243,7 +243,7 @@ def lockfile_conflict(root: Path, requirements: str, package: str) -> Join:
         body = _read(path)
         if body is None:
             continue
-        rel = str(path.relative_to(root))
+        rel = path.relative_to(root).as_posix()
         for lineno, line in enumerate(body.splitlines(), 1):
             m = re.match(rf"^{re.escape(package)}==" + r"([A-Za-z0-9_.+!-]+)\s*$", line.strip())
             if m and m.group(1) != want:
@@ -268,7 +268,7 @@ def route_from_symptom(root: Path, symptom: str, setting: str, *, log_suffix: st
         body = _read(path)
         if body is None:
             continue
-        rel = str(path.relative_to(root))
+        rel = path.relative_to(root).as_posix()
         for lineno, line in enumerate(body.splitlines(), 1):
             if symptom not in line:
                 continue
@@ -321,7 +321,7 @@ def declaration_conflicts(root: Path, requirements: str) -> Join:
         body = _read(path)
         if body is None:
             continue
-        rel = str(path.relative_to(root))
+        rel = path.relative_to(root).as_posix()
         for lineno, line in enumerate(body.splitlines(), 1):
             m = re.match(r"^([A-Za-z0-9_.\-]+)==([A-Za-z0-9_.+!-]+)\s*$", line.strip())
             if not m:
