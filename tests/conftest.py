@@ -8,6 +8,8 @@ reported green against the wrong tree before a collection error gave it away.
 Set HB_ALLOW_FOREIGN_PACKAGE=1 only when a test genuinely needs a package outside this checkout.
 """
 import os
+
+import pytest
 from pathlib import Path
 
 import hookbrake
@@ -55,6 +57,17 @@ TIMING_NODES = (
     "test_new_features.py::SecretScanTests::test_huge_input_bounded",
     "test_firewall_performance.py::TestFirewallPerformance::test_long_input_is_bounded_and_explicit",
 )
+# Whether each wall-clock assertion above could be stated without the clock, checked one by one because a timing marker
+# hides a real regression as easily as it hides a flake. Filed as work, not silently accepted:
+#   test_keyword_at_end_is_fast, test_strict_is_fast_on_keyword_free_text - no non-time form without a call count inside
+#     the redactor; the work would be to expose one. Not converted.
+#   TestEscapedJsonInsideJsonString::test_runtime - same shape.
+#   InjectionScanTests::test_huge_input_is_bounded and SecretScanTests::test_huge_input_bounded - yes: both already
+#     assert a bounded result, so the elapsed-time half could be dropped and the bound kept. Not done in this pass.
+#   TestHugeLines::test_clipping_is_linear - yes: assert the compacted output's length stays under a bound for the huge
+#     line, which is the property "linear" is standing in for. Not done in this pass.
+#   TestFirewallPerformance::test_long_input_is_bounded_and_explicit - yes: it already asserts the rule id and that the
+#     checked length is capped; the two assertLess calls could go. Not done in this pass.
 
 
 def pytest_configure(config):
@@ -88,3 +101,11 @@ def same_path(needle: str, haystack: str) -> bool:
 def same_paths(needle: str, items) -> bool:
     """`same_path` against a collection of paths (a list, a tuple, a set of Path or str)."""
     return any(same_path(needle, str(item)) for item in items)
+
+
+# --- permissions -------------------------------------------------------------------------------------------------
+requires_posix_permissions = pytest.mark.skipif(
+    os.name == "nt",
+    reason="the test makes a directory unwritable with chmod, which Windows ignores, so the premise it needs cannot be "
+           "created there. Declared rather than silently skipped; unchanged on a POSIX machine.",
+)

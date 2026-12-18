@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from conftest import requires_posix_permissions  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 PY_EXE = sys.executable
@@ -27,6 +28,7 @@ def _env(home: str, tmp_path: Path) -> dict:
             "PYTHONPATH": str(ROOT / "src"), "PATH": os.environ.get("PATH", "")}
 
 
+@requires_posix_permissions
 def test_the_command_runs_when_the_home_directory_is_unwritable(tmp_path):
     out = _wrap(tmp_path, _env("/nonexistent-readonly", tmp_path), "bash", "-c", "echo hello-from-task")
     assert "hello-from-task" in out.stdout, out.stderr

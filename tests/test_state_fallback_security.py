@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from conftest import requires_posix_permissions  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 PY_EXE = sys.executable
@@ -163,6 +164,7 @@ def test_generic_assignments_are_redacted_under_the_strict_policy():
     assert "hunter2" not in redact_secrets(text, strict=True).text
 
 
+@requires_posix_permissions
 def test_a_hostile_tmpdir_does_not_get_the_store_written_into_it(tmp_path):
     """TMPDIR is attacker-controllable in a shared environment. A read-only or foreign TMPDIR must not be written to."""
     _task(tmp_path, lines=50)
@@ -181,6 +183,7 @@ def test_a_hostile_tmpdir_does_not_get_the_store_written_into_it(tmp_path):
     assert not (tmp_path / ".hookbrake").exists()
 
 
+@requires_posix_permissions
 def test_when_no_store_can_be_opened_the_command_runs_and_no_pointer_is_printed(tmp_path, monkeypatch, capfd):
     """The fail-open path, driven directly: both candidate locations refused."""
     import hookbrake.config as hbconfig
