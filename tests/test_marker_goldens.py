@@ -29,11 +29,24 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
+import pytest
 from pathlib import Path
 
 from hookbrake.compactor import compact_output
 
 SRC = str(Path(__file__).resolve().parent.parent / "src")
+#: These goldens are the byte-for-byte contract of a POSIX command's output. Their command file contains `cat '<path>'`,
+#: which `wrap --cmd-file` runs through bash on POSIX and through PowerShell on Windows - where `cat` is an alias for
+#: Get-Content and re-joins the lines with CRLF. The payload then differs from the golden by one character per line, and
+#: the difference is the shell's, not HookBrake's. Declared POSIX-only rather than bending the fixture to a shell that
+#: would not be there for a user either.
+POSIX_ONLY = pytest.mark.skipif(
+    os.name == "nt",
+    reason="the command file uses POSIX `cat`; on Windows --cmd-file runs it through PowerShell, whose cat is "
+           "Get-Content and re-joins lines with CRLF, so the bytes differ for a reason outside HookBrake",
+)
+
 FIX = Path(__file__).resolve().parent / "fixtures"
 
 # Goldens are generated with an artifacts-dir path of exactly this length; tests must match it
@@ -146,6 +159,7 @@ class TestHandleModeGoldens(unittest.TestCase):
         self.assertIn("hookbrake artifact " + r.artifact_path.stem + " --full | grep", r.text)
 
 
+@POSIX_ONLY
 class TestRealWrapStdoutGoldens(unittest.TestCase):
     """End-to-end through the real `wrap --cmd-file` CLI (the path hooks drive).
 
