@@ -62,3 +62,19 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if any(item.nodeid.endswith(node) for node in TIMING_NODES):
             item.add_marker(pytest.mark.timing)
+
+
+# --- paths in output ---------------------------------------------------------------------------------------------
+def same_path(needle: str, haystack: str) -> bool:
+    """Is `needle` a path that appears in `haystack`, whichever separator the platform printed?
+
+    HookBrake prints native paths, which is right for the person reading them: `pkg\\core.py` on Windows, `pkg/core.py`
+    on POSIX. The tests wrote POSIX needles into assertions and then failed on Windows for a reason that says nothing
+    about the code. One helper, used by the assertions that look for a path in output, instead of 28 hardcoded
+    separators. It does not weaken the assertion: the path still has to be there, with its components in order.
+    """
+    if needle in haystack:
+        return True
+    posix_needle = needle.replace("\\", "/")
+    posix_hay = haystack.replace("\\", "/")
+    return posix_needle in posix_hay

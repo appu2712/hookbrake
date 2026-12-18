@@ -1,4 +1,5 @@
 """Behavior through real ask CLI and stdio MCP, using synthetic data only."""
+from conftest import same_path  # noqa: E402
 import json
 import os
 import subprocess
@@ -41,7 +42,7 @@ def test_real_ask_definition_and_freshness(product):
 def test_real_ask_callers_and_impact(product):
     _, run, _ = product
     result = run('ask', 'callers of resolve_target')
-    assert result.returncode == 0 and 'pkg/modules/mod_000.py:' in result.stdout
+    assert result.returncode == 0 and same_path('pkg/modules/mod_000.py:', result.stdout)
     result = run('ask', 'what breaks if resolve_target changes')
     assert result.returncode == 0 and '120 call site(s) in 120 file(s)' in result.stdout
     assert sum(line.startswith('direct: pkg/modules/') for line in result.stdout.splitlines()) == 10

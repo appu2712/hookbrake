@@ -1,0 +1,105 @@
+"""The pre-push gate: compile everything, then run the whole suite. Refuses the push if either fails.
+
+Why this exists: twice today a mechanical edit (57 regex rewrites of `read_text()` in one minute) was pushed without the
+suite being run, and once it broke three test files with a SyntaxError - a red branch on every leg, costing a full
+matrix cycle. A lesson in a note is not a control. This is the control: one command, no partial mode, wired into
+`git push` through `.githooks/pre-push`.
+
+    python tools/pregate.py                 # compile + full suite (what the hook runs)
+    python tools/pregate.py --compile-only  # compile only, for a quick check while editing
+
+Exit status is 0 only when every file compiles and every test passes. Nothing is skipped to make it pass.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import py_compile
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src"
+TESTS = ROOT / "tests"
+TOOLS = ROOT / "tools"
+CHUNKS = 14
+
+
+def compile_everything() -> list:
+    """Every Python file in the tree, compiled. Returns the failures, empty when all of them compile."""
+    failures = []
+    files = [p for d in (SRC, TESTS, TOOLS) if d.is_dir() for p in d.rglob("*.py")]
+    with tempfile.TemporaryDirectory() as cache:
+        for path in sorted(files):
+            target = Path(cache) / (path.name + "c")
+            try:
+                py_compile.compile(str(path), cfile=str(target), doraise=True)
+            except py_compile.PyCompileError as exc:
+                failures.append(f"{path.relative_to(ROOT)}: {exc.msg.strip().splitlines()[-1]}")
+    return failures, len(files)
+
+
+def _chunks() -> list:
+    files = sorted(str(p) for p in TESTS.glob("test_*.py"))
+    per = (len(files) + CHUNKS - 1) // CHUNKS
+    return [" ".join(files[i * per:(i + 1) * per]) for i in range(CHUNKS) if files[i * per:(i + 1) * per]]
+
+
+def run_suite(verbose: bool = True) -> int:
+    """The whole suite, in parallel chunks so the gate is usable. Returns the number of failing chunks."""
+    env = dict(os.environ, PYTHONPATH=str(SRC))
+    with tempfile.TemporaryDirectory() as tmp:
+        procs = []
+        for i, chunk in enumerate(_chunks()):
+            log = open(Path(tmp) / f"chunk{i}.log", "w")
+            procs.append((i, log, subprocess.Popen(
+                [sys.executable, "-m", "pytest", *chunk.split(), "-q", "-m", "not timing"],
+                cwd=str(ROOT), env=env, stdout=log, stderr=subprocess.STDOUT)))
+        failed = []
+        for i, log, proc in procs:
+            proc.wait()
+            log.close()
+            text = (Path(tmp) / f"chunk{i}.log").read_text(encoding="utf-8", errors="replace")
+            summary = [ln for ln in text.splitlines() if " passed" in ln or " failed" in ln or " error" in ln]
+            if verbose:
+                print(f"  chunk {i + 1}: {summary[-1] if summary else 'no summary'}")
+            if proc.returncode != 0:
+                failed.append((i, text))
+        for i, text in failed:
+            print(f"\n--- chunk {i + 1} failed ---")
+            for line in text.splitlines():
+                if line.startswith(("FAILED", "ERROR")) or " failed" in line:
+                    print("  " + line)
+        return len(failed)
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--compile-only", action="store_true")
+    ap.add_argument("--quiet", action="store_true")
+    args = ap.parse_args(argv)
+
+    print("[pregate] compiling every Python file under src/, tests/ and tools/ ...")
+    failures, count = compile_everything()
+    if failures:
+        print(f"[pregate] REFUSED: {len(failures)} file(s) do not compile:")
+        for line in failures[:20]:
+            print("  " + line)
+        return 1
+    print(f"[pregate] {count} files compile")
+    if args.compile_only:
+        return 0
+
+    print("[pregate] running the whole suite (timing tests deselected; they run serially elsewhere) ...")
+    failed = run_suite(verbose=not args.quiet)
+    if failed:
+        print(f"[pregate] REFUSED: {failed} chunk(s) failed")
+        return 1
+    print("[pregate] OK: everything compiles and the suite is green")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

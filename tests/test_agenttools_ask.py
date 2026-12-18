@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from conftest import same_path  # noqa: E402
 import pytest
 
 from hookbrake import agenttools, bench_multi
@@ -24,8 +25,8 @@ def test_where_reports_every_definition_and_counts_what_it_looked_at(repo):
     assert got.found
     assert got.intent == "where"
     text = got.render()
-    assert "pkg/core.py" in text
-    assert "pkg/legacy.py" in text, "the decoy definition is reported too, so the agent can judge it"
+    assert same_path("pkg/core.py", text)
+    assert same_path("pkg/legacy.py", text), "the decoy definition is reported too, so the agent can judge it"
     assert got.looked_at > 0
 
 
@@ -33,7 +34,7 @@ def test_callers_finds_call_sites_across_packages(repo):
     got = agenttools.answer("callers of resolve_target", repo)
     assert got.found
     text = got.render()
-    assert "pkg/plugins/a.py" in text and "pkg/plugins/b.py" in text
+    assert same_path("pkg/plugins/a.py", text) and same_path("pkg/plugins/b.py", text)
     assert "tests/test_core.py" in text
 
 
@@ -80,7 +81,7 @@ def test_the_wide_fixture_answers_every_golden_item(wide):
     """The golden answer is built with the fixture, so it cannot drift from it."""
     golden = bench_multi.WIDE_GOLDEN
     breaks = agenttools.answer("what breaks if resolve_target changes", wide).render()
-    assert golden["definition"] in breaks or "pkg/core.py" in breaks
+    assert golden["definition"] in breaks or same_path("pkg/core.py", breaks)
     where = agenttools.answer("where is resolve_target defined", wide).render()
     assert golden["definition"] in where
     for rel in golden["re_exports"]:
