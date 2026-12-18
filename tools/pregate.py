@@ -55,21 +55,36 @@ def _chunks() -> list:
     return [" ".join(c) for c in chunks if c]
 
 
-def run_suite(verbose: bool = True, half=None) -> int:
-    """The whole suite, in parallel chunks so the gate is usable. Returns the number of failing chunks."""
+def parts() -> int:
+    """How many calls this machine needs to hold the gate. One core cannot run the suite in one shell call, so the gate
+    is split into parts; each part writes a marker keyed to the tree, and the wrapper requires every part's marker."""
+    return 4 if (os.cpu_count() or 1) == 1 else 2
+
+
+def _files_for(part):
+    files = sorted((p for p in TESTS.glob("test_*.py")), key=lambda p: p.stat().st_size, reverse=True)
+    if part is None:
+        return [str(p) for p in files]
+    return [str(p) for i, p in enumerate(files) if i % parts() == (part - 1)]
+
+
+def run_suite(verbose: bool = True, part=None) -> int:
+    """The whole suite (or one half of it). Returns the number of failing chunks.
+
+    On one CPU the suite runs as a single process: ten parallel pytest processes competing for one core add process
+    startup and contention to work that has to happen anyway, and the wall time comes out worse than serial. With more
+    than one core it runs in parallel chunks, which is what makes the gate usable there.
+    """
     env = dict(os.environ, PYTHONPATH=str(SRC))
+    files = _files_for(part)
+    cores = os.cpu_count() or 1
+    if cores == 1:
+        chunks = [" ".join(files)]
+    else:
+        n = min(CHUNKS, cores * 2)
+        chunks = [" ".join(files[i::n]) for i in range(n) if files[i::n]]
     with tempfile.TemporaryDirectory() as tmp:
         procs = []
-        chunks = _chunks()
-        if half is not None:
-            # A half is a contiguous slice of the file list: on one CPU the balanced round robin puts every heavy file in
-            # the first chunk, so the slices would not be halves of the work.
-            # Alternating slices of the size-sorted list: runtime does not follow size closely enough for a greedy
-            # balance (a small file that builds an index is slower than a large one that does not), and dealing them
-            # out keeps each half a representative mix.
-            files = sorted((p for p in TESTS.glob("test_*.py")), key=lambda p: p.stat().st_size, reverse=True)
-            half_files = [str(p) for i, p in enumerate(files) if i % 2 == (half - 1)]
-            chunks = [" ".join(half_files[i:i + 10]) for i in range(0, len(half_files), 10)]
         for i, chunk in enumerate(chunks):
             log = open(Path(tmp) / f"chunk{i}.log", "w")
             procs.append((i, log, subprocess.Popen(
@@ -100,8 +115,8 @@ def _tree_id() -> str:
     return head + ("+dirty" if dirty else "")
 
 
-def _marker(half) -> Path:
-    return Path(tempfile.gettempdir()) / f"pregate-half{half or 'all'}.ok"
+def _marker(part) -> Path:
+    return Path(tempfile.gettempdir()) / f"pregate-part{part or 'all'}.ok"
 
 
 def main(argv=None) -> int:
@@ -109,7 +124,7 @@ def main(argv=None) -> int:
     ap.add_argument("--compile-only", action="store_true")
     ap.add_argument("--quiet", action="store_true")
     # For a shell with a two-minute ceiling: the same gate, in two halves. The wrapper and the hook always run it whole.
-    ap.add_argument("--half", type=int, choices=(1, 2), default=None)
+    ap.add_argument("--part", type=int, default=None, help="run one part of the gate (1..parts())")
     args = ap.parse_args(argv)
 
     print("[pregate] compiling every Python file under src/, tests/ and tools/ ...")
@@ -124,11 +139,11 @@ def main(argv=None) -> int:
         return 0
 
     print("[pregate] running the whole suite (timing tests deselected; they run serially elsewhere) ...")
-    failed = run_suite(verbose=not args.quiet, half=args.half)
+    failed = run_suite(verbose=not args.quiet, part=args.part)
     if failed:
         print(f"[pregate] REFUSED: {failed} chunk(s) failed")
         return 1
-    _marker(args.half).write_text(_tree_id() + "\n", encoding="utf-8")
+    _marker(args.part).write_text(_tree_id() + "\n", encoding="utf-8")
     print("[pregate] OK: everything compiles and the suite is green")
     return 0
 
