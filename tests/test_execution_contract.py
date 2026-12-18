@@ -28,6 +28,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from hookbrake import config as hbconfig, state, wrapper  # noqa: E402
 
+POSIX_ONLY = pytest.mark.skipif(
+    os.name == "nt",
+    reason="POSIX process semantics: a Windows process has no negative signal exit status, and the pipeline tests "
+           "run through a POSIX shell. Declared rather than silently skipped, and unchanged on a POSIX machine.",
+)
+
 
 class _BytesStdout:
     """A stand-in for sys.stdout that keeps the byte stream the wrapper writes to."""
@@ -106,6 +112,7 @@ def test_stdout_bytes_and_exit_status_are_preserved(name, mode, tmp_path):
         assert w_err == n_err.decode("utf-8", "replace"), f"{name}/{mode}: stderr differs ({w_err[:40]!r})"
 
 
+@POSIX_ONLY
 def test_pipeline_is_preserved(tmp_path):
     cmd = ["/bin/sh", "-c", "printf 'a\\nb\\n' | tr a z"]
     n_rc, n_out, _ = _native(cmd, tmp_path)
@@ -123,7 +130,9 @@ def test_the_streams_stay_separate_and_merge_only_through_a_named_adapter(tmp_pa
     surface that can only carry one string asks `execution.merge_streams` for it by host name, and an unnamed host is
     refused rather than silently merged.
     """
-    cmd = _script(tmp_path, "import sys\nsys.stdout.write('out\\n')\nsys.stderr.write('err\\n')\n")
+    # Bytes, not text: a text stdout on Windows translates newlines, and this test is about the bytes the child
+    # produced reaching the caller unchanged.
+    cmd = _script(tmp_path, "import sys\nsys.stdout.buffer.write(b'out\\n')\nsys.stderr.buffer.write(b'err\\n')\n")
     n_rc, n_out, n_err = _native(cmd, tmp_path)
     assert n_out == b"out\n" and n_err == b"err\n"
     w_rc, w_out, w_err = _wrapped(cmd, tmp_path, tmp_path, "hold")
@@ -165,6 +174,7 @@ def test_a_command_that_writes_to_stderr_and_exits_zero_succeeded(tmp_path):
     assert "Traceback" in w_err
 
 
+@POSIX_ONLY
 def test_a_redirected_file_is_inlined_and_that_is_a_deviation(tmp_path):
     """LIMITATION: a command whose output went to a file is given back to the model, marked as inlined.
 
@@ -183,6 +193,7 @@ def test_a_redirected_file_is_inlined_and_that_is_a_deviation(tmp_path):
         assert "line1" in text and "line2" in text
 
 
+@POSIX_ONLY
 def test_a_signal_killed_child_reports_the_shell_convention(tmp_path):
     """LIMITATION: native reports -15, the wrapper reports 143, as a shell does.
 
