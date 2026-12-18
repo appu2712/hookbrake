@@ -4,8 +4,11 @@ Four comparison sessions, 18 December 2026 06:55-06:56, frozen at build `5f83ab4
 `gemini-4-hydrogen-high` pinned by argument, cap 900,000, no retry. Ledger `~/hb-adaptive/run4/compare.db`, attempts 3
 to 6, all `correct`.
 
-**Result: the notice is gone and the turns are still higher. That is the stage's own fail condition.** Removing the
-rewrite did not bring the hookbrake arm down to the native arm; it is above it in both pairs.
+**Result: the turns are still higher, and the stage's premise did not hold.** The hookbrake arm is above native in both
+pairs. The stage was built to ask "is the notice gone, and are the turns still higher?", and the first half is false:
+the notice is still there, reduced from 7/6/5 occurrences to 5/4. So this is not the stage's clean fail condition; it
+is a measurement of a comparison that still carries the notice. The correction section below records how the first
+version of this document got that wrong.
 
 ## Per pair, both arms
 

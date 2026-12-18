@@ -49,10 +49,11 @@ known to reach the toolset.
 
 ## Result of the turn-count stage (18 December, four sessions)
 
-Run at `5f83ab4`, two pairs, both arms: the notice is gone and the turns are still higher, which is this stage's fail
-condition. Pair 1 (masked-second-defect): native 7 turns / 30,406 tokens, hookbrake 11 turns / 49,913. Pair 2
-(measure-then-change): native 6 turns / 25,602, hookbrake 7 turns / 30,391. Full record:
-[TURNCOUNT-RESULT.md](TURNCOUNT-RESULT.md).
+Run at `5f83ab4`, two pairs, both arms: the turns are still higher, and the notice is still there, reduced from
+7/6/5 occurrences to 5/4, so the stage's premise did not hold and this is not its clean fail condition. Pair 1
+(masked-second-defect): native 7 turns / 30,406 tokens, hookbrake 11 turns / 49,913. Pair 2 (measure-then-change):
+native 6 turns / 25,602, hookbrake 7 turns / 30,391. The turn-by-turn reading is in
+[TURN-TRACE.md](TURN-TRACE.md); full record: [TURNCOUNT-RESULT.md](TURNCOUNT-RESULT.md).
 
 So the wrapper penalty was real and is fixed, but it was not the whole gap. The next step is a fresh trace rather than
 a new theory. Stage 2 remains gated on delivery and unauthorised.
