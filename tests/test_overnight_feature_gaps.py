@@ -15,7 +15,9 @@ from hookbrake.state import StateStore
 
 #: The read command this test drives, named per platform. `type` is the Windows shell's reader and is recognised by
 #: `compactor._READ_CMD_RE` alongside `cat`, so the rule is exercised on both platforms rather than declared POSIX-only.
-READ_CMD = "type" if os.name == "nt" else "cat"
+# `type` is a cmd builtin, not a program, so on Windows the command has to go through the shell - running ["type", path]
+# directly fails with 127. The classifier reads the command string either way, which is what this test is about.
+READ_CMD = ["cmd", "/c", "type"] if os.name == "nt" else ["cat"]
 
 def _home(tmp_path, monkeypatch, cfg=''):
     home=tmp_path/'hb'
@@ -44,7 +46,7 @@ def test_command_aware_hard_cap_chars_changes_read_passthrough(tmp_path, monkeyp
     p = tmp_path/'ordinary.txt'
     # Repetitive file data, not classified as a build or test log.
     p.write_text('ordinary fixture record\n' * 600)
-    cmd = [READ_CMD, str(p)]
+    cmd = [*READ_CMD, str(p)]
     assert wrapper.run_wrapped_command(cmd, cwd=str(tmp_path)) == 0
     assert capfd.readouterr().out == p.read_text(encoding='utf-8')
     (home/'config.toml').write_text('digest_min_chars=0\ncommand_aware_hard_cap_chars=1000\n')

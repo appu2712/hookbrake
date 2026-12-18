@@ -104,7 +104,12 @@ def test_a_pointer_without_a_valid_artifact_is_rejected(tmp_path):
     assert len(payload) < len(doc)
     missing = cand.select(doc, [cand.Candidate("digest", payload, len(doc) - 10, cand.ARTIFACT, None)],
                           same_class_ok=True)
-    assert missing.name == "baseline"
+    assert missing.name == "baseline", (
+        # The selection record and the rejection list are the only way to see WHY a candidate was admitted, and this
+        # assertion failed on Windows with the digest candidate admitted. Printing them makes the next run diagnosable
+        # rather than a second guess.
+        f"expected the baseline, got {missing.name!r}; rejected={missing.rejected!r}; "
+        f"record={missing.record!r}")
     assert missing.rejected[0]["admission_basis"] == "verification-failed"
     assert "pointer without an artifact" in missing.rejected[0]["verification"]
 

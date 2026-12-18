@@ -28,6 +28,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from hookbrake import config as hbconfig, state, wrapper  # noqa: E402
 
+def _redirect_cmd(*lines: str) -> list:
+    """A command that redirects its own output to out.txt, on the shell this platform has.
+
+    Windows has no /bin/sh, so a hard-coded one meant the redirect never happened and the wrapper had nothing to inline.
+    """
+    if os.name == "nt":
+        body = "& ".join(f"echo {line}" for line in lines)
+        return ["cmd", "/c", f"({body})>out.txt"]
+    text = "".join(f"{line}\\n" for line in lines)
+    return ["/bin/sh", "-c", f"printf '{text}' > out.txt"]
+
+
 POSIX_ONLY = pytest.mark.skipif(
     os.name == "nt",
     reason="POSIX process semantics: a Windows process has no negative signal exit status, and the pipeline tests "
@@ -187,7 +199,7 @@ def test_a_redirected_file_is_inlined_and_that_is_a_deviation(tmp_path):
     if os.name == "nt":
         cmd = ["cmd", "/c", "(echo line1& echo line2)>out.txt"]
     else:
-        cmd = ["/bin/sh", "-c", "printf 'line1\\nline2\\n' > out.txt"]
+        cmd = _redirect_cmd("line1", "line2")
     n_rc, n_out, _ = _native(cmd, tmp_path)
     assert n_out == b""
     for mode in ("hold", "stream"):
@@ -250,13 +262,13 @@ def test_a_file_that_was_already_there_is_not_inlined_as_this_runs_output(tmp_pa
     stale.write_text("a document from an earlier session\n", encoding="utf-8")
     old = os.path.getmtime(stale) - 3600
     os.utime(stale, (old, old))
-    cmd = ["/bin/sh", "-c", "printf 'line1\\n' > out.txt"]
+    cmd = _redirect_cmd("line1")
     _w_rc, w_out, _w_err = _wrapped(cmd, tmp_path, tmp_path, "hold")
     assert b"a document from an earlier session" not in w_out
 
 
 def test_a_file_this_run_wrote_is_inlined_and_marked(tmp_path):
-    cmd = ["/bin/sh", "-c", "printf 'line1\\nline2\\n' > out.txt"]
+    cmd = _redirect_cmd("line1", "line2")
     _w_rc, w_out, _w_err = _wrapped(cmd, tmp_path, tmp_path, "hold")
     text = w_out.decode()
     assert "line1" in text and "output was redirected to out.txt" in text
