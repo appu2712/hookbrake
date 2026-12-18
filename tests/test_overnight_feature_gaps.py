@@ -8,6 +8,15 @@ from hookbrake.firewall import check_pre_tool_firewall
 from hookbrake.state import StateStore
 
 
+
+#: The command-aware read rule is exercised through `cat`. Windows has no `cat`; whether its own read command
+#: (`type`) should be recognised is a product question that is open, so this is declared rather than rewritten
+#: into a different test with a different premise.
+POSIX_READ_COMMAND = pytest.mark.skipif(
+    os.name == "nt",
+    reason="the read-command rule under test is `cat`, which Windows does not have; whether `type` should be recognised is an open product question",
+)
+
 def _home(tmp_path, monkeypatch, cfg=''):
     home=tmp_path/'hb'
     home.mkdir(exist_ok=True)
@@ -30,6 +39,7 @@ def test_action_log_keep_archives_applies_to_cli_rotation(tmp_path, monkeypatch)
     assert len(actionlog.archives(home)) == 1
 
 
+@POSIX_READ_COMMAND
 def test_command_aware_hard_cap_chars_changes_read_passthrough(tmp_path, monkeypatch, capfd):
     home = _home(tmp_path, monkeypatch, 'digest_min_chars=0\n')
     p = tmp_path/'ordinary.txt'

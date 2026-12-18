@@ -182,7 +182,12 @@ def test_a_redirected_file_is_inlined_and_that_is_a_deviation(tmp_path):
     is the documented v3c behaviour (the model would otherwise have to re-read it). Asserted so the deviation stays
     visible rather than being mistaken for passthrough.
     """
-    cmd = ["/bin/sh", "-c", "printf 'line1\\nline2\\n' > out.txt"]
+    # The platform's shell, not /bin/sh: Windows has no /bin/sh, so the redirect never happened and the wrapper had
+    # nothing to inline. The premise is a shell redirect, so it stays a redirect on both platforms.
+    if os.name == "nt":
+        cmd = ["cmd", "/c", "(echo line1& echo line2)>out.txt"]
+    else:
+        cmd = ["/bin/sh", "-c", "printf 'line1\\nline2\\n' > out.txt"]
     n_rc, n_out, _ = _native(cmd, tmp_path)
     assert n_out == b""
     for mode in ("hold", "stream"):
