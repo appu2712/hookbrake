@@ -14,9 +14,28 @@ import hookbrake
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 _PKG = Path(hookbrake.__file__).resolve()
-if os.environ.get("HB_ALLOW_FOREIGN_PACKAGE") != "1" and REPO_ROOT not in _PKG.parents:
+
+
+def _foreign_checkout(pkg: Path, root: Path) -> bool:
+    """Is this package installed from a *different* working tree than the one under test?
+
+    The defect this guards against is an editable install that resolves `hookbrake` to another checkout, so the suite
+    tests a tree nobody is looking at. That is a git working tree, and the test is whether the package sits in one.
+
+    A plain `pip install .` (what CI does) puts the package in site-packages, which belongs to no working tree. The
+    first version of this guard treated that as foreign and failed every CI leg in fifteen seconds before a single test
+    ran, which is a check measuring the wrong thing: the install came from this checkout, and the package location says
+    nothing about that either way.
+    """
+    for parent in pkg.parents:
+        if (parent / ".git").exists():
+            return parent.resolve() != root.resolve()
+    return False
+
+
+if os.environ.get("HB_ALLOW_FOREIGN_PACKAGE") != "1" and _foreign_checkout(_PKG, REPO_ROOT):
     raise RuntimeError(
-        f"tests are running against {_PKG}, which is outside this checkout ({REPO_ROOT}). "
+        f"tests are running against {_PKG}, which is inside another checkout. "
         f"Run with PYTHONPATH=src, or set HB_ALLOW_FOREIGN_PACKAGE=1 if that is deliberate."
     )
 

@@ -111,3 +111,23 @@ def test_a_handle_that_is_not_a_handle_is_refused_by_the_one_rule():
     for bad in ["", "not-a-handle", "hb-xyz", "hb-", "../../etc/passwd"]:
         with pytest.raises(retrieval.HandleError):
             retrieval.canonical_handle(bad)
+
+
+def test_the_foreign_checkout_guard_does_not_fire_on_a_plain_install(tmp_path):
+    """The guard caught an editable install into another checkout. It must not catch a plain install, which is CI."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("hb_conftest", Path(__file__).parent / "conftest.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    root = tmp_path / "checkout"
+    root.mkdir()
+    other = tmp_path / "other"
+    (other / ".git").mkdir(parents=True)
+    site = tmp_path / "site-packages"
+    site.mkdir()
+
+    assert module._foreign_checkout(site / "hookbrake" / "__init__.py", root) is False, "a plain install is not foreign"
+    assert module._foreign_checkout(other / "src" / "hookbrake" / "__init__.py", root) is True, "another checkout is"
