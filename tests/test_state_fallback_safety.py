@@ -28,9 +28,11 @@ def _cli(*args: str, cwd: Path) -> subprocess.CompletedProcess:
 
 
 def _big_task(d: Path) -> None:
-    (d / "task.sh").write_text(
-        "python3 -c \"print('\\n'.join(f'[build] compiling module_{i}.o with warning: unused variable x{i}' "
-        "for i in range(600)))\"\n")
+    # A Python task, not a shell script: `bash task.sh` is WSL on Windows, which the runner does not have, so the
+    # wrapper never ran the task and four tests failed on WSL's error rather than on the state fallback they assert.
+    (d / "task.py").write_text(
+        "print('\\n'.join(f'[build] compiling module_{i}.o with warning: unused variable x{i}' "
+        "for i in range(600)))\n", encoding="utf-8")
 
 
 def _repo(d: Path) -> None:
@@ -44,17 +46,17 @@ def _mode(p: Path) -> int:
 def test_state_goes_into_the_git_directory_and_not_the_working_tree(tmp_path):
     _repo(tmp_path)
     _big_task(tmp_path)
-    out = _cli("wrap", "--", "bash", "task.sh", cwd=tmp_path)
+    out = _cli("wrap", "--", PY_EXE, "task.py", cwd=tmp_path)
     assert out.returncode == 0, out.stderr
     assert (tmp_path / ".git" / "hookbrake" / "state.db").exists()
     assert not (tmp_path / ".hookbrake").exists(), "the working tree must stay clean"
-    assert sorted(p.name for p in tmp_path.iterdir()) == [".git", "task.sh"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == [".git", "task.py"]
 
 
 def test_state_and_artifacts_are_owner_only(tmp_path):
     _repo(tmp_path)
     _big_task(tmp_path)
-    _cli("wrap", "--", "bash", "task.sh", cwd=tmp_path)
+    _cli("wrap", "--", PY_EXE, "task.py", cwd=tmp_path)
     base = tmp_path / ".git" / "hookbrake"
     assert _mode(base) == 0o700
     assert _mode(base / "state.db") == 0o600
@@ -62,10 +64,10 @@ def test_state_and_artifacts_are_owner_only(tmp_path):
 
 def test_a_workspace_that_is_not_a_repository_gets_a_private_temp_store(tmp_path):
     _big_task(tmp_path)
-    out = _cli("wrap", "--", "bash", "task.sh", cwd=tmp_path)
+    out = _cli("wrap", "--", PY_EXE, "task.py", cwd=tmp_path)
     assert out.returncode == 0, out.stderr
     assert not (tmp_path / ".hookbrake").exists()
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["task.sh"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["task.py"]
     sys.path.insert(0, str(ROOT / "src"))
     from hookbrake.config import fallback_state_dir
 
@@ -78,7 +80,7 @@ def test_a_workspace_that_is_not_a_repository_gets_a_private_temp_store(tmp_path
 def test_the_printed_handle_is_openable_from_another_process(tmp_path):
     _repo(tmp_path)
     _big_task(tmp_path)
-    out = _cli("wrap", "--", "bash", "task.sh", cwd=tmp_path)
+    out = _cli("wrap", "--", PY_EXE, "task.py", cwd=tmp_path)
     assert "hookbrake artifact" in out.stdout, "the compaction pointer should be printed"
     handle = out.stdout.split("hookbrake artifact ", 1)[1].split("]", 1)[0].strip()
     got = _cli("artifact", handle, cwd=tmp_path)

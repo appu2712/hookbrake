@@ -36,7 +36,8 @@ def _task(d: Path, lines: int = 600, secret: bool = False) -> None:
     body = "\\n".join(f"[build] compiling module_{i}.o" for i in range(lines))
     if secret:
         body += "\\nAWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE\\npassword=hunter2-supersecret-value"
-    (d / "task.sh").write_text(f"python3 -c \"print('''{body}''')\"\n")
+    # A Python task, not a shell script: `bash task.sh` is WSL on Windows, which the runner does not have.
+    (d / "task.py").write_text(f"print('''{body}''')\n", encoding="utf-8")
 
 
 def _import_cfg():
@@ -54,7 +55,7 @@ def test_a_symlinked_git_directory_is_not_followed(tmp_path):
     work.mkdir()
     (work / ".git").symlink_to(elsewhere, target_is_directory=True)
     _task(work)
-    out = _cli("wrap", "--", "bash", "task.sh", cwd=work)
+    out = _cli("wrap", "--", PY_EXE, "task.py", cwd=work)
     assert out.returncode == 0, out.stderr
     assert not (elsewhere / "hookbrake").exists(), "state must not be written through a symlinked .git"
     cfg = _import_cfg()
@@ -116,7 +117,7 @@ def test_a_fallback_directory_owned_by_another_user_is_refused(tmp_path):
 def test_concurrent_sessions_in_one_workspace_do_not_corrupt_the_store(tmp_path):
     (tmp_path / ".git").mkdir()
     _task(tmp_path, lines=50)
-    procs = [subprocess.Popen([PY_EXE, "-m", "hookbrake.cli", "wrap", "--", "bash", "task.sh"],
+    procs = [subprocess.Popen([PY_EXE, "-m", "hookbrake.cli", "wrap", "--", PY_EXE, "task.py"],
                               cwd=str(tmp_path), env=_env(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
              for _ in range(4)]
     outs = [p.communicate(timeout=90) for p in procs]
@@ -140,7 +141,7 @@ def test_known_shape_secrets_are_redacted_before_the_artifact_is_stored(tmp_path
     """
     (tmp_path / ".git").mkdir()
     _task(tmp_path, lines=200, secret=True)
-    out = _cli("wrap", "--", "bash", "task.sh", cwd=tmp_path)
+    out = _cli("wrap", "--", PY_EXE, "task.py", cwd=tmp_path)
     assert out.returncode == 0, out.stderr
     art_dir = tmp_path / ".git" / "hookbrake" / "artifacts"
     blob = ""
@@ -174,7 +175,7 @@ def test_a_hostile_tmpdir_does_not_get_the_store_written_into_it(tmp_path):
     env = _env(home=str(tmp_path / "blocked-home"))
     env["TMPDIR"] = str(hostile)
     env.pop("XDG_RUNTIME_DIR", None)
-    out = subprocess.run([PY_EXE, "-m", "hookbrake.cli", "wrap", "--", "bash", "task.sh"], cwd=str(tmp_path),
+    out = subprocess.run([PY_EXE, "-m", "hookbrake.cli", "wrap", "--", PY_EXE, "task.py"], cwd=str(tmp_path),
                          env=env, capture_output=True, text=True, timeout=90)
     hostile.chmod(0o700)
     assert out.returncode == 0, out.stderr
