@@ -239,7 +239,29 @@ def _read_toml_file(path: Path, strict: bool = False) -> Dict[str, Any]:
     except ConfigError:
         raise
     except Exception as exc:
-        raise ConfigError(f"malformed {which} '{path}': {exc}") from exc
+        raise ConfigError(f"malformed {which} '{path}': {exc}{_path_hint(raw, exc)}") from exc
+
+
+def _path_hint(text: str, exc: Exception) -> str:
+    """The sentence a user needs when a path in the file is what broke the parse.
+
+    A Windows path inside a double-quoted TOML string is invalid TOML, because a backslash starts an escape: the same
+    file fails on Linux and on Windows, and the platform is not what makes it wrong. The parser is right to refuse it,
+    so the fix is a hint rather than leniency - and the hint has to work in both directions, a Windows path arriving on
+    a POSIX machine as much as the other way round.
+    """
+    line_no = getattr(exc, "lineno", None)
+    lines = (text or "").splitlines()
+    candidates = []
+    if isinstance(line_no, int) and 0 < line_no <= len(lines):
+        candidates = [lines[line_no - 1]]
+    else:
+        candidates = [ln for ln in lines if "\\" in ln and '"' in ln]
+    for line in candidates:
+        if "\\" in line and '"' in line and "'" not in line:
+            return (" - a path in a double-quoted TOML string needs its backslashes escaped, or write it in single "
+                    "quotes: artifacts_dir = 'C:\\Users\\me\\art'")
+    return ""
 
 
 def strict_redaction_enabled(cfg) -> bool:

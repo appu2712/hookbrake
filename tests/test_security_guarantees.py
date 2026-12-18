@@ -27,7 +27,8 @@ def _home(tmp_path: Path, name: str) -> Path:
     home = tmp_path / name
     (home / "art").mkdir(parents=True, exist_ok=True)
     (home / "config.toml").write_text(
-        f'compact_threshold_chars = 500\ndigest_min_chars = 0\nartifacts_dir = "{home / "art"}"\n')
+        # A single-quoted TOML literal, so a Windows path needs no escaping and the file parses on any platform.
+        "compact_threshold_chars = 500\ndigest_min_chars = 0\nartifacts_dir = '" + str(home / "art") + "'\n")
     return home
 
 
