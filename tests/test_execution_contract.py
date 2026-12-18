@@ -28,6 +28,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from hookbrake import config as hbconfig, state, wrapper  # noqa: E402
 
+def test_the_redirect_target_does_not_keep_the_shells_quote():
+    """`cmd /c "echo hi > out.txt"` is how a redirect is written in cmd, and the target used to come back as `out.txt"`.
+
+    A name no file has: the wrapper looked for it, found nothing, and neither inlined the file nor said the output went
+    to one. The shell's quote is not part of the file name on either platform.
+    """
+    from hookbrake.wrapper import _redirect_target
+
+    assert _redirect_target('cmd /c "(echo line1 & echo line2) >out.txt"') == "out.txt"
+    assert _redirect_target('cmd /c "echo hi > out.txt"') == "out.txt"
+    assert _redirect_target('bash -c "echo hi > out.txt"') == "out.txt"
+
+
 def _redirect_cmd(*lines: str) -> list:
     """A command that redirects its own output to out.txt, on the shell this platform has.
 

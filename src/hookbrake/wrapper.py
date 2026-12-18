@@ -90,7 +90,10 @@ def _launch_failure(name: str, cwd: str, exc: OSError) -> "tuple[int, str]":
 # too thin - the measured typ/lh harm class, PREDICTION-V3D).
 _REDIRECT_MAX_FILE_CHARS = 2_000_000
 _REDIRECT_DIGEST_MIN_CHARS = 0  # v3c-r: no size floor (PREDICTION-V3C F3 digests any redirected log <=2MB); v3d added the 50k scope
-_REDIRECT_RX = _re.compile(r"(?:^|\s)(?:\d+>|&>|>)\s*(?:\"([^\"]+)\"|'([^']+)'|([^\s;|&<>]+))")
+# The bare-name alternative excludes the quote characters: `cmd /c "echo hi > out.txt"` is how a redirect is
+# written in cmd, and without this the target came back as `out.txt"` - a name no file has - so the wrapper neither
+# inlined the file nor said the output went to one.
+_REDIRECT_RX = _re.compile(r"(?:^|\s)(?:\d+>|&>|>)\s*(?:\"([^\"]+)\"|'([^']+)'|([^\s;|&<>\"']+))")
 
 
 def _redirect_target(cmd_str: str) -> Optional[str]:

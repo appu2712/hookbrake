@@ -510,6 +510,11 @@ changed to write the redirect the way a real command line does, `(echo a & echo 
 the test - it was exercising a form the rule does not claim - but the rule's narrowness is now recorded rather than
 implied.
 
-What would close it: decide whether the target after a closing bracket or a bare token is a redirect at all. Widening the
+The quoted form was a second, separate defect and is fixed: `cmd /c "echo hi > out.txt"`, the ordinary way to write a
+redirect in cmd, returned the target as `out.txt"` with the shell's quote attached, so the wrapper looked for a file no
+file is named and neither inlined the output nor said it had gone to a file. The bare-name alternative now stops at a
+quote character, and `test_the_redirect_target_does_not_keep_the_shells_quote` pins it.
+
+What would close the remaining case: decide whether the target after a closing bracket or a bare token is a redirect at all. Widening the
 pattern changes what gets inlined on every host, and a false positive would inline a file the command did not write, so it
 needs the shipped corpus to be re-run rather than a one-line change.
