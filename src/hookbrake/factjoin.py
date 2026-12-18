@@ -180,7 +180,9 @@ def module_setting_for_route(root: Path, route: str, setting: str, *, log_suffix
     lines = [f"route {route} -> {module} (declared in {declared[0][0]})"]
     if len(declared) > 1:
         lines.append("also declared in " + ", ".join(rel for rel, _ in declared[1:]) + " (same module)")
-    target = next((p for p in files if str(p.relative_to(root)) in _module_candidates(module)), None)
+    # as_posix(), not str(): the candidates are built with "/" and a native Windows path uses "\", so comparing the
+    # native form meant no module ever resolved on Windows and every route answered "no file maps this to a module".
+    target = next((p for p in files if p.relative_to(root).as_posix() in _module_candidates(module)), None)
     setting_hits: List[str] = []
     if target is not None:
         rel = str(target.relative_to(root))

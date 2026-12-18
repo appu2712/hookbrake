@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 from hookbrake import factjoin
-from conftest import same_path, same_paths  # noqa: E402
+from conftest import requires_posix_permissions, same_path, same_paths  # noqa: E402
 
 
 def _repo(tmp_path: Path) -> Path:
@@ -31,7 +31,19 @@ def _repo(tmp_path: Path) -> Path:
     return root
 
 
+def _symlinks_work(tmp_path) -> bool:
+    """Whether this platform lets the test create a symlink at all (Windows needs a privilege for it)."""
+    try:
+        (tmp_path / "probe-target").write_text("x", encoding="utf-8")
+        os.symlink(tmp_path / "probe-target", tmp_path / "probe-link")
+        return True
+    except (OSError, NotImplementedError):
+        return False
+
+
 def test_a_symlinked_file_outside_the_root_is_never_read(tmp_path):
+    if not _symlinks_work(tmp_path):
+        pytest.skip("this platform will not create a symlink for the test: the premise cannot be built")
     root = _repo(tmp_path)
     outside = tmp_path / "outside-secret.txt"
     outside.write_text('ROUTES = {"/r1": "svc.evil"}\nrequests==9.9.9\n', encoding="utf-8")
@@ -111,6 +123,7 @@ def test_a_truncated_scan_is_not_reported_as_an_exhaustive_negative(tmp_path, mo
     assert "TRUNCATED" in joined.render()
 
 
+@requires_posix_permissions
 def test_an_unreadable_file_is_counted_separately_from_an_undecodable_one(tmp_path):
     root = _repo(tmp_path)
     locked = root / "svc" / "locked.py"

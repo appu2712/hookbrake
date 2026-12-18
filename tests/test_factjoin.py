@@ -68,7 +68,7 @@ def test_lockfile_join_finds_the_contradiction_and_its_declaration(lock_repo):
     joined = factjoin.lockfile_conflict(lock_repo, "requirements.txt", "requests")
     rendered = joined.render()
     assert joined.found
-    assert "services/s023/lock.txt:31: requests==2.28.0" in rendered
+    assert "services/s023/lock.txt:31: requests==2.28.0" in rendered.replace("\\", "/")
     assert "declared requests==2.31.0 in requirements.txt" in rendered
     assert joined.looked_at >= 100
 
@@ -139,3 +139,15 @@ def test_a_symptom_on_two_routes_is_refused_rather_than_guessed(tmp_path):
     assert "the caller must choose" in joined.note
     assert not factjoin.route_from_symptom(tmp_path, "no such symptom anywhere", "timeout").found
 
+
+
+def test_module_resolution_compares_the_posix_form_of_a_path():
+    """The candidates are built with "/" and a native Windows path uses "\\".
+
+    Comparing `str(path.relative_to(root))` against the candidates meant no module ever resolved on Windows: every route
+    answered "no file maps this to a module" for a repository where the mapping exists. A guard, because the defect is
+    invisible on a POSIX machine - str() and as_posix() are the same string there.
+    """
+    source = (ROOT / "src" / "hookbrake" / "factjoin.py").read_text(encoding="utf-8")
+    assert 'p.relative_to(root).as_posix() in _module_candidates(module)' in source
+    assert 'str(p.relative_to(root)) in _module_candidates' not in source
