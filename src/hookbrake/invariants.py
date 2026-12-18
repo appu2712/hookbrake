@@ -40,6 +40,15 @@ def diagnostic_invariants(original: str, candidate: str) -> Tuple[bool, str, Lis
     multiset. Counting rather than searching means a value that appears once in the original and twice in the
     candidate is also caught.
     """
+    # One loss definition, read from the original's own text, before any parsing. A parser that never saw a shape
+    # cannot defend it, and cohort 6 found exactly that: Jest expected/actual pairs, cargo panic sites, traceback
+    # frames and FAILED identities all went missing while this function reported the payload verified. The text check
+    # runs first and can only make the verdict stricter.
+    from .coverage import extraction_coverage
+    _cov = extraction_coverage(original, candidate)
+    if not _cov.ok:
+        return False, "text coverage: " + _cov.reason, [Invariant("loss-definition", False, _cov.reason)]
+
     want = _diag_facts(original)
     got = _diag_facts(candidate)
     if want is None:

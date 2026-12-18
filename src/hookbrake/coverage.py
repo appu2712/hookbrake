@@ -52,6 +52,16 @@ _PAREN_LOCATION = re.compile(
 #: A unified-diff hunk header. Each one is a change site; a render that drops hunks without saying so has lost edits.
 _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@")
 
+#: A failing test's identity, in the form pytest, jest and cargo all print. Cohort 6 found these dropped silently.
+_FAILED_IDENTITY = re.compile(r"^\s*FAILED\s+(?P<id>\S+)")
+
+#: A test runner's expected/actual pair: jest's `Expected:`/`Received:`, and the same with a qualifier.
+_EXPECTED_RECEIVED = re.compile(r"^\s*(?:Expected|Received)(?:\s+\w+)?:\s*(?P<value>\S.*)$")
+
+#: A Rust panic site and the values it compared. Cohort 6 found these dropped silently.
+_PANIC_SITE = re.compile(r"panicked at\s+(?P<path>[\w./\\-]+\.\w{1,6}):(?P<line>\d+)(?::(?P<col>\d+))?")
+_COMPARED_VALUE = re.compile(r"^\s*(?:left|right):\s*(?P<value>\S.*)$")
+
 
 @dataclass
 class Coverage:
@@ -152,6 +162,46 @@ def _paren_diagnostics(text: str) -> List[str]:
     return out
 
 
+def _failed_identities(text: str) -> List[str]:
+    """Failing test identities, in order and deduplicated."""
+    seen, out = set(), []
+    for line in text.splitlines():
+        m = _FAILED_IDENTITY.match(line)
+        if m and m.group("id") not in seen:
+            seen.add(m.group("id"))
+            out.append(m.group("id"))
+    return out
+
+
+def _expected_received(text: str) -> List[str]:
+    """Expected/actual values from a test runner, in order and deduplicated."""
+    seen, out = set(), []
+    for line in text.splitlines():
+        m = _EXPECTED_RECEIVED.match(line)
+        if m:
+            value = m.group("value").strip()
+            if value and value not in seen:
+                seen.add(value)
+                out.append(value)
+    return out
+
+
+def _panic_sites(text: str) -> List[str]:
+    """`path:line` for every Rust panic site."""
+    return ["%s:%s" % (m.group("path"), m.group("line")) for m in _PANIC_SITE.finditer(text)]
+
+
+def _compared_values(text: str) -> List[str]:
+    """`left:`/`right:` values from a Rust assertion failure, deduplicated."""
+    seen, out = set(), []
+    for line in text.splitlines():
+        m = _COMPARED_VALUE.match(line)
+        if m and m.group("value").strip() not in seen:
+            seen.add(m.group("value").strip())
+            out.append(m.group("value").strip())
+    return out
+
+
 def _hunks(text: str) -> List[str]:
     """Unified-diff hunk headers, in order."""
     return [line.strip() for line in text.splitlines() if _HUNK.match(line)]
@@ -188,8 +238,9 @@ def extraction_coverage(original: str, rendered: str) -> Coverage:
     Only what the original actually carries is defended. An original with no assertion value and no location passes, and
     says so in the reason, so a caller can tell "checked and clean" from "nothing to check".
     """
-    values = _value_lines(original)
-    locations = _locations(original) + _traceback_frames(original)
+    values = _value_lines(original) + _expected_received(original) + _compared_values(original)
+    locations = (_locations(original) + _traceback_frames(original) + _panic_sites(original)
+                 + _failed_identities(original))
     diagnostics = _build_diagnostics(original) + _paren_diagnostics(original)
     hunks = _hunks(original)
     if not values and not locations and not diagnostics and not hunks:

@@ -234,3 +234,43 @@ def test_the_shipped_candidates_still_pass_their_own_gate():
     for name, payload in payloads:
         cov = extraction_coverage(original, payload)
         assert cov.ok, f"{name} was refused: {cov.reason}"
+
+
+# --- one verifier: the evaluation path and the candidate path agree --------------------------------
+
+def test_the_evaluation_verifier_uses_the_same_loss_definition():
+    """invariants.verify("diagnostic-facts") must refuse what the loss definition refuses.
+
+    Cohort 6's failure: the parser-based verifier reported verified for payloads that dropped Jest pairs, cargo panic
+    sites, traceback frames and FAILED identities. The text check now runs first inside it.
+    """
+    from hookbrake import invariants
+    original = ("FAILED tests/test_window.py::test_parse_window - assert 41 == 42\n"
+                "Expected: 42\nReceived: 41\n")
+    payload = "[hookbrake diagnostics] 1 event\n"
+    ok, why = invariants.verify("diagnostic-facts", original, payload)
+    assert not ok, "the parser-based verifier accepted a payload the loss definition refuses"
+    assert "text coverage" in why
+
+
+def test_the_two_paths_agree_on_a_lossy_payload():
+    from hookbrake import invariants
+    original = "Expected: 42\nReceived: 41\n"
+    payload = "[hb] 1 event\n"
+    assert not extraction_coverage(original, payload).ok
+    assert not invariants.verify("diagnostic-facts", original, payload)[0]
+
+
+def test_a_faithful_payload_passes_the_loss_definition_and_the_parse_layer_can_still_refuse():
+    """The merge is a conjunction, not a replacement: text first, then the parser's multiset check.
+
+    A bare assertion line carries nothing the parser can turn into an event, so the parse layer refuses it even though
+    the loss definition is satisfied. That is the pre-existing behaviour and it is stricter, not looser; what matters is
+    that the loss definition no longer passes something the parser never saw.
+    """
+    from hookbrake import invariants
+    original = "E       assert 41 == 42\n"
+    payload = "assert 41 == 42\n"
+    assert extraction_coverage(original, payload).ok
+    ok, why = invariants.verify("diagnostic-facts", original, payload)
+    assert not ok and "no diagnostic events" in why

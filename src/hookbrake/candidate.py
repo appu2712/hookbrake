@@ -349,10 +349,11 @@ def diagnostics_candidates(original: str, *, artifact_path: Optional[str] = None
         _COVERAGE_REJECTIONS.append({"name": "diagnostics-events",
                                      "reason": "no stored original, so a render would drop the raw text with no way back"})
         return out
-    from .coverage import gate as coverage_gate
+    # The same entry point the evaluation path uses, so there is one loss definition rather than two that can drift.
+    from . import invariants as _invariants
 
     for payload in rendered:
-        ok, why = coverage_gate(original, payload)
+        ok, why = _invariants.verify("diagnostic-facts", original, payload)
         if not ok:
             # The render replaced a value or a location the original carried. Recorded and not offered: the digest or
             # the original stands, because a smaller view that hides what went wrong is not smaller, it is less.
