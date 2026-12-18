@@ -162,3 +162,24 @@ not put the oracle inside the generator. Concretely:
 - **Named defect to fix:** `diagnostics._index_entries` decides whether a payload is an index and routes verification to
   `index_verifiable`, which is code in the generator's module choosing which check applies to its own output. The check
   itself is independent; the *choice* is not. It should move into `invariants`.
+
+## The pre-push gate
+
+Not an optimisation mechanism; recorded here because every number in this register is only as good as the tree it was
+measured on, and the gate is what keeps that tree compiling.
+
+- **What it runs:** `tools/pregate.py` compiles every Python file under `src/`, `tests/` and `tools/` with `py_compile`,
+  then runs the whole suite with the `timing` tests deselected, and exits non-zero if either fails. `tools/push.sh` runs
+  it and refuses the push on failure.
+- **Why it is a wrapper and not a git hook:** every git command in this environment runs with
+  `-c core.hooksPath=/dev/null`, so a committed hook never fires. The hook stays in `.githooks/` for a normal clone; the
+  wrapper is the control that survives here.
+- **The honest limit, for whoever runs this on a one-CPU box:** the suite needs about 200 seconds of CPU and a single
+  shell call is killed at 120 seconds, so the whole gate cannot complete in one call. It is run as two halves, each of
+  which writes a marker keyed to `git rev-parse HEAD` plus the dirty flag; the wrapper refuses to push unless both
+  markers match the exact tree. A stale half, a missing half, or a half run on different code cannot pass for a gate.
+  On a machine with more than one CPU the gate runs whole and the markers are not needed.
+- **What the gate has caught:** a 57-site mechanical edit that broke three test files with a SyntaxError (the reason the
+  gate exists), and two wall-clock tests that fail only under load (`test_compactor_failure_ids::TestHugeLines::
+  test_clipping_is_linear`, `test_new_features::SecretScanTests::test_huge_input_bounded`), both now marked `timing`
+  with their reasons and still run in the default suite.
