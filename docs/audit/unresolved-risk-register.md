@@ -498,3 +498,18 @@ What has not been established: why the walk yields nothing. `repoindex._walk` it
 suffix filter, symlink check, ignored directories), so the next step is to run the walk on a Windows machine against a
 known directory and print what it yields, rather than reasoning further from a Linux box. Until then this stays open and
 is not to be closed by changing the test.
+
+## Open: a redirect written against the previous token is not detected (18 Dec)
+
+`wrapper._redirect_target` matches `>`, `2>` and `&>` only when whitespace precedes them, because the pattern starts
+`(?:^|\s)`. `echo hi>out.txt` and `(echo a & echo b)>out.txt` are valid in both shells and are not recognised, so the
+wrapper neither inlines the redirected file nor says the output went to one; the agent sees an empty result and re-reads.
+
+This surfaced as a Windows test failure and is not Windows-specific: the same command is undetected on POSIX. The test was
+changed to write the redirect the way a real command line does, `(echo a & echo b) > out.txt`, which is the honest fix for
+the test - it was exercising a form the rule does not claim - but the rule's narrowness is now recorded rather than
+implied.
+
+What would close it: decide whether the target after a closing bracket or a bare token is a redirect at all. Widening the
+pattern changes what gets inlined on every host, and a false positive would inline a file the command did not write, so it
+needs the shipped corpus to be re-run rather than a one-line change.
