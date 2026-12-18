@@ -37,3 +37,16 @@ def test_materialise_leaves_the_repository_untouched(tmp_path):
     before = (ROOT / fam.L1.file).read_text(encoding="utf-8")
     fam.materialise(fam.L1, tmp_path / "copy")
     assert (ROOT / fam.L1.file).read_text(encoding="utf-8") == before
+
+
+def test_the_task_family_copies_the_tree_under_test():
+    """The copy must come from this checkout, not from wherever the package happens to be imported from.
+
+    `Path(__file__).parents[2]` is the checkout only when the package is imported from `src/`. A plain `pip install .`
+    makes it the Python installation, and two CI legs then failed on a file that was never in the copy.
+    """
+    from hookbrake import bench_longcmd
+
+    root = Path(__file__).resolve().parents[1]
+    assert bench_longcmd.REPO.resolve() == root, bench_longcmd.REPO
+    assert (bench_longcmd.REPO / "src" / "hookbrake" / "interactions.py").is_file()

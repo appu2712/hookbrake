@@ -87,8 +87,11 @@ def test_phase_a_prefetch_is_off_by_default(tmp_path, monkeypatch, capsys):
     src = tmp_path / "m.py"
     src.write_text("def target():\n" + "\n".join(f"    x{i} = {i}" for i in range(300)) + "\n", encoding="utf-8")
     monkeypatch.setattr(wrapper, "load_config", lambda *a, **k: cfg)
-    wrapper.run_wrapped_command(cmd=["rg", "-n", "def target", str(src)], session_id="sess-b",
-                                compact=True, redact=True, threshold=None)
+    # A command that is guaranteed to exist. This test is about the wrapper emitting what the command wrote, not about
+    # ripgrep being installed: on the CI runners it is not, the wrapper's fail-closed path writes to stderr, and the
+    # assertion read empty stdout. That was an undeclared dependency in the test, not a wrapper defect.
+    wrapper.run_wrapped_command(cmd=[sys.executable, "-c", "print(open(%r).read())" % str(src)],
+                                session_id="sess-b", compact=True, redact=True, threshold=None)
     out = capsys.readouterr().out
     assert "def target" in out
     assert prefetch.MARKER not in out
@@ -217,3 +220,15 @@ def test_phase_a_shapes_table_never_drops_rows():
     rows = [f"id{i:<6} value{i:<8} ok" for i in range(40)]
     rows[25] = "id25    DECISIVE_ROW   ok"
     assert shapes.compact_table("\n".join(rows)) is None
+
+
+def test_a_command_that_cannot_be_found_fails_closed(tmp_path, monkeypatch, capsys):
+    """Nothing is emitted and the reason goes to stderr: a wrapper that cannot run the command must not look like one
+    that ran it and produced nothing."""
+    cfg = _cfg(tmp_path)
+    monkeypatch.setattr(wrapper, "load_config", lambda *a, **k: cfg)
+    wrapper.run_wrapped_command(cmd=["definitely-not-a-real-command-1217", "x"], session_id="sess-c",
+                                compact=True, redact=True, threshold=None)
+    captured = capsys.readouterr()
+    assert captured.out == "", captured.out
+    assert "definitely-not-a-real-command-1217" in captured.err, captured.err

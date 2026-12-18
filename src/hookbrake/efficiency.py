@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 #: Commands that change state. Any of these ends a batchable run and makes a following repeat legitimate.
@@ -76,16 +76,37 @@ POLL_GAP_S = 120.0
 BATCH_WINDOW_S = 60.0
 
 
+#: Zone abbreviations that appear in our own reports, with their fixed offsets. `%Z` in strptime matches only the
+#: LOCAL zone name, so a report written on an IST machine could not be read on a UTC one: every format failed and the
+#: value raised. A report's timestamp is data, and its zone has to be read from the data.
+_ZONE_OFFSETS = {
+    "UTC": 0, "GMT": 0, "Z": 0,
+    "IST": 330,      # India, +05:30 - the zone our reports are written in
+    "BST": 60, "CET": 60, "CEST": 120, "EST": -300, "EDT": -240, "CST": -360, "CDT": -300,
+    "MST": -420, "MDT": -360, "PST": -480, "PDT": -420, "JST": 540, "AEST": 600,
+}
+
+_HUMAN_TS = re.compile(r"^(?P<body>.+?)\s+(?P<zone>[A-Z]{1,5})$")
+
+
 def _ts(value) -> datetime:
     if isinstance(value, datetime):
         return value
     text = str(value).strip()
-    for fmt in ("%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S",
-                "%A, %B %d, %Y, %I:%M:%S %p %Z"):
+    for fmt in ("%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S"):
         try:
             return datetime.strptime(text, fmt)
         except ValueError:
             continue
+    # `%A, %B %d, %Y, %I:%M:%S %p ZONE`, with the zone read from the table rather than from the local clock.
+    m = _HUMAN_TS.match(text)
+    if m and m.group("zone") in _ZONE_OFFSETS:
+        try:
+            naive = datetime.strptime(m.group("body"), "%A, %B %d, %Y, %I:%M:%S %p")
+        except ValueError:
+            naive = None
+        if naive is not None:
+            return naive.replace(tzinfo=timezone(timedelta(minutes=_ZONE_OFFSETS[m.group("zone")])))
     try:
         return datetime.fromisoformat(text)
     except ValueError as exc:  # pragma: no cover - defensive

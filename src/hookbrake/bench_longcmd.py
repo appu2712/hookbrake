@@ -16,7 +16,22 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Tuple
 
-REPO = Path(__file__).resolve().parents[2]
+def _repo_root() -> Path:
+    """The source checkout this family copies, found from the working directory rather than from the import path.
+
+    `Path(__file__).parents[2]` is the checkout only when the package is imported from `src/`. A plain `pip install .`
+    puts the module in site-packages, where parents[2] is the Python installation itself, so the copy produced a tree
+    with no `src/hookbrake` at all and two CI legs failed on a missing file that was never there. The working directory
+    is where the suite runs from, and it is the same tree the tests are testing.
+    """
+    for base in (Path.cwd(), Path(__file__).resolve().parent):
+        for candidate in (base, *base.parents):
+            if (candidate / "src" / "hookbrake" / "__init__.py").is_file():
+                return candidate
+    return Path(__file__).resolve().parents[2]
+
+
+REPO = _repo_root()
 RUNNER = "python -m pytest tests -q -p no:randomly"
 
 _IGNORE = shutil.ignore_patterns(".git", "__pycache__", ".pytest_cache", "*.pyc", "hb-*", "node_modules")
