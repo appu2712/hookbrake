@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 TESTS = ROOT / "tests"
 TOOLS = ROOT / "tools"
-CHUNKS = 20
+CHUNKS = 6
 
 
 def compile_everything() -> list:
@@ -42,9 +42,17 @@ def compile_everything() -> list:
 
 
 def _chunks() -> list:
-    files = sorted(str(p) for p in TESTS.glob("test_*.py"))
-    per = (len(files) + CHUNKS - 1) // CHUNKS
-    return [" ".join(files[i * per:(i + 1) * per]) for i in range(CHUNKS) if files[i * per:(i + 1) * per]]
+    """Every test file, spread across the chunks largest first.
+
+    Contiguous slices were the first version and they balanced badly: a chunk that happened to collect several heavy
+    files took ninety seconds while its neighbours took twenty, and the gate was as slow as its worst chunk. Largest
+    first, dealt round robin, keeps the chunks close enough that the whole gate fits in one shell call.
+    """
+    files = sorted((p for p in TESTS.glob("test_*.py")), key=lambda p: p.stat().st_size, reverse=True)
+    chunks = [[] for _ in range(CHUNKS)]
+    for i, path in enumerate(files):
+        chunks[i % CHUNKS].append(str(path))
+    return [" ".join(c) for c in chunks if c]
 
 
 def run_suite(verbose: bool = True, half=None) -> int:
@@ -78,6 +86,17 @@ def run_suite(verbose: bool = True, half=None) -> int:
         return len(failed)
 
 
+def _tree_id() -> str:
+    """The exact tree the gate ran on: HEAD plus whether the working tree is dirty."""
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(ROOT), capture_output=True, text=True).stdout.strip()
+    dirty = subprocess.run(["git", "status", "--porcelain"], cwd=str(ROOT), capture_output=True, text=True).stdout.strip()
+    return head + ("+dirty" if dirty else "")
+
+
+def _marker(half) -> Path:
+    return Path(tempfile.gettempdir()) / f"pregate-half{half or 'all'}.ok"
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--compile-only", action="store_true")
@@ -102,6 +121,7 @@ def main(argv=None) -> int:
     if failed:
         print(f"[pregate] REFUSED: {failed} chunk(s) failed")
         return 1
+    _marker(args.half).write_text(_tree_id() + "\n", encoding="utf-8")
     print("[pregate] OK: everything compiles and the suite is green")
     return 0
 
