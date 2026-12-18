@@ -15,6 +15,18 @@ zero provider tokens, zero spend.
 Total 2,869 against native 6,826. The best single simple arm is native at 6,826, because every other arm is either
 refused or larger, so the controller is noninferior on the total and on every file, with zero unsafe emissions.
 
+That is the gross figure, and it is not the number that matters. See the net costing below: on these files the index is
+a net loss once the retrieval it requires is charged.
+
+## The gross figure is not the net figure
+
+Net costing (`docs/audit/index-net-costing.md`) charges the payload **and** the retrieval it makes necessary. These
+fixtures all need one retrieval, because their question is what the failure said, and the shipped route returns the
+whole original in one read. So the net on the three chosen files is **-314, -368 and -288 characters**: the index is a
+net loss on every file where the model needs the detail. It pays only when the model never fetches (a triage read), and
+then the net equals the gross. With the artifact event-indexed, one retrieval would cost 307, 255 and 232 characters
+and the net would be +1,521, +510 and +1,132 - but that is not what shipped.
+
 ## What this saving is, and is not
 
 It is a cut in what the model reads, not in what it can still reach. The model sees two lines per file and a handle;

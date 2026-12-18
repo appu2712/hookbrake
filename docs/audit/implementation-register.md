@@ -13,6 +13,23 @@ The other three registers point into this one rather than repeating it:
 `regression-test-register.md` (finding to test to command), `benchmark-register.md` (fixtures, measurements,
 calibration tables) and `unresolved-risk-register.md` (what is still open, blocked, or not yet investigated).
 
+
+---
+
+## Entry: 18 December 2026, the one-rule pass (branch `review/corrections-1217`, `b56ece4`)
+
+Seven defects of one shape were found and fixed: a rule that exists in more than one copy, where only one copy gets
+corrected. The loss definition, the character-per-token constant, the diagnostic shape list and the handle rule are now
+each defined once, with a test that fails if a second definition appears. The location check became per place, which
+exposed three further defects (frame spelling, progress lines counted as places, an unqualified identity in the
+renderer) that the bulk rule had hidden.
+
+Two cohorts were scored once each under the stricter definition: cohort 8 (all four files declined, total equal to
+native) and cohort 9 (the routed index chosen on three of four, gross 2,869 against 6,826). Net costing then showed the
+gross is not a net: with the retrieval charged, the index is a net loss on all three files it was chosen for. Every
+finding and its status is in [unresolved-risk-register.md](unresolved-risk-register.md); the net table is in
+[index-net-costing.md](index-net-costing.md).
+
 ---
 
 ## 1. Pinned source inventory

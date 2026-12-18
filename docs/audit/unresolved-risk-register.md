@@ -423,3 +423,28 @@ host wrote tool descriptors to `~/.gemini/antigravity-cli/mcp/hookbrake/` and th
 `call_mcp_tool` with `ServerName: hookbrake`; the output was HookBrake's own destructive-rm verdict. The earlier FAILs
 are therefore scoped to eager injection, not to the host's ability to load MCP servers. Adoption, invocation by choice
 and savings remain unmeasured and unauthorised. Record: [../STAGE1B-RESULT.md](../STAGE1B-RESULT.md).
+
+
+## Added 18 December: the one-rule pass, and what it exposed
+
+Seven findings from the verifier merge, the duplicate-logic repairs and cohorts 7 to 9. Each is recorded with what
+closed it, or with what is still open. Detail: [one-rule-pass.md](one-rule-pass.md),
+[duplicate-logic-survey.md](duplicate-logic-survey.md), [p11-holdout8-result.md](p11-holdout8-result.md),
+[p11-holdout9-result.md](p11-holdout9-result.md), [index-net-costing.md](index-net-costing.md).
+
+| Finding | Status | What closed it, or what would |
+| --- | --- | --- |
+| Two preservation gates with one name and two bodies, which disagreed on cargo panics and Jest diffs | FIXED `b1aa9ce` | `invariants.verify("diagnostic-facts")` runs the loss definition; the candidate path calls it. Old path removed |
+| The location check was all-or-nothing: five of seven places surviving passed | FIXED `189282d` | per-place check with the shared disclosure escape; calibration test on every cohort fixture |
+| A traceback frame could not match its own original (`path:12` against `File "path", line 12`) | FIXED `189282d` | `_place_carried` compares path and line, not one spelling |
+| Passing-test progress lines counted as places (59 false losses on a one-failure log) | FIXED `189282d` | `_PASSING_LINE` excludes them; caught by the calibration test |
+| `CHARS_PER_TOKEN` defined five times, with three rounding treatments | FIXED `189282d` | one constant in `units.py`; `test_one_constant` fails on a second definition. No published figure used a wrong divisor |
+| `completeness.SHAPES` was a second shape list, seven of whose classes the loss definition could not see | FIXED `189282d` | one list in `coverage`; identity asserted by test |
+| `retrieval.resolve` and `artifacts.meta` answered "which artifact is this" with two rules | FIXED `189282d` | `retrieval.canonical_handle` is the rule; legacy spellings resolved as data |
+| The scoring script kept its own loss list and disagreed with the definition on three lines | FIXED `30c9593` | it asks `extraction_coverage`; on those lines it was right once (a dropped frame) and too strict twice (whole-line matching) |
+| The disclosure rule accepted "retrieve by identity" as a route, so an index with no handle counted as disclosed | FIXED `b525872` | a route means a named handle; the raw index is refused and the routed one is scored |
+| The controller's decline reason reported an unsafe refusal as a gain-floor miss | FIXED `b525872` | three distinct reasons: nothing built, every candidate refused, verified but too small |
+| **The indexed candidate is a net loss on every file where the model needs the detail** | **OPEN** | costed in [index-net-costing.md](index-net-costing.md): -314, -368, -288 as shipped. Closing it means event-indexing the artifact so one retrieval is bounded (+1,521, +510, +1,132), which needs its own cohort |
+| **The controller cannot tell a triage read from a diagnostic one** | **OPEN, policy** | recorded behaviour, no preference built in. The index pays in case A and costs in case B; the choice is the user's |
+| **Whether a model reading an index answers as well as one reading the render** | **NOT_YET_INVESTIGATED** | a different experiment: an index-only vs render-only answer comparison. Never run |
+| Four timing tests measure wall-clock and fail under parallel load | CONTAINED `5e1c0fc` | marked `timing`; parallel runs deselect them, they still run by default and serially |
