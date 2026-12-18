@@ -41,6 +41,17 @@ _BUILD_DIAGNOSTIC = re.compile(
 #: A location a reader can act on: file:line, or file::test.
 _LOCATION = re.compile(r"([\w./\\-]+\.\w{1,5}):(\d+)|([\w./\\-]+\.\w{1,5})::([\w:\[\].-]+)")
 
+#: A Python traceback frame. The location is inside prose (`File "x.py", line 12, in f`), so the generic location
+#: pattern above never sees it, and a render that drops the frame loses the only pointer to the failure site.
+_TRACEBACK_FRAME = re.compile(r'^\s*File "(?P<path>[^"]+)", line (?P<line>\d+), in (?P<fn>.*)$')
+
+#: A parenthesised location, as tsc, eslint and MSVC print it: `path(line,col): message`.
+_PAREN_LOCATION = re.compile(
+    r"^\s*(?P<path>[\w./\\-]+\.\w{1,6})\((?P<line>\d+)(?:,(?P<col>\d+))?\):\s*(?P<msg>\S.*)$")
+
+#: A unified-diff hunk header. Each one is a change site; a render that drops hunks without saying so has lost edits.
+_HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@")
+
 
 @dataclass
 class Coverage:
@@ -86,6 +97,43 @@ def _build_diagnostics(text: str) -> List[str]:
     return out
 
 
+def _traceback_frames(text: str) -> List[str]:
+    """`path:line` for every Python traceback frame, in order."""
+    out: List[str] = []
+    for line in text.splitlines():
+        m = _TRACEBACK_FRAME.match(line)
+        if m:
+            out.append("%s:%s" % (m.group("path"), m.group("line")))
+    return out
+
+
+def _paren_diagnostics(text: str) -> List[str]:
+    """`path(line,col): message` lines, the tsc/eslint/MSVC form, verbatim and deduplicated in order."""
+    seen = set()
+    out: List[str] = []
+    for line in text.splitlines():
+        if not _PAREN_LOCATION.match(line):
+            continue
+        stripped = line.strip()
+        if stripped in seen:
+            continue
+        seen.add(stripped)
+        out.append(stripped)
+    return out
+
+
+def _hunks(text: str) -> List[str]:
+    """Unified-diff hunk headers, in order."""
+    return [line.strip() for line in text.splitlines() if _HUNK.match(line)]
+
+
+
+def _diagnostic_path(line: str) -> str:
+    """The path a diagnostic line points at, whichever location form it uses."""
+    m = _BUILD_DIAGNOSTIC.match(line) or _PAREN_LOCATION.match(line)
+    return m.group("path") if m else ""
+
+
 def _locations(text: str) -> List[str]:
     out: List[str] = []
     for line in text.splitlines():
@@ -111,11 +159,12 @@ def extraction_coverage(original: str, rendered: str) -> Coverage:
     says so in the reason, so a caller can tell "checked and clean" from "nothing to check".
     """
     values = _value_lines(original)
-    locations = _locations(original)
-    diagnostics = _build_diagnostics(original)
-    if not values and not locations and not diagnostics:
-        return Coverage(True, "the original carries no expected/actual value, no location and no build diagnostic, so "
-                              "nothing is at stake")
+    locations = _locations(original) + _traceback_frames(original)
+    diagnostics = _build_diagnostics(original) + _paren_diagnostics(original)
+    hunks = _hunks(original)
+    if not values and not locations and not diagnostics and not hunks:
+        return Coverage(True, "the original carries no expected/actual value, no location, no build diagnostic and no "
+                              "diff hunk, so nothing is at stake")
 
     placeholders = _placeholders_in(rendered)
     lost: List[str] = []
@@ -131,7 +180,7 @@ def extraction_coverage(original: str, rendered: str) -> Coverage:
         # or by naming the location and stating how many facts it left out; a silent drop is the loss this defends.
         missing = [d for d in diagnostics if d not in rendered]
         if missing:
-            named = sum(1 for d in missing if _BUILD_DIAGNOSTIC.match(d).group("path") in rendered)
+            named = sum(1 for d in missing if _diagnostic_path(d) and _diagnostic_path(d) in rendered)
             stated = re.search(r"\b(\d+) (?:diagnostic )?facts? left out\b", rendered)
             if not stated and named == 0:
                 lost.append("%d build diagnostic(s) in the original are absent from the render and no omission is "
@@ -139,6 +188,13 @@ def extraction_coverage(original: str, rendered: str) -> Coverage:
             elif not stated and named < len(missing):
                 lost.append("%d of %d build diagnostic(s) are neither shown nor counted in the render"
                             % (len(missing) - named, len(diagnostics)))
+
+    if hunks:
+        # A hunk header is a change site. Carrying every hunk, or stating an omission, passes; a silent drop does not.
+        missing = [h for h in hunks if h not in rendered]
+        if missing and not re.search(r"\b(\d+) (?:hunk|change|diff)s? left out\b", rendered):
+            lost.append("%d diff hunk(s) in the original are absent from the render and no omission is stated"
+                        % len(missing))
 
     if lost:
         return Coverage(False, "; ".join(lost), len(values), len(locations), lost)

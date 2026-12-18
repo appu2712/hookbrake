@@ -157,3 +157,51 @@ def test_a_render_that_states_how_many_it_left_out_passes():
 def test_a_payload_with_no_build_diagnostics_is_not_consulted():
     ok, reason = gate("plain text with no locations\n", "plain text\n")
     assert ok is True and "nothing is at stake" in reason
+
+
+# --- the same failure class in other shapes -------------------------------------------------
+# Cohort 5 caught a Go build diagnostic. These tests hold the class: any render that drops an actionable fact
+# without saying so is refused, whatever language or tool produced the fact.
+
+def test_a_dropped_python_traceback_frame_is_refused():
+    original = ('Traceback (most recent call last):\n'
+                '  File "app/main.py", line 42, in handle\n'
+                '    return 1 / 0\n'
+                'ZeroDivisionError: division by zero\n')
+    cov = extraction_coverage(original, "[hookbrake diagnostics] 1 event (1 fail)\n")
+    assert not cov.ok
+    assert "location" in cov.reason
+
+
+def test_a_carried_traceback_frame_passes():
+    original = '  File "app/main.py", line 42, in handle\n'
+    assert extraction_coverage(original, "at app/main.py:42\n").ok
+
+
+def test_a_dropped_parenthesised_diagnostic_is_refused():
+    original = 'src/a.ts(3,5): error TS2304: Cannot find name "foo".\n'
+    cov = extraction_coverage(original, "[hookbrake diagnostics] 1 event\n")
+    assert not cov.ok
+    assert "build diagnostic" in cov.reason
+
+
+def test_a_carried_parenthesised_diagnostic_passes():
+    line = 'src/a.ts(3,5): error TS2304: Cannot find name "foo".\n'
+    assert extraction_coverage(line, line).ok
+
+
+def test_a_dropped_diff_hunk_is_refused():
+    original = '--- a/x.py\n+++ b/x.py\n@@ -1,3 +1,3 @@\n-return 1\n+return 2\n'
+    cov = extraction_coverage(original, "[hookbrake diagnostics] 1 event\n")
+    assert not cov.ok
+    assert "diff hunk" in cov.reason
+
+
+def test_a_carried_diff_hunk_passes():
+    original = '@@ -1,3 +1,3 @@\n-return 1\n+return 2\n'
+    assert extraction_coverage(original, original).ok
+
+
+def test_a_diff_that_states_its_omission_passes():
+    original = '@@ -1,3 +1,3 @@\n-return 1\n+return 2\n'
+    assert extraction_coverage(original, "[hookbrake] 1 diff left out; recover with hookbrake retrieve\n").ok
