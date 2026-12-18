@@ -26,7 +26,9 @@ def test_a_decline_is_a_first_class_outcome_with_a_recorded_reason():
     out = ctl.decide("a short line with nothing to compact")
     assert out.action == "decline"
     assert out.strategy == "native"
-    assert out.reasons and out.reasons[0] == "no_candidate_clears_the_gain_floor"
+    # The label is now specific: nothing was built at all for a one-line payload, which is not the same finding as a
+    # candidate that was built, verified and too small. See tests/test_controller_strategy.py for the other two labels.
+    assert out.reasons and out.reasons[0] == "no_candidate_applies", out.reasons
     assert out.payload == out.emitted
 
 

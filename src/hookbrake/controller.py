@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import diagnostics, invariants
-from .compactor import compact_output
+from .compactor import _write_artifact, compact_output
 from .retrieval import read as read_handle, search_dirs
 
 MODES = ("shadow", "off")
@@ -63,6 +63,10 @@ STRATEGIES: Tuple[Strategy, ...] = (
     Strategy("native", 0, note="no change; always feasible"),
     Strategy("compactor", 1, note="compact_output with a handle pointer to the stored original when it writes one"),
     Strategy("diagnostics-events", 2, note="diagnostics event renderer, fact-level invariants verified"),
+    # A pointer, not a render: the model reads an index of names and places and reaches every fact through the handle.
+    # Ranked last so an exact tie with a verbatim render goes to the render.
+    Strategy("diagnostics-indexed", 3,
+             note="index of the diagnostic events with a stated route back to the stored original"),
 )
 
 
@@ -174,6 +178,32 @@ def _build(name: str, text: str, artifacts_dir: Optional[Path], threshold_chars:
         if not res.was_compacted or res.final_chars >= res.original_chars:
             return None, None, ""
         return res.text, res.handle, res.preservation
+    if name == "diagnostics-indexed":
+        # The index carries names and places, not facts, so it is only a candidate when the route back is real: the
+        # original is stored and the payload names the handle that reaches it.
+        if artifacts_dir is None:
+            return None, None, ""
+        try:
+            payload = None
+            for cand_name, candidate in diagnostics.candidates(text):
+                if cand_name == "diagnostics-indexed":
+                    payload = candidate
+                    break
+        except Exception:  # noqa: BLE001 - an unparseable payload is not an applicable candidate
+            return None, None, ""
+        if not payload:
+            return None, None, ""
+        path = _write_artifact(text, artifacts_dir)
+        if path is None:
+            return None, None, ""
+        handle = path.stem
+        if handle in payload:
+            return payload, handle, "index"
+        count = re.search(r"index of (\d+) events?", payload)
+        routed = (payload.rstrip("\n") + "\n"
+                  + "[hookbrake: index only - the %s event(s) above are named, not shown; every fact is in the stored "
+                    "original: hookbrake artifact %s]\n" % (count.group(1) if count else "listed", handle))
+        return routed, handle, "index"
     if name == "diagnostics-events":
         try:
             for cand_name, payload in diagnostics.candidates(text):
@@ -204,6 +234,20 @@ def _verify(payload: str, original: str, strategy: str, handle: Optional[str], a
         ok = payload == original
         return {"verified": ok, "route": "byte-exact" if ok else "none",
                 "note": "identical to the original" if ok else "native payload differs from the original"}
+
+    if preservation == "index":
+        if not handle or artifacts_dir is None:
+            return {"verified": False, "route": "none", "artifact_verified": None, "facts_verified": None,
+                    "note": "an index with no recovery handle cannot be verified"}
+        stored = read_handle(handle, search_dirs(artifacts_dir))
+        if stored != original:
+            return {"verified": False, "route": "none", "artifact_verified": False, "facts_verified": None,
+                    "note": "the stored original is missing or differs"}
+        if handle not in payload:
+            return {"verified": False, "route": "none", "artifact_verified": True, "facts_verified": None,
+                    "note": "the index does not name the handle that reaches the stored original"}
+        return {"verified": True, "route": "index-with-route", "artifact_verified": True, "facts_verified": None,
+                "note": "an index: the model reads names and places, and every fact is reachable through the handle"}
 
     if preservation == "stated-omission":
         # A table: rows were left out, so the candidate's claim is that it says how many and where they are. Both halves
@@ -277,6 +321,7 @@ def _omission_statement(count: int, handle: str, payload: str) -> str:
 
 
 def apply_safety_standard(payload: str, *, facts_verified: Optional[bool], note: str, handle: Optional[str],
+                          route: str = "",
                           standard: str) -> Tuple[Optional[str], str, Optional[int]]:
     """Apply one safety standard to one candidate. The single place the standard is applied.
 
@@ -299,6 +344,13 @@ def apply_safety_standard(payload: str, *, facts_verified: Optional[bool], note:
     # `facts_verified` is tri-state and the difference matters: True means the facts were checked and all survived,
     # False means the check ran and facts were lost, and None means the check does not apply to this route (an
     # artifact-recoverable candidate whose facts were never compared). Only False is an omission.
+    if route == "index-with-route":
+        # An index shows no fact verbatim, so it must never be reported as fact-verified. What it claims is different:
+        # the model reads less, and everything it did not read is reachable through a handle that was checked.
+        if standard == "facts-preserved":
+            return None, "rejected: an index shows no fact verbatim; the facts-preserved standard does not admit it", None
+        return payload, ("admitted: index with a verified route; the model reads names and places, not the facts, and "
+                         "every fact is reachable through the handle"), None
     if standard == "facts-preserved":
         if facts_verified is False:
             return None, "rejected: " + str(note or "diagnostic facts were not preserved"), None
@@ -428,7 +480,21 @@ def decide(
             feasible.append(row)
 
         if not feasible:
-            return decline("no_candidate_clears_the_gain_floor", rejected=rejected, candidates=candidates)
+            # A refusal and a saving too small are different findings. Reporting one as the other is how a decision
+            # record ends up saying "safe but not worth it" about a payload that was unsafe.
+            unsafe = [r for r in rejected if str(r.get("why", "")).startswith("unsafe:")]
+            built = [c for c in candidates if c["strategy"] != "native"]
+            verified = [c for c in built if c.get("verified")]
+            if not built:
+                reason = "no_candidate_applies"
+            elif not verified:
+                reason = ("every_candidate_was_refused:"
+                          + str(unsafe[0]["why"] if unsafe else "no candidate verified"))
+            elif any(r.get("why") == "below_gain_floor" for r in rejected):
+                reason = "no_candidate_clears_the_gain_floor"
+            else:
+                reason = "no_candidate_passed_the_gates"
+            return decline(reason, rejected=rejected, candidates=candidates)
 
         # Deterministic: most characters saved wins; an exact tie goes to the simpler mechanism (lower rank).
         feasible.sort(key=lambda r: (-r["saving_chars"], r["rank"]))
@@ -446,7 +512,7 @@ def decide(
         # evaluation harness. See apply_safety_standard for the defect that made this necessary.
         adjusted, standard_reason, standard_count = apply_safety_standard(
             payload, facts_verified=best.get("facts_verified"), handle=best.get("handle"),
-            note=str(best.get("note", "")), standard=safety_standard)
+            note=str(best.get("note", "")), standard=safety_standard, route=str(best.get("route", "")))
         if adjusted is None:
             return decline(standard_reason, rejected=rejected, candidates=candidates)
         payload = adjusted

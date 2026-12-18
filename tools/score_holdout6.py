@@ -20,6 +20,8 @@ from hookbrake import diagnostics  # noqa: E402
 FIXTURES = ROOT / "tests" / "fixtures"
 COHORT = ["holdout6/pytest_tracebacks.txt", "holdout6/jest_failures.txt",
           "holdout6/dotnet_build_errors.txt", "holdout6/cargo_test_failures.txt"]
+COHORT9 = ["holdout9/pytest_tracebacks.txt", "holdout9/jest_failures.txt",
+           "holdout9/dotnet_build_errors.txt", "holdout9/cargo_test_failures.txt"]
 COHORT8 = ["holdout8/pytest_tracebacks.txt", "holdout8/jest_failures.txt",
            "holdout8/dotnet_build_errors.txt", "holdout8/cargo_test_failures.txt"]
 COHORT7 = ["holdout7/pytest_tracebacks.txt", "holdout7/jest_failures.txt",
@@ -66,14 +68,15 @@ def payloads(text: str):
     if body and body != text:
         out.append(("compactor", body))
     for name, p in diagnostics.candidates(text):
-        if name == "diagnostics-events" and p:
+        if name in ("diagnostics-events", "diagnostics-indexed") and p:
             out.append((name, p))
     return out
 
 
 def main() -> int:
     import sys as _sys
-    cohort = (COHORT8 if "--cohort8" in _sys.argv else
+    cohort = (COHORT9 if "--cohort9" in _sys.argv else
+              COHORT8 if "--cohort8" in _sys.argv else
               COHORT7 if "--cohort7" in _sys.argv else COHORT)
     report = {}
     for name in cohort:

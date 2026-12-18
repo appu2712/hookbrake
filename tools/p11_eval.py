@@ -58,9 +58,15 @@ COHORT7 = ["holdout7/pytest_tracebacks.txt", "holdout7/jest_failures.txt",
 #: Cohort 8: fresh files in the same four families, run once under the per-place loss definition.
 COHORT8 = ["holdout8/pytest_tracebacks.txt", "holdout8/jest_failures.txt",
            "holdout8/dotnet_build_errors.txt", "holdout8/cargo_test_failures.txt"]
-#: The comparator strategies, simplest first. diagnostics-indexed is excluded: it was measured at 2,746 against 1,399
-#: earlier in this project and the recorded decision was not to wire a mechanism that loses by 2x.
-COMPARATORS = ["native", "compactor", "diagnostics-events"]
+#: Cohort 9: fresh files again, with the indexed candidate in the controller's strategy list and in the comparator arms.
+COHORT9 = ["holdout9/pytest_tracebacks.txt", "holdout9/jest_failures.txt",
+           "holdout9/dotnet_build_errors.txt", "holdout9/cargo_test_failures.txt"]
+#: The comparator strategies, simplest first. `diagnostics-indexed` was excluded by the p11 preregistration on a
+#: recorded measurement (2,746 characters against 1,399 for the event renderer on a 6,697-character log). Cohort 9 adds
+#: it as an arm because the situation that measurement described has changed: on these four families the event renderer
+#: is now refused by the loss definition, so the index is not competing with a render that is available. Its ratio is
+#: still not comparable with a verbatim render's: the index is a pointer, and what it saves is what the model reads.
+COMPARATORS = ["native", "compactor", "diagnostics-events", "diagnostics-indexed"]
 
 
 def _simple(strategy: str, text: str, artifacts_dir: Path, standard: str = "declared-class",
@@ -238,7 +244,7 @@ def render(result: Dict[str, Any]) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--split", choices=["dev", "holdout", "both", "cohort2", "cohort3", "cohort4", "cohort5", "cohort6", "cohort7", "cohort8"], default="dev")
+    ap.add_argument("--split", choices=["dev", "holdout", "both", "cohort2", "cohort3", "cohort4", "cohort5", "cohort6", "cohort7", "cohort8", "cohort9"], default="dev")
     ap.add_argument("--shapes", choices=["on", "off"], default="off",
                     help="pass the compact_shapes switch the way the wrapper does; cohort 3 runs both conditions")
     ap.add_argument("--standard", choices=list(ctl.SAFETY_STANDARDS), default=ctl.DEFAULT_SAFETY_STANDARD)
@@ -264,6 +270,8 @@ def main() -> int:
         out["cohort7"] = evaluate(COHORT7, standard=args.standard)
     if args.split == "cohort8":
         out["cohort8"] = evaluate(COHORT8, standard=args.standard)
+    if args.split == "cohort9":
+        out["cohort9"] = evaluate(COHORT9, standard=args.standard)
     if args.json:
         print(json.dumps(out, indent=2))
         return 0

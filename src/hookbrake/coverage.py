@@ -292,6 +292,16 @@ def _place_carried(place: str, rendered: str) -> bool:
                for ln in rendered.splitlines())
 
 
+#: A route back to the stored original: the handle itself, or the command that prints it. An index that says
+#: "retrieve by identity for detail" without naming one is describing a mechanism, not giving a way back.
+_ROUTE = re.compile(r"\bhb-[0-9a-f]{8,64}\b|\bhookbrake artifact [0-9a-f]{8,64}\b", re.I)
+
+
+def _names_a_route(rendered: str) -> bool:
+    """Does the render name a route back, and declare itself an index? Both halves, or it is not disclosed."""
+    return bool(_ROUTE.search(rendered) and re.search(r"index of \d+ events?", rendered, re.I))
+
+
 def _omission_disclosed(rendered: str) -> bool:
     """Does the render say how many facts it left out, or declare itself an index with a way back?
 
@@ -300,7 +310,7 @@ def _omission_disclosed(rendered: str) -> bool:
     """
     return bool(re.search(r"\b\d+ (?:facts?|values?|events?|locations?|lines?|diagnostics?|hunks?|changes?)\b"
                           r"[^.\n]{0,40}\bleft out\b", rendered, re.I)
-                or re.search(r"index of \d+ events?\(?.*retrieve", rendered, re.I))
+                or _names_a_route(rendered))
 
 
 #: A make target location: `make: *** [Makefile:12: test] Error 1`. The target has no file extension, so the generic
