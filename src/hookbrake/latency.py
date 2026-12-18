@@ -24,6 +24,11 @@ def _lock(fd: int) -> None:
     except ImportError:
         _lock_windows(fd)
         return
+    if not hasattr(fcntl, "flock"):
+        # An fcntl without flock is not a POSIX shape either; falling back beats raising AttributeError on the way to
+        # writing a metrics line, which is what a platform without advisory locks would have done.
+        _lock_windows(fd)
+        return
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
     except OSError:
@@ -64,6 +69,9 @@ def _unlock(fd: int) -> None:
     try:
         import fcntl
     except ImportError:
+        _unlock_windows(fd)
+        return
+    if not hasattr(fcntl, "flock"):
         _unlock_windows(fd)
         return
     try:
