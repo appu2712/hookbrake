@@ -1,5 +1,9 @@
 """Behavioral acceptance, not inventory string matching."""
 
+import os
+
+import pytest
+
 from hookbrake import actionlog, cli, profit, ratelimit, wrapper
 from hookbrake.adapters import HarnessType, HookEvent
 from hookbrake.circuit_breaker import _hash_args
