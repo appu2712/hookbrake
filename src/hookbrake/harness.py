@@ -165,13 +165,32 @@ class ArmResult:
         return self.tokens_emitted / self.succeeded
 
 
-def apply_arm_flags(arm: str) -> None:
-    """Set the module-level switches an arm's features name, so the arm runs what it says it runs."""
+def apply_arm_flags(arm: str) -> dict:
+    """Set the module-level switches an arm's features name, and return what they were.
+
+    The return value is what lets `run_arm` put them back. Without that, one arm's flags outlive the arm: a test that
+    ran an arm with templates off left `diagnostics.TEMPLATES_ENABLED = False` set for every later test in the process,
+    and a chained-cause render then came out without its cause. Found by the pre-push gate, which runs the whole suite
+    in one process.
+    """
     from . import diagnostics
 
+    previous: dict = {}
     if arm not in ARMS:  # an ad-hoc arm name in a test or a runner script sets no flags
-        return
+        return previous
     for flag, value in settings_for_arm(arm).module_flags.items():
+        module_name, _, attr = flag.partition(".")
+        if module_name == "diagnostics" and attr == "TEMPLATES_ENABLED":
+            previous[flag] = diagnostics.TEMPLATES_ENABLED
+            diagnostics.TEMPLATES_ENABLED = bool(value)
+    return previous
+
+
+def restore_arm_flags(previous: dict) -> None:
+    """Put the switches back to what they were before the arm ran."""
+    from . import diagnostics
+
+    for flag, value in previous.items():
         module_name, _, attr = flag.partition(".")
         if module_name == "diagnostics" and attr == "TEMPLATES_ENABLED":
             diagnostics.TEMPLATES_ENABLED = bool(value)
@@ -186,7 +205,18 @@ def run_arm(tasks: Sequence[Task], *, arm: str, wrap: bool, cwd: str, session_pr
     """Run every task, wrapped or not, and count what the arm cost in total."""
     from . import wrapper as _wrapper
 
-    apply_arm_flags(arm)
+    previous_flags = apply_arm_flags(arm)
+    try:
+        return _run_arm(arm, tasks, wrap, cwd, session_prefix, config, runner, usage_collector, provider_usage,
+                        session_id, compact, redact)
+    finally:
+        restore_arm_flags(previous_flags)
+
+
+def _run_arm(arm, tasks, wrap, cwd, session_prefix, config, runner, usage_collector, provider_usage,
+             session_id, compact, redact):
+    from . import wrapper as _wrapper
+
     run = runner or _wrapper.run_wrapped_command
     result = ArmResult(arm=arm)
     for i, task in enumerate(tasks):

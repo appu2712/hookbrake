@@ -58,3 +58,23 @@ def test_a_traceback_header_with_no_exception_line_is_still_a_missing_line():
     text = _text() + "\nTraceback (most recent call last):\n"
     verdict = cp.assess(text, "ValueError: no rows\nRuntimeError: report generation failed\n")
     assert verdict.status == cp.INCOMPLETE
+
+
+def test_an_arm_does_not_leave_its_switch_set_for_the_next_caller():
+    """The gate found this by running the whole suite in one process.
+
+    `harness.apply_arm_flags` set `diagnostics.TEMPLATES_ENABLED` and never put it back, so after any test that ran an
+    arm with templates off, every later render in that process used the summary renderer and lost its cause line.
+    """
+    from hookbrake import diagnostics, harness
+
+    before = diagnostics.TEMPLATES_ENABLED
+    try:
+        harness.apply_arm_flags("hookbrake")  # wrapped, and its features do not include templates
+        assert diagnostics.TEMPLATES_ENABLED is False
+    finally:
+        diagnostics.TEMPLATES_ENABLED = before
+    # run_arm restores on the way out, including when the run raises
+    previous = harness.apply_arm_flags("hookbrake")
+    harness.restore_arm_flags(previous)
+    assert diagnostics.TEMPLATES_ENABLED is before
