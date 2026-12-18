@@ -12,6 +12,7 @@ import stat
 import pytest
 
 from hookbrake import artifacts
+from conftest import requires_posix_permissions  # noqa: E402
 
 
 def _store(tmp_path):
@@ -44,6 +45,7 @@ def test_a_truncated_artifact_is_refused(tmp_path):
         artifacts.retrieve(store, "hb-aaaa1111", mode="full")
 
 
+@requires_posix_permissions
 def test_the_artifact_index_is_private_to_the_user(tmp_path):
     store = _store(tmp_path)
     _seed(store, "content\n")

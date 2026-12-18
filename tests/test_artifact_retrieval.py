@@ -59,7 +59,11 @@ def _make_artifact(home: Path, work: Path, fixture: Path) -> str:
     reader = work / "reader.py"
     reader.write_text("import sys,pathlib;sys.stdout.buffer.write(pathlib.Path(sys.argv[1]).read_bytes())\n",
                       encoding="utf-8")
-    cmdfile.write_text(f'"{sys.executable}" "{reader}" "{fixture}"\n', encoding="utf-8")
+    # The command file holds a shell command, and the shell differs by platform: the product runs it under bash on
+    # POSIX and under PowerShell on Windows, where a leading quoted path is a parse error and the call operator is
+    # required. Writing bash syntax into a file PowerShell parses is the test's mistake, not the product's.
+    lead = "& " if os.name == "nt" else ""
+    cmdfile.write_text(f'{lead}"{sys.executable}" "{reader}" "{fixture}"\n', encoding="utf-8")
     p = _cli(home, "wrap", "--cmd-file", str(cmdfile))
     assert p.returncode == 0, p.stderr[:500]
     m = MARKER_ID_RE.search(p.stdout)
