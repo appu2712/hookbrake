@@ -65,13 +65,19 @@ class TestArtifactWriter(unittest.TestCase):
         # filesystems without hard-link support (some network/FAT mounts): os.link raises
         # OSError (EPERM/ENOTSUP) and the write must fail safe - no final file, no raise,
         # no partial content advertised. Documented in docs/ARTIFACT-RETRIEVAL-DESIGN.md.
+        # CHANGED: the write no longer fails safe on such a filesystem, it completes. Returning None meant every
+        # compaction on a Windows host without hard-link support said "full output could not be saved" and lost the raw
+        # log, which is the guarantee the pointer exists to make. The fallback keeps what the hard link was for: the
+        # final name is never partial (the bytes are complete in the temp before the rename) and an existing name is
+        # not overwritten.
         with tempfile.TemporaryDirectory() as d:
             art = Path(d) / "artifacts"
             with mock.patch("hookbrake.compactor.os.link",
                             side_effect=OSError(1, "Operation not permitted")):
                 result = _write_artifact("payload\n", art)
-            self.assertIsNone(result)
-            self.assertEqual(list(art.iterdir()), [], "no final or orphan file should remain")
+            self.assertIsNotNone(result, "the raw log must still be saved where hard links are unavailable")
+            self.assertEqual(result.read_text(encoding="utf-8"), "payload\n")
+            self.assertEqual([p.name for p in art.iterdir()], [result.name], "no orphan temp file should remain")
 
     @unittest.skipUnless(os.name == "posix", "POSIX only")
     def test_symlink_at_final_name_not_written_through(self):

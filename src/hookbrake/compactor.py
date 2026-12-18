@@ -1073,9 +1073,12 @@ def _write_artifact(text: str, artifacts_dir: Path) -> Optional[Path]:
             if not isinstance(exc, FileExistsError):
                 # A hard link needs a privilege or a filesystem Windows may not have, and when it failed the whole save
                 # returned None: every compaction on such a host said "full output could not be saved" and the raw log
-                # was lost. rename is atomic on one volume; the name is content-derived, so replacing it with the same
-                # bytes is harmless.
-                os.replace(str(tmp), str(path))
+                # was lost. The fallback keeps both properties the hard link was there for: the final name is never
+                # written through a partial file (the bytes are complete in the temp before the rename), and an
+                # existing name is not overwritten - checked here, and refused by rename itself on Windows.
+                if path.exists():
+                    return None
+                os.rename(str(tmp), str(path))
                 tmp = None
                 return path
             # Something already sits at the content-derived name. Inspect it through a
