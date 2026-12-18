@@ -17,10 +17,12 @@ def _run(tmp_path: Path, *, hint: bool, twice: bool = False) -> subprocess.Compl
     cfg.write_text(f"agent_tools_hint = {'true' if hint else 'false'}\n")
     env = {**os.environ, "HOME": str(home), "HOOKBRAKE_HOME": str(home), "PYTHONPATH": str(ROOT / "src"),
            "PATH": os.environ.get("PATH", "")}
-    script = "echo hello"
+    # A Python child, not `bash -c "echo hello"`: on Windows `bash` is WSL, and the runner has no distribution, so the
+    # test measured WSL's error instead of the wrapper's hint.
+    script = "print('hello')"
     if twice:
-        script = "echo hello; echo again"
-    return subprocess.run([PY_EXE, "-m", "hookbrake.cli", "wrap", "--", "bash", "-c", script],
+        script = "print('hello'); print('again')"
+    return subprocess.run([PY_EXE, "-m", "hookbrake.cli", "wrap", "--", PY_EXE, "-c", script],
                           cwd=str(tmp_path), env=env, capture_output=True, text=True, timeout=90)
 
 

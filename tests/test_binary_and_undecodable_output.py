@@ -27,20 +27,24 @@ def _run_wrapped(tmp_path: Path, name: str, script: str) -> subprocess.Completed
     home.mkdir(parents=True, exist_ok=True)
     (home / "config.toml").write_text("compact_threshold_chars = 500\ndigest_min_chars = 0\n")
     env = {**os.environ, "PYTHONPATH": str(ROOT / "src"), "HOOKBRAKE_HOME": str(home)}
-    return subprocess.run([PY_EXE, "-m", "hookbrake.cli", "wrap", "--", "bash", "-c", script],
+    # A Python child, not `bash -c`: on Windows `bash` is WSL, which the runner does not have, so the test measured
+    # WSL's error rather than the wrapper's handling of undecodable bytes.
+    return subprocess.run([PY_EXE, "-m", "hookbrake.cli", "wrap", "--", PY_EXE, "-c", script],
                           env=env, capture_output=True, timeout=120)
 
 
 def test_binary_output_passes_through_byte_identical(tmp_path):
     raw = b"\xff\xfe hello \x80 world\n"
-    out = _run_wrapped(tmp_path, "bin", 'printf "\\xff\\xfe hello \\x80 world\\n"; exit 7')
+    out = _run_wrapped(tmp_path, "bin",
+                       "import sys;sys.stdout.buffer.write(b'\\xff\\xfe hello \\x80 world\\n');sys.exit(7)")
     assert out.returncode == 7, "the child's exit code is the wrapper's exit code"
     assert out.stdout == raw, "an undecodable payload must be emitted byte for byte"
     assert b"hookbrake" not in out.stdout.lower(), "no marker may be added to a payload that was not optimised"
 
 
 def test_a_secret_in_an_undecodable_stream_is_still_redacted_and_says_why(tmp_path):
-    out = _run_wrapped(tmp_path, "secret", f'printf "{AWS_EXAMPLE} \\xff trailing\\n"')
+    out = _run_wrapped(tmp_path, "secret",
+                       f"import sys;sys.stdout.buffer.write(b'{AWS_EXAMPLE} \\xff trailing\\n')")
     assert out.returncode == 0
     text = out.stdout.decode("utf-8", "replace")
     assert AWS_EXAMPLE not in text, "redaction is not optional because the payload was undecodable"
@@ -50,7 +54,7 @@ def test_a_secret_in_an_undecodable_stream_is_still_redacted_and_says_why(tmp_pa
 
 
 def test_the_same_capture_produces_identical_bytes_from_two_fresh_sessions(tmp_path):
-    script = 'printf "line one\\nline two\\n\\xff\\n"'
+    script = "import sys;sys.stdout.buffer.write(b'line one\\nline two\\n\\xff\\n')"
     first = _run_wrapped(tmp_path, "det-a", script)
     second = _run_wrapped(tmp_path, "det-b", script)
     assert first.returncode == second.returncode == 0

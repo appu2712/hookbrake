@@ -27,7 +27,11 @@ def _wrap(tmp_path: Path, name: str, target: Path) -> subprocess.CompletedProces
         # A single-quoted TOML literal, so a Windows path needs no escaping and the file parses on any platform.
         "compact_threshold_chars = 500\ndigest_min_chars = 0\nartifacts_dir = '" + str(home / "art") + "'\n")
     env = {**os.environ, "PYTHONPATH": str(ROOT / "src"), "HOOKBRAKE_HOME": str(home)}
-    return subprocess.run([PY_EXE, "-m", "hookbrake.cli", "wrap", "--", "bash", "-c", f"cat {target}"],
+    # A Python child, not `bash -c "cat ..."`: on Windows `bash` resolves to WSL, which the runner does not have, so
+    # every one of these tests measured WSL's error message instead of the payload. The child writes bytes, which is
+    # what byte-exactness is about.
+    child = [PY_EXE, "-c", "import sys;sys.stdout.buffer.write(open(sys.argv[1],'rb').read())", str(target)]
+    return subprocess.run([PY_EXE, "-m", "hookbrake.cli", "wrap", "--", *child],
                           env=env, capture_output=True, text=True, timeout=120)
 
 
