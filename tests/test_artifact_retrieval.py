@@ -53,9 +53,13 @@ def _make_artifact(home: Path, work: Path, fixture: Path) -> str:
     (home / "config.toml").write_text('recovery_pointer = "handle"\n', encoding="utf-8")
     cmdfile = work / "cmd.sh"
     # A Python child rather than `cat`: the command file is executed by a shell, and on Windows that shell has no
-    # `cat` (and `bash` is WSL with no distribution), so the artifact was never created there.
-    reader = "import sys,pathlib;sys.stdout.buffer.write(pathlib.Path(sys.argv[1]).read_bytes())"
-    cmdfile.write_text(f'"{sys.executable}" -c "{reader}" "{fixture}"\n', encoding="utf-8")
+    # `cat` (and `bash` is WSL with no distribution), so the artifact was never created there. The reader goes in its
+    # own file: an inline -c with quotes inside a command line is what a Windows shell parses differently ("At line:1
+    # char:60"), so the argv stays three plain tokens.
+    reader = work / "reader.py"
+    reader.write_text("import sys,pathlib;sys.stdout.buffer.write(pathlib.Path(sys.argv[1]).read_bytes())\n",
+                      encoding="utf-8")
+    cmdfile.write_text(f'"{sys.executable}" "{reader}" "{fixture}"\n', encoding="utf-8")
     p = _cli(home, "wrap", "--cmd-file", str(cmdfile))
     assert p.returncode == 0, p.stderr[:500]
     m = MARKER_ID_RE.search(p.stdout)

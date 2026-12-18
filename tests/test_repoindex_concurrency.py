@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from hookbrake import repoindex
+from conftest import requires_posix_permissions  # noqa: E402
 
 
 @pytest.fixture()
@@ -88,6 +89,7 @@ def test_retrieval_never_returns_more_than_the_file_contains(tree):
     assert source.rstrip("\n").splitlines()[0].startswith("class Thing")
 
 
+@requires_posix_permissions
 def test_the_index_file_is_private_to_the_user(tree):
     idx = repoindex.index_path(tree)
     mode = stat.S_IMODE(os.stat(idx).st_mode)

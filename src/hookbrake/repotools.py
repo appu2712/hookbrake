@@ -293,7 +293,9 @@ def find_text(root: Path, pattern: str, *, paths: Optional[Sequence[str]] = None
                 candidates.append(rel)
     else:
         for path in _idx._walk(root):
-            candidates.append(str(path.relative_to(root)))
+            # POSIX form, like the index and the callers: a native form here compared "pkg\\mod.py" against the
+            # "pkg/mod.py" a caller passes, so a search could miss every file it walked.
+            candidates.append(path.relative_to(root).as_posix())
             if len(candidates) >= MAX_FILES:
                 break
     hits: List[Tuple[str, int, str]] = []

@@ -36,7 +36,9 @@ def _file_hashes(root: Path) -> Dict[str, str]:
             data = Path(path).read_bytes()
         except OSError:
             continue
-        rel = str(Path(path).relative_to(root))
+        # POSIX form, matching what the index stores: a native form here made every file look stale on Windows, and a
+        # freshly indexed repository reported 34 stale files.
+        rel = Path(path).relative_to(root).as_posix()
         out[rel] = hashlib.sha256(data).hexdigest()
     return out
 
