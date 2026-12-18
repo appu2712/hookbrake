@@ -59,7 +59,7 @@ def _emit_script(tmp_path: Path, *parts: str, pause: float = 0.2) -> str:
     for i, path in enumerate(paths):
         if i:
             body.append(f"time.sleep({pause})")
-        body.append(f"sys.stdout.write(pathlib.Path({path!r}).read_text())")
+        body.append(f"sys.stdout.buffer.write(pathlib.Path({path!r}).read_bytes())")
         body.append("sys.stdout.flush()")
     script = tmp_path / "emit.py"
     script.write_text("\n".join(body) + "\n")

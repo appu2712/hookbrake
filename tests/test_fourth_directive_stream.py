@@ -30,7 +30,7 @@ def _stream_run(tmp_path, monkeypatch, capsys, *, log: str, prefetch_block=None,
     payload = tmp_path / "payload.log"
     payload.write_text(log, encoding="utf-8")
     script = tmp_path / "emit.py"
-    script.write_text("import pathlib, sys\nsys.stdout.write(pathlib.Path(%r).read_text())\n" % str(payload),
+    script.write_text("import pathlib, sys\nsys.stdout.buffer.write(pathlib.Path(%r).read_bytes())\n" % str(payload),
                       encoding="utf-8")
     rc = wrapper.run_wrapped_command(cmd=[sys.executable, str(script)], session_id="sess-4th",
                                      compact=True, redact=False, threshold=None)
