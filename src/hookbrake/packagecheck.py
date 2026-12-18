@@ -254,6 +254,14 @@ def configured_index_sources(cwd: Optional[str] = None) -> List[str]:
         candidates.append(Path(pip_conf))
     xdg = os.environ.get("XDG_CONFIG_HOME") or str(home / ".config")
     candidates += [home / ".pip" / "pip.conf", Path(xdg) / "pip" / "pip.conf", Path("/etc/pip.conf")]
+    # Windows: pip reads pip.ini under %APPDATA%\pip (and a site-wide one under %PROGRAMDATA%\pip). Without these a
+    # user whose private index is configured the way pip documents on Windows was treated as having no configured
+    # index, and the existence check went to the public registry for a name it cannot resolve - the exact failure the
+    # C3 finding was about, on the platform where the config path is different.
+    for env_name in ("APPDATA", "PROGRAMDATA"):
+        base = os.environ.get(env_name)
+        if base:
+            candidates.append(Path(base) / "pip" / "pip.ini")
     pip_pattern = re.compile(r"^(?:%s)\s*=\s*(\S+)\s*$" % "|".join(_PIP_CONF_KEYS))
     for path in candidates:
         out.extend(_read_conf_keys(path, pip_pattern))
@@ -264,6 +272,11 @@ def configured_index_sources(cwd: Optional[str] = None) -> List[str]:
     if npm_conf:
         npm_paths.append(Path(npm_conf))
     npm_paths.append(home / ".npmrc")
+    # npm's builtin config on Windows, next to the node install; the user file above is %USERPROFILE%\.npmrc, which
+    # expanduser("~") already covers there.
+    appdata = os.environ.get("APPDATA")
+    if appdata:
+        npm_paths.append(Path(appdata) / "npm" / "etc" / "npmrc")
     for path in npm_paths:
         out.extend(_read_conf_keys(path, _NPM_CONF_KEY))
     return out

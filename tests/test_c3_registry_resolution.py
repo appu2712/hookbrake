@@ -23,6 +23,14 @@ def home(tmp_path, monkeypatch):
     h = tmp_path / "home"
     h.mkdir()
     monkeypatch.setenv("HOME", str(h))
+    # Windows resolves "~" from USERPROFILE (with HOMEDRIVE/HOMEPATH), not HOME, so a fixture that only set HOME left
+    # the tests reading the runner's real profile. APPDATA and PROGRAMDATA are cleared for the same reason: they are
+    # where pip's pip.ini lives there, and a runner that has one would answer for the fixture.
+    monkeypatch.setenv("USERPROFILE", str(h))
+    monkeypatch.setenv("HOMEDRIVE", str(h.drive or "C:"))
+    monkeypatch.setenv("HOMEPATH", str(h)[len(h.drive):] if h.drive else str(h))
+    for name in ("APPDATA", "PROGRAMDATA"):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.delenv("PIP_CONFIG_FILE", raising=False)
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     monkeypatch.delenv("npm_config_userconfig", raising=False)
@@ -99,3 +107,30 @@ def test_the_firewall_warns_unverifiable_for_an_inherited_index(home, monkeypatc
     assert res is not None and res.action == "warn"
     assert res.rule_id == "package-unverifiable-source"
     assert "npm.internal.example" in res.reason
+
+
+def test_a_windows_pip_ini_is_read_where_pip_puts_it(tmp_path, monkeypatch):
+    """pip reads %APPDATA%\\pip\\pip.ini on Windows, not ~/.pip/pip.conf.
+
+    The product read only the POSIX locations, so a Windows user with a private index configured the documented way was
+    treated as having none, and the existence check asked the public registry about a name it cannot resolve.
+    """
+    appdata = tmp_path / "AppData" / "Roaming"
+    (appdata / "pip").mkdir(parents=True)
+    (appdata / "pip" / "pip.ini").write_text("[global]\nindex-url = https://pypi.internal.example/simple\n",
+                                             encoding="utf-8")
+    monkeypatch.setenv("APPDATA", str(appdata))
+    monkeypatch.delenv("PIP_CONFIG_FILE", raising=False)
+    sources = pc.configured_index_sources()
+    assert any("pypi.internal.example" in s for s in sources), sources
+
+
+def test_a_windows_npm_builtin_config_is_read(tmp_path, monkeypatch):
+    appdata = tmp_path / "AppData" / "Roaming"
+    (appdata / "npm" / "etc").mkdir(parents=True)
+    (appdata / "npm" / "etc" / "npmrc").write_text("registry=https://npm.internal.example/\n", encoding="utf-8")
+    monkeypatch.setenv("APPDATA", str(appdata))
+    monkeypatch.delenv("npm_config_userconfig", raising=False)
+    monkeypatch.delenv("NPM_CONFIG_USERCONFIG", raising=False)
+    sources = pc.configured_index_sources()
+    assert any("npm.internal.example" in s for s in sources), sources
