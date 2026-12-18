@@ -64,9 +64,16 @@ def run_suite(verbose: bool = True, half=None) -> int:
         if half is not None:
             # A half is a contiguous slice of the file list: on one CPU the balanced round robin puts every heavy file in
             # the first chunk, so the slices would not be halves of the work.
-            files = sorted(str(p) for p in TESTS.glob("test_*.py"))
-            per = (len(files) + 1) // 2
-            half_files = files[:per] if half == 1 else files[per:]
+            # Split by size, not by file count: runtime tracks file size closely and a count split put almost every
+            # heavy file in the second half, which then could not finish. Largest first, into whichever half is lighter.
+            files = sorted((p for p in TESTS.glob("test_*.py")), key=lambda p: p.stat().st_size, reverse=True)
+            sides = ([], [])
+            weight = [0, 0]
+            for path in files:
+                i = 0 if weight[0] <= weight[1] else 1
+                sides[i].append(str(path))
+                weight[i] += path.stat().st_size
+            half_files = sides[half - 1]
             chunks = [" ".join(half_files[i:i + 10]) for i in range(0, len(half_files), 10)]
         for i, chunk in enumerate(chunks):
             log = open(Path(tmp) / f"chunk{i}.log", "w")
