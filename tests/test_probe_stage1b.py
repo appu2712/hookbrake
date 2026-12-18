@@ -5,6 +5,7 @@ only when the host returned HookBrake's own verdict, so the tests pin that bound
 """
 import importlib.util
 from pathlib import Path
+from conftest import same_path  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("probe_stage1b", ROOT / "tools" / "probe_stage1b.py")
@@ -73,5 +74,8 @@ def test_no_env_flag_is_left_after_the_name():
 def test_the_documented_config_carries_env_as_an_object():
     cfg = probe.config_with_env("/bin/python", Path("/src"), Path("/home"))
     server = cfg["mcpServers"]["hookbrake"]
-    assert server["env"] == {"PYTHONPATH": "/src", "HOOKBRAKE_HOME": "/home"}
+    # The config carries the paths as the platform prints them, so compare through the separator-agnostic helper
+    # rather than the POSIX literal: Path("/src") stringifies to "\\src" on Windows.
+    env = server["env"]
+    assert same_path("/src", env["PYTHONPATH"]) and same_path("/home", env["HOOKBRAKE_HOME"]), env
     assert "--env" not in server["args"]

@@ -5,6 +5,8 @@ cosmetic problem: it produces confident numbers for code nobody changed. This te
 """
 from __future__ import annotations
 
+import os
+
 import subprocess
 import sys
 from pathlib import Path
@@ -52,7 +54,10 @@ def test_imported_package_is_this_worktree():
 def test_the_harness_binds_its_own_worktree_even_with_a_foreign_pythonpath(tmp_path):
     """A stale editable install in the venv must not be able to win: the harness prepends its own src and proves it."""
     harness = ROOT / "tools" / "overnight_suite.py"
-    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "PYTHONPATH": "/home/sandbox/work/hb-arm/src"}
+    # The real environment with only PYTHONPATH pointed at a foreign checkout: a POSIX-shaped stub has no SYSTEMROOT
+    # or TEMP on Windows, where a child Python cannot start at all.
+    env = {**os.environ, "HOME": str(tmp_path), "USERPROFILE": str(tmp_path),
+           "PYTHONPATH": "/home/sandbox/work/hb-arm/src"}
     result = subprocess.run([sys.executable, str(harness), str(tmp_path / "out"), "--probe"], cwd=str(ROOT),
                             env=env, capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stderr

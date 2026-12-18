@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from conftest import same_path  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("probe_stage1c", ROOT / "tools" / "probe_stage1c.py")
@@ -26,7 +27,7 @@ def write(tmp_path, cfg):
 def test_the_documented_shape_parses_back(tmp_path):
     server = probe.assert_config_shape(write(tmp_path, b1.config_with_env("/usr/bin/python", Path("/src"),
                                                                          Path("/home/probe"))))
-    assert server["env"]["PYTHONPATH"] == "/src"
+    assert same_path("/src", server["env"]["PYTHONPATH"]), server["env"]  # "\src" on Windows, same path
     assert "--env" not in server["args"]
 
 
