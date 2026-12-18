@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from hookbrake import graph as g  # noqa: E402
 from hookbrake import repotools as rt  # noqa: E402
+from conftest import same_path, same_paths  # noqa: E402
 
 
 @pytest.fixture()
@@ -142,7 +143,7 @@ def test_change_summary_is_by_content_hash_and_refuses_a_revision_claim(repo):
     rt.symbol_search(repo, "alpha")
     (repo / "pkg" / "other.py").write_text("def alpha(y):\n    return y + 1\n", encoding="utf-8")
     changed = rt.change_summary(repo)
-    assert "pkg/other.py" in changed.items
+    assert same_paths("pkg/other.py", changed.items)
     claimed = rt.change_summary(repo, base_revision="abc123")
     assert "not supported" in claimed.note
 
@@ -158,7 +159,7 @@ def test_locate_error_asks_the_selection_query_and_reads_the_source(repo):
     graph.edges.append(g.Edge("event:tests/test_core.py::test_alpha@tests/test_core.py", "file:tests/test_core.py",
                               "at"))
     result = rt.locate_error(repo, graph, "test_alpha")
-    assert result.items and "tests/test_core.py" in result.items[0][0]
+    assert result.items and same_path("tests/test_core.py", str(result.items[0][0]))
     assert "test_alpha" in result.items[0][1]
     assert result.provenance[0].freshness == rt.VERIFIED_NOW
 

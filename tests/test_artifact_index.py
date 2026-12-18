@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from hookbrake import artifacts as A  # noqa: E402
 from hookbrake import diagnostics as d  # noqa: E402
+from conftest import same_path, same_paths  # noqa: E402
 
 LOG = """=== test session starts ===
 _________________________________ test_alpha __________________________________
@@ -55,7 +56,7 @@ def test_event_view_returns_the_event_with_its_context(store):
     out = A.retrieve(adir, "hb-deadbeef", mode="event", event_id="test_alpha", context=2)
     assert "test_alpha" in out
     assert "E       assert 3 == 4" in out, "the event's own assertion line must be in the window"
-    assert "tests/test_mod.py:12" in out
+    assert same_path("tests/test_mod.py:12", out)
 
 
 def test_test_view_matches_by_identity_substring(store):

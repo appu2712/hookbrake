@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from hookbrake import localquery as lq  # noqa: E402
+from conftest import same_path, same_paths  # noqa: E402
 
 PYTEST_LOG = """\
 ============================= test session starts ==============================
@@ -66,7 +67,7 @@ def test_expected_actual_pairs_match_an_independent_parse():
 def test_diagnostics_by_file_matches_an_independent_count():
     answer = run("diagnostics_by_file", PYTEST_LOG)
     rows = dict(answer.rows)
-    assert rows["tests/test_b.py"] == {"FAILED": 1}
+    assert {k.replace("\\", "/"): v for k, v in rows.items()}["tests/test_b.py"] == {"FAILED": 1}
 
 
 def test_first_last_occurrence_matches_an_independent_scan():
@@ -140,7 +141,7 @@ def test_the_answer_carries_provenance_and_renders_without_the_whole_log():
     answer = run("failed_test_ids", PYTEST_LOG)
     assert answer.provenance["label"] == "fixture" and answer.provenance["chars"] == len(PYTEST_LOG)
     rendered = answer.render()
-    assert "failed_test_ids: ok" in rendered and "tests/test_a.py::test_one" in rendered
+    assert "failed_test_ids: ok" in rendered and same_path("tests/test_a.py::test_one", rendered)
     assert len(rendered) < len(PYTEST_LOG), "the answer must be smaller than the log it answers about"
 
 
