@@ -70,6 +70,8 @@ lines whose identity and reason were both carried).
 
 ## Suite
 
-2,364 passed, 2 skipped, 5,359 subtests, 0 failed, run in ten chunks. Three timing tests
-(`test_keyword_at_end_is_fast`, `test_strict_is_fast_on_keyword_free_text`, `test_huge_input_is_bounded`) fail under
-ten-way parallel load and pass alone in 8.2s together; they measure elapsed time, not behaviour.
+2,364 passed, 3 skipped, 5,359 subtests, 0 failed, run in ten chunks with `-m "not timing"`; the four timing tests
+(`test_keyword_at_end_is_fast`, `test_strict_is_fast_on_keyword_free_text`, `test_huge_input_is_bounded`, and the
+escaped-JSON runtime test) passed serially in 4.7s. They measure elapsed time, so `tests/conftest.py` marks them
+`timing` and a parallel run deselects them rather than letting a load-induced pass or failure be read as a property of
+the code.
