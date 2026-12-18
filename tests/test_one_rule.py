@@ -131,3 +131,25 @@ def test_the_foreign_checkout_guard_does_not_fire_on_a_plain_install(tmp_path):
 
     assert module._foreign_checkout(site / "hookbrake" / "__init__.py", root) is False, "a plain install is not foreign"
     assert module._foreign_checkout(other / "src" / "hookbrake" / "__init__.py", root) is True, "another checkout is"
+
+
+def test_the_oracle_decides_which_check_applies_and_the_generator_does_not():
+    """An index is verified as an index by `invariants`, from the candidate's own text.
+
+    The detector used to live in `diagnostics`, beside the renderer: the check was independent but the choice of which
+    check applied was made by the code that built the payload. One place now, and it is the oracle.
+    """
+    from hookbrake import diagnostics, invariants
+
+    assert invariants.index_entries("index of 2 events\n1. fail a @x.py:1\n2. fail b @y.py:2") == (2, ["fail a @x.py:1", "fail b @y.py:2"])
+    assert invariants.index_entries("tests/t.py:1: error: x") is None
+
+    # The oracle routes: an index payload is checked as an index, and a bad one is refused for the index reason.
+    ok, reason, checks = invariants.diagnostic_invariants("tests/t.py:1: error: x", "index of 9 events\n1. fail a @x.py:1")
+    assert not ok and checks[0].name == "index-verifiable", reason
+
+    # The generator's own verifier carries no routing of its own: it asks the oracle.
+    source = (ROOT / "src" / "hookbrake" / "diagnostics.py").read_text()
+    body = source.split("def facts_preserved(")[1].split("\ndef ")[0]
+    assert "_index_entries(rendered)" not in body, "diagnostics is choosing which check applies again"
+    assert "diagnostic_invariants(" in body

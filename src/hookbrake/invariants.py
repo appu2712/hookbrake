@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+import re
 from typing import Dict, List, Optional, Tuple
 
 
@@ -40,7 +41,61 @@ def _diag_facts(text: str) -> Optional[List[dict]]:
     return [ev.facts() for ev in qualify_identities(text, result.events)]
 
 
-def diagnostic_invariants(original: str, candidate: str) -> Tuple[bool, str, List[Invariant]]:
+#: A payload that declares itself an index of events. The detector lives here, with the verifier, because the thing
+#: being decided is "which check applies to this payload" - and that decision must not be made by the code that built
+#: the payload. It used to live in `diagnostics`, next to the renderer, which meant the generator chose which check
+#: judged it. The check was independent; the choice was not.
+INDEX_HEADER = "index of"
+
+
+def index_entries(rendered: str) -> Optional[Tuple[int, List[str]]]:
+    """(claimed count, listed entries) for an index candidate, or None when this is not one."""
+    lines = (rendered or "").splitlines()
+    if not lines or INDEX_HEADER not in lines[0]:
+        return None
+    m = re.search(r"index of (\d+) events", lines[0])
+    if not m:
+        return None
+    entries = [line.split(". ", 1)[1] for line in lines[1:] if re.match(r"^\d+\. ", line)]
+    return int(m.group(1)), entries
+
+
+def index_verifiable(original: str, rendered: str, artifact_text: Optional[str]) -> Tuple[bool, str]:
+    """Whether an index candidate can be admitted on evidence rather than on trust.
+
+    An index points at detail it does not carry, so three things have to hold before it may replace the output: the
+    header's count matches what it lists and what the original actually contains; every entry names something that
+    exists in the original; and the artifact a reader would retrieve holds the original bytes, so the detail behind
+    each reference is actually available. Without all three it is a pointer to nothing.
+    """
+    parsed = index_entries(rendered)
+    if parsed is None:
+        return False, "not an index candidate"
+    claimed, entries = parsed
+    from .parsers import parse
+
+    result = parse(original)
+    events = result.events if result is not None else None
+    if not events:
+        return False, "the original could not be parsed, so the index cannot be checked"
+    if claimed != len(entries):
+        return False, f"the header claims {claimed} events but lists {len(entries)}"
+    if claimed != len(events):
+        return False, f"the header claims {claimed} events; the original parses to {len(events)}"
+    # An entry is "<severity> <identity> @<location>". The location is what the original must contain: the identity is
+    # the parser's own naming, which the original text does not necessarily spell out.
+    missing = [e for e in entries if e.split("@")[-1].strip() not in original]
+    if missing:
+        return False, f"{len(missing)} entr(y/ies) name something the original does not contain: {missing[:2]!r}"
+    if not artifact_text:
+        return False, "no artifact holds the original, so the referenced detail cannot be retrieved"
+    if original not in artifact_text:
+        return False, "the artifact does not hold the original bytes"
+    return True, f"{claimed} events, all named in the original, detail retrievable from the artifact"
+
+
+def diagnostic_invariants(original: str, candidate: str,
+                          artifact_text: Optional[str] = None) -> Tuple[bool, str, List[Invariant]]:
     """Re-parse both sides and compare the facts as multisets.
 
     The candidate is parsed by the same parser registry as the original, but from the candidate's own bytes: a
@@ -52,6 +107,12 @@ def diagnostic_invariants(original: str, candidate: str) -> Tuple[bool, str, Lis
     # cannot defend it, and cohort 6 found exactly that: Jest expected/actual pairs, cargo panic sites, traceback
     # frames and FAILED identities all went missing while this function reported the payload verified. The text check
     # runs first and can only make the verdict stricter.
+    # Which check applies is decided here, by the oracle, from the candidate's own text. An index is verified as an
+    # index - count, references, and an artifact that really holds the original - and never as a fact render.
+    if index_entries(candidate) is not None:
+        ok, reason = index_verifiable(original, candidate, artifact_text)
+        return ok, reason, [Invariant("index-verifiable", ok, reason)]
+
     from .coverage import extraction_coverage
     _cov = extraction_coverage(original, candidate)
 
