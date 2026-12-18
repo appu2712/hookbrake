@@ -16,7 +16,8 @@ cd "$(git rev-parse --show-toplevel)"
 parts=0
 if [ "$1" = "--parts" ]; then parts=1; shift; fi
 
-tree=$(git rev-parse HEAD)$(git status --porcelain | grep -q . && echo +dirty)
+tree=$(git rev-parse HEAD)
+if [ -n "$(git status --porcelain)" ]; then tree="$tree+dirty"; fi
 if [ "$parts" = "1" ]; then
   missing=""
   for n in 1 2 3 4; do
