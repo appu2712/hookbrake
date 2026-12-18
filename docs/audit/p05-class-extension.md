@@ -35,7 +35,7 @@ location or a comparison, and each has a test that feeds a payload dropping it.
 | Python traceback frame | `File "app/main.py", line 42, in handle` | **no before this change; yes now** |
 | Parenthesised diagnostic (tsc, eslint, MSVC) | `src/a.ts(3,5): error TS2304: Cannot find name "foo".` | **no before; yes now** |
 | Unified-diff hunk | `@@ -1,3 +1,3 @@` | **no before; yes now** |
-| Assertion value | `E assert 41 == 42` | partially, see the hole below |
+| Assertion value | `E assert 41 == 42` | **no before; yes now** |
 
 The three additions are in `coverage.py`: `_TRACEBACK_FRAME`, `_PAREN_LOCATION`, `_HUNK`, plus `_diagnostic_path()` so
 a diagnostic's path is read from whichever form matched. Each is read **from the original's own text**, never from a
@@ -45,21 +45,29 @@ A render passes a shape if it carries the fact, names its location, or states th
 "N facts left out"). A silent drop is refused. Seven new tests in `tests/test_extraction_coverage.py` cover dropped and
 carried forms for tracebacks, parenthesised diagnostics and diffs, plus the stated-omission path.
 
-## The hole that remains, stated rather than hidden
+## The value hole, closed in the same pass
 
-The gate treats an assertion value as accounted for when the render carries a placeholder slot (`e=- a=-`). A render
-that drops the value and shows no placeholder at all still passes. That is reachable at the gate's boundary:
+The gate used to treat an assertion value as accounted for only when the render showed a placeholder slot, so a render
+that dropped the value with no placeholder at all passed:
 
-    extraction_coverage("E       assert 41 == 42\n", "[hookbrake] 1 event\n")  ->  ok=True
+    extraction_coverage("E       assert 41 == 42\n", "[hookbrake] 1 event\n")  ->  ok=True   (before)
 
-It is not reachable through the candidates that ship, as far as this pass shows: the `diagnostics-events` candidate
-carries the values (`e=42 a=41` and the assertion line), and the `diagnostics-indexed` candidate that does drop them
-declares itself an index and names the retrieval route, which is a disclosed trade rather than a silent loss. Closing
-the hole properly means requiring every value line to be carried or counted, and that needs the renderer's real outputs
-as fixtures so the rule cannot refuse a legitimate structured render. Not done in this pass; recorded so the next one
-starts from the fact rather than the assumption.
+The rule is now: a value is accounted for when the render carries its literals, or states how many facts it left out,
+or declares itself an index with a way back. The literals are read from the value line itself - both operands of a
+comparison, or the longest word of a message - so `assert 41 == 42` needs both 41 and 42. A placeholder standing in for
+a value the render does not otherwise show is still a loss, which is the defect the gate was built for.
+
+    extraction_coverage("E       assert 41 == 42\n", "[hookbrake] 1 event\n")                 ->  refused  (after)
+    extraction_coverage("E       assert 41 == 42\n", "[hookbrake] 1 fact left out\n")          ->  passes
+    extraction_coverage("E       assert 41 == 42\n", "e=42 a=41 | assert 41 == 42\n")           ->  passes
+
+The calibration that mattered: the shipped candidates must still pass their own gate. A test now feeds all three real
+candidates from `diagnostics.candidates()` for a pytest failure through the gate and requires each to be accepted - the
+`native` payload, the `diagnostics-indexed` index, and the `diagnostics-events` render whose slots read `e=- a=-` while
+the verbatim `E       assert 41 == 42` line is still shown. Without that test the stricter rule would have refused a
+correct render, which is the failure mode a preservation rule has to avoid: refusing everything is also wrong.
 
 ## Suite
 
-Through the harness at this commit: **2,330 passed, 3 skipped, 5,359 subtests, 0 failed**, 10 chunks, resolved package
-path stamped in every chunk log. The 26 extra passing tests are the coverage additions and the earlier probe tests.
+Through the harness at this commit: **2,334 passed, 3 skipped, 5,359 subtests, 0 failed**, 10 chunks, resolved package
+path stamped in every chunk log. The 30 extra passing tests are the coverage additions and the earlier probe tests.

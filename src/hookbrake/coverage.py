@@ -97,6 +97,36 @@ def _build_diagnostics(text: str) -> List[str]:
     return out
 
 
+
+def _squash(text: str) -> str:
+    """Whitespace-normalised text, so a render that reflows a value still counts as carrying it."""
+    return re.sub(r"\s+", " ", text)
+
+
+def _value_tokens(value_line: str) -> List[str]:
+    """The literals a value line carries: its numbers and quoted strings, else its longest word.
+
+    A comparison's operands are what a reader acts on, so `assert 6 == 7` must keep both 6 and 7. A message keeps its
+    longest word, which is enough to tell a carried message from a dropped one.
+    """
+    line = re.sub(r"^\s*[E>]\s+", "", value_line.strip())
+    line = re.sub(r"^assert\s+", "", line)
+    literals = re.findall(r"-?\d+(?:\.\d+)?|'[^']*'|\"[^\"]*\"", line)
+    if literals:
+        return [l.strip("'\"") for l in literals]
+    words = re.findall(r"[A-Za-z_][A-Za-z0-9_]{2,}", line)
+    return [max(words, key=len)] if words else []
+
+
+def _value_carried(value_line: str, rendered: str) -> bool:
+    """A value is carried when every distinctive token of it still appears in the render."""
+    tokens = _value_tokens(value_line)
+    if not tokens:
+        return False
+    flat = _squash(rendered)
+    return all(t in flat for t in tokens)
+
+
 def _traceback_frames(text: str) -> List[str]:
     """`path:line` for every Python traceback frame, in order."""
     out: List[str] = []
@@ -168,8 +198,22 @@ def extraction_coverage(original: str, rendered: str) -> Coverage:
 
     placeholders = _placeholders_in(rendered)
     lost: List[str] = []
-    if values and placeholders.get("e", 0) + placeholders.get("a", 0) >= len(values):
-        lost.append("%d assertion value(s) in the original are placeholders in the render" % len(values))
+    if values:
+        # A value is accounted for when the render carries it, or shows a placeholder slot for it, or says how many
+        # facts it left out, or declares itself an index with a way back. A silent drop is the loss this defends.
+        carried = sum(1 for v in values if _value_carried(v, rendered))
+        placeholders_used = placeholders.get("e", 0) + placeholders.get("a", 0)
+        disclosed = bool(re.search(r"\b\d+ (?:facts?|values?|events?) left out\b", rendered, re.I)
+                         or re.search(r"index of \d+ events?\(?.*retrieve", rendered, re.I))
+        if carried >= len(values):
+            pass  # every value is shown, whatever the slots say
+        elif placeholders_used >= len(values):
+            # A placeholder where a real value was, and the value is not shown elsewhere, is a loss: the render said a
+            # value was here and did not show it. This is the defect the gate was built for.
+            lost.append("%d assertion value(s) in the original are placeholders in the render" % len(values))
+        elif not disclosed and carried < len(values):
+            lost.append("%d of %d assertion value(s) in the original are neither shown nor counted in the render"
+                        % (len(values) - carried, len(values)))
     if locations:
         # A location is kept only if the render still names it; a placeholder slot or a silent drop both fail.
         kept = sum(1 for loc in locations if loc in rendered)

@@ -205,3 +205,32 @@ def test_a_carried_diff_hunk_passes():
 def test_a_diff_that_states_its_omission_passes():
     original = '@@ -1,3 +1,3 @@\n-return 1\n+return 2\n'
     assert extraction_coverage(original, "[hookbrake] 1 diff left out; recover with hookbrake retrieve\n").ok
+
+
+def test_a_silently_dropped_assertion_value_is_refused():
+    cov = extraction_coverage("E       assert 41 == 42\n", "[hookbrake diagnostics] 1 event\n")
+    assert not cov.ok
+    assert "assertion value" in cov.reason
+
+
+def test_a_stated_omission_covers_dropped_values():
+    assert extraction_coverage("E       assert 41 == 42\n", "[hookbrake] 1 fact left out\n").ok
+
+
+def test_a_carried_value_passes():
+    assert extraction_coverage("E       assert 41 == 42\n", "e=42 a=41 | assert 41 == 42\n").ok
+
+
+def test_the_shipped_candidates_still_pass_their_own_gate():
+    """The rule must not refuse the renderers this product actually ships."""
+    from hookbrake import diagnostics
+    original = ("=========================== FAILURES ===========================\n"
+                "    def test_divide():\n"
+                ">       assert divide(1, 0) == 0\n"
+                "E       assert 41 == 42\n"
+                "tests/test_calc.py:5: AssertionError\n")
+    payloads = [(n, p) for n, p in diagnostics.candidates(original) if p]
+    assert payloads, "no candidates produced"
+    for name, payload in payloads:
+        cov = extraction_coverage(original, payload)
+        assert cov.ok, f"{name} was refused: {cov.reason}"
