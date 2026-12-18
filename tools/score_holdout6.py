@@ -61,15 +61,24 @@ def rule1(original: str, payload: str):
     return False, cov.reason
 
 
-def payloads(text: str):
+def payloads(text: str, artifacts_dir=None):
+    import tempfile as _tempfile
+    tmp = None
+    if artifacts_dir is None:
+        tmp = _tempfile.TemporaryDirectory()
+        artifacts_dir = Path(tmp.name)
     out = [("native", text)]
     res = compact_output(text)
     body = getattr(res, "text", res)
     if body and body != text:
         out.append(("compactor", body))
-    for name, p in diagnostics.candidates(text):
-        if name in ("diagnostics-events", "diagnostics-indexed") and p:
-            out.append((name, p))
+    # The arms are built by the controller's own builder, so the checker measures the payload the controller would
+    # actually offer. A raw index names no handle and is correctly refused; the routed one is the candidate.
+    from hookbrake import controller as _ctl
+    for arm in ("diagnostics-events", "diagnostics-indexed"):
+        payload, _handle, _pres = _ctl._build(arm, text, artifacts_dir, 4000, False)
+        if payload and payload != text:
+            out.append((arm, payload))
     return out
 
 
