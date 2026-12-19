@@ -855,14 +855,74 @@ reason to pick a different task. A task with large tool output would exercise th
 produces savings would be the bias this programme exists to avoid, and it would not say anything about the tasks the
 product is actually used on.
 
+## Two nulls on ordinary benchmark tasks (19 Dec)
+
+Same protocol as the first wrap pair: host 1.6.1, model `gemini-4-hydrogen-high`, work directory `~/hb-adaptive/run5`,
+the wrapped arm told to run every command through `hookbrake wrap`, the native arm as written, each arm proved separately.
+
+| task, pair | arm | fresh | cached | output | total | proof |
+| --- | --- | --- | --- | --- | --- | --- |
+| masked-second-defect p1 | native | 35,462 | 107,998 | 3,739 | 39,201 | pass |
+| masked-second-defect p1 | wrapped | 24,571 | 56,617 | 2,060 | 26,631 | refused: no compaction |
+| measure-then-change p1 | native | 24,976 | 58,025 | 2,936 | 27,912 | pass |
+| measure-then-change p1 | wrapped | 24,103 | 54,711 | 3,000 | 27,103 | refused: no compaction |
+
+Both wrapped arms were refused for the same reason: the wrapper's count of deliveries with anything saved did not move
+(799 -> 799, then 807 -> 807). The route was taken in both - the streams contain the `hookbrake wrap` invocations - and
+the wrapper had nothing to compact.
+
+**This is the finding, and it is a finding about the product on ordinary tasks, not a failed attempt.** On this host, on
+the benchmark's own task family, the wrap route saves nothing, because the tool outputs those tasks produce are small
+enough to pass through untouched. Two independent tasks, four sessions, the same answer.
+
+## Closing statement: what HookBrake demonstrably does, on what, and at what cost (19 Dec)
+
+Written at the end of the 19 December programme. Every figure below is measured on this machine and labelled with its
+host and route; where nothing is measured, this says so rather than estimating.
+
+**What it demonstrably does.**
+
+- **Wrap route, Antigravity 1.6.1, `gemini-4-hydrogen-high`.** The wrapper replaces a large tool output with a bounded
+  form, a marker and a pointer, and the model answers correctly from it. Item 4 measured this end to end: a 2,454-character
+  payload delivered as a reference, the decisive line elided, the handle resolving, the correct answer given.
+- **Correctness under that route.** Every wrap session today solved its task; the native and wrapped arms both returned
+  the correct result, so the saving measured where it occurs is not bought by wrong answers.
+- **Nothing on the automatic path on this host.** Agent Plugins 1.1.0 gives a hook `additional_context` and nothing that
+  replaces a tool result, so automatic compaction is unavailable on 1.6.1 and the claim there is wrap-only.
+
+**What it demonstrably does not do.**
+
+- **It does not save anything on the benchmark's ordinary tasks.** Two tasks, four sessions, today: the wrapper recorded
+  no compaction in either wrapped arm because those outputs are small enough to pass through. A 32 per cent and a 2.9 per
+  cent difference between the arms exist and are **not** savings - they are session-to-session variance, and the arm
+  proof refuses both.
+- **It does not run automatically on this host** by any route that exists in 1.6.1.
+
+**On which host and route.** Antigravity CLI 1.6.1 on this machine, route `hookbrake wrap`. Antigravity is the only host
+installed here. On a host whose post-tool contract has a replacement field - Claude and Grok expose `updatedToolOutput`,
+Gemini CLI has a `tailToolCallRequest` channel that is not wired, Cursor is unverified - the automatic path would still
+exist; none is installed here, so none is measured.
+
+**At what rate of calls the mechanism can pay.** This is the part that is **not measured and not in this record**. The
+mechanism pays only on calls whose output is large enough to cross the compactor's floor, and how large a share of real
+calls that is has not been measured here. A December figure on output-size distribution is referred to in the programme's
+own history but is not present in the documents in this tree, so no rate is claimed: any statement of the form "a saving
+on the top one per cent of calls" would be a true sentence about a distribution nobody has put a measured number on here,
+and quoting it as a saving would be misleading. That distribution has to be found or measured before this programme can
+say at what call rate the mechanism pays.
+
+**What would change the picture, in order of cost.** A task whose single tool output is large would exercise the mechanism
+and say what it does at that size - a demonstration, not a benchmark figure, and it must be labelled as one wherever it
+appears. A host with a replacement field would restore the automatic path. Neither is done.
+
 ## The running total for the validation set (19 Dec)
 
 Measured, in tokens: item 4 88,838; item 5's first run 83,497; a call that failed `hookbrake: command not found` 46,979;
 a call whose cold run was warm 14,684; item 5 under the flags directive 78,872; item 5's fourth run 71,751; the savings
 run's first pair 74,538 (native 39,443 proven, hookbrake 35,095 refused); the plugin-discovery pair 70,134 (native 36,575
 proven, hookbrake 33,559 refused); the post-tool pair 61,327 (native 30,732 proven, hookbrake 30,595 refused - the host ran
-the hook and ignored its output). **Total 590,620 measured**, plus two killed calls whose usage is not recoverable from the
-host. Five native-arm figures are usable; **no hookbrake arm has passed its proof on host 1.6.1**, which is why no pair
+the hook and ignored its output). **Total 711,467 measured** (the wrap pairs add 39,201 + 26,631 + 27,912 + 27,103), plus two killed calls whose usage is
+not recoverable from the host. Five native-arm figures are usable; **no hookbrake arm has passed its proof on host 1.6.1**, which is why no pair
 exists. One hard finding so far: the host
 delivers HookBrake's payload with CRLF rather than the LF the wrapper emitted (item 4, condition 1). Everything else the
 validation set has produced is either a harness fault of mine or a question still open.
