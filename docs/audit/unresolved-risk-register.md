@@ -733,6 +733,39 @@ same task consumes a different number of tokens on either side for reasons that 
 to pool a set that spans more than one, with `summarise` returning `comparable: false` and a note naming the versions;
 `tests/test_adaptive_run.py` pins both the single-version and the mixed case.
 
+## The plugin works: the hook now executes on 1.6.1, and its output is what the host rejects (19 Dec)
+
+The workspace plugin is the route. `.agents/plugins.json` carrying `{"plugins": [".agents/plugins"]}` is what makes the
+host see it, and with that in place the host's own log shows HookBrake being executed:
+
+    W1219 10:56:37 spec_protocol.go:337] Agent Plugins PostToolUse hook "exec './hookbrake-hook' 'hook' '--harness
+    'antigravity'" wrote invalid output and is ignored: neither additional_context nor decision
+
+So on 1.6.1 the sequence was: a plain `.agents/hooks.json` is loaded and never executed; a plugin is executed; and a
+plugin that is not listed in the workspace's `plugins.json` is not seen at all. That is the discovery answer, and it
+stays inside the workspace: no host-level registration, nothing in `~/.gemini/config`, and removing the plugin directory
+plus its index entry uninstalls it.
+
+**What is left is the output contract, not the install.** A PostToolUse handler in the Agent Plugins 1.1.0 protocol must
+write either `additional_context` or a `decision`; HookBrake's hook writes the wrapper's own decision object, which that
+protocol does not accept, so the host runs the hook and ignores what it says. The pre-tool side is accepted (`{"decision":
+"allow"}` is exactly the shape the schema defines).
+
+**And the arm proof still refuses, for an instrument reason.** The hook executed, and it left no delivery record in
+`~/.hookbrake`, because the spec-protocol invocation does not reach the path that records deliveries. The proof's mark was
+written for the wrapper path, not for this one. That is the sixth instrument fault of the day and it is mine: the thing
+that ran and the thing I looked for were different things again.
+
+**Attempts 11 and 12** (`measure-then-change#p2`): native 30,732 total (fresh 26,801, cached 71,991, output 3,931),
+proven native; hookbrake 30,595, hook executed, output ignored, no record, so its number is not the arm's and there is no
+pair from it.
+
+**What it would take to measure on this host**, which is the write-up the supervisor asked for if the arm is refused
+again: (1) the PostToolUse handler must emit the protocol's own output (`additional_context`, or a decision), which is a
+change to the Antigravity adapter's output mapping and not a test fix; (2) the arm proof needs a mark this path actually
+produces - the host's own hook-execution line, or a record the spec-protocol path writes - because the delivery store is
+not written on that path. Both are offline work. Nothing further runs on this host until they are done.
+
 ## The running total for the validation set (19 Dec)
 
 Measured, in tokens: item 4 88,838; item 5's first run 83,497; a call that failed `hookbrake: command not found` 46,979;
