@@ -84,18 +84,28 @@ def test_item4_needs_all_three_conditions_and_a_partial_pass_is_a_fail():
 
 
 def test_item5_needs_a_duplicate_the_collapse_an_answer_and_a_usage_field():
+    import json
+
     lp = _tool()
     answer = "cold=0.031 warm=0.002 differ=yes"
-    stream = ('"command": "hookbrake wrap -- python check.py"\n'
-              '"command": "hookbrake wrap -- python check.py"\n'
-              '[hookbrake: delivered earlier in this session]\n'
-              '"total_tokens": 18422\n')
+    # Real-shaped: every line JSON, the marker inside a tool result, the usage in the terminal result's own object.
+    stream = "\n".join([
+        json.dumps({"event": "step", "command": "hookbrake wrap -- python check.py"}),
+        json.dumps({"event": "step", "command": "hookbrake wrap -- python check.py"}),
+        json.dumps({"event": "step", "output": "[hookbrake: delivered earlier in this session]"}),
+        json.dumps({"event": "result", "result": {"usage": {"input_tokens": 12000, "output_tokens": 6422,
+                                                           "total_tokens": 18422}}}),
+    ])
     result = lp.evidence_item5(stream, answer)
     assert result["pass"], result
     assert result["invocations"] == 2
 
-    assert lp.evidence_item5(stream.replace('"total_tokens": 18422\n', ""), answer)["pass"] is False
-    one = stream.replace('"command": "hookbrake wrap -- python check.py"\n', "", 1)
+    # Every counter zeroed, not just the total: a stream carrying real input and output counters does carry usage.
+    zeroed = stream.replace('"input_tokens": 12000', '"input_tokens": 0') \
+                   .replace('"output_tokens": 6422', '"output_tokens": 0') \
+                   .replace('"total_tokens": 18422', '"total_tokens": 0')
+    assert lp.evidence_item5(zeroed, answer)["pass"] is False
+    one = stream.replace('{"event": "step", "command": "hookbrake wrap -- python check.py"}\n', "", 1)
     assert lp.evidence_item5(one, answer)["pass"] is False
     assert lp.evidence_item5(stream, "cold=0.031 warm=0.002")["pass"] is False
 
@@ -211,6 +221,8 @@ def test_the_hosts_own_command_framing_is_not_part_of_the_payload():
 
 
 def test_each_checker_tells_a_malformed_stream_from_a_correct_one():
+    import json
+
     """A checker that cannot distinguish these two is not a checker.
 
     Three times this week an instrument scored something for a reason unrelated to the thing measured: a verifier blind
@@ -235,10 +247,12 @@ def test_each_checker_tells_a_malformed_stream_from_a_correct_one():
         assert lp.evidence_item4(stream, offline, answer)["pass"] is False, stream[:60]
 
     item5_answer = "cold=0.031 warm=0.002 differ=yes"
-    good5 = ('{"command": "hookbrake wrap -- python check.py"}\\n'
-             '{"command": "hookbrake wrap -- python check.py"}\\n'
-             '[hookbrake: delivered earlier in this session]\\n'
-             '{"event": "result", "result": {"usage": {"total_tokens": 90}}}')
+    good5 = "\n".join([
+        json.dumps({"event": "step", "command": "hookbrake wrap -- python check.py"}),
+        json.dumps({"event": "step", "command": "hookbrake wrap -- python check.py"}),
+        json.dumps({"event": "step", "output": "[hookbrake: delivered earlier in this session]"}),
+        json.dumps({"event": "result", "result": {"usage": {"total_tokens": 90}}}),
+    ])
     assert lp.evidence_item5(good5, item5_answer)["pass"] is True
     for stream in ("", "{}", good5.replace("delivered earlier in this session", "fresh output"),
                    good5.replace('"total_tokens": 90', '"total_tokens": 0')):
@@ -275,3 +289,25 @@ def test_item5_is_two_host_calls_in_one_pinned_session():
     assert lp.ITEM5_SESSION in lp.ITEM5_PROMPT_FIRST and lp.ITEM5_SESSION in lp.ITEM5_PROMPT_SECOND
     assert "cold=<n>" not in lp.ITEM5_PROMPT_FIRST
     assert "cold=<n> warm=<n> differ=<yes|no>" in lp.ITEM5_PROMPT_SECOND
+
+
+def test_the_usage_condition_reads_a_real_archived_stream():
+    """The stream is one the host actually produced, trimmed to its init, first steps and terminal result.
+
+    The flat regex this replaces found no usage in a stream the ledger reconciled 68,869 tokens from, which is how a real
+    result came to be scored as missing a condition it met. A fixture written by hand would not have caught that: it
+    would have had the shape I expected rather than the shape the host sends.
+    """
+    import json
+
+    lp = _tool()
+    raw = (ROOT / "tests" / "fixtures" / "live" / "item5-attempt3.ndjson").read_text(encoding="utf-8")
+    result = [json.loads(line) for line in raw.splitlines() if line.strip()]
+    terminal = [e for e in result if e.get("event") == "result"]
+    assert terminal, "the fixture must carry the terminal result event"
+    usage = (terminal[-1].get("result") or {}).get("usage") or {}
+    assert usage.get("total_tokens", 0) > 0, "the real stream carries real counters"
+
+    answer = "cold=0.000550 warm=0.000144 differ=yes"
+    evidence = lp.evidence_item5(raw, answer)
+    assert evidence["checks"]["4_usage_field_present"] is True, evidence

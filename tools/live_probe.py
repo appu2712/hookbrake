@@ -176,16 +176,35 @@ def evidence_item5(stream_text: str, answer: str, *, second_stream: str = "") ->
     # With the split, the two invocations live in two archived streams; both are searched, because the condition is
     # about the session's trace, not about one call's.
     decoded = decode_stream(stream_text) or stream_text
+    raw_second = second_stream
     if second_stream:
         decoded = decoded + "\n" + (decode_stream(second_stream) or second_stream)
+    # Both the decoded strings and the raw text are searched: a marker that arrives as its own line is not a JSON string
+    # value, so decoding alone would miss it, and a command inside a JSON string is only found by decoding.
+    haystack = decoded + "\n" + stream_text + ("\n" + raw_second if raw_second else "")
+    # Counted on the decoded strings only: the raw text carries the same command again inside the JSON, so searching
+    # both would count every invocation twice.
     commands = re.findall(r"hookbrake wrap (?:--session [\w-]+ )?-- python check\.py", decoded)
     duplicate = len(commands) >= 2
-    collapsed = ("delivered earlier in this session" in decoded) or ("same output as" in decoded)
+    collapsed = ("delivered earlier in this session" in haystack) or ("same output as" in haystack)
     answered = bool(re.search(r"cold=[\d.]+", answer)) and bool(re.search(r"warm=[\d.]+", answer)) \
         and bool(re.search(r"differ=(yes|no)", answer))
-    # A zero counter is not a usage figure: the host reports counters or reports nothing, and a zero would let a
-    # session that never reported usage pass the condition that exists to require it.
-    usage = bool(re.search(r'"(total_tokens|output_tokens|input_tokens)"\s*:\s*[1-9]\d*', decoded))
+    # Read the usage the way the ledger's reconcile does: the terminal result event's usage object, with real counters.
+    # A flat regex over the decoded text found nothing in a real stream that the ledger reconciled 68,869 tokens from.
+    # A zero counter is not a usage figure either: the host reports counters or reports nothing.
+    usage = False
+    for line in stream_text.splitlines():
+        try:
+            event = json.loads(line)
+        except (ValueError, UnicodeDecodeError):
+            continue
+        if not isinstance(event, dict) or event.get("event") != "result":
+            continue
+        counters = (event.get("result") or {}).get("usage")
+        if isinstance(counters, dict) and any(
+                isinstance(counters.get(k), int) and counters.get(k) > 0
+                for k in ("input_tokens", "output_tokens", "total_tokens")):
+            usage = True
     checks = {
         "1_duplicate_in_host_trace": duplicate,
         "2_collapsed_into_reference": collapsed,

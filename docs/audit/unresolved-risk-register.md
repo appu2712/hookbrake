@@ -572,3 +572,33 @@ content, or identical bytes - because they are not the same statement and only o
 **What would settle it:** one more session comparing a payload with and without CRLF in its own content, to see whether
 the conversion is a transport-wide newline translation or a terminal-capture artefact. Until then this is one
 observation, recorded as one observation.
+
+## Item 5, the duplicate and the collapse: FAIL (19 Dec)
+
+**The duplicate spans two host calls in one pinned wrapper session**, because a single call did not fit inside the
+machine's call limit; that qualifier belongs in the same sentence as the result, not in a footnote.
+
+One item, two host calls, model `gemini-4-hydrogen-high`, ledger `~/hb-live/item5f/probe.db`, attempts 3 and 4. Usage:
+14,628 and 68,869 tokens, 83,497 in total, both inside the 90,000 reservation. Both are wrap measurements, not hook ones.
+
+| # | Condition | Result |
+| --- | --- | --- |
+| 1 | a genuine duplicate in the host's trace | pass |
+| 2 | collapsed into a reference | **FAIL** |
+| 3 | the answer reports both timings and whether they differ | pass |
+| 4 | the host's usage field | **checker defect, not a result** |
+
+Condition 2 fails because the reference path is gated on the host-contract flags, which are off by default because the
+host's behaviour is unverified. Item 5 exists to verify that behaviour, so as configured it cannot observe a collapse:
+the item is circular by construction. `docs/audit/host-contract-flags.md` sets out the two ways to close it and what each
+would and would not establish.
+
+Condition 4 was scored as missing by the evidence checker while the ledger reconciled 68,869 tokens from the same
+stream. The checker looked for flat counters with a regex; the host puts them in the terminal result's `usage` object.
+That is an instrument fault, recorded as one, and the checker now reads the stream the way the ledger's reconcile does -
+tested against a real archived stream, not a fixture written to match the checker.
+
+What this item establishes: a repeat of the same command in the same pinned wrapper session produced a full output
+rather than a reference, on this host, with the flags off. What it does not establish: that the host would retain the
+output if the reference were emitted, or that the reference path is broken. The first is untested and the second is not
+what was measured.
