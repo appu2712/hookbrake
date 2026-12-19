@@ -171,7 +171,9 @@ def evidence_item5(stream_text: str, answer: str) -> Dict[str, object]:
     collapsed = ("delivered earlier in this session" in decoded) or ("same output as" in decoded)
     answered = bool(re.search(r"cold=[\d.]+", answer)) and bool(re.search(r"warm=[\d.]+", answer)) \
         and bool(re.search(r"differ=(yes|no)", answer))
-    usage = bool(re.search(r'"(total_tokens|output_tokens|input_tokens)"\s*:\s*\d+', stream_text))
+    # A zero counter is not a usage figure: the host reports counters or reports nothing, and a zero would let a
+    # session that never reported usage pass the condition that exists to require it.
+    usage = bool(re.search(r'"(total_tokens|output_tokens|input_tokens)"\s*:\s*[1-9]\d*', decoded))
     checks = {
         "1_duplicate_in_host_trace": duplicate,
         "2_collapsed_into_reference": collapsed,

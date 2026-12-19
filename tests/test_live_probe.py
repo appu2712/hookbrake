@@ -201,3 +201,38 @@ def test_the_hosts_own_command_framing_is_not_part_of_the_payload():
     result = lp.evidence_item4(framed, offline, answer)
     assert result["checks"]["1_payload_byte_identical"] is True, result
     assert result["pass"], result
+
+
+def test_each_checker_tells_a_malformed_stream_from_a_correct_one():
+    """A checker that cannot distinguish these two is not a checker.
+
+    Three times this week an instrument scored something for a reason unrelated to the thing measured: a verifier blind
+    to four shapes, a byte-versus-character comparison, and this file's own two faults. So each checker is fed a stream
+    that carries the evidence and one that does not, and both verdicts are asserted.
+    """
+    lp = _tool()
+    offline = ("[hookbrake: compacted 42,006 -> 2,454 chars | retrieve full output: hookbrake retrieve hb-8bbc3e2d2c84]\\n"
+               "[build] compiling module_0000.o ok")
+    correct = (offline + "\\nCommand: hookbrake retrieve hb-8bbc3e2d2c84\\n")
+    answer = f"unit={lp.UNIT} return={lp.RETURN_VALUE}"
+    assert lp.evidence_item4(correct, offline, answer)["pass"] is True
+
+    malformed = [
+        "",                                             # nothing at all
+        "not a stream at all",                          # no payload, no retrieve
+        '{"event": "step"',                             # truncated JSON
+        offline,                                        # the payload, but no retrieval
+        correct.replace("hb-8bbc3e2d2c84", "hb-000000000000"),  # a retrieve for a different handle
+    ]
+    for stream in malformed:
+        assert lp.evidence_item4(stream, offline, answer)["pass"] is False, stream[:60]
+
+    item5_answer = "cold=0.031 warm=0.002 differ=yes"
+    good5 = ('{"command": "hookbrake wrap -- python check.py"}\\n'
+             '{"command": "hookbrake wrap -- python check.py"}\\n'
+             '[hookbrake: delivered earlier in this session]\\n'
+             '{"event": "result", "result": {"usage": {"total_tokens": 90}}}')
+    assert lp.evidence_item5(good5, item5_answer)["pass"] is True
+    for stream in ("", "{}", good5.replace("delivered earlier in this session", "fresh output"),
+                   good5.replace('"total_tokens": 90', '"total_tokens": 0')):
+        assert lp.evidence_item5(stream, item5_answer)["pass"] is False, stream[:60]

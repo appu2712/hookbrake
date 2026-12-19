@@ -93,7 +93,10 @@ Do not re-run the build and do not read the log any other way.
 
 **Pass condition.** All three. Missing any one is a fail, recorded in the register with the half that was missing.
 
-**Cost and cap.** One session, 10,000-15,000 tokens expected; hard cap 60,000 through the ledger.
+**Cost and cap.** **Measured on 19 December: 88,838 tokens** (input 78,885, output 9,953, cache read 565,809,
+thinking 8,141) in one session of 72.7 seconds and one agent turn. The earlier estimate of 10,000-15,000 was wrong by
+six times, and the 60,000 reservation it produced was overrun, which is terminal for that ledger. A re-run reserves
+90,000.
 
 ## Item 5 - redundant interactions on a real trace
 
@@ -148,7 +151,11 @@ ours", and that is a result, not a failure.
 `docs/TURN-TRACE.md` names this as the experiment that would settle it. It is a new mechanism, which the standing
 directive forbids, so it needs the supervisor's decision before any code is written.
 
-**Cost and cap.** Two sessions, about 80,000 tokens total on the recorded comparable; hard cap 150,000 per session.
+**Cost and cap.** **Estimated, not measured:** about 80,000 tokens for the pair, from the comparable pair in
+`docs/TURN-TRACE.md` ("about 80,000 tokens observed for a comparable pair") and the recorded frozen canary at 63,149.
+Against the measured item-4 session this estimate is suspect in the same way the item-4 estimate was: a single session
+there cost 88,838, so a pair may cost nearer 170,000. The number is stated as an estimate and must be replaced by a
+measurement of one session before a reservation is sized from it.
 
 ## The record each session produces
 
@@ -164,6 +171,14 @@ One row per session, written to the run directory and never edited afterwards:
 | stream hash and archived bytes | the ledger's archive, privately stored |
 | evidence checks | each of the item's numbered conditions, pass or fail, one line each |
 | answer | the agent's final text, verbatim |
+
+## Sizing a reservation
+
+A reservation is sized from a **measured** session of that item or its nearest comparable, never from an estimate. The
+item-4 session spent 88,838 against a 60,000 reservation sized from an estimate of 10,000-15,000, and the ledger
+recorded an overrun, which is terminal for its ledger. The rule exists because that cost is not recoverable: the
+session's tokens are spent whether or not the reservation covered them, and the only thing the overrun buys is a
+stopped stage.
 
 ## Prerequisites and stop conditions
 

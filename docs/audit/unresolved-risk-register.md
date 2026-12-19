@@ -555,3 +555,20 @@ newline normalisation", decided before the next session rather than after it.
 Two defects in the evidence checker itself were found by this run and fixed in `a6bd08c`: it compared against the raw
 NDJSON text, where the payload's newlines are escaped, so no payload could ever have matched; and it read the answer from
 `text` fields when the host puts it in the terminal result's `response` field, so a correct answer scored as missing.
+
+## The host delivers a tool result with CRLF line endings (19 Dec)
+
+Measured once, on the item-4 session: HookBrake emitted a payload with LF, and the archived stream holds the same
+payload with CRLF throughout and the host's own `Command exited with code 0.\n\nCommand output:\n` in front. The same
+command run offline, in the same workspace, with the same binary and home, reproduces the LF form exactly.
+
+**What it does not invalidate:** the model-visible content. Every character of the payload is there, the recovery handle
+resolves, and the agent answered from the elided part. Nothing was lost or changed in meaning.
+
+**What it does invalidate:** any claim that the host delivers HookBrake's bytes unchanged, and any check that compares
+them byte for byte without saying what it normalises. A future claim of that shape has to say which it means - identical
+content, or identical bytes - because they are not the same statement and only one of them is true here.
+
+**What would settle it:** one more session comparing a payload with and without CRLF in its own content, to see whether
+the conversion is a transport-wide newline translation or a terminal-capture artefact. Until then this is one
+observation, recorded as one observation.
