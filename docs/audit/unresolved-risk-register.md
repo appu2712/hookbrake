@@ -641,6 +641,48 @@ that decision.
 **Cost, stated plainly:** 78,872 tokens were spent and produced no evidence either way. The reservation held; the
 measurement is real; what it measures is a session with the flags off.
 
+## Item 5, fourth run: VOID again, and the item cannot test the flag even with it on (19 Dec)
+
+**The duplicate spans two host calls in one pinned wrapper session**; that qualifier belongs in the same sentence as the
+result, not in a footnote.
+
+Run: `~/hb-live/item5h`, build `ba12541`, model `gemini-4-hydrogen-high`, attempts 3 and 4. Usage 14,665 and 57,086
+tokens, 71,751 in total, each call inside a 100,000 reservation. Both are wrap measurements, not hook ones. No reference
+was emitted. Conditions 1, 3 and 4 pass; condition 2 is a no.
+
+**The flags did not reach the wrapper inside the session.** The product's own delivery store in that workspace records
+both deliveries as `availability = unknown`, `availability_basis = assumed-from-delivery`. That pair is written only
+when `host_retains_delivered` is false in the process doing the deduplication, so the wrapper ran with the contract off
+even though `HOOKBRAKE_HOST_CONTRACT` was set for the session. The pre-flight passed because it reads the config back in
+a process I start directly, not in a process the host starts: the override is in the environment I hand the host, and
+the host does not pass it on to the command it runs. Same fault shape as the three before it - the check ran somewhere
+other than where the thing it checks runs - and this time the product's own record caught it.
+
+**The item also cannot produce a collapse with the flags on.** Its two calls print different text (`cold 200000 bytes in
+0.000213s` and `warm 200000 bytes in 0.000136s`), and the store holds two different content hashes. Collapse is
+content-identical only (`session_dedup.decide`: `SIMILAR` and `CHANGED` both emit the original), so a duplicate of the
+*command* is not a duplicate of the *payload*. Item 5's frozen input makes the second output differ from the first by
+construction, which means the item's premise never matched the mechanism.
+
+Verified offline, same wrapper and same override, with a payload that is actually identical: the second call emits
+`[hookbrake: identical to the payload delivered earlier in this session (delivery 1, 18 chars)]` and the store records
+`availability = available`, `availability_basis = host_reported`. The mechanism works when the contract is on and the
+payload repeats; nothing in any live run has yet put those two conditions together.
+
+**Stopped.** This is the fourth void, and the supervisor's instruction is that a fourth void is a stop rather than a
+retry: no further session runs without the user's word. What would have to change before a fifth run is worth its cost,
+and both are decisions rather than harness work: (1) a way to get the contract into the host's child process, which is a
+transport question and not something the wrapper can arrange from inside, and (2) an item-5 input whose two runs produce
+an identical payload, which is a different task from the one the item was written around.
+
+## The running total for the validation set (19 Dec)
+
+Measured, in tokens: item 4 88,838; item 5's first run 83,497; a call that failed `hookbrake: command not found` 46,979;
+a call whose cold run was warm 14,684; item 5 under the flags directive 78,872; item 5's fourth run 71,751. **Total
+384,621 measured**, plus two killed calls whose usage is not recoverable from the host. One hard finding so far: the host
+delivers HookBrake's payload with CRLF rather than the LF the wrapper emitted (item 4, condition 1). Everything else the
+validation set has produced is either a harness fault of mine or a question still open.
+
 ## Item 3 is closed by decision, not by measurement (19 Dec)
 
 The turn-9 prompt-cache reset is the host's cache. The experiment that would settle its cause needs the hook to answer

@@ -140,6 +140,13 @@ afterwards:
 The first two rows are the experiment. The third says the gate was never reached, which is a different finding from a
 refusal.
 
+**Pre-flight.** Before the ledger reserves anything and before any host call, the probe reads the loaded config back
+in a fresh process with the session's environment and the item's workspace and refuses to start unless all four flags
+come out true. The override is `HOOKBRAKE_HOST_CONTRACT`, an environment variable no config file can set, because a
+repo-local file may set booleans to true and a cloned repository must never be able to switch on reference emission for
+its own sessions. The pre-flight is necessary and not sufficient: on 19 December it passed while the session's own
+wrapper still ran with the contract off, because the host does not pass the environment on to the command it runs.
+
 **Recorded after the first run under this table (19 Dec, `~/hb-live/item5g`): row 3.** No reference was emitted, and the
 reason is not the host's: the four flags were written to the workspace's `hookbrake.toml`, which cannot carry them, so
 `load_config` ignored all four as unknown keys and the session ran with them off. The table above is unchanged; the run
