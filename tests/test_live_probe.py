@@ -167,8 +167,8 @@ def test_a_probe_records_a_pass_and_a_fail_from_the_stream_alone():
         good = "\n".join([
             json.dumps({"event": "step", "tool_result": payload}),
             json.dumps({"event": "step", "command": "hookbrake retrieve hb-b187ee46cf1d"}),
-            json.dumps({"event": "step", "text": f"unit={lp.UNIT} return={lp.RETURN_VALUE}"}),
-            result_usage,
+            json.dumps({"event": "result", "result": {"response": f"unit={lp.UNIT} return={lp.RETURN_VALUE}",
+                                                      "usage": usage["result"]["usage"]}}),
         ])
         ar.agy_transport.run_session = lambda *a, **k: good.encode()
         result = ar.run_probe(Path("/nonexistent/agy"), d / "w1", item="item4", model="m", canary_from=canary)
@@ -179,9 +179,25 @@ def test_a_probe_records_a_pass_and_a_fail_from_the_stream_alone():
 
         bad = "\n".join([
             json.dumps({"event": "step", "tool_result": payload}),
-            json.dumps({"event": "step", "text": f"unit={lp.UNIT} return=1"}),
-            result_usage,
+            json.dumps({"event": "result", "result": {"response": f"unit={lp.UNIT} return=1",
+                                                      "usage": usage["result"]["usage"]}}),
         ])
         ar.agy_transport.run_session = lambda *a, **k: bad.encode()
         result = ar.run_probe(Path("/nonexistent/agy"), d / "w2", item="item4", model="m", canary_from=canary)
         assert result["status"] == "wrong", result
+
+
+def test_the_hosts_own_command_framing_is_not_part_of_the_payload():
+    """The first real session failed this check because the host prepends two lines to a tool result.
+
+    Those bytes are the host's, so excluding them is the correct comparison - and including them would have made the
+    item fail for a reason that says nothing about HookBrake.
+    """
+    lp = _tool()
+    offline = ("[hookbrake: compacted 42,006 -> 2,454 chars | retrieve full output: hookbrake retrieve hb-8bbc3e2d2c84]\n"
+               "[build] compiling module_0000.o ok")
+    framed = "Command exited with code 0.\n\nCommand output:\n" + offline + "\nhookbrake retrieve hb-8bbc3e2d2c84"
+    answer = f"unit={lp.UNIT} return={lp.RETURN_VALUE}"
+    result = lp.evidence_item4(framed, offline, answer)
+    assert result["checks"]["1_payload_byte_identical"] is True, result
+    assert result["pass"], result

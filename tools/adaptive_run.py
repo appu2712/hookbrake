@@ -426,8 +426,18 @@ def run_probe(host: Path, work: Path, *, item: str, model: str, canary_from: Pat
 
     def judge(launch, raw: bytes) -> str:
         stream = raw.decode("utf-8", "replace")
-        answer = "\n".join(re.findall(r'"text"\s*:\s*"((?:[^"\\]|\\.)*)"', stream))
-        answer = answer.encode().decode("unicode_escape", "replace")
+        # The answer is the terminal result's response field. Reading "text" fields instead found nothing on the first
+        # real session and marked a correct answer as missing.
+        answer = ""
+        for line in stream.splitlines():
+            try:
+                event = json.loads(line)
+            except (ValueError, UnicodeDecodeError):
+                continue
+            if isinstance(event, dict) and event.get("event") == "result":
+                result = event.get("result") or {}
+                if isinstance(result.get("response"), str):
+                    answer = result["response"]
         if item == "item4":
             evidence.update(live_probe.evidence_item4(stream, expected, answer))
         else:
@@ -435,11 +445,16 @@ def run_probe(host: Path, work: Path, *, item: str, model: str, canary_from: Pat
         return "correct" if evidence.get("pass") else "wrong"
 
     launch = pilot.Launch(PROTOCOL, 3, item, "live", "comparison", PROBE_ATTEMPT, HOST, model, build)
-    result = ledger.dispatch(
+    # livegate.dispatch, not ledger.dispatch: the host call is refused unless it is inside a held reservation, which is
+    # the gate that stopped the first attempt at this probe before anything was spent.
+    from hookbrake import livegate
+
+    result = livegate.dispatch(
+        ledger,
         launch,
-        lambda spec, token=None: agy_transport.run_session(host, ws, prompt, model=spec.model,
-                                                            approve_tools=approve_tools, timeout_s=timeout_s,
-                                                            env=session_env(), token=token),
+        lambda spec, token: agy_transport.run_session(host, ws, prompt, model=spec.model,
+                                                      approve_tools=approve_tools, timeout_s=timeout_s,
+                                                      env=session_env(), token=token),
         judge,
     )
     record = {"item": item, "status": result.get("status"), "usage": result.get("usage"),

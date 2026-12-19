@@ -20,6 +20,7 @@ Two premises were checked against the real compactor before the item-4 input was
 """
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -76,6 +77,45 @@ def build_item5_workspace(root: Path) -> Dict[str, str]:
     return {"marker": "warm", "first": "cold"}
 
 
+def decode_stream(stream_text: str) -> str:
+    """Every string value in an NDJSON stream, decoded and joined.
+
+    The archived stream is JSON, so a payload inside it has escaped newlines and quotes; comparing against the raw file
+    text can never match, and a check written that way fails for a reason that is not about the payload.
+    """
+    parts: List[str] = []
+    for line in stream_text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            event = json.loads(line)
+        except (ValueError, UnicodeDecodeError):
+            continue
+        stack = [event]
+        while stack:
+            node = stack.pop()
+            if isinstance(node, str):
+                parts.append(node)
+            elif isinstance(node, dict):
+                stack.extend(node.values())
+            elif isinstance(node, list):
+                stack.extend(node)
+    return "\n".join(parts)
+
+
+_HOST_PREFIX = re.compile(r"Command exited with code -?\d+\.\n\nCommand output:\n")
+
+
+def _strip_host_prefix(text: str) -> str:
+    """The host frames a tool result with its own two lines before the command's output.
+
+    Those bytes are the host's, not HookBrake's, so a byte comparison has to exclude them - otherwise the check fails
+    for a reason that has nothing to do with the payload, which is exactly what happened on the first real session.
+    """
+    return _HOST_PREFIX.sub("", text)
+
+
 def _marker_block(text: str) -> Optional[str]:
     """The compaction marker and the body it closes, as one string, or None when the text carries no marker."""
     match = re.search(r"\[hookbrake:[^\]]*\]", text)
@@ -91,7 +131,9 @@ def evidence_item4(stream_text: str, offline_payload: str, answer: str) -> Dict[
        would prove nothing;
     3. the answer carries the values that exist only in the elided part.
     """
-    payload_present = bool(offline_payload) and offline_payload in stream_text
+    decoded = _strip_host_prefix(decode_stream(stream_text) or stream_text)
+    payload_present = bool(offline_payload) and (offline_payload in stream_text
+                                                 or offline_payload in decoded)
     marker = _marker_block(offline_payload or "")
     handle = ""
     if marker:
@@ -102,7 +144,8 @@ def evidence_item4(stream_text: str, offline_payload: str, answer: str) -> Dict[
         handle = found.group(1) if found else ""
     # The payload's own marker prints the retrieve command as a suggestion, so searching the whole stream would always
     # find one. What counts is a retrieve the agent ran: the stream with the payload itself removed.
-    outside_payload = stream_text.replace(offline_payload, "") if offline_payload else stream_text
+    bare = decoded
+    outside_payload = bare.replace(offline_payload, "") if offline_payload else bare
     retrieves = re.findall(r"hookbrake retrieve\s+(hb-[0-9a-f]{8,}|[0-9a-f]{8,})", outside_payload)
     pointer_used = bool(retrieves) and (not handle or handle in retrieves)
     answered = (f"unit={UNIT}" in answer) and (f"return={RETURN_VALUE}" in answer)
@@ -122,9 +165,10 @@ def evidence_item5(stream_text: str, answer: str) -> Dict[str, object]:
     3. the answer reports both timings and whether they differ;
     4. the stream carries the host's own token figure for the session.
     """
-    commands = re.findall(r"hookbrake wrap -- python check\.py", stream_text)
+    decoded = decode_stream(stream_text) or stream_text
+    commands = re.findall(r"hookbrake wrap -- python check\.py", decoded)
     duplicate = len(commands) >= 2
-    collapsed = ("delivered earlier in this session" in stream_text) or ("same output as" in stream_text)
+    collapsed = ("delivered earlier in this session" in decoded) or ("same output as" in decoded)
     answered = bool(re.search(r"cold=[\d.]+", answer)) and bool(re.search(r"warm=[\d.]+", answer)) \
         and bool(re.search(r"differ=(yes|no)", answer))
     usage = bool(re.search(r'"(total_tokens|output_tokens|input_tokens)"\s*:\s*\d+', stream_text))
