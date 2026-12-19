@@ -169,10 +169,28 @@ def materialise(task, root: Path, *, arm: str, fresh: bool = False) -> Path:
 
 
 def session_env() -> dict:
-    """The session's PATH starts with this interpreter's scripts directory, so a hook finds the same hookbrake."""
+    """The session's PATH starts with a directory that actually holds `hookbrake`.
+
+    It used to start with this interpreter's own directory. Under a system interpreter that is `/usr/bin`, which holds
+    no hookbrake, and the first item-5 call spent 46,979 tokens having the host answer "hookbrake: command not found"
+    (exit 127). The directory is chosen by looking for the executable, not by assuming the interpreter's.
+    """
     env = dict(os.environ)
-    scripts = str(Path(sys.executable).parent)
-    env["PATH"] = scripts + os.pathsep + env.get("PATH", "")
+    candidates = [Path(sys.executable).parent,
+                  Path.home() / "venv-hb" / "bin",
+                  Path.home() / ".local" / "bin"]
+    def has_hookbrake(directory) -> bool:
+        try:
+            return (Path(directory) / "hookbrake").exists()
+        except OSError:  # a PATH entry we cannot stat (another user's home) is not a candidate
+            return False
+
+    for found in env.get("PATH", "").split(os.pathsep):
+        if found and has_hookbrake(found):
+            candidates.insert(0, Path(found))
+            break
+    chosen = next((str(c) for c in candidates if has_hookbrake(c)), str(Path(sys.executable).parent))
+    env["PATH"] = chosen + os.pathsep + env.get("PATH", "")
     return env
 
 
@@ -419,7 +437,7 @@ def offline_payload(ws: Path, command) -> str:
 
 
 def run_probe(host: Path, work: Path, *, item: str, model: str, canary_from: Path,
-              cap: int = 0, print_timeout_s: float = 0.0,
+              cap: int = 0, print_timeout_s: float = 0.0, resume_from: Path = None,
               build: str = "", approve_tools: bool = True, timeout_s: float = 900.0) -> dict:
     import live_probe
 
@@ -454,6 +472,26 @@ def run_probe(host: Path, work: Path, *, item: str, model: str, canary_from: Pat
     numbers: list = []
     # One host call per invocation: each call gets its own window, so no session has to outlive the call limit. A
     # resumed invocation continues at the next call the ledger has not recorded.
+    # A call already paid for is re-recorded from its archive rather than sent again: an interrupted invocation must not
+    # cost the calls that did complete. The source ledger's own status is carried across, and its usage is recomputed
+    # from the same bytes, so the figure stays the host's.
+    if resume_from:
+        import sqlite3 as _sq
+        src = Path(resume_from)
+        statuses = {r[0]: (r[1], r[2]) for r in _sq.connect(str(src / "probe.db")).execute(
+            "SELECT number, status, usage FROM attempt")}
+        for number in range(3, 3 + probe_calls(item)):
+            archived = src / f"probe.db.attempt-{number}.ndjson"
+            if not archived.exists() or number in [r[0] for r in _sq.connect(str(work / "probe.db")).execute(
+                    "SELECT number FROM attempt")]:
+                continue
+            entry = item if number == 3 else f"{item}#call{number - 2}"
+            launch = pilot.Launch(PROTOCOL, number, entry, "live", "comparison", probe_attempt(item),
+                                  HOST, model, build)
+            ledger.reserve(launch)
+            shutil.copyfile(archived, work / f"probe.db.attempt-{number}.ndjson")
+            ledger.reconcile(number, archived.read_bytes(), status=statuses.get(number, ("correct", None))[0])
+    already = sqlite3.connect(str(work / "probe.db")).execute("SELECT count(*) FROM attempt").fetchone()[0]
     done = max(0, already - 2)
     for offset, one_prompt in enumerate(prompts):
         if offset < done:
@@ -472,7 +510,20 @@ def run_probe(host: Path, work: Path, *, item: str, model: str, canary_from: Pat
 
         # The per-call status says "this call completed and produced a stream". The item's verdict is the evidence
         # below, decided across every call, so a partial pass cannot hide inside a per-call status.
-        outcome = livegate.dispatch(ledger, launch, transport, lambda spec, raw: "correct" if raw else "void")
+        def call_status(spec, raw: bytes) -> str:
+            """A call that produced a stream is not a call that ran the command.
+
+            The first item-5 call answered "hookbrake: command not found" and was recorded as correct, because the status
+            only asked whether bytes came back. A host answer carrying that failure is void, not correct.
+            """
+            text = raw.decode("utf-8", "replace")
+            if not raw:
+                return "void"
+            if "command not found" in text or "exited with code 127" in text:
+                return "void"
+            return "correct"
+
+        outcome = livegate.dispatch(ledger, launch, transport, call_status)
         results.append(outcome)
         numbers.append(number)
 
@@ -536,6 +587,8 @@ def main(argv=None) -> int:
                                                     "the host to report one in its stream")
     parser.add_argument("--item", choices=("item4", "item5"), help="which validation item a probe runs")
     parser.add_argument("--canary-from", default="", help="a run directory whose canary streams the probe re-records")
+    parser.add_argument("--resume-from", default="", help="a probe directory whose completed calls are re-recorded "
+                                                          "rather than sent again")
     parser.add_argument("--no-auto-approve", action="store_true",
                         help="leave tool approval to the host, which then prompts and stalls an unattended run")
     args = parser.parse_args(argv)
@@ -557,6 +610,7 @@ def main(argv=None) -> int:
         canary_from = Path(args.canary_from or (Path.home() / "hb-adaptive" / "run4"))
         print(json.dumps(run_probe(Path(args.host), work, item=args.item, model=args.model,
                                    canary_from=canary_from, cap=args.cap or 0,
+                                   resume_from=Path(args.resume_from) if args.resume_from else None,
                                    build=args.build or "", approve_tools=approve)))
         return 0
     if args.phase == "canary":
