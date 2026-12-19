@@ -246,6 +246,26 @@ def _plugin_hooks() -> Dict[str, Any]:
             "hooks": {"PreToolUse": [dict(handler)], "PostToolUse": [dict(handler)]}}
 
 
+def _plugin_readme() -> str:
+    """What this directory is, and the one host fact a user would otherwise have to rediscover.
+
+    Host 1.6.1 loads a workspace `.agents/hooks.json` and does not execute it; the plugin is what runs. It reads Agent
+    Plugins plugins only while the `enable-agent-plugins-spec` and `enable-agent-plugins-spec-1-1` flags are on, and in
+    1.6.1 both are on by default: its own defaults table carries `"enable-agent-plugins-spec": true` and
+    `"enable-agent-plugins-spec-1-1": true` (read from the binary on 19 December 2026). So a user has nothing to enable.
+    If a future host turns them off, this file is where to look first.
+    """
+    return (
+        "# HookBrake hook for the Antigravity CLI\n\n"
+        "This directory is an Agent Plugins 1.1.0 plugin. The Antigravity CLI 1.6.1 and later load hooks from a plugin\n"
+        "like this one; a plain `.agents/hooks.json` is loaded and then not executed.\n\n"
+        "What it needs from the host: the `enable-agent-plugins-spec` and `enable-agent-plugins-spec-1-1` flags.\n"
+        "**Both are on by default in 1.6.1** - its defaults table sets both to true - so nothing has to be enabled.\n"
+        "If a later host ships them off, set them for the session (`agy --settings`) or in the host's own settings.\n\n"
+        "Uninstall: `hookbrake install --antigravity --uninstall` in this workspace, or delete this directory.\n"
+        "Nothing outside the workspace is written, and no global host configuration is touched.\n")
+
+
 def _upsert_antigravity_plugin(root: Path, uninstall: bool = False) -> str:
     """Write (or remove) the workspace plugin that carries HookBrake's hooks for Antigravity 1.6.1 and later."""
     plugin_dir = Path(root) / ANTIGRAVITY_PLUGIN_DIR
@@ -255,6 +275,7 @@ def _upsert_antigravity_plugin(root: Path, uninstall: bool = False) -> str:
             return "uninstalled"
         return "not installed"
     plugin_dir.mkdir(parents=True, exist_ok=True)
+    (plugin_dir / "README.md").write_text(_plugin_readme(), encoding="utf-8")
     launcher = plugin_dir / PLUGIN_LAUNCHER
     launcher.write_text(_launcher_text(), encoding="utf-8")
     launcher.chmod(0o755)

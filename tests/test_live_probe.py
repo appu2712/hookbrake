@@ -537,6 +537,11 @@ def test_the_antigravity_install_writes_a_valid_agent_plugins_plugin():
             assert "matcher" not in handler, "the 1.1.0 schema has no matcher and forbids extra properties"
         launcher = plugin_dir / "hookbrake-hook"
         assert launcher.exists() and launcher.stat().st_mode & 0o111
+        # The host fact a user would otherwise rediscover: the spec flags are on by default in 1.6.1, so there is
+        # nothing to enable. It is written into the plugin itself rather than into a commit message.
+        readme = (plugin_dir / "README.md").read_text(encoding="utf-8")
+        assert "on by default" in readme and "enable-agent-plugins-spec" in readme
+        assert "Uninstall" in readme
         # It runs the hook: a PreToolUse event returns the allow decision the host expects.
         event = json.dumps({"hook_event_name": "PreToolUse", "session_id": "s1", "cwd": d, "tool_use_id": "t1",
                             "tool_name": "run_command", "tool_input": {"command": "ls"}})

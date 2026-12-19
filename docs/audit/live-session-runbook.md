@@ -274,9 +274,12 @@ no global host configuration is touched, and `hookbrake install --antigravity` o
 it again: the plugin directory is deleted and the legacy entry removed. `agy plugin validate <dir> --strict` passes on
 the generated plugin, which is the host's own check of the shape.
 
-One thing the validator names and this run book records: the plugin loads "while the enable-agent-plugins-spec and
-enable-agent-plugins-spec-1-1 flags are on". Whether those flags are on by default is not established here, and they can
-be set per session with `agy --settings` without changing the user's saved configuration.
+The validator names the one host requirement: the plugin loads "while the enable-agent-plugins-spec and
+enable-agent-plugins-spec-1-1 flags are on". **In 1.6.1 both are on by default** - the binary's own defaults table carries
+`"enable-agent-plugins-spec": true` and `"enable-agent-plugins-spec-1-1": true`, read on 19 December 2026, while its
+per-surface override tables leave them `null`, which is inherit-the-default. So a measurement needs no `--settings`, and a
+user has nothing to enable. The fact is also written into the plugin's own README, so nobody has to rediscover it, and if
+a later host turns the flags off, that file is where to look first.
 
 ## The host updates itself
 
