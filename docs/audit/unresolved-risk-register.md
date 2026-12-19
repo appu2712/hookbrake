@@ -1045,13 +1045,43 @@ there) or the build-log demonstration (the digest carried nothing the model need
 the three is consistent: **the mechanism pays when the compacted form answers the question the model is about to ask,
 and costs more when it does not.**
 
+## Five pairs on the failure-carrying task: the saving holds, and nothing retrieved (19 Dec)
+
+Same task, same digest, same protocol as the n-of-one pair above; five independent pairs, each in its own work directory
+(`~/hb-adaptive/demo3` to `demo7`) with its own ledger and replayed canaries. Host Antigravity 1.6.1, model
+`gemini-4-hydrogen-high`. The task, the digest and the prompts were not changed between pairs. Each arm is decided by its
+own proof: the native arm passes only if it recorded no compaction, the wrapped arm only if the wrapper compacted.
+
+| pair | native total | wrapped total | ratio | retrievals, native | retrievals, wrapped | correct, both |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 (`demo3`) | 20,164 | 15,072 | 0.747 | 0 | 0 | yes |
+| 2 (`demo4`) | 20,392 | 14,985 | 0.735 | 0 | 0 | yes |
+| 3 (`demo5`) | 20,459 | 15,083 | 0.737 | 0 | 0 | yes |
+| 4 (`demo6`) | 41,874 | 15,301 | 0.365 | 0 | 0 | yes |
+| 5 (`demo7`) | 20,538 | 15,410 | 0.750 | 0 | 0 | yes |
+
+**Summary, not the result:** mean ratio 0.667 (33.3 per cent lower), median 0.737 (26.3 per cent lower). The mean is
+pulled down by pair 4, whose native arm ran 41,874 tokens against roughly 20,400 in the other four - a native-arm outlier
+rather than a wrapped-arm result, and the wrapped arm was 15,301, within 400 of every other wrapped arm. The median is
+the better single number for that reason, and neither is a claim about other tasks.
+
+**What the five say.** Every wrapped arm compacted, every arm answered correctly, and **not one wrapped arm retrieved**.
+The four tight pairs sit between 0.735 and 0.750; the fifth is wider only because its native arm was expensive. This is
+consistent with the n-of-one pair (0.639) and it does not contradict it. It does not overturn the ordinary-task nulls
+(there was nothing to compact) or the build-log result (the digest carried nothing the model needed). The rule the three
+results support: the mechanism pays when the compacted form answers the question the model is about to ask.
+
+**Scope, stated once.** One task family - a test log with a real failure - on one host build, one model, and the wrap
+route. Five pairs is a demonstration with a repeat, not a benchmark; nothing here is pooled with any other figure, and
+the task was built to carry a failure rather than sampled from real use.
+
 ## The running total for the validation set (19 Dec)
 
 Measured, in tokens: item 4 88,838; item 5's first run 83,497; a call that failed `hookbrake: command not found` 46,979;
 a call whose cold run was warm 14,684; item 5 under the flags directive 78,872; item 5's fourth run 71,751; the savings
 run's first pair 74,538 (native 39,443 proven, hookbrake 35,095 refused); the plugin-discovery pair 70,134 (native 36,575
 proven, hookbrake 33,559 refused); the post-tool pair 61,327 (native 30,732 proven, hookbrake 30,595 refused - the host ran
-the hook and ignored its output). **Total 766,995 measured** (the wrap pairs add 39,201 + 26,631 + 27,912 + 27,103; the build-log demonstration adds 19,306 + 21,289; the failure-log pair adds 23,375 + 14,933),
+the hook and ignored its output). **Total 943,566 measured** (the wrap pairs add 39,201 + 26,631 + 27,912 + 27,103; the build-log demonstration adds 19,306 + 21,289; the failure-log pair adds 23,375 + 14,933; the five repeats add 20,164+15,072, 20,392+14,985, 20,459+15,083, 41,874+15,301 and 20,538+15,410,
 plus two killed calls whose usage is not recoverable from the host. Five native-arm figures are usable; **no hookbrake arm has passed its proof on host 1.6.1**, which is why no pair
 exists. One hard finding so far: the host
 delivers HookBrake's payload with CRLF rather than the LF the wrapper emitted (item 4, condition 1). Everything else the
