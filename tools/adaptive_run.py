@@ -161,7 +161,7 @@ def materialise(task, root: Path, *, arm: str, fresh: bool = False) -> Path:
         target.write_text(content, encoding="utf-8")
     if arm == "hookbrake":
         env = session_env()
-        proc = subprocess.run([sys.executable, "-m", "hookbrake.cli", "install", "--antigravity"], cwd=str(root),
+        proc = subprocess.run([hookbrake_python(), "-m", "hookbrake.cli", "install", "--antigravity"], cwd=str(root),
                               env=env, capture_output=True, text=True, timeout=180)
         if not (root / ".agents" / "hooks.json").exists():
             raise SystemExit(f"could not install the hook in {root}: {proc.stdout[-300:]}{proc.stderr[-300:]}")
@@ -196,7 +196,18 @@ def assert_arm_in_force(ws: Path, arm: str) -> dict:
         raise SystemExit(f"{ws}: the hookbrake arm has no .agents/hooks.json, so the host would run unhooked")
     if arm == "native" and hooks.exists():
         raise SystemExit(f"{ws}: the native arm carries .agents/hooks.json, so it is not the native arm")
-    return {"hooks_json": hooks.exists(), "arm": arm}
+    proof = {"hooks_json": hooks.exists(), "arm": arm}
+    if arm == "hookbrake":
+        # Which code the hook will run. The plan freezes a sha; this is the check that the sha is what executes.
+        run = subprocess.run([hookbrake_python(), "-c", "import hookbrake; print(hookbrake.__file__)"],
+                             capture_output=True, text=True, env=session_env(), timeout=120)
+        source = (run.stdout or "").strip()
+        expected = str(ROOT / "src" / "hookbrake" / "__init__.py")
+        if source != expected:
+            raise SystemExit(f"{ws}: the hook would import hookbrake from {source or run.stderr[-200:]}, not from this "
+                             f"tree ({expected}), so the measured code would not be the frozen build")
+        proof["hook_source"] = source
+    return proof
 
 
 def assert_arm_ran(ws: Path, arm: str, before: set) -> dict:
@@ -239,7 +250,27 @@ def session_env() -> dict:
             break
     chosen = next((str(c) for c in candidates if has_hookbrake(c)), str(Path(sys.executable).parent))
     env["PATH"] = chosen + os.pathsep + env.get("PATH", "")
+    # The arm must run the code this plan freezes. Without this the baked hook command resolved hookbrake from whatever
+    # checkout its venv happened to hold - the earlier pairs ran a build from another tree entirely while the plan
+    # recorded this one's sha - so the source root goes first on the path for every process the session starts.
+    env["PYTHONPATH"] = str(ROOT / "src") + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     return env
+
+
+def hookbrake_python() -> str:
+    """An interpreter that can import hookbrake, for the install step that bakes the hook command."""
+    for candidate in (Path.home() / "venv-hb" / "bin" / "python3", Path.home() / "venv-arm" / "bin" / "python3",
+                      Path(sys.executable)):
+        if not Path(candidate).exists():
+            continue
+        try:
+            ok = subprocess.run([str(candidate), "-c", "import hookbrake"], capture_output=True,
+                                env=session_env(), timeout=120).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            ok = False
+        if ok:
+            return str(candidate)
+    raise SystemExit("no interpreter on this machine can import hookbrake, so the hookbrake arm cannot be installed")
 
 
 def _canary_judge(explicit_model):
