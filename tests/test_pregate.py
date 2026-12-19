@@ -95,3 +95,44 @@ def test_the_wrapper_is_given_every_part_to_check():
     assert listed == list(range(1, module.parts() + 1)), listed
     wrapper = (ROOT / "tools" / "push.sh").read_text(encoding="utf-8")
     assert "no usable parts" in wrapper, "the wrapper must refuse an empty or malformed part list"
+
+
+def test_the_wrapper_refuses_when_a_part_marker_is_missing(tmp_path):
+    """The check is tested by making it fail, not by reading it.
+
+    The wrapper once asserted coverage it had not performed: --print-parts gave it the count, it looped over that, and it
+    checked one marker while reporting every part. So this deletes a marker and requires the refusal to name it. The
+    remote is a dead address on purpose: if the wrapper ever stops refusing, the test fails on the refusal rather than
+    pushing anywhere.
+    """
+    import os
+    import subprocess
+
+    # The wrapper keys its markers on HEAD plus whether the tree is dirty, so the test computes the same value rather
+    # than assuming a clean tree (it is not clean while this test is being written).
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(ROOT), capture_output=True, text=True).stdout.strip()
+    dirty = subprocess.run(["git", "status", "--porcelain"], cwd=str(ROOT), capture_output=True, text=True).stdout.strip()
+    if dirty:
+        head += "+dirty"
+    for n in range(1, 9):
+        if n != 3:
+            (tmp_path / f"pregate-part{n}.ok").write_text(head + "\n", encoding="utf-8")
+    out = subprocess.run(["bash", str(ROOT / "tools" / "push.sh"), "--parts", "https://example.invalid/none.git",
+                          "no-such-branch"], cwd=str(ROOT), capture_output=True, text=True,
+                         env=dict(os.environ, TMPDIR=str(tmp_path)))
+    assert out.returncode != 0, out.stdout
+    assert "refused" in out.stdout and "missing: 3" in out.stdout, out.stdout + out.stderr
+    assert "To https" not in out.stdout and "git push" not in out.stdout
+
+
+def test_the_wrapper_refuses_an_empty_part_list(tmp_path):
+    """No markers at all is a refusal, not a vacuous pass: a loop over nothing checks nothing."""
+    import os
+    import subprocess
+
+    out = subprocess.run(["bash", str(ROOT / "tools" / "push.sh"), "--parts", "https://example.invalid/none.git",
+                          "no-such-branch"], cwd=str(ROOT), capture_output=True, text=True,
+                         env=dict(os.environ, TMPDIR=str(tmp_path)))
+    assert out.returncode != 0, out.stdout
+    assert "refused" in out.stdout, out.stdout + out.stderr
+    assert "missing: 1" in out.stdout, out.stdout

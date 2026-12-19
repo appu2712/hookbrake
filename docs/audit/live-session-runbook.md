@@ -234,6 +234,37 @@ recorded an overrun, which is terminal for its ledger. The rule exists because t
 session's tokens are spent whether or not the reservation covered them, and the only thing the overrun buys is a
 stopped stage.
 
+## Why the hook did not run on 19 December (offline, no session spent)
+
+The savings run's arm proof refused its first hookbrake session: the session completed, but no hook record existed. Settled
+offline, in this order.
+
+1. **The baked interpreter.** Disproved. The exact command in the workspace's `hooks.json`, run under a shell with a
+   synthetic PreToolUse event, returns `{"decision": "allow"}` and exit 0 under all three combinations tried: the
+   venv-hb interpreter with this tree's source on the path, the venv-arm interpreter with it, and the venv-hb interpreter
+   alone. Each writes `state.db`.
+2. **Whether the host loads the file.** Disproved. The host's own CLI log for the session records
+   `hooks_manager.go:110] loaded 1 named hooks from 1 hooks.json file(s)` at 10:11:46, one second after it initialised the
+   workspace. The file is loaded.
+3. **A silent failure inside the hook.** Not excluded, and narrowed by a third fact: **the host changed under us.** The
+   `agy` binary was replaced at 07:14 on 19 December, and its 1.6.1 notes describe a change to exactly this surface -
+   plugin `hooks.json` files are now loaded and run for local sessions, spec-format entries are not listed in `/hooks`,
+   and a fix moved hook configuration to the shared `~/.gemini/config/hooks.json`. The hook's own records stop at 06:57,
+   the last session before that update, and nothing after it: 51 hook session records exist, the newest from 06:57, and
+   the 10:12 session produced none although the agent ran `run_command` six times.
+
+So the honest state is: the hook is loaded and never executed, the boundary is the 07:14 host update, and which part of
+the new hook handling causes it is open. It cannot be answered by another paid session - the answer is in the host's
+spec, not in its behaviour - so the next step is offline: compare a `hooks.json` in the shape 1.6.1 documents against the
+one `hookbrake install --antigravity` writes, and make the install write the documented shape.
+
+## A check that reports on its own coverage must be tested by making it fail
+
+The push wrapper claimed every gate part covered the tree while checking one marker, because `--print-parts` gave it the
+count and it looped over that. A check that cannot fail on demand is not a check. Every check that reports on its own
+coverage gets a test that deletes the thing it looks for and requires the refusal: `tests/test_pregate.py` now removes a
+part marker, runs the real wrapper, and requires it to name the missing part, and does the same with no markers at all.
+
 ## Prerequisites and stop conditions
 
 - Every session goes through `hookbrake.pilot.Ledger.dispatch`: the plan is frozen before the first call, the
