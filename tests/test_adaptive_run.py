@@ -146,7 +146,8 @@ def _fake_hook_mark(monkeypatch):
     product's store in tests/test_live_probe.py. Without this the driver correctly refuses a fake session that has no
     hook record, which is exactly the behaviour a real run relies on.
     """
-    monkeypatch.setattr(run, "assert_arm_ran", lambda _ws, arm, _before: {"arm": arm, "hook_sessions": ["fake"]})
+    monkeypatch.setattr(run, "assert_arm_ran",
+                        lambda _ws, arm, _before, _marks=None: {"arm": arm, "hook_sessions": ["fake"]})
 
 
 def test_the_full_run_measures_nine_pairs_and_reports_a_ratio(tmp_path, monkeypatch):

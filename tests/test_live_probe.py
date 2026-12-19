@@ -485,13 +485,31 @@ def test_the_arm_proof_refuses_a_session_where_the_hook_did_not_run():
             try:
                 ar.assert_arm_ran(Path(d), "hookbrake", set())
             except SystemExit as stop:
-                assert "no hook session record" in str(stop)
+                assert "shows the hook running" in str(stop)
             else:
                 raise AssertionError("a hookbrake session with no hook record was accepted")
             store.write_text(json.dumps({"deliveries": [{"session_id": "hb-s-1"}, {"session_id": "hb-s-2"}]}),
                              encoding="utf-8")
             proof = ar.assert_arm_ran(Path(d), "hookbrake", {"hb-s-1"})
-            assert proof["hook_sessions"] == ["hb-s-2"]
+            assert proof["hook_sessions"] == ["hb-s-2"] and proof["decided_by"] == "delivery_store"
+            # The host's own log naming the hook is the mark the supervisor approved, and it is enough on its own: the
+            # Agent Plugins path writes no delivery record at all.
+            log_dir = Path(d) / "log"
+            log_dir.mkdir()
+            (log_dir / "cli-1.log").write_text("I] Agent Plugins PostToolUse hook \"exec './hookbrake-hook'\"\n")
+            original = ar.host_hook_marks
+            ar.host_hook_marks = lambda directory=None: original(log_dir)
+            try:
+                host_only = ar.assert_arm_ran(Path(d), "hookbrake", {"hb-s-1", "hb-s-2"}, marks_before=0)
+                assert host_only["decided_by"] == "host_log"
+                try:
+                    ar.assert_arm_ran(Path(d), "native", {"hb-s-1", "hb-s-2"}, marks_before=0)
+                except SystemExit as stop:
+                    assert "arms were not separated" in str(stop)
+                else:
+                    raise AssertionError("a native session the host ran the hook in was accepted")
+            finally:
+                ar.host_hook_marks = original
             # And the native arm must not have produced one: with hb-s-2 new since the snapshot, it is refused.
             try:
                 ar.assert_arm_ran(Path(d), "native", {"hb-s-1"})

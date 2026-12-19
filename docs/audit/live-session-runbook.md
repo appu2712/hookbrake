@@ -281,6 +281,15 @@ per-surface override tables leave them `null`, which is inherit-the-default. So 
 user has nothing to enable. The fact is also written into the plugin's own README, so nobody has to rediscover it, and if
 a later host turns the flags off, that file is where to look first.
 
+## What a hook may do on each host
+
+A hook can only do what the host's protocol allows, and the difference decides whether a measurement on that host can
+mean anything. Antigravity 1.6.1, Agent Plugins 1.1.0: `PreToolUse` may allow or deny, and `PostToolUse` may return
+`additional_context` and nothing else - there is no field for replacing the tool result, so a hook on this host can add a
+note but cannot shorten what the model reads. Claude and Grok expose `updatedToolOutput`, which is the surface HookBrake's
+compaction needs. Before measuring anything on a host, check that the host's post-tool contract has a replacement field;
+if it does not, the measurement is of something other than the product's claim.
+
 ## The host updates itself
 
 The host updated itself at 07:14 on 19 December, from under a run that was in progress, and its hooks stopped executing

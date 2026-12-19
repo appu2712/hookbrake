@@ -766,6 +766,42 @@ change to the Antigravity adapter's output mapping and not a test fix; (2) the a
 produces - the host's own hook-execution line, or a record the spec-protocol path writes - because the delivery store is
 not written on that path. Both are offline work. Nothing further runs on this host until they are done.
 
+## Antigravity 1.6.1 gives a hook no way to replace a tool result (19 Dec)
+
+This is the finding that decides whether a savings measurement is possible on this host at all, and it is a contract
+fact rather than an instrument fault.
+
+The Agent Plugins 1.1.0 hooks schema defines `postToolUseOutput` as an object with exactly one property,
+`additional_context` (a non-empty string) and `additionalProperties: false`. There is no field for replacing the tool
+result. `preToolUseOutput` is only `{"decision": "allow"}` or `{"decision": "deny", "reason": ...}`. So on 1.6.1 a
+HookBrake hook can add a note to the conversation and cannot shorten what the model is shown. HookBrake's whole savings
+claim rests on replacing the payload; on this host build that surface does not exist.
+
+The old Antigravity workspace file allowed it, which is why the earlier sessions on this host produced compaction. The
+1.6.1 plugin protocol does not.
+
+**What was changed, and what it fixes.** The post-tool path used to return an empty JSON object, which the host logs as
+`wrote invalid output and is ignored: neither additional_context nor decision` - the hook ran and said nothing. It now
+returns `{"additional_context": ...}` when it has something to say and no output at all when it does not, which is the
+schema's own shape; a test checks the emitted object against the schema's requirements rather than against our
+expectation of it. That makes the hook valid. It does not give it the power to compact.
+
+**What a measurement on this host would take**, stated plainly: a host surface that lets a hook rewrite tool output. The
+Antigravity CLI does not offer one in 1.6.1. A pair measured on this build would measure a hook that can only add a note,
+which is not the product's claim.
+
+## The arm proof's mark changed, on the supervisor's decision (19 Dec)
+
+The proof used to look for a delivery record in HookBrake's own store. The Agent Plugins path never writes that store, so
+on 19 December it refused a session in which the host's log shows the hook being executed. The supervisor approved
+replacing the mark with the host's own line: `host_hook_marks` counts occurrences of `hookbrake-hook` in the host's CLI
+log, and a hookbrake-arm session passes if that count rises, while a native-arm session is refused if it does.
+
+Why it is a better mark: it is written by the host, so HookBrake cannot produce it by accident, and it exists on the path
+that actually runs. The delivery-store count stays as a secondary signal and the proof records which one decided
+(`decided_by`). The earlier refusals of 19 December - attempts 8, 10 and 12 - were made under the old mark and are not
+reinterpreted by this change; they stand as refusals of a session whose hook produced no record we could see.
+
 ## The running total for the validation set (19 Dec)
 
 Measured, in tokens: item 4 88,838; item 5's first run 83,497; a call that failed `hookbrake: command not found` 46,979;

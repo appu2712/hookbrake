@@ -199,6 +199,27 @@ def hook_session_ids(store: Path = None) -> set:
     return {row.get("session_id") for row in data.get("deliveries", []) if row.get("session_id")}
 
 
+def host_hook_marks(directory: Path = None) -> int:
+    """How many times the host's own log names our hook entry point.
+
+    This is the mark the supervisor approved on 19 December, and it is better than the delivery store: it is written by
+    the host, so HookBrake cannot produce it by accident, and it exists on the Agent Plugins path, which does not write
+    the delivery store at all. The delivery-store count stays as a secondary signal.
+    """
+    log_dir = Path(directory) if directory else (Path.home() / ".gemini" / "antigravity-cli" / "log")
+    total = 0
+    try:
+        files = sorted(log_dir.glob("cli-*.log"))[-2:]
+    except OSError:
+        return 0
+    for path in files:
+        try:
+            total += path.read_text(encoding="utf-8", errors="replace").count("hookbrake-hook")
+        except OSError:
+            continue
+    return total
+
+
 def assert_arm_in_force(ws: Path, arm: str) -> dict:
     """The static half of the proof: the workspace carries exactly this arm's configuration, before the host sees it.
 
@@ -241,7 +262,7 @@ def assert_arm_in_force(ws: Path, arm: str) -> dict:
     return proof
 
 
-def assert_arm_ran(ws: Path, arm: str, before: set) -> dict:
+def assert_arm_ran(ws: Path, arm: str, before: set, marks_before: int = None) -> dict:
     """The half that can only be answered from inside the host's execution: did the hook actually run?
 
     The hook writes its own session record while the session is in progress. A new session id in that store is the
@@ -250,12 +271,17 @@ def assert_arm_ran(ws: Path, arm: str, before: set) -> dict:
     """
     after = hook_session_ids()
     new = sorted(after - before)
-    if arm == "hookbrake" and not new:
-        raise SystemExit(f"{ws}: the hookbrake arm produced no hook session record, so the hook did not run in this "
-                         "session and its numbers are not the hookbrake arm's")
-    if arm == "native" and new:
-        raise SystemExit(f"{ws}: the native arm produced hook session record(s) {new}, so the arms were not separated")
-    return {"arm": arm, "hook_sessions": new, "sessions_before": len(before), "sessions_after": len(after)}
+    marks_after = host_hook_marks()
+    ran = bool(new) or (marks_before is not None and marks_after > marks_before)
+    if arm == "hookbrake" and not ran:
+        raise SystemExit(f"{ws}: neither the host's log nor the delivery store shows the hook running in this session, "
+                         "so its numbers are not the hookbrake arm's")
+    if arm == "native" and ran:
+        raise SystemExit(f"{ws}: the native arm shows the hook running (records {new}, host marks {marks_before} -> "
+                         f"{marks_after}), so the arms were not separated")
+    return {"arm": arm, "hook_sessions": new, "sessions_before": len(before), "sessions_after": len(after),
+            "host_marks_before": marks_before, "host_marks_after": marks_after,
+            "decided_by": "host_log" if marks_before is not None and marks_after > marks_before else "delivery_store"}
 
 
 def session_env() -> dict:
@@ -430,6 +456,7 @@ def run_compare(host: Path, work: Path, *, model="", cap=COMPARE_CAP, build="", 
         # own record after it. A session that fails either is not that arm's measurement.
         proof = assert_arm_in_force(ws, arm)
         hook_before = hook_session_ids()
+        marks_before = host_hook_marks()
         result = livegate.dispatch(
             ledger,
             launch,
@@ -438,7 +465,7 @@ def run_compare(host: Path, work: Path, *, model="", cap=COMPARE_CAP, build="", 
                                                           env=session_env(), token=token),
             _workspace_judge(task, ws, base),
         )
-        proof.update(assert_arm_ran(ws, arm, hook_before))
+        proof.update(assert_arm_ran(ws, arm, hook_before, marks_before))
         results.append({"entry": entry, "task": task_name, "pair": pair, "arm": arm, "number": number, "proof": proof,
                         "host_version": version,
                         "status": result.get("status"), "usage": result.get("usage"),

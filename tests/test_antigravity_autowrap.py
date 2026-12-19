@@ -29,7 +29,30 @@ def test_parse_antigravity_post_tool_phase():
     raw = json.dumps({"hookEventName": "PostToolUse", "toolCall": {"id": "t", "name": "run_command", "args": {}}, "conversationId": "c"})
     ev = parse_hook_event(raw)
     assert ev.phase == "post_tool" and ev.harness == HarnessType.ANTIGRAVITY
-    assert format_hook_decision(ev, "allow", modified_output="x") == (0, "{}")
+    # The Agent Plugins 1.1.0 post-tool output is `additional_context` and nothing else: the host logs an empty object
+    # as invalid output and ignores it. There is no field for replacing the tool result, so a note is all this path can
+    # carry - and with nothing to say, the valid answer is no output at all.
+    code, out = format_hook_decision(ev, "allow", modified_output="x", warning="read the handle instead")
+    assert code == 0
+    payload = json.loads(out)
+    assert set(payload) == {"additional_context"}, payload
+    assert payload["additional_context"] == "read the handle instead"
+    assert format_hook_decision(ev, "allow", modified_output="x") == (0, "")
+
+
+def test_the_post_tool_output_matches_the_published_schema():
+    """Checked against the schema's own requirements rather than against what we expect it to be.
+
+    https://agent-plugins.org/schemas/1.1.0/hooks.schema.json defines postToolUseOutput as an object with a single
+    required property, `additional_context`, a non-empty string, and additionalProperties false.
+    """
+    raw = json.dumps({"hookEventName": "PostToolUse", "toolCall": {"id": "t", "name": "run_command", "args": {}},
+                      "conversationId": "c"})
+    ev = parse_hook_event(raw)
+    _code, out = format_hook_decision(ev, "allow", warning="w", reason="r")
+    payload = json.loads(out)
+    assert list(payload) == ["additional_context"]
+    assert isinstance(payload["additional_context"], str) and payload["additional_context"].strip()
 
 
 def test_decision_formats():

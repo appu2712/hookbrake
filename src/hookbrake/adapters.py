@@ -440,7 +440,15 @@ def format_hook_decision(
     if event.harness == HarnessType.CODEX:
         return 0, ""  # Codex PostToolUse cannot replace a result; HookBrake installs no PostToolUse hook for it
     if event.harness == HarnessType.ANTIGRAVITY:
-        return 0, "{}"  # Antigravity PostToolUse cannot change the tool result; its contract is an empty JSON object
+        # Agent Plugins 1.1.0 (host 1.6.1): a PostToolUse handler's only output is `additional_context`. The schema
+        # requires it and forbids any other property, and the host logs "wrote invalid output and is ignored: neither
+        # additional_context nor decision" for the empty object this used to return - so the hook ran and said nothing.
+        # There is no field for replacing the tool result: the Antigravity post-tool path cannot compact, it can only
+        # add a note. Nothing to say means no output at all, which is valid.
+        antigravity_notes = [p for p in (warning, reason) if p]
+        if antigravity_notes:
+            return 0, json.dumps({"additional_context": "\n".join(antigravity_notes)})
+        return 0, ""
     payload: Dict[str, Any] = {}
     notes = [p for p in (warning, reason) if p]
     if event.harness in (HarnessType.CLAUDE, HarnessType.GROK):
