@@ -430,7 +430,10 @@ def run_probe(host: Path, work: Path, *, item: str, model: str, canary_from: Pat
     ledger = pilot.Ledger(_private(work) / "probe.db", plan)
     write_plan_record(work, plan, extra={"item": item, "canary_source": str(canary_from),
                                          "authorisation": "supervisor, 19 December 2026 07:12"})
-    for number, task_name in ((1, "negative-canary"), (2, "positive-canary")):
+    import sqlite3
+
+    already = sqlite3.connect(str(work / "probe.db")).execute("SELECT count(*) FROM attempt").fetchone()[0]
+    for number, task_name in ((() if already else ((1, "negative-canary"), (2, "positive-canary")))):
         archived = Path(canary_from) / f"canary.db.attempt-{number}.ndjson"
         if not archived.exists():
             raise SystemExit(f"no archived canary at {archived}: the probe re-records the canaries rather than paying "
@@ -449,7 +452,14 @@ def run_probe(host: Path, work: Path, *, item: str, model: str, canary_from: Pat
     streams: list = []
     results: list = []
     numbers: list = []
+    # One host call per invocation: each call gets its own window, so no session has to outlive the call limit. A
+    # resumed invocation continues at the next call the ledger has not recorded.
+    done = max(0, already - 2)
     for offset, one_prompt in enumerate(prompts):
+        if offset < done:
+            continue
+        if offset > done:
+            break
         number = 3 + offset
         entry = item if offset == 0 else f"{item}#call{offset + 1}"
         launch = pilot.Launch(PROTOCOL, number, entry, "live", "comparison", probe_attempt(item), HOST, model, build)
@@ -479,7 +489,22 @@ def run_probe(host: Path, work: Path, *, item: str, model: str, canary_from: Pat
                     text = response
         return text
 
+    # A resumed invocation only holds its own call's stream, so the evidence is read from the archives of every call
+    # the ledger has recorded. That is also what makes the item's verdict independent of how many invocations it took.
+    all_streams = []
+    for number in range(3, 3 + probe_calls(item)):
+        archived = work / f"probe.db.attempt-{number}.ndjson"
+        if archived.exists():
+            all_streams.append(archived.read_bytes())
+    complete = len(all_streams) == probe_calls(item)
+    streams = all_streams or streams
+
     evidence = {}
+    if not complete:
+        record = {"item": item, "status": "incomplete", "calls_done": len(all_streams),
+                  "calls_expected": probe_calls(item), "workspace": str(ws)}
+        (work / f"{item}-progress.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
+        return record
     if item == "item4":
         evidence.update(live_probe.evidence_item4(streams[0].decode("utf-8", "replace"), expected,
                                                   answer_of(streams[-1])))
