@@ -193,6 +193,76 @@ def _workspace_root(start: Path) -> Path:
     return start
 
 
+# The Agent Plugins 1.1.0 shape, as the Antigravity CLI 1.6.1 reads it. From 1.6.1 a workspace hook file is loaded and
+# then not executed unless it is a plugin carrying these two schemas: the host's own strings are "Ignoring hooks of plugin
+# %s: hooks.json $schema is %q, want %q" and "fail-closed plugin hooks at %s require Agent Plugins spec v1.1", and its
+# notes say workspace-local hooks load after trusting a folder. A plugin under <workspace>/.agents/plugins/ is the one
+# route that stays inside the workspace: no global configuration is touched and removing the directory uninstalls it.
+AGENT_PLUGINS_VERSION = "1.1.0"
+AGENT_PLUGINS_HOOKS_SCHEMA = f"https://agent-plugins.org/schemas/{AGENT_PLUGINS_VERSION}/hooks.schema.json"
+AGENT_PLUGINS_PLUGIN_SCHEMA = f"https://agent-plugins.org/schemas/{AGENT_PLUGINS_VERSION}/plugin.schema.json"
+ANTIGRAVITY_PLUGIN_DIR = Path(".agents") / "plugins" / "hookbrake"
+
+
+PLUGIN_LAUNCHER = "hookbrake-hook"
+
+
+def _launcher_text() -> str:
+    """A launcher inside the plugin directory, because the host's validator accepts only a bare executable name or a
+    `./` path inside the plugin for a handler's command.
+
+    It pins the interpreter that generated it and puts HookBrake's own package on the path, so the hook runs this
+    installation rather than whatever a PATH lookup happens to find - the fault that once made a session answer
+    "hookbrake: command not found".
+    """
+    package_root = str(Path(__file__).resolve().parents[1])
+    return (f"#!{sys.executable or '/usr/bin/env python3'}\n"
+            "import sys\n"
+            f"sys.path.insert(0, {package_root!r})\n"
+            "from hookbrake.cli import main\n"
+            "sys.exit(main())\n")
+
+
+def _hook_tokens(harness: str) -> tuple:
+    """The hook entry point in the plugin schema's `command` and `args` form, with no shell quoting at all."""
+    return (f"./{PLUGIN_LAUNCHER}", ["hook", "--harness", harness])
+
+
+def _plugin_manifest() -> Dict[str, Any]:
+    from . import __version__ as version
+    return {"$schema": AGENT_PLUGINS_PLUGIN_SCHEMA, "name": "hookbrake", "version": str(version),
+            "displayName": "HookBrake", "description": "Compacts and guards the output of the commands an agent runs."}
+
+
+def _plugin_hooks() -> Dict[str, Any]:
+    """The 1.1.0 hooks document: no matchers, one handler per event.
+
+    The legacy workspace file used {"matcher": ..., "hooks": [...]}, which the 1.1.0 schema does not allow: a handler is
+    {command, args} and `additionalProperties` is false. The host reads the tool name and input from the event itself.
+    """
+    command, args = _hook_tokens("antigravity")
+    handler = {"command": command, "args": list(args)}
+    return {"$schema": AGENT_PLUGINS_HOOKS_SCHEMA,
+            "hooks": {"PreToolUse": [dict(handler)], "PostToolUse": [dict(handler)]}}
+
+
+def _upsert_antigravity_plugin(root: Path, uninstall: bool = False) -> str:
+    """Write (or remove) the workspace plugin that carries HookBrake's hooks for Antigravity 1.6.1 and later."""
+    plugin_dir = Path(root) / ANTIGRAVITY_PLUGIN_DIR
+    if uninstall:
+        if plugin_dir.is_dir():
+            shutil.rmtree(plugin_dir)
+            return "uninstalled"
+        return "not installed"
+    plugin_dir.mkdir(parents=True, exist_ok=True)
+    launcher = plugin_dir / PLUGIN_LAUNCHER
+    launcher.write_text(_launcher_text(), encoding="utf-8")
+    launcher.chmod(0o755)
+    _write_json(plugin_dir / "plugin.json", _plugin_manifest())
+    _write_json(plugin_dir / "hooks.json", _plugin_hooks())
+    return "installed"
+
+
 def _upsert_antigravity(hooks_path: Path, uninstall: bool = False) -> str:
     """Antigravity CLI loads <project>/.agents/hooks.json (a map of hook name to events); hooks placed in its settings.json are not loaded.
     Only the "hookbrake" entry is touched. No permission rules are added."""
@@ -317,7 +387,11 @@ def install_hooks(
         results["cursor"] = status
     if antigravity:
         base = project_dir or _workspace_root(Path.cwd())
+        # Both shapes are written, and each host version honours exactly one of them: 1.6.1 and later load the plugin and
+        # ignore the legacy workspace file (fail-closed, because its $schema is not the plugin one), and earlier versions
+        # load the workspace file and know nothing about plugins. Neither host runs both, so there is no double hook.
         results["antigravity"] = _upsert_antigravity(base / ".agents" / "hooks.json", uninstall=uninstall)
+        results["antigravity_plugin"] = _upsert_antigravity_plugin(base, uninstall=uninstall)
         if project_dir is None and base != Path.cwd():
             results["antigravity"] += f" (workspace root {base}, not the current directory)"
     if codex:

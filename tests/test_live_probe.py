@@ -428,25 +428,44 @@ def test_the_arm_proof_refuses_a_workspace_carrying_the_wrong_arm():
     """Static half: a native session in a hooked workspace, or the reverse, measures nothing worth reporting."""
     import tempfile
 
+    import json
+
     ar = _ar()
     with tempfile.TemporaryDirectory() as d:
         ws = Path(d)
         (ws / ".agents").mkdir()
         (ws / ".agents" / "hooks.json").write_text("{}", encoding="utf-8")
-        assert ar.assert_arm_in_force(ws, "hookbrake")["hooks_json"] is True
+        # The legacy workspace file alone is not the arm any more: host 1.6.1 loads it and never executes it.
+        try:
+            ar.assert_arm_in_force(ws, "hookbrake")
+        except SystemExit as stop:
+            assert "Agent Plugins plugin" in str(stop)
+        else:
+            raise AssertionError("a workspace without the plugin was accepted as the hookbrake arm")
         try:
             ar.assert_arm_in_force(ws, "native")
         except SystemExit as stop:
             assert "not the native arm" in str(stop)
         else:
             raise AssertionError("a hooked workspace was accepted as the native arm")
-        (ws / ".agents" / "hooks.json").unlink()
+        # The plugin, with both schemas, is what the arm is.
+        plugin_dir = ws / ".agents" / "plugins" / "hookbrake"
+        plugin_dir.mkdir(parents=True)
+        (plugin_dir / "plugin.json").write_text(json.dumps(
+            {"$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json", "name": "hookbrake"}),
+            encoding="utf-8")
+        (plugin_dir / "hooks.json").write_text(json.dumps(
+            {"$schema": "https://agent-plugins.org/schemas/1.1.0/hooks.schema.json", "hooks": {}}), encoding="utf-8")
+        proof = ar.assert_arm_in_force(ws, "hookbrake")
+        assert proof["plugin_hooks_schema"].endswith("1.1.0/hooks.schema.json")
+        # A plugin without the 1.1.0 schema is refused, because the host would ignore its hooks.
+        (plugin_dir / "hooks.json").write_text(json.dumps({"hooks": {}}), encoding="utf-8")
         try:
             ar.assert_arm_in_force(ws, "hookbrake")
         except SystemExit as stop:
-            assert "no .agents/hooks.json" in str(stop)
+            assert "does not declare" in str(stop)
         else:
-            raise AssertionError("an unhooked workspace was accepted as the hookbrake arm")
+            raise AssertionError("a plugin without the 1.1.0 hooks schema was accepted")
 
 
 def test_the_arm_proof_refuses_a_session_where_the_hook_did_not_run():
@@ -485,3 +504,48 @@ def test_the_arm_proof_refuses_a_session_where_the_hook_did_not_run():
                 os.environ.pop("HOOKBRAKE_HOME", None)
             else:
                 os.environ["HOOKBRAKE_HOME"] = saved
+
+
+def test_the_antigravity_install_writes_a_valid_agent_plugins_plugin():
+    """Host 1.6.1 loads a workspace hook file and never executes it unless it is an Agent Plugins 1.1.0 plugin.
+
+    So the install writes the plugin as well as the legacy file, and the plugin is checked here for the two things the
+    host requires: both schemas declared, and a handler whose command is a path inside the plugin (the host's validator
+    rejects an absolute interpreter path with "neither a bare executable name nor a ./ path inside the plugin").
+    """
+    import json
+    import subprocess
+    import sys
+    import tempfile
+
+    if str(ROOT / "src") not in sys.path:
+        sys.path.insert(0, str(ROOT / "src"))
+    from hookbrake import installer
+
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        installer.install_hooks(antigravity=True, project_dir=root)
+        plugin_dir = root / ".agents" / "plugins" / "hookbrake"
+        plugin = json.loads((plugin_dir / "plugin.json").read_text(encoding="utf-8"))
+        hooks = json.loads((plugin_dir / "hooks.json").read_text(encoding="utf-8"))
+        assert plugin["$schema"] == "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json"
+        assert plugin["name"] == "hookbrake"
+        assert hooks["$schema"] == "https://agent-plugins.org/schemas/1.1.0/hooks.schema.json"
+        for event in ("PreToolUse", "PostToolUse"):
+            handler = hooks["hooks"][event][0]
+            assert handler["command"] == "./hookbrake-hook", handler
+            assert "matcher" not in handler, "the 1.1.0 schema has no matcher and forbids extra properties"
+        launcher = plugin_dir / "hookbrake-hook"
+        assert launcher.exists() and launcher.stat().st_mode & 0o111
+        # It runs the hook: a PreToolUse event returns the allow decision the host expects.
+        event = json.dumps({"hook_event_name": "PreToolUse", "session_id": "s1", "cwd": d, "tool_use_id": "t1",
+                            "tool_name": "run_command", "tool_input": {"command": "ls"}})
+        run = subprocess.run([str(launcher), "hook", "--harness", "antigravity"], input=event, capture_output=True,
+                             text=True, env=dict(__import__("os").environ, HOOKBRAKE_HOME=str(Path(d) / "hbhome")))
+        assert run.returncode == 0, run.stderr
+        assert json.loads(run.stdout.strip())["decision"] == "allow", run.stdout
+        # And it is reversible: uninstall removes the plugin directory and nothing else.
+        installer.install_hooks(antigravity=True, project_dir=root, uninstall=True)
+        assert not plugin_dir.exists()
+        legacy = json.loads((root / ".agents" / "hooks.json").read_text(encoding="utf-8"))
+        assert "hookbrake" not in legacy, legacy  # the legacy entry is removed; an empty document is left behind

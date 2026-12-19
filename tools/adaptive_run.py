@@ -212,7 +212,23 @@ def assert_arm_in_force(ws: Path, arm: str) -> dict:
     if arm == "native" and hooks.exists():
         raise SystemExit(f"{ws}: the native arm carries .agents/hooks.json, so it is not the native arm")
     proof = {"hooks_json": hooks.exists(), "arm": arm}
+    plugin_dir = Path(ws) / ".agents" / "plugins" / "hookbrake"
     if arm == "hookbrake":
+        # From host 1.6.1 the workspace hook file is loaded and not executed unless it is an Agent Plugins 1.1.0 plugin
+        # carrying both schemas, so the plugin is what the arm is, and its absence is a refusal before the reservation.
+        try:
+            plugin = json.loads((plugin_dir / "plugin.json").read_text(encoding="utf-8"))
+            plugin_hooks = json.loads((plugin_dir / "hooks.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise SystemExit(f"{ws}: the hookbrake arm has no readable Agent Plugins plugin ({exc}); on host 1.6.1 the "
+                             "workspace hook file alone is loaded and never executed")
+        want_hooks = "https://agent-plugins.org/schemas/1.1.0/hooks.schema.json"
+        want_plugin = "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json"
+        if plugin.get("$schema") != want_plugin or plugin_hooks.get("$schema") != want_hooks:
+            raise SystemExit(f"{ws}: the plugin does not declare the Agent Plugins 1.1.0 schemas "
+                             f"(plugin {plugin.get('$schema')!r}, hooks {plugin_hooks.get('$schema')!r})")
+        proof["plugin_dir"] = str(plugin_dir)
+        proof["plugin_hooks_schema"] = plugin_hooks.get("$schema")
         # Which code the hook will run. The plan freezes a sha; this is the check that the sha is what executes.
         run = subprocess.run([hookbrake_python(), "-c", "import hookbrake; print(hookbrake.__file__)"],
                              capture_output=True, text=True, env=session_env(), timeout=120)

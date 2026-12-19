@@ -258,6 +258,26 @@ the new hook handling causes it is open. It cannot be answered by another paid s
 spec, not in its behaviour - so the next step is offline: compare a `hooks.json` in the shape 1.6.1 documents against the
 one `hookbrake install --antigravity` writes, and make the install write the documented shape.
 
+## The Antigravity hook is an Agent Plugins 1.1.0 plugin from host 1.6.1
+
+From 1.6.1 a workspace `.agents/hooks.json` is loaded and then not executed: the host's strings are "Ignoring hooks of
+plugin %s: hooks.json $schema is %q, want %q" and "fail-closed plugin hooks at %s require Agent Plugins spec v1.1". The
+shape it wants is the published Agent Plugins 1.1.0 schema, which is a plugin directory carrying `plugin.json`
+(`$schema` = .../1.1.0/plugin.schema.json, `name`) and `hooks.json` (`$schema` = .../1.1.0/hooks.schema.json, and a
+`hooks` object of `PreToolUse`/`PostToolUse` arrays). There is **no `matcher`** in that schema, a handler is
+`{command, args}`, and `command` must be a bare executable name or a `./` path inside the plugin - an absolute
+interpreter path is rejected.
+
+`hookbrake install --antigravity` now writes both shapes: the plugin at `<workspace>/.agents/plugins/hookbrake/` and the
+legacy workspace file. Each host version honours exactly one, so neither runs both. The plugin is inside the workspace, so
+no global host configuration is touched, and `hookbrake install --antigravity` on a workspace with no hook entry removes
+it again: the plugin directory is deleted and the legacy entry removed. `agy plugin validate <dir> --strict` passes on
+the generated plugin, which is the host's own check of the shape.
+
+One thing the validator names and this run book records: the plugin loads "while the enable-agent-plugins-spec and
+enable-agent-plugins-spec-1-1 flags are on". Whether those flags are on by default is not established here, and they can
+be set per session with `agy --settings` without changing the user's saved configuration.
+
 ## The host updates itself
 
 The host updated itself at 07:14 on 19 December, from under a run that was in progress, and its hooks stopped executing
