@@ -118,7 +118,8 @@ def test_install_and_uninstall_antigravity(tmp_path):
     hooks.write_text(json.dumps({"other": {"PostToolUse": []}}))
     # Both shapes are written: the legacy workspace file, and the Agent Plugins 1.1.0 plugin that host 1.6.1 executes.
     assert install_hooks(antigravity=True, project_dir=tmp_path) == {"antigravity": "installed",
-                                                                    "antigravity_plugin": "installed"}
+                                                                    "antigravity_plugin": "installed",
+                                                                    "antigravity_plugin_index": "installed"}
     d = json.loads(hooks.read_text(encoding='utf-8'))
     assert "other" in d and [e["matcher"] for e in d["hookbrake"]["PreToolUse"]] == ["run_command", "write_file", "edit_file"]
     assert not (tmp_path / ".gemini").exists()
@@ -127,6 +128,7 @@ def test_install_and_uninstall_antigravity(tmp_path):
     install_hooks(antigravity=True, uninstall=True, project_dir=tmp_path)
     assert json.loads(hooks.read_text(encoding='utf-8')) == {"other": {"PostToolUse": []}}
     assert not (tmp_path / ".agents" / "plugins" / "hookbrake").exists(), "the plugin must be removed by uninstall"
+    assert not (tmp_path / ".agents" / "plugins.json").exists(), "the index entry is removed with the plugin"
 
 
 def test_install_resolves_workspace_root(tmp_path, monkeypatch):

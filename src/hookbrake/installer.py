@@ -266,6 +266,51 @@ def _plugin_readme() -> str:
         "Nothing outside the workspace is written, and no global host configuration is touched.\n")
 
 
+ANTIGRAVITY_PLUGINS_INDEX = Path(".agents") / "plugins.json"
+
+
+def _upsert_plugins_index(root: Path, uninstall: bool = False) -> str:
+    """List the plugin directory in the workspace's own plugins.json.
+
+    The host's notes say a workspace `plugins.json` "enable[s] specific plugins or inherit[s] them from shared", and its
+    changelog describes an entry as a directory whose items are loaded directly, so the entry here is the directory
+    `.agents/plugins` rather than the plugin inside it. Only this entry is touched: any other entry in the file is left
+    exactly as it was, and on uninstall only this entry is removed.
+    """
+    index = Path(root) / ANTIGRAVITY_PLUGINS_INDEX
+    entry = ".agents/plugins"
+    data: Dict[str, Any] = {}
+    if index.exists():
+        try:
+            data = json.loads(index.read_text(encoding="utf-8")) or {}
+        except ValueError:
+            return "not written: .agents/plugins.json is not valid JSON and was left alone"
+    if not isinstance(data, dict):
+        return "not written: .agents/plugins.json is not a JSON object and was left alone"
+    entries = data.get("plugins")
+    if entries is None:
+        entries = []
+    if not isinstance(entries, list):
+        return "not written: the plugins list in .agents/plugins.json is not a list and was left alone"
+    if uninstall:
+        if entry not in entries:
+            return "not installed"
+        entries = [e for e in entries if e != entry]
+    elif entry not in entries:
+        entries = [*entries, entry]
+    else:
+        return "installed"
+    if entries:
+        data["plugins"] = entries
+    else:
+        data.pop("plugins", None)
+    if data:
+        _write_json(index, data)
+    elif index.exists():
+        index.unlink()
+    return "installed"
+
+
 def _upsert_antigravity_plugin(root: Path, uninstall: bool = False) -> str:
     """Write (or remove) the workspace plugin that carries HookBrake's hooks for Antigravity 1.6.1 and later."""
     plugin_dir = Path(root) / ANTIGRAVITY_PLUGIN_DIR
@@ -413,6 +458,7 @@ def install_hooks(
         # load the workspace file and know nothing about plugins. Neither host runs both, so there is no double hook.
         results["antigravity"] = _upsert_antigravity(base / ".agents" / "hooks.json", uninstall=uninstall)
         results["antigravity_plugin"] = _upsert_antigravity_plugin(base, uninstall=uninstall)
+        results["antigravity_plugin_index"] = _upsert_plugins_index(base, uninstall=uninstall)
         if project_dir is None and base != Path.cwd():
             results["antigravity"] += f" (workspace root {base}, not the current directory)"
     if codex:

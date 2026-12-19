@@ -539,6 +539,8 @@ def test_the_antigravity_install_writes_a_valid_agent_plugins_plugin():
         assert launcher.exists() and launcher.stat().st_mode & 0o111
         # The host fact a user would otherwise rediscover: the spec flags are on by default in 1.6.1, so there is
         # nothing to enable. It is written into the plugin itself rather than into a commit message.
+        index = json.loads((root / ".agents" / "plugins.json").read_text(encoding="utf-8"))
+        assert index == {"plugins": [".agents/plugins"]}, index
         readme = (plugin_dir / "README.md").read_text(encoding="utf-8")
         assert "on by default" in readme and "enable-agent-plugins-spec" in readme
         assert "Uninstall" in readme
@@ -552,5 +554,6 @@ def test_the_antigravity_install_writes_a_valid_agent_plugins_plugin():
         # And it is reversible: uninstall removes the plugin directory and nothing else.
         installer.install_hooks(antigravity=True, project_dir=root, uninstall=True)
         assert not plugin_dir.exists()
+        assert not (root / ".agents" / "plugins.json").exists(), "the index entry is removed with the plugin"
         legacy = json.loads((root / ".agents" / "hooks.json").read_text(encoding="utf-8"))
         assert "hookbrake" not in legacy, legacy  # the legacy entry is removed; an empty document is left behind
