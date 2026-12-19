@@ -828,6 +828,33 @@ so the automatic path has no measurable surface here at all.
 **Consequence for the programme.** The savings measurement moves to wrap, which works on this host and which item 4
 already exercised end to end. A wrapped arm's proof is that the wrapper compacted, not that a hook fired.
 
+## The first wrap pair: the route ran, the wrapper compacted nothing (19 Dec)
+
+Measured on host 1.6.1, model `gemini-4-hydrogen-high`, task `masked-second-defect` pair 1, work directory
+`~/hb-adaptive/run5`. The wrapped arm's prompt told it to run every command through `hookbrake wrap -- <command>`; the
+native arm ran the task as written.
+
+| arm | fresh | cached | output | total | proof |
+| --- | --- | --- | --- | --- | --- |
+| native | 35,462 | 107,998 | 3,739 | 39,201 | pass: no wrapper compaction recorded |
+| wrapped | 24,571 | 56,617 | 2,060 | 26,631 | **refused: the wrapper compacted nothing** |
+
+The agent did take the route - the archived stream holds eight `hookbrake wrap -- ...` invocations - and the wrapper's
+own metrics show no compaction for the session: the count of deliveries with anything saved did not move (799 -> 799),
+and the only accounting rows in the window are `hook_accounting saved -69` against 32 gross characters, which is the
+wrapper's own overhead.
+
+**So the 32 per cent difference between the arms is not a saving.** It is session-to-session variance between two runs of
+the same task, and the proof exists precisely to stop that being read as an effect. What the pair does establish is the
+answer to the question it was run to ask: **on this task, the wrap route compacts nothing.** The commands' outputs are
+small enough - a pytest summary, a find result - that the compactor passes them through untouched and charges its own
+overhead on top.
+
+That is the honest result for the benchmark's own task family on this host, and it is recorded as one rather than as a
+reason to pick a different task. A task with large tool output would exercise the mechanism; choosing one because it
+produces savings would be the bias this programme exists to avoid, and it would not say anything about the tasks the
+product is actually used on.
+
 ## The running total for the validation set (19 Dec)
 
 Measured, in tokens: item 4 88,838; item 5's first run 83,497; a call that failed `hookbrake: command not found` 46,979;
