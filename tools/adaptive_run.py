@@ -368,12 +368,21 @@ PROBE_ITEMS = ("item4", "item5")
 # The probe session's own conservative reservation. The plan's cap also has to cover the two canaries, which are
 # re-recorded at their historical PER_ATTEMPT reservation rather than sent again - so the cap is their sum plus this,
 # and this number is what actually bounds the one session that spends.
-PROBE_ATTEMPT = 60_000
+# Sized per item from a measured session, never from an estimate. Item 4 measured 88,838 tokens on 19 December against a
+# 60,000 reservation, which overran and stopped that ledger; item 5's figure is that measurement rounded up, because it
+# runs two wrapped invocations where item 4 ran one.
+PROBE_ATTEMPT_BY_ITEM = {"item4": 60_000, "item5": 90_000}
 
 
-def probe_plan(item: str, model: str, cap: int = PER_ATTEMPT * 2 + PROBE_ATTEMPT, build: str = BUILD) -> "pilot.Plan":
+def probe_attempt(item: str) -> int:
+    return PROBE_ATTEMPT_BY_ITEM[item]
+
+
+def probe_plan(item: str, model: str, cap: int = 0, build: str = BUILD) -> "pilot.Plan":
     if item not in PROBE_ITEMS:
         raise SystemExit(f"unknown item {item!r}: expected one of {PROBE_ITEMS}")
+    if not cap:
+        cap = PER_ATTEMPT * 2 + probe_attempt(item)
     return pilot.Plan(PROTOCOL, build, HOST, model, "live-session-authorisation", "2099-01-01T00:00:00+00:00", cap,
                       (("negative-canary", "canary"), ("positive-canary", "canary"), (item, "live")))
 
@@ -398,7 +407,7 @@ def offline_payload(ws: Path, command) -> str:
 
 
 def run_probe(host: Path, work: Path, *, item: str, model: str, canary_from: Path,
-              cap: int = PER_ATTEMPT * 2 + PROBE_ATTEMPT,
+              cap: int = 0,
               build: str = "", approve_tools: bool = True, timeout_s: float = 900.0) -> dict:
     import live_probe
 
@@ -444,7 +453,7 @@ def run_probe(host: Path, work: Path, *, item: str, model: str, canary_from: Pat
             evidence.update(live_probe.evidence_item5(stream, answer))
         return "correct" if evidence.get("pass") else "wrong"
 
-    launch = pilot.Launch(PROTOCOL, 3, item, "live", "comparison", PROBE_ATTEMPT, HOST, model, build)
+    launch = pilot.Launch(PROTOCOL, 3, item, "live", "comparison", probe_attempt(item), HOST, model, build)
     # livegate.dispatch, not ledger.dispatch: the host call is refused unless it is inside a held reservation, which is
     # the gate that stopped the first attempt at this probe before anything was spent.
     from hookbrake import livegate
@@ -497,7 +506,7 @@ def main(argv=None) -> int:
             raise SystemExit("--item is required for a probe")
         canary_from = Path(args.canary_from or (Path.home() / "hb-adaptive" / "run4"))
         print(json.dumps(run_probe(Path(args.host), work, item=args.item, model=args.model,
-                                   canary_from=canary_from, cap=args.cap or (PER_ATTEMPT * 2 + PROBE_ATTEMPT),
+                                   canary_from=canary_from, cap=args.cap or 0,
                                    build=args.build or "", approve_tools=approve)))
         return 0
     if args.phase == "canary":
