@@ -26,6 +26,7 @@ from .config import ConfigError, HookBrakeConfig, load_config
 from .firewall import check_pre_tool_firewall
 from .redactor import redact_secrets
 from .retrieval import HandleError, read as read_handle, search_dirs as retrieval_dirs
+from .config import strict_redaction_enabled as _strict_redaction
 
 MODERN = "2026-07-28"
 LEGACY = "2025-11-25"
@@ -85,6 +86,24 @@ TOOLS: List[Dict[str, Any]] = [
         },
         "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     },
+    {
+        "name": "hookbrake_ask",
+        "title": "Find definitions, callers, or a conditional implementation path",
+        "description": "Query the workspace index: 'where is X defined', 'callers of X', or 'what breaks if X changes' "
+                       "for bounded lexical and import hints. For a closed-world flat Python dispatch path use "
+                       "'reach module.Class.method from module.entry with mode'. It traces one fixed mode and gives "
+                       "evidence or UNKNOWN. Use shell for unsupported paths. Source is not executed.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "maxLength": 400, "description": "The question, e.g. 'callers of parse_config'"},
+                "root": {"type": "string", "maxLength": 4096, "description": "Repository root (default: the server's working directory)"},
+            },
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    },
 ]
 
 # JSON-RPC / MCP error codes
@@ -109,15 +128,70 @@ def _err(rid: Any, code: int, message: str, data: Any = None) -> Dict[str, Any]:
     return {"jsonrpc": "2.0", "id": rid, "error": e}
 
 
+def _record_response_accounting(payload: Dict[str, Any], duplicate: bool, summary: str) -> None:
+    """Fifth directive, section 4: an MCP response is model-visible, so its cost is recorded rather than assumed.
+
+    The baseline is the duplicated form (the payload serialized twice), because that is what a host reading only the
+    text field would receive. With duplication on the recorded saving is therefore zero; with it off the saving is
+    the dropped copy minus the short summary line that replaces it. These are characters on the wire and a
+    conservative token bound, not provider billing: the provider sees the host's own request, which this server does
+    not observe, so provider usage stays None.
+    """
+    try:
+        from .config import load_config
+        from .state import StateStore
+        from . import tokens as _tokens
+
+        cfg = load_config()
+        serialized = json.dumps(payload, ensure_ascii=False)
+        baseline = serialized * 2
+        emitted = serialized * (2 if duplicate else 1) + ("" if duplicate else summary)
+        StateStore(cfg.home_dir / "state.db").record_metric(
+            session_id="mcp",
+            event_type="mcp_accounting",
+            chars_saved=len(baseline) - len(emitted),
+            reason=f"duplicate_payload={str(duplicate).lower()}",
+            gross_chars=len(baseline),
+            overhead_chars=len(emitted) - len(serialized),
+            est_tokens_saved=max(0, _tokens.savings_lower(baseline, emitted)),
+            provider_usage_tokens=None,
+        )
+    except Exception:  # noqa: BLE001 - accounting must never change the wire result
+        pass
+
+
 def _text_result(payload: Dict[str, Any], is_error: bool, modern: bool) -> Dict[str, Any]:
-    res: Dict[str, Any] = {
-        "content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}],
-        "structuredContent": payload,
-        "isError": is_error,
-    }
+    """One representation of the payload, or two when duplication is switched on (audit finding C19).
+
+    Both revisions this server speaks define `structuredContent`, so the serialized copy in `content[0].text` is a
+    compatibility duplicate rather than a requirement: it doubles the payload on every MCP call, which is the opposite
+    of what the product is for. The default keeps the duplicate because whether a host reads the structured field
+    cannot be established without a live host; `mcp_duplicate_payload = false` sends one representation, and the tests
+    pin both shapes so the switch is a decision rather than a leap.
+    """
+    res: Dict[str, Any] = {"structuredContent": payload, "isError": is_error}
+    if _duplicate_payload():
+        res["content"] = [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}]
+    else:
+        # `content` is required by the result schema; with duplication off it carries the short human-readable line
+        # the host may display, not a second copy of the payload.
+        summary = payload.get("summary") if isinstance(payload, dict) else None
+        res["content"] = [{"type": "text", "text": summary if isinstance(summary, str) and summary
+                           else ("error" if is_error else "ok")}]
     if modern:
         res["resultType"] = "complete"
+    _record_response_accounting(payload, _duplicate_payload(), res["content"][0]["text"])
     return res
+
+
+def _duplicate_payload() -> bool:
+    """Whether a tool result carries the payload twice. Default true: see _text_result."""
+    try:
+        from .config import load_config
+
+        return bool(getattr(load_config(), "mcp_duplicate_payload", True))
+    except Exception:  # noqa: BLE001 - a config failure must not change the wire shape
+        return True
 
 
 def _tool_check_command(args: Dict[str, Any]) -> Dict[str, Any]:
@@ -142,7 +216,7 @@ def _tool_redact_text(args: Dict[str, Any]) -> Dict[str, Any]:
         cfg = load_config()
     except ConfigError as exc:
         return {"error": "config_error", "message": str(exc)[:300]}
-    r = redact_secrets(text, strict=cfg.strict_policy)
+    r = redact_secrets(text, strict=_strict_redaction(cfg))
     return {"redacted_text": r.text, "count": r.count, "types": list(r.types_found), "advisory": True}
 
 
@@ -179,7 +253,29 @@ def _tool_retrieve(args: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-_HANDLERS = {"hookbrake_check_command": _tool_check_command, "hookbrake_redact_text": _tool_redact_text, "hookbrake_retrieve": _tool_retrieve}
+
+def _tool_ask(args: Dict[str, Any]) -> Dict[str, Any]:
+    from pathlib import Path
+
+    from .agenttools import answer as _answer
+
+    query = str(args.get("query") or "")
+    if not query:
+        return {"error": "query_required"}
+    root = Path(str(args.get("root") or ".")).resolve()
+    if not root.is_dir():
+        return {"error": "root_not_a_directory"}
+    if query.strip().startswith("reach ") and not root.is_relative_to(Path.cwd().resolve()):
+        return {"error": "semantic_root_outside_workspace"}
+    try:
+        result = _answer(query, root)
+    except Exception as exc:  # noqa: BLE001 - a tool call reports, it does not crash the server
+        return {"error": "ask_failed", "detail": exc.__class__.__name__}
+    return {"text": result.render(), "found": result.found, "intent": result.intent, "subject": result.subject,
+            "files_consulted": result.looked_at, "freshness": result.freshness}
+
+_HANDLERS = {"hookbrake_check_command": _tool_check_command, "hookbrake_redact_text": _tool_redact_text,
+             "hookbrake_retrieve": _tool_retrieve, "hookbrake_ask": _tool_ask}
 
 
 def handle_message(msg: Any, state: Dict[str, Any]) -> Optional[Dict[str, Any]]:

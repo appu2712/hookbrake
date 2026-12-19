@@ -18,6 +18,14 @@ left untouched, because a digest that saves little still costs the agent a turn 
 The model is honest about its limits: leave-one-task-out mean absolute error 0.088, worst 0.356, and its two
 largest misses were both cases where the digest changed what the agent did next, which nothing here can predict.
 So the gate is a floor on expected value, not a promise about any single run.
+
+PROVENANCE, and why nothing may lean on this curve (sixth directive, section 5.2). Two versions of the fit have
+been reported: 0.978 * exp(-0.64 X), which is what the constants below implement, and 0.975 * exp(-0.70 X), which
+appears in an earlier report. The training rows are not in the repository, so neither can be reproduced, and the
+difference between them cannot be resolved by inspection. Per the directive the curve is therefore recorded as
+UNSUPPORTED rather than re-fitted or preferred, `profit_gate` stays off by default (the size threshold decides),
+and no admission, benchmark or README number may cite it as evidence. Re-fitting requires the counted rows; until
+they exist, this module is arithmetic on an unverified curve and says so.
 """
 import math
 from dataclasses import dataclass
@@ -27,7 +35,11 @@ FRESH_INPUT_USD_PER_M = 2.00
 CACHED_INPUT_USD_PER_M = 0.10
 OUTPUT_USD_PER_M = 10.00
 
-CHARS_PER_TOKEN = 4.0
+# The fit's provenance: the counted rows that produced it are not in the repository, and a second reported variant
+# (0.975 * exp(-0.70 X)) cannot be reconciled with this one. Recorded, not hidden (see the module docstring).
+FIT_PROVENANCE = "unsupported: training rows absent, two reported variants unreconciled"
+
+from .units import CHARS_PER_TOKEN  # one definition, in units.py
 # Fit on the 28 Codex comparisons.
 TOKEN_RATIO_CEILING = 0.978
 TOKEN_RATIO_DECAY = 0.64
@@ -39,8 +51,8 @@ def x_factor(chars_before: int, chars_after: int, calls_after: int, run_tokens: 
     """X, the modelled share of the run the saved characters would have been re-billed in."""
     if run_tokens <= 0:
         return 0.0
-    saved_tokens = max(0, chars_before - chars_after) / CHARS_PER_TOKEN
-    return saved_tokens * (max(0, calls_after) + 1) / float(run_tokens)
+    saved_tokens = (chars_before - chars_after) / CHARS_PER_TOKEN
+    return saved_tokens * (calls_after + 1) / float(run_tokens)
 
 
 def predict_token_ratio(x: float) -> float:
@@ -63,19 +75,56 @@ class GateDecision:
     reason: str
 
 
+def _invalid(chars_before: int, chars_after: int, calls_after: int, run_tokens: int, bar: int) -> str:
+    """Name the first invalid input, or '' when every value is usable."""
+    for name, value in (("chars_before", chars_before), ("chars_after", chars_after),
+                        ("calls_after", calls_after), ("run_tokens", run_tokens)):
+        if isinstance(value, bool) or not isinstance(value, int):
+            return f"{name} is not an integer ({value!r})"
+        if value < 0:
+            return f"{name} is negative ({value!r})"
+    if run_tokens == 0:
+        return "the run size is unknown (run_tokens = 0)"
+    if isinstance(bar, bool) or not isinstance(bar, int) or not 0 <= bar <= 100:
+        return f"the cost-ratio bar is not a percentage between 0 and 100 ({bar!r})"
+    return ""
+
+
 def gate(chars_before: int, chars_after: int, calls_after: int, run_tokens: int,
-         min_saving_pct: int = 95) -> GateDecision:
+         max_cost_ratio_pct: int = 95, *, min_saving_pct: int | None = None) -> GateDecision:
     """Decide whether compacting this output is predicted to be worth it.
 
-    `min_saving_pct` is the cost ratio a compaction has to beat to count as a real saving (95 means the
-    predicted cost has to come out at or below 0.95, which is where the model was right 8 times out of 10).
+    `max_cost_ratio_pct` is the predicted cost ratio a compaction has to come in at or below (95 = at most 0.95,
+    a 5% cost saving). The older keyword `min_saving_pct` meant exactly the same thing despite its name and is
+    still accepted as an alias (audit finding A4).
+
+    Invalid input, an unknown run size, a candidate that does not shrink, or a predicted saving under one token
+    all return "do not compact" with the reason, so a caller never has to guard the call (findings A1-A3). The
+    cost ratio is reported signed. The shipped 0.5.x code clamped it at zero, which turned "the model is
+    extrapolating past its fit" into "the saving is exactly the whole cost" and let the gate accept it (finding
+    A2). A negative ratio is now a domain violation: the candidate is refused with that reason instead of being
+    credited.
     """
+    if min_saving_pct is not None:  # legacy alias, same meaning
+        max_cost_ratio_pct = min_saving_pct
+    problem = _invalid(chars_before, chars_after, calls_after, run_tokens, max_cost_ratio_pct)
+    if problem:
+        return GateDecision(False, 0.0, 1.0, 1.0, f"invalid input: {problem}; the output is left alone")
     if chars_after >= chars_before:
         return GateDecision(False, 0.0, 1.0, 1.0, "compaction would not shrink the output")
     x = x_factor(chars_before, chars_after, calls_after, run_tokens)
     token_ratio = predict_token_ratio(x)
     cost_ratio = predict_cost_ratio(token_ratio)
-    threshold = min_saving_pct / 100.0
+    saved_tokens = (chars_before - chars_after) / CHARS_PER_TOKEN * (calls_after + 1)
+    if saved_tokens < 1.0:
+        return GateDecision(False, x, token_ratio, cost_ratio,
+                            "the predicted saving is under one token, so there is nothing to save")
+    if cost_ratio < 0.0:
+        return GateDecision(False, x, token_ratio, cost_ratio,
+                            f"predicted cost ratio {cost_ratio:.3f} is outside the fitted model's domain "
+                            f"(the fit covers [0, 1]); the model is extrapolating, so this candidate is refused "
+                            f"rather than credited")
+    threshold = max_cost_ratio_pct / 100.0
     if cost_ratio > threshold:
         return GateDecision(False, x, token_ratio, cost_ratio,
                             f"predicted cost ratio {cost_ratio:.3f} is above {threshold:.2f}: not a real saving")

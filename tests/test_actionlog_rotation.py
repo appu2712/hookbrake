@@ -26,7 +26,7 @@ def test_rotate_archives_and_anchors(tmp_path):
     av = actionlog.verify(arch_home)
     assert av["ok"] and av["records"] == 5 and av["head"] == old_head
     # New chain: first record anchors to the archive head.
-    first = json.loads((home / "actions.log").read_text().splitlines()[0])
+    first = json.loads((home / "actions.log").read_text(encoding='utf-8').splitlines()[0])
     assert first["seq"] == 1 and first["decision"] == "rotate"
     assert first["rule"] == f"archive_head:{old_head}"
     assert actionlog.verify(home)["ok"]

@@ -161,13 +161,13 @@ class TestAuditInstallerAndCLI(unittest.TestCase):
 
             # Second install must not duplicate entries
             install_hooks(claude=True, home_override=home)
-            loaded = json.loads(claude_settings.read_text(encoding="utf-8"))
+            loaded = json.loads(claude_settings.read_text(encoding='utf-8'))
             self.assertEqual(len(loaded["hooks"]["PreToolUse"]), 1)
             self.assertEqual(loaded["theme"], "dark")
 
             # Clean uninstall
             install_hooks(claude=True, uninstall=True, home_override=home)
-            loaded_after = json.loads(claude_settings.read_text(encoding="utf-8"))
+            loaded_after = json.loads(claude_settings.read_text(encoding='utf-8'))
             self.assertNotIn("hooks", loaded_after)
             self.assertEqual(loaded_after["theme"], "dark")
 
@@ -250,7 +250,10 @@ class TestAuditInstallerAndCLI(unittest.TestCase):
                 self.assertEqual(code, 3)
                 self.assertNotIn("sk-proj-1234567890abcdefABCDEF123456", out_buf.getvalue())
                 self.assertIn("<REDACTED:OPENAI_KEY:", out_buf.getvalue())
-                self.assertIn("AssertionError: bad", out_buf.getvalue())
+                # Fifth directive, section 3: the child's stderr goes out on stderr, not folded into stdout. The
+                # failure detail is still delivered, just on the stream the command wrote it to.
+                self.assertIn("AssertionError: bad", err_buf.getvalue())
+                self.assertNotIn("AssertionError: bad", out_buf.getvalue())
                 self.assertIn("Redacted 1 secret(s)", err_buf.getvalue())
 
     def test_wrap_blocks_firewall_and_repeated_loops(self):

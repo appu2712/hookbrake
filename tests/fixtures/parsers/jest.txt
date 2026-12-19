@@ -1,0 +1,18 @@
+FAIL src/ledger.test.js
+  ● Ledger › rollup totals
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 4200
+    Received: 4100
+
+      31 |   const total = rollup(rows);
+    > 32 |   expect(total).toBe(4200);
+         |                 ^
+      33 | });
+
+  ● Ledger › rejects a negative
+
+    Error: expect(received).toThrow()
+
+      18 |   expect(() => rollup([-1])).toThrow();

@@ -1,0 +1,5 @@
+src/ledger.c:42:9: error: use of undeclared identifier 'total'
+   42 |     return total;
+      |            ^
+src/ledger.c:57:5: warning: unused variable 'expected' [-Wunused-variable]
+2 errors generated.

@@ -1,0 +1,97 @@
+[INFO] Scanning for projects...
+[INFO] Building hookbrake 0.6.0
+[WARNING] The POM for com.example:lib-01:jar:1.2.1 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-02:jar:1.2.2 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-03:jar:1.2.3 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-04:jar:1.2.4 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-05:jar:1.2.5 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-06:jar:1.2.6 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-07:jar:1.2.7 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-08:jar:1.2.8 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-09:jar:1.2.9 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-10:jar:1.2.10 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-11:jar:1.2.11 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-12:jar:1.2.12 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-13:jar:1.2.13 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-14:jar:1.2.14 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-15:jar:1.2.15 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-16:jar:1.2.16 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-17:jar:1.2.17 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-18:jar:1.2.18 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-19:jar:1.2.19 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-20:jar:1.2.20 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-21:jar:1.2.21 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-22:jar:1.2.22 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-23:jar:1.2.23 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-24:jar:1.2.24 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-25:jar:1.2.25 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-26:jar:1.2.26 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-27:jar:1.2.27 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-28:jar:1.2.28 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-29:jar:1.2.29 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-30:jar:1.2.30 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-31:jar:1.2.31 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-32:jar:1.2.32 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-33:jar:1.2.33 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-34:jar:1.2.34 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-35:jar:1.2.35 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-36:jar:1.2.36 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-37:jar:1.2.37 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-38:jar:1.2.38 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-39:jar:1.2.39 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-40:jar:1.2.40 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-41:jar:1.2.41 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-42:jar:1.2.42 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-43:jar:1.2.43 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-44:jar:1.2.44 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-45:jar:1.2.45 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-46:jar:1.2.46 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-47:jar:1.2.47 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-48:jar:1.2.48 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-49:jar:1.2.49 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-50:jar:1.2.50 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-51:jar:1.2.51 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-52:jar:1.2.52 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-53:jar:1.2.53 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-54:jar:1.2.54 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-55:jar:1.2.55 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-56:jar:1.2.56 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-57:jar:1.2.57 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-58:jar:1.2.58 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-59:jar:1.2.59 is missing, no dependency information available
+[WARNING] The POM for com.example:lib-60:jar:1.2.60 is missing, no dependency information available
+[ERROR] Failed to execute goal org.apache.maven.plugins:maven-compiler-plugin:3.11.0:compile (default-compile) on project hookbrake: Compilation failure
+[ERROR] /repo/src/main/java/Engine.java:[212,19] incompatible types: int cannot be converted to String
+[ERROR] /repo/src/main/java/Engine.java:[248,7] cannot find symbol: variable budget
+[WARNING] /repo/src/main/java/Engine.java:[301,9] unchecked cast 1
+[WARNING] /repo/src/main/java/Engine.java:[302,9] unchecked cast 2
+[WARNING] /repo/src/main/java/Engine.java:[303,9] unchecked cast 3
+[WARNING] /repo/src/main/java/Engine.java:[304,9] unchecked cast 4
+[WARNING] /repo/src/main/java/Engine.java:[305,9] unchecked cast 5
+[WARNING] /repo/src/main/java/Engine.java:[306,9] unchecked cast 6
+[WARNING] /repo/src/main/java/Engine.java:[307,9] unchecked cast 7
+[WARNING] /repo/src/main/java/Engine.java:[308,9] unchecked cast 8
+[WARNING] /repo/src/main/java/Engine.java:[309,9] unchecked cast 9
+[WARNING] /repo/src/main/java/Engine.java:[310,9] unchecked cast 10
+[WARNING] /repo/src/main/java/Engine.java:[311,9] unchecked cast 11
+[WARNING] /repo/src/main/java/Engine.java:[312,9] unchecked cast 12
+[WARNING] /repo/src/main/java/Engine.java:[313,9] unchecked cast 13
+[WARNING] /repo/src/main/java/Engine.java:[314,9] unchecked cast 14
+[WARNING] /repo/src/main/java/Engine.java:[315,9] unchecked cast 15
+[WARNING] /repo/src/main/java/Engine.java:[316,9] unchecked cast 16
+[WARNING] /repo/src/main/java/Engine.java:[317,9] unchecked cast 17
+[WARNING] /repo/src/main/java/Engine.java:[318,9] unchecked cast 18
+[WARNING] /repo/src/main/java/Engine.java:[319,9] unchecked cast 19
+[WARNING] /repo/src/main/java/Engine.java:[320,9] unchecked cast 20
+[WARNING] /repo/src/main/java/Engine.java:[321,9] unchecked cast 21
+[WARNING] /repo/src/main/java/Engine.java:[322,9] unchecked cast 22
+[WARNING] /repo/src/main/java/Engine.java:[323,9] unchecked cast 23
+[WARNING] /repo/src/main/java/Engine.java:[324,9] unchecked cast 24
+[WARNING] /repo/src/main/java/Engine.java:[325,9] unchecked cast 25
+[WARNING] /repo/src/main/java/Engine.java:[326,9] unchecked cast 26
+[WARNING] /repo/src/main/java/Engine.java:[327,9] unchecked cast 27
+[WARNING] /repo/src/main/java/Engine.java:[328,9] unchecked cast 28
+[WARNING] /repo/src/main/java/Engine.java:[329,9] unchecked cast 29
+[WARNING] /repo/src/main/java/Engine.java:[330,9] unchecked cast 30
+[INFO] BUILD FAILURE
+[INFO] Total time:  4.812 s

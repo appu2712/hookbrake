@@ -1,0 +1,7 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "hookbrake",
+  "version": "0.5.3",
+  "displayName": "HookBrake",
+  "description": "Compacts and guards the output of the commands an agent runs."
+}

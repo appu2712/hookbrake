@@ -1,0 +1,56 @@
+============================= test session starts ==============================
+platform linux -- Python 3.10.12, pytest-9.2.0
+rootdir: /work/svc
+collected 24 items
+
+tests/test_mod01.py::test_ok_1 PASSED
+tests/test_mod02.py::test_ok_2 PASSED
+tests/test_mod03.py::test_ok_3 PASSED
+tests/test_mod04.py::test_ok_4 PASSED
+tests/test_mod05.py::test_ok_5 PASSED
+tests/test_mod06.py::test_ok_6 PASSED
+tests/test_mod07.py::test_ok_7 PASSED
+tests/test_mod08.py::test_ok_8 PASSED
+tests/test_mod09.py::test_ok_9 PASSED
+tests/test_mod10.py::test_ok_10 PASSED
+tests/test_mod11.py::test_ok_11 PASSED
+tests/test_mod12.py::test_ok_12 PASSED
+tests/test_mod13.py::test_ok_13 PASSED
+tests/test_mod14.py::test_ok_14 PASSED
+tests/test_mod15.py::test_ok_15 PASSED
+tests/test_mod16.py::test_ok_16 PASSED
+tests/test_mod17.py::test_ok_17 PASSED
+tests/test_mod18.py::test_ok_18 PASSED
+
+=================================== FAILURES ===================================
+_______________________________ test_parse_window ________________________________
+
+    def test_parse_window():
+        payload = load('window.json')
+>       assert parse(payload)['width'] == 42
+E       assert 63 == 64
+
+tests/test_window.py:24: AssertionError
+----------------------------- Captured stdout call -----------------------------
+loaded window.json with 7 keys
+
+_______________________________ test_divide_zero ________________________________
+
+    def test_divide_zero():
+        try:
+            divide(1, 0)
+        except ZeroDivisionError as exc:
+>           raise ValueError('bad input') from exc
+E           ValueError: bad input
+
+tests/test_calc.py:37: ValueError
+----------------------------- Captured stderr call -----------------------------
+Traceback (most recent call last):
+  File "/work/svc/app/calc.py", line 12, in divide
+    return a / b
+ZeroDivisionError: division by zero
+
+=========================== short test summary info ============================
+FAILED tests/test_window.py::test_parse_window - assert 63 == 64
+FAILED tests/test_calc.py::test_divide_zero - ValueError: bad input
+========================= 2 failed, 21 passed in 0.84s =========================

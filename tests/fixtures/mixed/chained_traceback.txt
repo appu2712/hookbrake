@@ -1,0 +1,17 @@
+Traceback (most recent call last):
+  File "app/ledger.py", line 88, in main
+    total = summarize(rows)
+  File "app/ledger.py", line 42, in summarize
+    raise ValueError("no rows")
+ValueError: no rows
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "app/report.py", line 12, in <module>
+    main()
+  File "app/report.py", line 9, in main
+    print(summarize(rows))
+  File "app/ledger.py", line 88, in main
+    total = summarize(rows)
+RuntimeError: report generation failed

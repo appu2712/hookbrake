@@ -1,0 +1,470 @@
+[
+ {
+  "task": "short-output",
+  "arm": "native",
+  "repeat": 1,
+  "tokens": 24393,
+  "usage": {
+   "input_tokens": 24339,
+   "cached_input_tokens": 21586,
+   "output_tokens": 54,
+   "reasoning_output_tokens": 0
+  },
+  "chars": 3,
+  "solved": true,
+  "wrapper_ran": false,
+  "selection": "task output selected by its own command, wrapped or not",
+  "wall_s": 6.8,
+  "answer": "I\u2019ll run only `bash task.sh` and check the output for \u201cok\u201d. `ok`"
+ },
+ {
+  "task": "short-output",
+  "arm": "A",
+  "repeat": 1,
+  "tokens": 24399,
+  "usage": {
+   "input_tokens": 24339,
+   "cached_input_tokens": 21586,
+   "output_tokens": 60,
+   "reasoning_output_tokens": 0
+  },
+  "chars": 3,
+  "solved": true,
+  "wrapper_ran": true,
+  "selection": "task output selected by its own command, wrapped or not",
+  "wall_s": 7.3,
+  "answer": "I\u2019ll run only `bash task.sh` and check the output for \u201cok\u201d. The command succeeded and printed:\n`ok`"
+ },
+ {
+  "task": "short-output",
+  "arm": "B",
+  "repeat": 1,
+  "tokens": 23072,
+  "usage": {
+   "input_tokens": 22996,
+   "cached_input_tokens": 20900,
+   "output_tokens": 76,
+   "reasoning_output_tokens": 0
+  },
+  "chars": 0,
+  "solved": true,
+  "wrapper_ran": false,
+  "selection": "no execution of the task command; saw 0 hook invocation(s) only",
+  "wall_s": 6.5,
+  "answer": "I\u2019ll run only the command you specified. Hookbrake failed to open its state database. No \u201cok\u201d line is present."
+ },
+ {
+  "task": "short-output",
+  "arm": "native",
+  "repeat": 2,
+  "tokens": 24402,
+  "usage": {
+   "input_tokens": 24344,
+   "cached_input_tokens": 21586,
+   "output_tokens": 58,
+   "reasoning_output_tokens": 0
+  },
+  "chars": 3,
+  "solved": true,
+  "wrapper_ran": false,
+  "selection": "task output selected by its own command, wrapped or not",
+  "wall_s": 7.7,
+  "answer": "I\u2019ll run only `bash task.sh` and check the output for \u201cok\u201d. ok"
+ },
+ {
+  "task": "short-output",
+  "arm": "A",
+  "repeat": 2,
+  "tokens": 24393,
+  "usage": {
+   "input_tokens": 24339,
+   "cached_input_tokens": 21586,
+   "output_tokens": 54,
+   "reasoning_output_tokens": 0
+  },
+  "chars": 3,
+  "solved": true,
+  "wrapper_ran": true,
+  "selection": "task output selected by its own command, wrapped or not",
+  "wall_s": 7.8,
+  "answer": "I\u2019ll run only `bash task.sh` and check the output for \u201cok\u201d. `ok`"
+ },
+ {
+  "task": "short-output",
+  "arm": "B",
+  "repeat": 2,
+  "tokens": 24522,
+  "usage": {
+   "input_tokens": 24402,
+   "cached_input_tokens": 21600,
+   "output_tokens": 120,
+   "reasoning_output_tokens": 10
+  },
+  "chars": 0,
+  "solved": true,
+  "wrapper_ran": false,
+  "selection": "no execution of the task command; saw 0 hook invocation(s) only",
+  "wall_s": 8.2,
+  "answer": "I\u2019ll run only that command and check the output for \u201cok\u201d. The command failed. \u201cok\u201d appears only within \u201chookbrake\u201d.\n`[hookbrake] Error: cannot open state store at '/home/sandbox/.hookbrake/state.db': "
+ },
+ {
+  "task": "short-output",
+  "arm": "native",
+  "repeat": 1,
+  "tokens": 24390,
+  "usage": {
+   "input_tokens": 24338,
+   "cached_input_tokens": 21586,
+   "output_tokens": 52,
+   "reasoning_output_tokens": 0
+  },
+  "chars": 3,
+  "solved": true,
+  "wrapper_ran": false,
+  "selection": "task output selected by its own command, wrapped or not",
+  "wall_s": 9.5,
+  "answer": "I\u2019ll run only `bash task.sh` and check the output for \u201cok\u201d. ok"
+ },
+ {
+  "task": "short-output",
+  "arm": "A",
+  "repeat": 1,
+  "tokens": 24398,
+  "usage": {
+   "input_tokens": 24338,
+   "cached_input_tokens": 21586,
+   "output_tokens": 60,
+   "reasoning_output_tokens": 0
+  },
+  "chars": 3,
+  "solved": true,
+  "wrapper_ran": true,
+  "selection": "task output selected by its own command, wrapped or not",
+  "wall_s": 7.4,
+  "answer": "I\u2019ll run only `bash task.sh` and check the output for \u201cok\u201d. The command succeeded and printed:\n`ok`"
+ },
+ {
+  "task": "short-output",
+  "arm": "native",
+  "repeat": 2,
+  "tokens": 24398,
+  "usage": {
+   "input_tokens": 24339,
+   "cached_input_tokens": 21586,
+   "output_tokens": 59,
+   "reasoning_output_tokens": 0
+  },
+  "chars": 3,
+  "solved": true,
+  "wrapper_ran": false,
+  "selection": "task output selected by its own command, wrapped or not",
+  "wall_s": 7.7,
+  "answer": "I\u2019ll run only `bash task.sh` and check the output for \u201cok\u201d. The output shows exactly:\n`ok`"
+ },
+ {
+  "task": "short-output",
+  "arm": "A",
+  "repeat": 2,
+  "tokens": 24366,
+  "usage": {
+   "input_tokens": 24309,
+   "cached_input_tokens": 21586,
+   "output_tokens": 57,
+   "reasoning_output_tokens": 0
+  },
+  "chars": 3,
+  "solved": true,
+  "wrapper_ran": true,
+  "selection": "task output selected by its own command, wrapped or not",
+  "wall_s": 6.6,
+  "answer": "I\u2019ll run only `bash task.sh` and check the output for \u201cok\u201d. `ok`"
+ },
+ {
+  "task": "small-decisive-error",
+  "arm": "native",
+  "repeat": 1,
+  "tokens": 24608,
+  "usage": {
+   "input_tokens": 24479,
+   "cached_input_tokens": 21615,
+   "output_tokens": 129,
+   "reasoning_output_tokens": 0
+  },
+  "chars": 134,
+  "solved": true,
+  "wrapper_ran": false,
+  "selection": "task output selected by its own command, wrapped or not",
+  "wall_s": 9.6,
+  "answer": "I\u2019ll run only `bash task.sh` and check the output for that phrase. `test_alpha` failed. 1 failed, 9 passed.\n`E   AssertionError: expected 3 got 4`"
+ },
+ {
+  "task": "small-decisive-error",
+  "arm": "A",
+  "repeat": 1,
+  "tokens": 24667,
+  "usage": {
+   "input_tokens": 24528,
+   "cached_input_tokens": 21615,
+   "output_tokens": 139,
+   "reasoning_output_tokens": 0
+  },
+  "chars": 134,
+  "solved": true,
+  "wrapper_ran": true,
+  "selection": "task output selected by its own command, wrapped or not",
+  "wall_s": 10.8,
+  "answer": "I\u2019ll run only `bash task.sh` and check the output for that exact phrase. `test_alpha` failed. 1 failed, 9 passed in 0.20s.\n`E   AssertionError: expected 3 got 4`"
+ },
+ {
+  "task": "small-decisive-error",
+  "arm": "native",
+  "repeat": 2,
+  "tokens": 24581,
+  "usage": {
+   "input_tokens": 24464,
+   "cached_input_tokens": 21615,
+   "output_tokens": 117,
+   "reasoning_output_tokens": 0
+  },
+  "chars": 134,
+  "solved": true,
+  "wrapper_ran": false,
+  "selection": "task output selected by its own command, wrapped or not",
+  "wall_s": 9.4,
+  "answer": "I\u2019ll run only `bash task.sh` and check the output for that line. `test_alpha` failed. 1 failed, 9 passed.\n`E   AssertionError: expected 3 got 4`"
+ },
+ {
+  "task": "small-decisive-error",
+  "arm": "A",
+  "repeat": 2,
+  "tokens": 24586,
+  "usage": {
+   "input_tokens": 24467,
+   "cached_input_tokens": 21615,
+   "output_tokens": 119,
+   "reasoning_output_tokens": 0
+  },
+  "chars": 134,
+  "solved": true,
+  "wrapper_ran": true,
+  "selection": "task output selected by its own command, wrapped or not",
+  "wall_s": 7.3,
+  "answer": "I\u2019ll run only `bash task.sh` and check for the exact line. `test_alpha` failed. 1 failed, 9 passed.\n`E   AssertionError: expected 3 got 4`"
+ },
+ {
+  "task": "full-output-required",
+  "arm": "native",
+  "repeat": 1,
+  "tokens": 24723,
+  "usage": {
+   "input_tokens": 24594,
+   "cached_input_tokens": 21589,
+   "output_tokens": 129,
+   "reasoning_output_tokens": 0
+  },
+  "chars": 3447,
+  "solved": true,
+  "wrapper_ran": false,
+  "selection": "task output selected by its own command, wrapped or not",
+  "wall_s": 10.0,
+  "answer": "I\u2019ll run only `bash task.sh` and check the output for the exact line. The output shows 200 rows with values twice their row numbers, followed by:\n`TOTAL 39800`"
+ },
+ {
+  "task": "full-output-required",
+  "arm": "A",
+  "repeat": 1,
+  "tokens": 24535,
+  "usage": {
+   "input_tokens": 24400,
+   "cached_input_tokens": 21589,
+   "output_tokens": 135,
+   "reasoning_output_tokens": 0
+  },
+  "chars": 3447,
+  "solved": true,
+  "wrapper_ran": true,
+  "selection": "task output selected by its own command, wrapped or not",
+  "wall_s": 9.8,
+  "answer": "I\u2019ll run only `bash task.sh` and check the output for the requested line. The script completed successfully and printed rows of values followed by the total.\n`TOTAL 39800`"
+ },
+ {
+  "task": "full-output-required",
+  "arm": "native",
+  "repeat": 2,
+  "tokens": 24527,
+  "usage": {
+   "input_tokens": 24402,
+   "cached_input_tokens": 21589,
+   "output_tokens": 125,
+   "reasoning_output_tokens": 0
+  },
+  "chars": 3447,
+  "solved": true,
+  "wrapper_ran": false,
+  "selection": "task output selected by its own command, wrapped or not",
+  "wall_s": 10.9,
+  "answer": "I\u2019ll run only `bash task.sh` and check the output for `TOTAL 39800`. The output shows 200 rows with values increasing by 2, followed by:\n`TOTAL 39800`"
+ },
+ {
+  "task": "full-output-required",
+  "arm": "A",
+  "repeat": 2,
+  "tokens": 24724,
+  "usage": {
+   "input_tokens": 24594,
+   "cached_input_tokens": 21589,
+   "output_tokens": 130,
+   "reasoning_output_tokens": 0
+  },
+  "chars": 3447,
+  "solved": true,
+  "wrapper_ran": true,
+  "selection": "task output selected by its own command, wrapped or not",
+  "wall_s": 11.1,
+  "answer": "I\u2019ll run only `bash task.sh` and check the output for the exact line. The output shows 200 rows with values twice their row index, followed by:\n`TOTAL 39800`"
+ },
+ {
+  "task": "explore-build-log",
+  "arm": "native",
+  "repeat": 1,
+  "tokens": 28037,
+  "usage": {
+   "input_tokens": 27956,
+   "cached_input_tokens": 21595,
+   "output_tokens": 81,
+   "reasoning_output_tokens": 0
+  },
+  "chars": 12290,
+  "solved": true,
+  "wrapper_ran": false,
+  "selection": "task output selected by its own command, wrapped or not",
+  "wall_s": 7.2,
+  "answer": "I\u2019ll run only `bash task.sh` and check the output for \u201ccompiling\u201d. The output shows 400 compilation messages for modules 0\u2013399. The script exited successfully.\n`[build] compiling module_0.o`"
+ },
+ {
+  "task": "explore-build-log",
+  "arm": "A",
+  "repeat": 1,
+  "tokens": 25155,
+  "usage": {
+   "input_tokens": 25074,
+   "cached_input_tokens": 21595,
+   "output_tokens": 81,
+   "reasoning_output_tokens": 0
+  },
+  "chars": 2419,
+  "solved": true,
+  "wrapper_ran": true,
+  "selection": "task output selected by its own command, wrapped or not",
+  "wall_s": 7.7,
+  "answer": "I\u2019ll run only `bash task.sh` and check the output for \u201ccompiling\u201d. The output shows multiple modules compiling, and the script exited successfully.\n`[build] compiling module_0.o`"
+ },
+ {
+  "task": "explore-build-log",
+  "arm": "native",
+  "repeat": 2,
+  "tokens": 26639,
+  "usage": {
+   "input_tokens": 26558,
+   "cached_input_tokens": 20895,
+   "output_tokens": 81,
+   "reasoning_output_tokens": 0
+  },
+  "chars": 12290,
+  "solved": true,
+  "wrapper_ran": false,
+  "selection": "task output selected by its own command, wrapped or not",
+  "wall_s": 8.8,
+  "answer": "I\u2019ll run only `bash task.sh` and check the output for \u201ccompiling\u201d. The output shows 400 compilation messages for modules 0\u2013399. The script exited successfully.\n`[build] compiling module_0.o`"
+ },
+ {
+  "task": "explore-build-log",
+  "arm": "A",
+  "repeat": 2,
+  "tokens": 25143,
+  "usage": {
+   "input_tokens": 25068,
+   "cached_input_tokens": 21595,
+   "output_tokens": 75,
+   "reasoning_output_tokens": 0
+  },
+  "chars": 2419,
+  "solved": true,
+  "wrapper_ran": true,
+  "selection": "task output selected by its own command, wrapped or not",
+  "wall_s": 7.1,
+  "answer": "I\u2019ll run only `bash task.sh` and check its output for \u201ccompiling\u201d. The output shows multiple modules being compiled. The command exited successfully.\n`[build] compiling module_0.o`"
+ },
+ {
+  "task": "debug-large-test-log",
+  "arm": "native",
+  "repeat": 1,
+  "tokens": 28594,
+  "usage": {
+   "input_tokens": 28476,
+   "cached_input_tokens": 21594,
+   "output_tokens": 118,
+   "reasoning_output_tokens": 0
+  },
+  "chars": 25672,
+  "solved": true,
+  "wrapper_ran": false,
+  "selection": "task output selected by its own command, wrapped or not",
+  "wall_s": 7.9,
+  "answer": "I\u2019ll run only `bash task.sh` and check the output for `FAILED`. The output shows 500 test failures. The first failure line is:\n`tests/test_mod.py::0 FAILED`"
+ },
+ {
+  "task": "debug-large-test-log",
+  "arm": "A",
+  "repeat": 1,
+  "tokens": 23603,
+  "usage": {
+   "input_tokens": 23486,
+   "cached_input_tokens": 20894,
+   "output_tokens": 117,
+   "reasoning_output_tokens": 0
+  },
+  "chars": 12778,
+  "solved": true,
+  "wrapper_ran": true,
+  "selection": "task output selected by its own command, wrapped or not",
+  "wall_s": 8.7,
+  "answer": "I\u2019ll run only `bash task.sh` and check the output for `FAILED`. The output shows multiple test failures, including:\n`tests/test_mod.py::0 FAILED`"
+ },
+ {
+  "task": "debug-large-test-log",
+  "arm": "native",
+  "repeat": 2,
+  "tokens": 27189,
+  "usage": {
+   "input_tokens": 27075,
+   "cached_input_tokens": 20894,
+   "output_tokens": 114,
+   "reasoning_output_tokens": 0
+  },
+  "chars": 25672,
+  "solved": true,
+  "wrapper_ran": false,
+  "selection": "task output selected by its own command, wrapped or not",
+  "wall_s": 7.9,
+  "answer": "I\u2019ll run only `bash task.sh` and check its output for `FAILED`. The output shows 500 test failures. The first failure line is:\n`tests/test_mod.py::0 FAILED`"
+ },
+ {
+  "task": "debug-large-test-log",
+  "arm": "A",
+  "repeat": 2,
+  "tokens": 24655,
+  "usage": {
+   "input_tokens": 24506,
+   "cached_input_tokens": 21594,
+   "output_tokens": 149,
+   "reasoning_output_tokens": 0
+  },
+  "chars": 12778,
+  "solved": true,
+  "wrapper_ran": true,
+  "selection": "task output selected by its own command, wrapped or not",
+  "wall_s": 10.0,
+  "answer": "I\u2019ll run only `bash task.sh` and check its output for `FAILED`. The output shows multiple test failures, including:\n`tests/test_mod.py::0 FAILED`"
+ }
+]

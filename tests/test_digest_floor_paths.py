@@ -132,7 +132,7 @@ class LatencySwitch(unittest.TestCase):
         _hook(self.home, _post("ok\n", str(self.cwd)))
         log = self.home / "latency.log"
         self.assertTrue(log.exists())
-        self.assertTrue(log.read_text(encoding="utf-8").strip())
+        self.assertTrue(log.read_text(encoding='utf-8').strip())
 
     def test_feature_is_listed_as_a_switch_not_a_command(self):
         from hookbrake.configui import features_table

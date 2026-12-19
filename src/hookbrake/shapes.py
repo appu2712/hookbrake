@@ -1,99 +1,111 @@
-"""Content-type compaction for structured tool output: JSON, diffs and aligned tables.
+"""Content-type candidate generation for structured tool output: JSON, diffs and aligned tables.
 
 A test log is not the only oversized output an agent sees. This module keeps the part an agent acts on
 (changed lines, the interesting fields, the first rows) and replaces the bulk with one annotated elision
 line, so the model knows what is missing and how much.
 
-Nothing here decides on its own that a replacement is worth it: every shape is gated on a local token
-estimate and returns None when the result is not smaller, and the compactor's own token gate runs again on
-the whole output. Unparseable input returns None (fail closed, original text kept).
+This module only *generates* candidates. Whether a candidate is admissible is decided in `candidate.py`, on
+the complete rendered payload, by the centralised controller; a shape that returned None because its own
+heuristic said "not smaller" would be making an admission decision here, which the fourth directive (section 1)
+separates out. Unparseable input returns None (fail closed, original text kept).
 """
 
 from __future__ import annotations
 
 import json
+import math
+
 import re
 from typing import Any, List, Optional, Tuple
 
-from .tokens import estimate_tokens
-
-_JSON_MAX_ITEMS = 40
-_JSON_HEAD = 24
-_JSON_TAIL = 4
-_JSON_STR_MAX = 400
-_JSON_DEPTH = 6
 
 _DIFF_CONTEXT_EDGE = 2
-_TABLE_MIN_ROWS = 30
-_TABLE_HEAD = 12
-_TABLE_TAIL = 6
-
-# A row that mentions trouble is never dropped: if one hides in the middle of a table, that table is left alone.
-_TROUBLE = re.compile(
-    r"error|fail|warn|exception|traceback|panic|fatal|denied|refused|timeout|timed out|crash|backoff|"
-    r"unhealthy|notready|pending|evicted|oom|degraded|restart",
-    re.IGNORECASE,
-)
-# Log lines can look like a table (a timestamp, a level and a message line up). Those belong to the log path,
-# which pins failures and hints at the raw log, so a block that is mostly log lines is never table-elided.
-_LOGLINE = re.compile(
-    r"^\s*(?:\[?\d{4}-\d{2}-\d{2}|\[?\d{2}:\d{2}:\d{2}|\[?\d{1,2}/\d{1,2}/\d{2,4}|\[?\d{4}/\d{2}/\d{2})"
-)
-_COLUMNS = re.compile(r"\S\s{2,}\S")
 
 
 def _elision(n: int, what: str) -> str:
     return "... [hookbrake: {:,} {} elided] ...".format(n, what)
 
 
-def _json_value(value: Any, depth: int = 0) -> Any:
-    """Copy of a JSON value with the bulk replaced by annotated strings (the result stays valid JSON)."""
-    if isinstance(value, str):
-        if len(value) > _JSON_STR_MAX:
-            keep = _JSON_STR_MAX // 2
-            return (
-                value[:keep]
-                + f" ... [hookbrake: {len(value) - 2 * keep:,} chars elided] ... "
-                + value[-keep:]
-            )
-        return value
-    if depth >= _JSON_DEPTH:
-        if isinstance(value, dict):
-            return f"... [hookbrake: object with {len(value)} keys elided] ..."
-        if isinstance(value, list):
-            return f"... [hookbrake: list of {len(value)} items elided] ..."
-        return value
-    if isinstance(value, list):
-        if len(value) > _JSON_MAX_ITEMS:
-            head = [_json_value(v, depth + 1) for v in value[:_JSON_HEAD]]
-            tail = [_json_value(v, depth + 1) for v in value[-_JSON_TAIL:]]
-            middle = len(value) - _JSON_HEAD - _JSON_TAIL
-            return head + [f"... [hookbrake: {middle:,} more items elided] ..."] + tail
-        return [_json_value(v, depth + 1) for v in value]
-    if isinstance(value, dict):
-        return {k: _json_value(v, depth + 1) for k, v in value.items()}
+def _no_duplicate_keys(pairs):
+    """object_pairs_hook that refuses duplicate keys instead of silently keeping the last one."""
+    seen = set()
+    for k, _ in pairs:
+        if k in seen:
+            raise ValueError(f"duplicate key {k!r}")
+        seen.add(k)
+    return dict(pairs)
+
+
+def _no_nonfinite(name):
+    raise ValueError(f"non-finite number {name}")
+
+
+def _finite_lexeme(value: str) -> str:
+    """Keep the numeric lexeme exactly as written; use float only to reject out-of-range magnitudes.
+
+    `1e400` is valid JSON. Refusing it is HookBrake's policy, not the standard's, and the policy is kept so
+    behaviour does not change silently; the point here is that the check never rewrites the number it checks.
+    """
+    try:
+        finite = math.isfinite(float(value))
+    except (OverflowError, ValueError):
+        raise ValueError("number outside supported finite range")
+    if not finite:
+        raise ValueError("number outside supported finite range")
     return value
 
 
 def compact_json(text: str) -> Optional[str]:
-    """Shrink a large JSON document, keeping every key and the first and last items of a long list."""
-    stripped = text.strip()
+    """Shrink a large JSON document by removing insignificant whitespace, and nothing else.
+
+    Every key, item and value survives (audit finding C12), and so does every lexical detail: `1.5000` stays
+    `1.5000`, `1e-7` stays `1e-7`, `-0` stays `-0`, `"\u0041"` stays `"\u0041"`. The previous implementation
+    parsed and re-serialised, which rewrote all four of those and changed the exact evidence an agent may be
+    debugging. Parsing is now used only to validate; the output is built from the original characters, with
+    whitespace outside strings dropped and everything inside a string left untouched.
+
+    Duplicate keys and NaN/Infinity are still refused rather than rewritten (C13, C14).
+    """
+    stripped = text.strip(" \t\r\n")
     if not stripped or stripped[0] not in "{[":
         return None
     try:
-        data = json.loads(stripped)
+        parsed = json.loads(
+            stripped,
+            object_pairs_hook=_no_duplicate_keys,
+            parse_constant=_no_nonfinite,
+            parse_float=_finite_lexeme,
+            parse_int=str,
+        )
     except (ValueError, RecursionError):
         return None
-    if not isinstance(data, (dict, list)):
+    if not isinstance(parsed, (dict, list)):
         return None
-    reduced = _json_value(data)
-    if reduced == data:
+
+    out_parts: List[str] = []
+    in_string = False
+    escaped = False
+    for ch in stripped:
+        if in_string:
+            out_parts.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+        elif ch == '"':
+            in_string = True
+            out_parts.append(ch)
+        elif ch not in " \t\r\n":
+            out_parts.append(ch)
+    out = "".join(out_parts)
+    if out == text:
         return None
-    try:
-        out = json.dumps(reduced, indent=2 if "\n" in stripped else None, ensure_ascii=False)
-    except (TypeError, ValueError):
-        return None
-    return out if estimate_tokens(out) < estimate_tokens(text) else None
+    # Candidate generation only: any document that came out lexically identical but shorter is a candidate. The
+    # profitability decision belongs to the controller (`candidate.admission_basis`), which sees the complete
+    # payload and records the basis it used.
+    return out
 
 
 def compact_diff(text: str) -> Optional[str]:
@@ -122,71 +134,68 @@ def compact_diff(text: str) -> Optional[str]:
         run.append(line)
     flush_run()
     result = "\n".join(out)
-    if result == text:
+    if result == text or len(result) >= len(text):
         return None
-    return result if estimate_tokens(result) < estimate_tokens(text) else None
+    return result
 
 
 def compact_table(text: str) -> Optional[str]:
-    """Keep the header, the first rows and the last rows of a long aligned table; elide the middle rows.
+    """Aligned tables are data, so no row is ever dropped.
 
-    A block only counts as a table when its rows line up: at least two cells split on two-or-more spaces, and
-    almost every row in the block has the same number of cells. That keeps ordinary log lines out.
+    Middle-row elision cannot tell a decisive record from filler, and the trouble-word guard only catches rows
+    that happen to use a known word (audit finding C15). Table compaction is declined: the text is returned
+    untouched so the model sees every row.
     """
-    lines = text.splitlines()
-    out: List[str] = []
-    i = 0
-    changed = False
-    while i < len(lines):
-        if not _COLUMNS.search(lines[i]):
-            out.append(lines[i])
-            i += 1
-            continue
-        j = i
-        while j < len(lines) and _COLUMNS.search(lines[j]):
-            j += 1
-        block = lines[i:j]
-        cells = [[c for c in re.split(r"\s{2,}", row.strip()) if c] for row in block]
-        widths = [len(c) for c in cells]
-        width = max(set(widths), key=widths.count)  # the usual column count; a header may differ by one
-        aligned = sum(1 for w in widths if w == width)
-        loglines = sum(1 for row in block if _LOGLINE.match(row))
-        if (
-            len(block) >= _TABLE_MIN_ROWS
-            and width >= 2
-            and aligned >= 0.9 * len(block)
-            and loglines < 0.3 * len(block)
-        ):
-            middle = block[_TABLE_HEAD : len(block) - _TABLE_TAIL]
-            if middle and not any(_TROUBLE.search(row) for row in middle):
-                out.extend(block[:_TABLE_HEAD])
-                out.append(_elision(len(middle), "table rows"))
-                out.extend(block[len(block) - _TABLE_TAIL :])
-                changed = True
-                i = j
-                continue
-        out.extend(block)
-        i = j
-    if not changed:
+    return None
+
+
+# What each shape keeps. A lexical rewrite proves its own preservation (identical lexemes); a diff keeps every
+# changed line but elides context, so it is only recoverable through the artifact the compactor writes.
+SHAPE_PRESERVATION = {"json": "lexical-lossless", "diff": "lossy", "table": "lossy",
+                      "diagnostics": "diagnostic-facts"}
+
+def compact_diagnostics(text: str) -> Optional[str]:
+    """Extract diagnostic events and render the most compact complete view (fourth directive, section 6).
+
+    Generation only, like every other shape: the controller decides whether the result pays. An unknown format returns
+    None so the native output survives untouched.
+    """
+    from .diagnostics import candidates, facts_preserved
+
+    # Only fact-complete candidates may replace the output. The index view is deliberately not one of them: it points
+    # at detail it does not carry, which is only safe once the artifact retrieval of section 8 exists alongside it.
+    complete = [(name, rendered) for name, rendered in candidates(text)
+                if name not in ("native", "diagnostics-indexed") and facts_preserved(text, rendered)[0]]
+    if not complete:
         return None
-    result = "\n".join(out)
-    return result if estimate_tokens(result) < estimate_tokens(text) else None
+    best = min(complete, key=lambda c: len(c[1]))[1]
+    return best if len(best) < len(text) else None
 
 
 _SHAPES: Tuple[Tuple[str, Any], ...] = (
     ("json", compact_json),
     ("diff", compact_diff),
+    ("diagnostics", compact_diagnostics),
     ("table", compact_table),
 )
 
 
 def compact_shape(text: str) -> Optional[Tuple[str, str]]:
-    """First shape that parses this text and shrinks it on the token estimate: (new_text, strategy_name)."""
+    """First shape that parses this text and produces a shorter document: (candidate_text, strategy_name).
+
+    Generation only. The caller may pass the candidate on to the controller, which decides whether emitting it
+    pays; a shape no longer vetoes its own candidate on a heuristic token count.
+    """
     for name, fn in _SHAPES:
         try:
             out = fn(text)
         except Exception:  # noqa: BLE001 - a shape bug must never cost the original output
             continue
-        if out is not None and estimate_tokens(out) < estimate_tokens(text):
+        if out is not None and len(out) < len(text):
             return out, name
     return None
+
+
+def shape_preservation(name: str) -> str:
+    """How much of the original a shape's candidate provably keeps."""
+    return SHAPE_PRESERVATION.get(name, "lossy")

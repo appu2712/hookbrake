@@ -1,0 +1,14 @@
+$ pytest -q
+.................F........
+=================================== FAILURES ===================================
+_______________________ test_reconcile _______________________
+    def test_reconcile():
+>       assert ledger.total() == expected
+E       assert 4100 == 4200
+tests/test_reconcile.py:31: AssertionError
+_______________________ test_rollup _________________________
+    def test_rollup():
+        rows = ledger.rows()
+>       raise KeyError('total')
+tests/test_rollup.py:18: KeyError
+Traceback (most recent call last):

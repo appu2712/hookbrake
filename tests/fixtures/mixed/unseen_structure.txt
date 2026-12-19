@@ -1,0 +1,6 @@
+$ deno check src/api.ts && bazel build //... && npm test
+error: TS2322 [ERROR]: Type 'string' is not assignable to type 'number'.
+    at file:///home/dev/app/src/api.ts:12:5
+Bazel: ERROR: /home/dev/app/BUILD:18:11: Compiling src/api.ts failed: (Exit 1)
+npm ERR! code ELIFECYCLE
+npm ERR! errno 1

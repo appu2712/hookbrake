@@ -134,7 +134,7 @@ class RetrieveCliTests(Base):
 
     def test_retrieve_prints_original(self):
         handle = self._compact()
-        r = _run_cli(["retrieve", handle], self.home)
+        r = _run_cli(["retrieve", handle, "--full"], self.home)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout, LOG)
 
@@ -148,7 +148,7 @@ class RetrieveCliTests(Base):
         out = self.dir / "restored.log"
         r2 = _run_cli(["retrieve", handle, "--out", str(out)], self.home)
         self.assertEqual(r2.returncode, 0, r2.stderr)
-        self.assertEqual(out.read_text(encoding="utf-8").replace("\r\n", "\n"), LOG)
+        self.assertEqual(out.read_text(encoding='utf-8').replace("\r\n", "\n"), LOG)
         if sys.platform != "win32":
             # Windows has no POSIX mode bits: the file reports 0o666 whatever we ask for.
             self.assertEqual(stat.S_IMODE(out.stat().st_mode), 0o600)
@@ -170,33 +170,46 @@ class HookPathTests(Base):
         note = payload["additionalContext"]
         self.assertIn("hookbrake retrieve hb-", note)
         handle = note.split("hookbrake retrieve ")[-1].strip().rstrip(".")
-        got = _run_cli(["retrieve", handle], self.home)
+        # Bounded by default since D1: a whole-document assertion is the operator export.
+        got = _run_cli(["retrieve", handle, "--full"], self.home)
         self.assertEqual(got.stdout, LOG)
 
     def test_shapes_switch_off_by_disable_env(self):
+        """A machine-readable payload is compacted lexically when shapes are on, and untouched when they are off.
+
+        The observable changed with the machine-readable guard: the payload is no longer handed to the log path, so
+        there is no footer marker and no retrieve handle. What is asserted now is stronger - the replaced output must
+        parse as JSON and hold every value of the original.
+        """
         self.cfg("compact_shapes = true\n")
         doc = json.dumps({"items": [{"i": i, "blob": "x" * 300} for i in range(200)]}, indent=2)
         on = _hook(_post(doc, "s-json"), self.home)
-        self.assertIn("(json)", on.stdout)
+        replaced = json.loads(on.stdout)["hookSpecificOutput"]["updatedToolOutput"]
+        self.assertEqual(json.loads(replaced), json.loads(doc), "every value must survive")
+        self.assertLess(len(replaced), len(doc))
+        self.assertNotIn("[hookbrake:", replaced, "a footer would make the document unparseable")
         off = _hook(_post(doc, "s-json2"), self.home, {"HOOKBRAKE_DISABLE": "shapes"})
-        self.assertNotIn("(json)", off.stdout)
-        self.assertNotEqual(on.stdout, "")
+        self.assertEqual(off.stdout.strip(), "", "with shapes disabled nothing is replaced")
 
 
 class ShapeTests(unittest.TestCase):
-    def test_json_stays_valid_and_keeps_keys(self):
+    def test_json_is_whitespace_only_and_keeps_every_item(self):
+        """Phase A: JSON compaction may not drop data. Every item survives (audit finding C12), and the
+        shrink comes from insignificant whitespace alone."""
         doc = json.dumps({"items": [{"id": i, "note": "y" * 500} for i in range(300)]}, indent=2)
         out = compact_json(doc)
         parsed = json.loads(out)
-        self.assertIn("items", parsed)
-        self.assertLess(len(parsed["items"]), 300)
-        self.assertTrue(any("elided" in str(x) for x in parsed["items"]))
+        self.assertEqual(parsed, json.loads(doc))
+        self.assertEqual(len(parsed["items"]), 300)
         self.assertLess(estimate_tokens(out), estimate_tokens(doc))
 
     def test_json_unparseable_returns_none(self):
         self.assertIsNone(compact_json('{"a": 1,}'))
         self.assertIsNone(compact_json("not json at all"))
-        self.assertIsNone(compact_json("[1, 2, 3]"))
+
+    def test_json_generation_is_not_admission(self):
+        """The shape generates a candidate even for a tiny document; admission belongs to the controller."""
+        self.assertEqual(compact_json("[1, 2, 3]"), "[1,2,3]")
 
     def test_diff_keeps_changes_and_elides_context(self):
         diff = "diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n@@ -1,80 +1,81 @@\n"
@@ -207,12 +220,10 @@ class ShapeTests(unittest.TestCase):
         self.assertIn("unchanged diff lines elided", out)
         self.assertNotIn("ctx-20", out)
 
-    def test_table_elides_middle_rows(self):
+    def test_table_is_never_row_elided(self):
+        """Phase A: aligned tables are data, so no row is dropped (audit finding C15)."""
         table = "NAME          STATUS    AGE\n" + "".join(f"pod-{i:<10} Running   {i}d\n" for i in range(80))
-        out = compact_table(table)
-        self.assertIn("NAME", out)
-        self.assertIn("table rows elided", out)
-        self.assertIn("pod-79", out)
+        self.assertIsNone(compact_table(table))
 
     def test_table_declines_when_a_trouble_row_would_be_dropped(self):
         rows = [f"pod-{i:<10} Running   {i}d" for i in range(40)]
@@ -314,10 +325,16 @@ class CrossFeatureTests(Base):
         r = _hook(_post(doc), self.home)
         self.assertEqual(r.returncode, 0, r.stderr)
         payload = json.loads(r.stdout)["hookSpecificOutput"]
-        self.assertIn("hookbrake retrieve hb-", payload["additionalContext"])
-        handle = payload["additionalContext"].split("hookbrake retrieve ")[-1].split()[0].rstrip(".")
-        got = _run_cli(["retrieve", handle], self.home)
-        self.assertEqual(got.stdout, doc)
+        # A JSON payload is replaced with valid, value-identical JSON: nothing is lost, so no handle is issued.
+        self.assertEqual(json.loads(payload["updatedToolOutput"]), json.loads(doc))
+        # Retrieval still works on a payload that genuinely needs it: a log, where the raw text is recoverable.
+        log_run = _hook(_post(LOG, "s-log"), self.home)
+        log_payload = json.loads(log_run.stdout)["hookSpecificOutput"]
+        self.assertIn("hookbrake retrieve hb-", log_payload["additionalContext"])
+        handle = log_payload["additionalContext"].split("hookbrake retrieve ")[-1].split()[0].rstrip(".")
+        # Bounded by default since D1: a whole-document assertion is the operator export.
+        got = _run_cli(["retrieve", handle, "--full"], self.home)
+        self.assertEqual(got.stdout, LOG)
         # a second, unrelated feature still behaves
         pre = {"hook_event_name": "PreToolUse", "session_id": "s2", "tool_name": "Bash",
                "tool_input": {"command": "rm -rf /"}, "cwd": "."}

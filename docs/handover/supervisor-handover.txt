@@ -1,0 +1,250 @@
+HOOKBRAKE - SUPERVISOR HANDOVER PACKAGE
+Prepared 15 December 2026
+
+Repository:   local branch directive6/p01, tip of that branch when this package was written. Figures are
+              quoted from `git log` and `git diff --stat` against the baseline and move by a line or two as
+              documentation is edited; those two commands are authoritative, not this text.
+Baseline:     bf55aa8c37cc9f637d27f5382a3ab8cdaaa6ba69, restored from a Drive bundle and verified
+Platform:     Linux, Python 3.10.12. Windows and macOS have NOT been exercised.
+Distribution: every version was zipped to Google Drive, downloaded back and hash-verified before any run used it.
+              Nothing has been pushed to a remote. There is no pull request.
+
+ONE-LINE POSITION ON THE NUMBERS
+No number in this package is a provider token measurement. Every figure is local characters, a local tokenizer
+count, or an mcpcost characters/4 estimate. No live host has measured anything in this work, so there is no
+session cost, no per-solve cost, no provider token component and no confidence interval anywhere in it.
+
+
+====================================================================================================
+PART 1 - DELIVERABLES CHECKLIST
+Each item is marked PRESENT, PARTIAL or ABSENT, with what exists, where it is, and why when it does not.
+====================================================================================================
+
+1. SOURCE DIFF - PARTIAL
+   What exists: 29 local commits on branch directive6/p01 since the pinned baseline, 63 files changed,
+   about 11,230 insertions and 54 deletions (the exact count moves as documentation is edited). `git diff bf55aa8..HEAD` is the complete diff; `git log --oneline
+   bf55aa8..HEAD` is the commit list. Intentional deviations from the directive are recorded per phase in
+   docs/audit/ (p01-evidence.md, p09-mediation.md, p11-result.md, p12-threat-model.md).
+   What is absent: a remote branch or pull request for review, because no GitHub credential survived the
+   sandbox reset and pushing was ruled out. The diff is reviewable locally and from the Drive zips only.
+
+2. MIGRATION NOTES - ABSENT
+   What exists: the config surface itself - 52 keys with defaults, `hookbrake config list/get/set`,
+   presets (minimal, strict), and the generated config-key inventory in docs/audit/p12-feature-matrix.md
+   with a per-key test column.
+   Why absent: no user-facing upgrade or migration document exists, and no config schema version is
+   defined. That is P14 work (user-facing documentation draft, configuration migration and rollback),
+   which is not started. An operator upgrading an existing install would have to read the inventory.
+
+3. COMPLETE TEST RESULTS WITH COUNTS - PRESENT
+   1700 passed, 2 skipped, 5,357 subtests passed, 85 seconds, Python 3.10.12 on Linux.
+   Command: python -m pytest -q   (from the repository root, in the project venv)
+   Baseline for comparison, at the pin: 1,554 passed.
+   The 2 skips are fixture-conditional, not platform-conditional, and both are named by pytest -rs:
+   tests/test_digest_size_floor.py:156 (the fixture did not cross the ratio guard) and
+   tests/test_failing_files_inventory.py:293 (optional: set HOOKBRAKE_REAL_PYTEST_LOG to a large real
+   pytest log). No test run exists on Windows or macOS at all, so a figure for either would be an
+   invention.
+
+4. HOST CAPABILITY EVIDENCE - PARTIAL
+   What exists: src/hookbrake/capabilities.py holds the capability matrix - 5 hosts (claude, codex,
+   gemini, cursor, antigravity) against 4 capabilities each, with a status (present / absent /
+   not-yet-investigated) and an evidence level (documented / fixture-verified / live-verified).
+   Current state: 4 documented per host; 0 fixture-verified; 0 live-verified. `live_verified()` returns
+   an empty tuple, which is the honest summary: nothing in this matrix has been confirmed on a live host.
+   Cursor (4 of 4) and Antigravity (4 of 4) are not-yet-investigated; Gemini has 1 not-yet-investigated;
+   Codex has 1 absent capability (result replacement).
+   Recorded distinction: Cursor's `modified_output` and Grok Build's `updatedToolOutput` are different
+   channels, and Claude's `updatedToolOutput` remains unverified. No claim spans the three.
+
+5. BENCHMARK MANIFEST - PRESENT, NOT RUN
+   docs/audit/pilot-manifest.json. It fixes 5 arms (A native, B inert hooks, C wrapper without
+   optimisation, D existing compaction, E adaptive architecture), 3 repeats per arm, interleaved and
+   rotated order, task families debugging / repository-exploration / negative-control, the pinned host
+   (codex-cli 0.177.4), and a prohibited list (no quoting local payload compression as session savings,
+   no borrowing one provider's tokenizer as evidence about another, no arm run before the manifest is
+   filled in).
+   Its own status field reads: "not run: no authenticated usage has been spent".
+
+6. RAW SANITIZED PER-RUN METRICS - ABSENT
+   Why absent: there is no live run, so there are no per-run sessions to sanitize. What does exist is
+   local per-fixture character data: `python tools/measure_strategies.py --json` and
+   `python tools/p11_eval.py --split dev|holdout|cohort2 --json`. Those are counts of payloads, not of
+   sessions, and they are labelled as such in their own output.
+
+7. ANALYSIS SCRIPT - PRESENT
+   tools/ : p01_measure.py, measure_strategies.py, p11_eval.py, build_p12_features.py,
+   build_p12_matrix.py, make_holdout_cohort.py, calibrate_tokenizer_error.py,
+   measure_tokenizer_error.py, measure_repoindex.py, run_bench.py, reproduce_directive_defects.py.
+   Each prints its own measure and refuses to call a local count a provider count.
+
+8. CONFIDENCE INTERVALS - ABSENT
+   Why absent: no live measurement exists, so there is no sample to place an interval on. P13
+   (claim-grade benchmark with cost per solve, quality and provider token components) is not started and
+   is blocked on host access. The tokenizer calibration work reports point estimates and per-class error
+   bands locally; those are error bands on a tokenizer estimate, not provider confidence intervals.
+
+9. TASK QUALITY OUTCOMES - ABSENT
+   Why absent: same reason. Graders exist (src/hookbrake/bench_tasks.py, `score`), the tasks are
+   materialised from fixtures, and no arm has ever been run, so there is no quality outcome to report.
+
+10. SECURITY REGRESSION REPORT - PRESENT
+    docs/audit/p12-threat-model.md: 18 controls, each with the threat it answers, the expected behaviour,
+    the tests that hold it, and its remaining limitation; plus an explicit section on what the report does
+    not claim. Security tests in the suite cover the command firewall, extended firewall, protected paths,
+    redaction (including across compaction thresholds and in the MCP surface), injection and secret scans,
+    the loop breaker, session caps and budgets, artifact-store scoping, retrieval bounds, package check,
+    MCP server behaviour and the edit/write guard.
+    Known gaps stated there: the redactor's coverage is by format, the action log is tamper-evident rather
+    than tamper-proof, and no control has been exercised against a live host.
+
+11. KNOWN LIMITATIONS - PRESENT
+    docs/audit/unresolved-risk-register.md (inherited from the pin), plus the limitation sections of
+    p11-result.md, p11-holdout2-result.md, p09-mediation.md, p12-threat-model.md and the holes named in
+    the P12 matrix. Part 2 of this package lists the current ones in one place.
+
+12. ROLLBACK PROCEDURE - ABSENT
+    Why absent: nothing has been shipped, so there is no installed state to roll back, and no written
+    procedure exists. What exists as raw material: feature kill switches (every optimisation is off by
+    default; `controller_enabled` defaults to false), installer removal of hooks, `hookbrake config`
+    presets, and the artifact store under the user's home. Writing the procedure is P14 work and should
+    not be improvised from this package.
+
+
+====================================================================================================
+PART 2 - CONSOLIDATED STATE OF THE DAY
+====================================================================================================
+
+PHASE STATES AND GATES
+  P00 baseline freeze and source reconciliation ........ done; gate met (baseline pinned and verified)
+  P01 correctness, passthrough, accounting ............. closed on Linux; gate met on Linux only,
+                                                         Windows/macOS BLOCKED, not claimed
+  P02 measurement instrument ........................... tool built (tools/p01_measure.py); gate NOT MET,
+                                                         no live host has run it
+  P03 competitive research ............................. register done; evidence columns lead; the
+                                                         COMPETITOR arm is UNSUPPORTED-by-construction;
+                                                         licence is a reuse gate, not a research finding
+  P04 information model, artifacts, verifier ........... verifier ready, bounded retrieval wired; gate
+                                                         UNCLAIMED (verified locally only)
+  P05 multi-candidate compression, diagnostics ......... verifier ready; emission deliberately not wired;
+                                                         preservation table done
+  P06 session dedup, semantic graph .................... reference gate met; the semantic graph does not
+                                                         exist
+  P07 repo index, targeted retrieval ................... offline bounds met; gate NOT MET (no live retrieval)
+  P08 local computation, batching ...................... NOT STARTED; gate not met
+  P09 MCP mediation and host adapters .................. mediation built and tested against mock fixtures;
+                                                         gate met AGAINST FIXTURES ONLY; no adapter labelled
+                                                         supported; the Grok adapter is experimental and
+                                                         opt-in
+  P10 controlled runtime, caching ...................... NOT STARTED; gate not met
+  P11 unified controller ............................... shadow only, off by default; gate UNCLAIMED
+                                                         overall (cohort 1 holdout failed, cohort 2 passed
+                                                         under the standard settled afterwards)
+  P12 feature, config and CLI verification ............. matrix, inventory and threat model generated; met
+                                                         as verification of what exists, with its holes named
+  P13 claim-grade benchmark ............................ NOT STARTED; blocked on host access
+  P14 failure resolution and handoff ................... pending; not met
+
+VOIDED, UNSUPPORTED OR WITHDRAWN COMPARISONS
+These must not be reused as evidence, and none is counted anywhere above.
+  - The profit formula is UNSUPPORTED. No training rows were invented to fit it; nothing relies on it.
+  - Four diagnostics renderers were one renderer. Templates, summary, progress and duplicates produced
+    byte-identical bodies and differed only in a 29-48 character header. Collapsed to two named
+    mechanisms: one indexed candidate and one event renderer.
+  - The indexed candidate loses by about 2x (2,746 characters against 1,399 for the event renderer on the
+    fixture that matters). It is not wired, is excluded from the P11 candidate set, and its loss is
+    recorded rather than tuned away.
+  - Cursor `modified_output`, Grok `updatedToolOutput` and Claude `updatedToolOutput` are three separate
+    contracts. One live observation exists for Grok; Claude's is unverified; no claim spans them.
+  - The "5 of 15" test figure in the source analysis was an artefact of counting. Adversarial tests here
+    assert "survives or declines", never a count of preserved items.
+  - P11 cohort 1 holdout FAILED and was not re-run. The failure came from a post-gate of ours that applied
+    the strict standard silently. The code now matches its preregistration, the post-hoc number ties, and
+    the tie is not claimed.
+  - P11 cohort 2: the two JSON payloads are not valid JSON after compaction. The settled standard admits
+    them on the recovery route, which is what it promises; a model that needed to parse them could not.
+    Recorded, not repaired, because repairing after seeing the cohort would be tuning on the cohort.
+
+COLLAPSED ARMS AND STRATEGIES
+  - No arm pair collapses today: harness.collapsed_pairs() and harness.undeclared_collapses() are both
+    empty, and the suite keeps that check. The earlier collapse was resolved by making the arms genuinely
+    different mechanisms, not by tuning them apart until the numbers separated.
+  - The diagnostics strategies are the two named mechanisms above, not four.
+  - The P11 candidate set is three: native, compactor, diagnostics-events. shapes.compact_json exists in
+    the product but is deliberately not a controller candidate, so JSON is compacted by the lossy path.
+
+P12 HOLES (stated in the artefacts themselves)
+  - Config inventory: 52 keys, 4 with no test naming them: action_log_keep_archives,
+    command_aware_hard_cap_chars, profit_gate_calls_after, rate_limit_repeat_count.
+  - Feature matrix holes: ratelimit has no test naming a config precedence or a failure path;
+    protected-paths has no positive-trigger test; three further rows rest on a single test file each.
+  - The matrix is a pointer, not coverage: a cell names the first test file that mentions the feature and
+    a column word, not a test that asserts both. The header says so and a test holds the caveat in place.
+
+CONFIG KEY COUNT CORRECTION
+  The count moved from 55 to 51 and then to 52, and the reasons are recorded so it does not look like
+  drift: 55 was `hookbrake config list`, which includes derived and environment keys; 51 was
+  configui.known_keys(); it is 52 after `controller_enabled` was added as the P11 kill switch.
+
+P11 IN ONE PARAGRAPH
+  A selector among independently verified candidates, or a recorded decline, shadow only, off by default,
+  with no code path to a tool, subprocess, network endpoint or model. Preregistered before any outcome was
+  computed. Dev split noninferior (7,042 characters against the best single strategy's 20,468). The first
+  holdout failed and was not re-run. The second, preregistered cohort (two JSON payloads, two aligned
+  tables) passed its rule under the settled standard: 15,985 characters against 198,875 native, no
+  declines, no unsafe selection, no model-visible overhead. The overall gate stays unclaimed because the
+  first holdout failed and the standard changed in between, and because a local-character endpoint cannot
+  show architecture benefit: the controller selects with hindsight a live policy would not have.
+
+
+====================================================================================================
+PART 3 - EXACT REPRODUCTION
+====================================================================================================
+
+  git log --oneline bf55aa8..HEAD                     # the 29 commits
+  git diff --stat bf55aa8..HEAD                       # 63 files, ~11,230 insertions, 54 deletions
+  python -m pytest -q                                 # 1700 passed, 2 skipped, 5,357 subtests, ~85s
+  python tools/measure_strategies.py                  # local characters per strategy per fixture
+  python tools/p11_eval.py --split dev                # controller vs best simple strategy, dev split
+  python tools/p11_eval.py --split cohort2            # the fresh cohort; run once, already spent
+  python tools/build_p12_features.py                  # regenerates the feature matrix and key inventory
+  python tools/make_holdout_cohort.py --check         # cohort regenerates byte for byte
+
+Python 3.10.12 on Linux, with the project venv (editable install, pytest, tiktoken 0.14.0). No other
+platform, package set or interpreter has been used for any figure in this package.
+
+
+====================================================================================================
+PART 4 - SMALLEST NEXT TEST FOR EACH REMAINING BLOCKER
+====================================================================================================
+
+  Blocker: no live host.
+    Smallest test: one authenticated session on one host, arm A then arm D, one debugging task, reading
+    the host's own usage field for that session. Expected observation: a per-session provider token figure
+    for each arm. Prerequisites: an account with spend authorized and a budget agreed in advance. Success
+    would prove: that the harness and the manifest work end to end, and the first real provider number.
+    Effect on shipping: nothing can be called a saving until this exists.
+
+  Blocker: Windows and macOS contracts.
+    Smallest test: run the suite and the hook contracts on one Windows machine and one Mac. Expected
+    observation: the same pass count or a named list of failures. Prerequisites: a machine of each.
+    Success would prove: the platform claims, which are currently BLOCKED rather than claimed.
+
+  Blocker: P08, P10, P13, P14 not started.
+    Smallest test: one task family through P08's batched execution path with the existing fixtures, which
+    needs no live host; then P13 needs the same live session as the first blocker. Success would prove:
+    local efficiency bounds first, provider cost per solve second, in that order.
+
+  Blocker: P11's endpoint.
+    Smallest test: one live session pair (native vs controller-chosen payload) on a task whose answer
+    depends on the compacted payload. Expected observation: whether the answer still arrives and at what
+    provider cost. Success would prove: what the local-character endpoint cannot - that the selection is
+    worth anything per solve.
+
+  Blocker: P11 JSON parseability finding.
+    Smallest test: add a validity standard (payload must remain parseable as its declared format) and run
+    it against the same cohort that is already spent, reported as a new preregistration rather than a
+    rerun. Success would prove: whether the lossy shape path should be excluded for machine-readable
+    payloads.
+
+END OF PACKAGE

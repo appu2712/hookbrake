@@ -1,0 +1,33 @@
+  Determining projects to restore...
+  Restored /work/src/Lib01/Lib01.csproj (in 121 ms).
+  Restored /work/src/Lib02/Lib02.csproj (in 122 ms).
+  Restored /work/src/Lib03/Lib03.csproj (in 123 ms).
+  Restored /work/src/Lib04/Lib04.csproj (in 124 ms).
+  Restored /work/src/Lib05/Lib05.csproj (in 125 ms).
+  Restored /work/src/Lib06/Lib06.csproj (in 126 ms).
+  Restored /work/src/Lib07/Lib07.csproj (in 127 ms).
+  Restored /work/src/Lib08/Lib08.csproj (in 128 ms).
+  Restored /work/src/Lib09/Lib09.csproj (in 129 ms).
+  Restored /work/src/Lib10/Lib10.csproj (in 130 ms).
+  Restored /work/src/Lib11/Lib11.csproj (in 131 ms).
+  Restored /work/src/Lib12/Lib12.csproj (in 132 ms).
+  Restored /work/src/Lib13/Lib13.csproj (in 133 ms).
+  Restored /work/src/Lib14/Lib14.csproj (in 134 ms).
+  Restored /work/src/Lib15/Lib15.csproj (in 135 ms).
+  Restored /work/src/Lib16/Lib16.csproj (in 136 ms).
+  Restored /work/src/Lib17/Lib17.csproj (in 137 ms).
+  Restored /work/src/Lib18/Lib18.csproj (in 138 ms).
+  Restored /work/src/Lib19/Lib19.csproj (in 139 ms).
+  Restored /work/src/Lib20/Lib20.csproj (in 140 ms).
+  Lib01 -> /work/src/Lib01/bin/Debug/net8.0/Lib01.dll
+/work/src/Lib01/Program.cs(14,7): error CS0103: The name 'total' does not exist in the current context [/work/src/Lib01/Lib01.csproj]
+/work/src/Lib01/Program.cs(18,13): error CS0029: Cannot implicitly convert type 'string' to 'int' [/work/src/Lib01/Lib01.csproj]
+/work/src/Lib01/Window.cs(31,5): error CS7036: There is no argument given that corresponds to the required parameter 'width' of 'Window.Window(int)' [/work/src/Lib01/Lib01.csproj]
+/work/src/Lib01/Util.cs(44,22): error CS0165: Use of unassigned local variable 'count' [/work/src/Lib01/Lib01.csproj]
+/work/src/Lib01/Util.cs(57,9): error CS0117: 'Math' does not contain a definition for 'RoundUp' [/work/src/Lib01/Lib01.csproj]
+
+Build FAILED.
+
+      5 Error(s)
+
+Time Elapsed 00:00:04.31

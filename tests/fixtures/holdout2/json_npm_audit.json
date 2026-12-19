@@ -1,0 +1,714 @@
+{
+  "auditReportVersion": 2,
+  "vulnerabilities": {
+    "left-pad-ish": {
+      "name": "left-pad-ish",
+      "severity": "low",
+      "isDirect": true,
+      "via": [
+        {
+          "source": 1000,
+          "name": "left-pad-ish",
+          "dependency": "left-pad-ish",
+          "title": "Prototype pollution in left-pad-ish",
+          "url": "https://example.invalid/advisories/1000",
+          "severity": "critical",
+          "range": ">=1.0.0 <1.2.3",
+          "cwe": [
+            "CWE-891"
+          ],
+          "cvss": {
+            "score": 6.2,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+          }
+        }
+      ],
+      "effects": [],
+      "range": ">=1.0.0 <1.2.3",
+      "nodes": [
+        "node_modules/left-pad-ish"
+      ],
+      "fixAvailable": {
+        "name": "left-pad-ish",
+        "version": "1.2.4",
+        "isSemVerMajor": false
+      }
+    },
+    "yaml-parser": {
+      "name": "yaml-parser",
+      "severity": "low",
+      "isDirect": false,
+      "via": [
+        {
+          "source": 1001,
+          "name": "yaml-parser",
+          "dependency": "yaml-parser",
+          "title": "Prototype pollution in yaml-parser",
+          "url": "https://example.invalid/advisories/1001",
+          "severity": "low",
+          "range": ">=1.0.0 <1.2.3",
+          "cwe": [
+            "CWE-494"
+          ],
+          "cvss": {
+            "score": 6.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+          }
+        }
+      ],
+      "effects": [],
+      "range": ">=1.0.0 <1.2.3",
+      "nodes": [
+        "node_modules/yaml-parser"
+      ],
+      "fixAvailable": {
+        "name": "yaml-parser",
+        "version": "1.2.4",
+        "isSemVerMajor": false
+      }
+    },
+    "http-client": {
+      "name": "http-client",
+      "severity": "critical",
+      "isDirect": false,
+      "via": [
+        {
+          "source": 1002,
+          "name": "http-client",
+          "dependency": "http-client",
+          "title": "Prototype pollution in http-client",
+          "url": "https://example.invalid/advisories/1002",
+          "severity": "high",
+          "range": ">=1.0.0 <1.2.3",
+          "cwe": [
+            "CWE-53"
+          ],
+          "cvss": {
+            "score": 7.4,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+          }
+        }
+      ],
+      "effects": [],
+      "range": ">=1.0.0 <1.2.3",
+      "nodes": [
+        "node_modules/http-client"
+      ],
+      "fixAvailable": {
+        "name": "http-client",
+        "version": "1.2.4",
+        "isSemVerMajor": false
+      }
+    },
+    "date-utils": {
+      "name": "date-utils",
+      "severity": "critical",
+      "isDirect": false,
+      "via": [
+        {
+          "source": 1003,
+          "name": "date-utils",
+          "dependency": "date-utils",
+          "title": "Prototype pollution in date-utils",
+          "url": "https://example.invalid/advisories/1003",
+          "severity": "high",
+          "range": ">=1.0.0 <1.2.3",
+          "cwe": [
+            "CWE-154"
+          ],
+          "cvss": {
+            "score": 4.0,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+          }
+        }
+      ],
+      "effects": [],
+      "range": ">=1.0.0 <1.2.3",
+      "nodes": [
+        "node_modules/date-utils"
+      ],
+      "fixAvailable": {
+        "name": "date-utils",
+        "version": "1.2.4",
+        "isSemVerMajor": false
+      }
+    },
+    "csv-writer": {
+      "name": "csv-writer",
+      "severity": "critical",
+      "isDirect": true,
+      "via": [
+        {
+          "source": 1004,
+          "name": "csv-writer",
+          "dependency": "csv-writer",
+          "title": "Prototype pollution in csv-writer",
+          "url": "https://example.invalid/advisories/1004",
+          "severity": "low",
+          "range": ">=1.0.0 <1.2.3",
+          "cwe": [
+            "CWE-497"
+          ],
+          "cvss": {
+            "score": 4.6,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+          }
+        }
+      ],
+      "effects": [],
+      "range": ">=1.0.0 <1.2.3",
+      "nodes": [
+        "node_modules/csv-writer"
+      ],
+      "fixAvailable": {
+        "name": "csv-writer",
+        "version": "1.2.4",
+        "isSemVerMajor": true
+      }
+    },
+    "retry-lite": {
+      "name": "retry-lite",
+      "severity": "critical",
+      "isDirect": true,
+      "via": [
+        {
+          "source": 1005,
+          "name": "retry-lite",
+          "dependency": "retry-lite",
+          "title": "Prototype pollution in retry-lite",
+          "url": "https://example.invalid/advisories/1005",
+          "severity": "low",
+          "range": ">=1.0.0 <1.2.3",
+          "cwe": [
+            "CWE-65"
+          ],
+          "cvss": {
+            "score": 6.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+          }
+        }
+      ],
+      "effects": [],
+      "range": ">=1.0.0 <1.2.3",
+      "nodes": [
+        "node_modules/retry-lite"
+      ],
+      "fixAvailable": {
+        "name": "retry-lite",
+        "version": "1.2.4",
+        "isSemVerMajor": false
+      }
+    },
+    "tiny-router": {
+      "name": "tiny-router",
+      "severity": "moderate",
+      "isDirect": true,
+      "via": [
+        {
+          "source": 1006,
+          "name": "tiny-router",
+          "dependency": "tiny-router",
+          "title": "Prototype pollution in tiny-router",
+          "url": "https://example.invalid/advisories/1006",
+          "severity": "high",
+          "range": ">=1.0.0 <1.2.3",
+          "cwe": [
+            "CWE-162"
+          ],
+          "cvss": {
+            "score": 8.2,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+          }
+        }
+      ],
+      "effects": [],
+      "range": ">=1.0.0 <1.2.3",
+      "nodes": [
+        "node_modules/tiny-router"
+      ],
+      "fixAvailable": {
+        "name": "tiny-router",
+        "version": "1.2.4",
+        "isSemVerMajor": false
+      }
+    },
+    "left-pad-ish-7": {
+      "name": "left-pad-ish-7",
+      "severity": "moderate",
+      "isDirect": false,
+      "via": [
+        {
+          "source": 1007,
+          "name": "left-pad-ish-7",
+          "dependency": "left-pad-ish-7",
+          "title": "Prototype pollution in left-pad-ish-7",
+          "url": "https://example.invalid/advisories/1007",
+          "severity": "critical",
+          "range": ">=1.0.0 <1.2.3",
+          "cwe": [
+            "CWE-201"
+          ],
+          "cvss": {
+            "score": 6.0,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+          }
+        }
+      ],
+      "effects": [],
+      "range": ">=1.0.0 <1.2.3",
+      "nodes": [
+        "node_modules/left-pad-ish-7"
+      ],
+      "fixAvailable": {
+        "name": "left-pad-ish-7",
+        "version": "1.2.4",
+        "isSemVerMajor": false
+      }
+    },
+    "yaml-parser-8": {
+      "name": "yaml-parser-8",
+      "severity": "critical",
+      "isDirect": true,
+      "via": [
+        {
+          "source": 1008,
+          "name": "yaml-parser-8",
+          "dependency": "yaml-parser-8",
+          "title": "Prototype pollution in yaml-parser-8",
+          "url": "https://example.invalid/advisories/1008",
+          "severity": "moderate",
+          "range": ">=1.0.0 <1.2.3",
+          "cwe": [
+            "CWE-979"
+          ],
+          "cvss": {
+            "score": 6.6,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+          }
+        }
+      ],
+      "effects": [],
+      "range": ">=1.0.0 <1.2.3",
+      "nodes": [
+        "node_modules/yaml-parser-8"
+      ],
+      "fixAvailable": {
+        "name": "yaml-parser-8",
+        "version": "1.2.4",
+        "isSemVerMajor": true
+      }
+    },
+    "http-client-9": {
+      "name": "http-client-9",
+      "severity": "critical",
+      "isDirect": true,
+      "via": [
+        {
+          "source": 1009,
+          "name": "http-client-9",
+          "dependency": "http-client-9",
+          "title": "Prototype pollution in http-client-9",
+          "url": "https://example.invalid/advisories/1009",
+          "severity": "moderate",
+          "range": ">=1.0.0 <1.2.3",
+          "cwe": [
+            "CWE-741"
+          ],
+          "cvss": {
+            "score": 4.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+          }
+        }
+      ],
+      "effects": [],
+      "range": ">=1.0.0 <1.2.3",
+      "nodes": [
+        "node_modules/http-client-9"
+      ],
+      "fixAvailable": {
+        "name": "http-client-9",
+        "version": "1.2.4",
+        "isSemVerMajor": false
+      }
+    },
+    "date-utils-10": {
+      "name": "date-utils-10",
+      "severity": "high",
+      "isDirect": true,
+      "via": [
+        {
+          "source": 1010,
+          "name": "date-utils-10",
+          "dependency": "date-utils-10",
+          "title": "Prototype pollution in date-utils-10",
+          "url": "https://example.invalid/advisories/1010",
+          "severity": "critical",
+          "range": ">=1.0.0 <1.2.3",
+          "cwe": [
+            "CWE-968"
+          ],
+          "cvss": {
+            "score": 4.8,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+          }
+        }
+      ],
+      "effects": [],
+      "range": ">=1.0.0 <1.2.3",
+      "nodes": [
+        "node_modules/date-utils-10"
+      ],
+      "fixAvailable": {
+        "name": "date-utils-10",
+        "version": "1.2.4",
+        "isSemVerMajor": false
+      }
+    },
+    "csv-writer-11": {
+      "name": "csv-writer-11",
+      "severity": "low",
+      "isDirect": true,
+      "via": [
+        {
+          "source": 1011,
+          "name": "csv-writer-11",
+          "dependency": "csv-writer-11",
+          "title": "Prototype pollution in csv-writer-11",
+          "url": "https://example.invalid/advisories/1011",
+          "severity": "moderate",
+          "range": ">=1.0.0 <1.2.3",
+          "cwe": [
+            "CWE-27"
+          ],
+          "cvss": {
+            "score": 8.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+          }
+        }
+      ],
+      "effects": [],
+      "range": ">=1.0.0 <1.2.3",
+      "nodes": [
+        "node_modules/csv-writer-11"
+      ],
+      "fixAvailable": {
+        "name": "csv-writer-11",
+        "version": "1.2.4",
+        "isSemVerMajor": true
+      }
+    },
+    "retry-lite-12": {
+      "name": "retry-lite-12",
+      "severity": "critical",
+      "isDirect": false,
+      "via": [
+        {
+          "source": 1012,
+          "name": "retry-lite-12",
+          "dependency": "retry-lite-12",
+          "title": "Prototype pollution in retry-lite-12",
+          "url": "https://example.invalid/advisories/1012",
+          "severity": "low",
+          "range": ">=1.0.0 <1.2.3",
+          "cwe": [
+            "CWE-280"
+          ],
+          "cvss": {
+            "score": 3.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+          }
+        }
+      ],
+      "effects": [],
+      "range": ">=1.0.0 <1.2.3",
+      "nodes": [
+        "node_modules/retry-lite-12"
+      ],
+      "fixAvailable": {
+        "name": "retry-lite-12",
+        "version": "1.2.4",
+        "isSemVerMajor": true
+      }
+    },
+    "tiny-router-13": {
+      "name": "tiny-router-13",
+      "severity": "critical",
+      "isDirect": false,
+      "via": [
+        {
+          "source": 1013,
+          "name": "tiny-router-13",
+          "dependency": "tiny-router-13",
+          "title": "Prototype pollution in tiny-router-13",
+          "url": "https://example.invalid/advisories/1013",
+          "severity": "critical",
+          "range": ">=1.0.0 <1.2.3",
+          "cwe": [
+            "CWE-140"
+          ],
+          "cvss": {
+            "score": 3.2,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+          }
+        }
+      ],
+      "effects": [],
+      "range": ">=1.0.0 <1.2.3",
+      "nodes": [
+        "node_modules/tiny-router-13"
+      ],
+      "fixAvailable": {
+        "name": "tiny-router-13",
+        "version": "1.2.4",
+        "isSemVerMajor": false
+      }
+    },
+    "left-pad-ish-14": {
+      "name": "left-pad-ish-14",
+      "severity": "low",
+      "isDirect": false,
+      "via": [
+        {
+          "source": 1014,
+          "name": "left-pad-ish-14",
+          "dependency": "left-pad-ish-14",
+          "title": "Prototype pollution in left-pad-ish-14",
+          "url": "https://example.invalid/advisories/1014",
+          "severity": "moderate",
+          "range": ">=1.0.0 <1.2.3",
+          "cwe": [
+            "CWE-605"
+          ],
+          "cvss": {
+            "score": 7.5,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+          }
+        }
+      ],
+      "effects": [],
+      "range": ">=1.0.0 <1.2.3",
+      "nodes": [
+        "node_modules/left-pad-ish-14"
+      ],
+      "fixAvailable": {
+        "name": "left-pad-ish-14",
+        "version": "1.2.4",
+        "isSemVerMajor": true
+      }
+    },
+    "yaml-parser-15": {
+      "name": "yaml-parser-15",
+      "severity": "moderate",
+      "isDirect": true,
+      "via": [
+        {
+          "source": 1015,
+          "name": "yaml-parser-15",
+          "dependency": "yaml-parser-15",
+          "title": "Prototype pollution in yaml-parser-15",
+          "url": "https://example.invalid/advisories/1015",
+          "severity": "moderate",
+          "range": ">=1.0.0 <1.2.3",
+          "cwe": [
+            "CWE-440"
+          ],
+          "cvss": {
+            "score": 5.7,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+          }
+        }
+      ],
+      "effects": [],
+      "range": ">=1.0.0 <1.2.3",
+      "nodes": [
+        "node_modules/yaml-parser-15"
+      ],
+      "fixAvailable": {
+        "name": "yaml-parser-15",
+        "version": "1.2.4",
+        "isSemVerMajor": false
+      }
+    },
+    "http-client-16": {
+      "name": "http-client-16",
+      "severity": "critical",
+      "isDirect": true,
+      "via": [
+        {
+          "source": 1016,
+          "name": "http-client-16",
+          "dependency": "http-client-16",
+          "title": "Prototype pollution in http-client-16",
+          "url": "https://example.invalid/advisories/1016",
+          "severity": "moderate",
+          "range": ">=1.0.0 <1.2.3",
+          "cwe": [
+            "CWE-713"
+          ],
+          "cvss": {
+            "score": 6.9,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+          }
+        }
+      ],
+      "effects": [],
+      "range": ">=1.0.0 <1.2.3",
+      "nodes": [
+        "node_modules/http-client-16"
+      ],
+      "fixAvailable": {
+        "name": "http-client-16",
+        "version": "1.2.4",
+        "isSemVerMajor": false
+      }
+    },
+    "date-utils-17": {
+      "name": "date-utils-17",
+      "severity": "critical",
+      "isDirect": true,
+      "via": [
+        {
+          "source": 1017,
+          "name": "date-utils-17",
+          "dependency": "date-utils-17",
+          "title": "Prototype pollution in date-utils-17",
+          "url": "https://example.invalid/advisories/1017",
+          "severity": "critical",
+          "range": ">=1.0.0 <1.2.3",
+          "cwe": [
+            "CWE-222"
+          ],
+          "cvss": {
+            "score": 7.6,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+          }
+        }
+      ],
+      "effects": [],
+      "range": ">=1.0.0 <1.2.3",
+      "nodes": [
+        "node_modules/date-utils-17"
+      ],
+      "fixAvailable": {
+        "name": "date-utils-17",
+        "version": "1.2.4",
+        "isSemVerMajor": false
+      }
+    },
+    "csv-writer-18": {
+      "name": "csv-writer-18",
+      "severity": "moderate",
+      "isDirect": true,
+      "via": [
+        {
+          "source": 1018,
+          "name": "csv-writer-18",
+          "dependency": "csv-writer-18",
+          "title": "Prototype pollution in csv-writer-18",
+          "url": "https://example.invalid/advisories/1018",
+          "severity": "high",
+          "range": ">=1.0.0 <1.2.3",
+          "cwe": [
+            "CWE-657"
+          ],
+          "cvss": {
+            "score": 5.0,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+          }
+        }
+      ],
+      "effects": [],
+      "range": ">=1.0.0 <1.2.3",
+      "nodes": [
+        "node_modules/csv-writer-18"
+      ],
+      "fixAvailable": {
+        "name": "csv-writer-18",
+        "version": "1.2.4",
+        "isSemVerMajor": false
+      }
+    },
+    "retry-lite-19": {
+      "name": "retry-lite-19",
+      "severity": "moderate",
+      "isDirect": false,
+      "via": [
+        {
+          "source": 1019,
+          "name": "retry-lite-19",
+          "dependency": "retry-lite-19",
+          "title": "Prototype pollution in retry-lite-19",
+          "url": "https://example.invalid/advisories/1019",
+          "severity": "moderate",
+          "range": ">=1.0.0 <1.2.3",
+          "cwe": [
+            "CWE-238"
+          ],
+          "cvss": {
+            "score": 4.8,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+          }
+        }
+      ],
+      "effects": [],
+      "range": ">=1.0.0 <1.2.3",
+      "nodes": [
+        "node_modules/retry-lite-19"
+      ],
+      "fixAvailable": {
+        "name": "retry-lite-19",
+        "version": "1.2.4",
+        "isSemVerMajor": false
+      }
+    },
+    "tiny-router-20": {
+      "name": "tiny-router-20",
+      "severity": "critical",
+      "isDirect": true,
+      "via": [
+        {
+          "source": 1020,
+          "name": "tiny-router-20",
+          "dependency": "tiny-router-20",
+          "title": "Prototype pollution in tiny-router-20",
+          "url": "https://example.invalid/advisories/1020",
+          "severity": "critical",
+          "range": ">=1.0.0 <1.2.3",
+          "cwe": [
+            "CWE-992"
+          ],
+          "cvss": {
+            "score": 9.1,
+            "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+          }
+        }
+      ],
+      "effects": [],
+      "range": ">=1.0.0 <1.2.3",
+      "nodes": [
+        "node_modules/tiny-router-20"
+      ],
+      "fixAvailable": {
+        "name": "tiny-router-20",
+        "version": "1.2.4",
+        "isSemVerMajor": true
+      }
+    }
+  },
+  "metadata": {
+    "vulnerabilities": {
+      "low": 5,
+      "moderate": 8,
+      "high": 4,
+      "critical": 7
+    },
+    "dependencies": {
+      "prod": 240,
+      "dev": 810,
+      "total": 1050
+    },
+    "devDependencies": 810,
+    "optionalDependencies": 12,
+    "totalDependencies": 1050
+  }
+}

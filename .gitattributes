@@ -1,3 +1,14 @@
-# Fixtures are compared byte-for-byte by the tests; never let Git rewrite their line endings.
+# Line endings are part of the test data here.
+
+# Every text file is checked out with LF on every platform. The suite compares payloads byte for byte and counts
+# characters, so a Windows checkout that rewrote every fixture to CRLF made the fixtures disagree with the LF string
+# literals in the tests: the golden goldens reported "5,949 -> 923" against an expected "5,869 -> 923", a
+# difference of exactly the file's 80 lines. The product was counting what it received; the checkout had changed it.
+* text=auto eol=lf
+
+# Fixtures are data, not source: never touch their bytes on checkout.
 tests/fixtures/** -text
-tests/fixtures/**/*.txt -text
+
+# Windows batch files would need CRLF, if any are ever added.
+*.bat text eol=crlf
+*.cmd text eol=crlf

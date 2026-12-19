@@ -1,0 +1,10 @@
+$ sbt compile && dotnet build && mvn test && kotlinc src && bundle exec rake
+[error] /home/dev/etl/src/Jobs.scala:212: value write is not a member of DataFrame
+[error] /home/dev/etl/src/Jobs.scala:218: type mismatch; found Int, required String
+Etl.csproj(31,5): error CS0246: The type or namespace name 'Newtonsoft' could not be found
+Exception in thread "main" java.lang.NullPointerException: Cannot invoke "String.length()" because "s" is null
+	at com.acme.Report.render(Report.java:88)
+	at com.acme.Main.main(Main.java:12)
+e: file:///home/dev/app/src/Main.kt:24:9 unresolved reference: payload
+lib/tasks/import.rb:31:in `block in <main>': undefined method `each' for nil:NilClass (NoMethodError)
+make[1]: *** [Makefile:44: build] Error 2

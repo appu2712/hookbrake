@@ -27,7 +27,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .compactor import compact_output
 
-CHARS_PER_TOKEN = 4  # rough estimate; every report field that uses it says "est"
+from .units import CHARS_PER_TOKEN  # one definition, in units.py
 _SPIKE_FLOOR_TOKENS = 8000
 _SPIKE_FACTOR = 3.0
 _COMPACT_FLOOR_CHARS = 4000  # matches compact_output's default threshold

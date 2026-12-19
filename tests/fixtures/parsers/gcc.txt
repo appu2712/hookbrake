@@ -1,0 +1,542 @@
+/src/broken_build.c: In function 'main':
+/src/broken_build.c:2:5: warning: implicit declaration of function 'undefined_helper_0' [-Wimplicit-function-declaration]
+    2 |     undefined_helper_0(x0);
+      |     ^~~~~~~~~~~~~~~~~~
+/src/broken_build.c:2:24: error: 'x0' undeclared (first use in this function)
+    2 |     undefined_helper_0(x0);
+      |                        ^~
+/src/broken_build.c:2:24: note: each undeclared identifier is reported only once for each function it appears in
+/src/broken_build.c:3:5: warning: implicit declaration of function 'undefined_helper_1' [-Wimplicit-function-declaration]
+    3 |     undefined_helper_1(x1);
+      |     ^~~~~~~~~~~~~~~~~~
+/src/broken_build.c:3:24: error: 'x1' undeclared (first use in this function)
+    3 |     undefined_helper_1(x1);
+      |                        ^~
+/src/broken_build.c:4:5: warning: implicit declaration of function 'undefined_helper_2' [-Wimplicit-function-declaration]
+    4 |     undefined_helper_2(x2);
+      |     ^~~~~~~~~~~~~~~~~~
+/src/broken_build.c:4:24: error: 'x2' undeclared (first use in this function)
+    4 |     undefined_helper_2(x2);
+      |                        ^~
+/src/broken_build.c:5:5: warning: implicit declaration of function 'undefined_helper_3' [-Wimplicit-function-declaration]
+    5 |     undefined_helper_3(x3);
+      |     ^~~~~~~~~~~~~~~~~~
+/src/broken_build.c:5:24: error: 'x3' undeclared (first use in this function)
+    5 |     undefined_helper_3(x3);
+      |                        ^~
+/src/broken_build.c:6:5: warning: implicit declaration of function 'undefined_helper_4' [-Wimplicit-function-declaration]
+    6 |     undefined_helper_4(x4);
+      |     ^~~~~~~~~~~~~~~~~~
+/src/broken_build.c:6:24: error: 'x4' undeclared (first use in this function)
+    6 |     undefined_helper_4(x4);
+      |                        ^~
+/src/broken_build.c:7:5: warning: implicit declaration of function 'undefined_helper_5' [-Wimplicit-function-declaration]
+    7 |     undefined_helper_5(x5);
+      |     ^~~~~~~~~~~~~~~~~~
+/src/broken_build.c:7:24: error: 'x5' undeclared (first use in this function)
+    7 |     undefined_helper_5(x5);
+      |                        ^~
+/src/broken_build.c:8:5: warning: implicit declaration of function 'undefined_helper_6' [-Wimplicit-function-declaration]
+    8 |     undefined_helper_6(x6);
+      |     ^~~~~~~~~~~~~~~~~~
+/src/broken_build.c:8:24: error: 'x6' undeclared (first use in this function)
+    8 |     undefined_helper_6(x6);
+      |                        ^~
+/src/broken_build.c:9:5: warning: implicit declaration of function 'undefined_helper_7' [-Wimplicit-function-declaration]
+    9 |     undefined_helper_7(x7);
+      |     ^~~~~~~~~~~~~~~~~~
+/src/broken_build.c:9:24: error: 'x7' undeclared (first use in this function)
+    9 |     undefined_helper_7(x7);
+      |                        ^~
+/src/broken_build.c:10:5: warning: implicit declaration of function 'undefined_helper_8' [-Wimplicit-function-declaration]
+   10 |     undefined_helper_8(x8);
+      |     ^~~~~~~~~~~~~~~~~~
+/src/broken_build.c:10:24: error: 'x8' undeclared (first use in this function)
+   10 |     undefined_helper_8(x8);
+      |                        ^~
+/src/broken_build.c:11:5: warning: implicit declaration of function 'undefined_helper_9' [-Wimplicit-function-declaration]
+   11 |     undefined_helper_9(x9);
+      |     ^~~~~~~~~~~~~~~~~~
+/src/broken_build.c:11:24: error: 'x9' undeclared (first use in this function)
+   11 |     undefined_helper_9(x9);
+      |                        ^~
+/src/broken_build.c:12:5: warning: implicit declaration of function 'undefined_helper_10' [-Wimplicit-function-declaration]
+   12 |     undefined_helper_10(x10);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:12:25: error: 'x10' undeclared (first use in this function)
+   12 |     undefined_helper_10(x10);
+      |                         ^~~
+/src/broken_build.c:13:5: warning: implicit declaration of function 'undefined_helper_11' [-Wimplicit-function-declaration]
+   13 |     undefined_helper_11(x11);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:13:25: error: 'x11' undeclared (first use in this function)
+   13 |     undefined_helper_11(x11);
+      |                         ^~~
+/src/broken_build.c:14:5: warning: implicit declaration of function 'undefined_helper_12' [-Wimplicit-function-declaration]
+   14 |     undefined_helper_12(x12);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:14:25: error: 'x12' undeclared (first use in this function)
+   14 |     undefined_helper_12(x12);
+      |                         ^~~
+/src/broken_build.c:15:5: warning: implicit declaration of function 'undefined_helper_13' [-Wimplicit-function-declaration]
+   15 |     undefined_helper_13(x13);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:15:25: error: 'x13' undeclared (first use in this function)
+   15 |     undefined_helper_13(x13);
+      |                         ^~~
+/src/broken_build.c:16:5: warning: implicit declaration of function 'undefined_helper_14' [-Wimplicit-function-declaration]
+   16 |     undefined_helper_14(x14);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:16:25: error: 'x14' undeclared (first use in this function)
+   16 |     undefined_helper_14(x14);
+      |                         ^~~
+/src/broken_build.c:17:5: warning: implicit declaration of function 'undefined_helper_15' [-Wimplicit-function-declaration]
+   17 |     undefined_helper_15(x15);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:17:25: error: 'x15' undeclared (first use in this function)
+   17 |     undefined_helper_15(x15);
+      |                         ^~~
+/src/broken_build.c:18:5: warning: implicit declaration of function 'undefined_helper_16' [-Wimplicit-function-declaration]
+   18 |     undefined_helper_16(x16);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:18:25: error: 'x16' undeclared (first use in this function)
+   18 |     undefined_helper_16(x16);
+      |                         ^~~
+/src/broken_build.c:19:5: warning: implicit declaration of function 'undefined_helper_17' [-Wimplicit-function-declaration]
+   19 |     undefined_helper_17(x17);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:19:25: error: 'x17' undeclared (first use in this function)
+   19 |     undefined_helper_17(x17);
+      |                         ^~~
+/src/broken_build.c:20:5: warning: implicit declaration of function 'undefined_helper_18' [-Wimplicit-function-declaration]
+   20 |     undefined_helper_18(x18);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:20:25: error: 'x18' undeclared (first use in this function)
+   20 |     undefined_helper_18(x18);
+      |                         ^~~
+/src/broken_build.c:21:5: warning: implicit declaration of function 'undefined_helper_19' [-Wimplicit-function-declaration]
+   21 |     undefined_helper_19(x19);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:21:25: error: 'x19' undeclared (first use in this function)
+   21 |     undefined_helper_19(x19);
+      |                         ^~~
+/src/broken_build.c:22:5: warning: implicit declaration of function 'undefined_helper_20' [-Wimplicit-function-declaration]
+   22 |     undefined_helper_20(x20);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:22:25: error: 'x20' undeclared (first use in this function)
+   22 |     undefined_helper_20(x20);
+      |                         ^~~
+/src/broken_build.c:23:5: warning: implicit declaration of function 'undefined_helper_21' [-Wimplicit-function-declaration]
+   23 |     undefined_helper_21(x21);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:23:25: error: 'x21' undeclared (first use in this function)
+   23 |     undefined_helper_21(x21);
+      |                         ^~~
+/src/broken_build.c:24:5: warning: implicit declaration of function 'undefined_helper_22' [-Wimplicit-function-declaration]
+   24 |     undefined_helper_22(x22);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:24:25: error: 'x22' undeclared (first use in this function)
+   24 |     undefined_helper_22(x22);
+      |                         ^~~
+/src/broken_build.c:25:5: warning: implicit declaration of function 'undefined_helper_23' [-Wimplicit-function-declaration]
+   25 |     undefined_helper_23(x23);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:25:25: error: 'x23' undeclared (first use in this function)
+   25 |     undefined_helper_23(x23);
+      |                         ^~~
+/src/broken_build.c:26:5: warning: implicit declaration of function 'undefined_helper_24' [-Wimplicit-function-declaration]
+   26 |     undefined_helper_24(x24);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:26:25: error: 'x24' undeclared (first use in this function)
+   26 |     undefined_helper_24(x24);
+      |                         ^~~
+/src/broken_build.c:27:5: warning: implicit declaration of function 'undefined_helper_25' [-Wimplicit-function-declaration]
+   27 |     undefined_helper_25(x25);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:27:25: error: 'x25' undeclared (first use in this function)
+   27 |     undefined_helper_25(x25);
+      |                         ^~~
+/src/broken_build.c:28:5: warning: implicit declaration of function 'undefined_helper_26' [-Wimplicit-function-declaration]
+   28 |     undefined_helper_26(x26);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:28:25: error: 'x26' undeclared (first use in this function)
+   28 |     undefined_helper_26(x26);
+      |                         ^~~
+/src/broken_build.c:29:5: warning: implicit declaration of function 'undefined_helper_27' [-Wimplicit-function-declaration]
+   29 |     undefined_helper_27(x27);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:29:25: error: 'x27' undeclared (first use in this function)
+   29 |     undefined_helper_27(x27);
+      |                         ^~~
+/src/broken_build.c:30:5: warning: implicit declaration of function 'undefined_helper_28' [-Wimplicit-function-declaration]
+   30 |     undefined_helper_28(x28);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:30:25: error: 'x28' undeclared (first use in this function)
+   30 |     undefined_helper_28(x28);
+      |                         ^~~
+/src/broken_build.c:31:5: warning: implicit declaration of function 'undefined_helper_29' [-Wimplicit-function-declaration]
+   31 |     undefined_helper_29(x29);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:31:25: error: 'x29' undeclared (first use in this function)
+   31 |     undefined_helper_29(x29);
+      |                         ^~~
+/src/broken_build.c:32:5: warning: implicit declaration of function 'undefined_helper_30' [-Wimplicit-function-declaration]
+   32 |     undefined_helper_30(x30);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:32:25: error: 'x30' undeclared (first use in this function)
+   32 |     undefined_helper_30(x30);
+      |                         ^~~
+/src/broken_build.c:33:5: warning: implicit declaration of function 'undefined_helper_31' [-Wimplicit-function-declaration]
+   33 |     undefined_helper_31(x31);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:33:25: error: 'x31' undeclared (first use in this function)
+   33 |     undefined_helper_31(x31);
+      |                         ^~~
+/src/broken_build.c:34:5: warning: implicit declaration of function 'undefined_helper_32' [-Wimplicit-function-declaration]
+   34 |     undefined_helper_32(x32);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:34:25: error: 'x32' undeclared (first use in this function)
+   34 |     undefined_helper_32(x32);
+      |                         ^~~
+/src/broken_build.c:35:5: warning: implicit declaration of function 'undefined_helper_33' [-Wimplicit-function-declaration]
+   35 |     undefined_helper_33(x33);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:35:25: error: 'x33' undeclared (first use in this function)
+   35 |     undefined_helper_33(x33);
+      |                         ^~~
+/src/broken_build.c:36:5: warning: implicit declaration of function 'undefined_helper_34' [-Wimplicit-function-declaration]
+   36 |     undefined_helper_34(x34);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:36:25: error: 'x34' undeclared (first use in this function)
+   36 |     undefined_helper_34(x34);
+      |                         ^~~
+/src/broken_build.c:37:5: warning: implicit declaration of function 'undefined_helper_35' [-Wimplicit-function-declaration]
+   37 |     undefined_helper_35(x35);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:37:25: error: 'x35' undeclared (first use in this function)
+   37 |     undefined_helper_35(x35);
+      |                         ^~~
+/src/broken_build.c:38:5: warning: implicit declaration of function 'undefined_helper_36' [-Wimplicit-function-declaration]
+   38 |     undefined_helper_36(x36);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:38:25: error: 'x36' undeclared (first use in this function)
+   38 |     undefined_helper_36(x36);
+      |                         ^~~
+/src/broken_build.c:39:5: warning: implicit declaration of function 'undefined_helper_37' [-Wimplicit-function-declaration]
+   39 |     undefined_helper_37(x37);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:39:25: error: 'x37' undeclared (first use in this function)
+   39 |     undefined_helper_37(x37);
+      |                         ^~~
+/src/broken_build.c:40:5: warning: implicit declaration of function 'undefined_helper_38' [-Wimplicit-function-declaration]
+   40 |     undefined_helper_38(x38);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:40:25: error: 'x38' undeclared (first use in this function)
+   40 |     undefined_helper_38(x38);
+      |                         ^~~
+/src/broken_build.c:41:5: warning: implicit declaration of function 'undefined_helper_39' [-Wimplicit-function-declaration]
+   41 |     undefined_helper_39(x39);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:41:25: error: 'x39' undeclared (first use in this function)
+   41 |     undefined_helper_39(x39);
+      |                         ^~~
+/src/broken_build.c:42:5: warning: implicit declaration of function 'undefined_helper_40' [-Wimplicit-function-declaration]
+   42 |     undefined_helper_40(x40);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:42:25: error: 'x40' undeclared (first use in this function)
+   42 |     undefined_helper_40(x40);
+      |                         ^~~
+/src/broken_build.c:43:5: warning: implicit declaration of function 'undefined_helper_41' [-Wimplicit-function-declaration]
+   43 |     undefined_helper_41(x41);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:43:25: error: 'x41' undeclared (first use in this function)
+   43 |     undefined_helper_41(x41);
+      |                         ^~~
+/src/broken_build.c:44:5: warning: implicit declaration of function 'undefined_helper_42' [-Wimplicit-function-declaration]
+   44 |     undefined_helper_42(x42);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:44:25: error: 'x42' undeclared (first use in this function)
+   44 |     undefined_helper_42(x42);
+      |                         ^~~
+/src/broken_build.c:45:5: warning: implicit declaration of function 'undefined_helper_43' [-Wimplicit-function-declaration]
+   45 |     undefined_helper_43(x43);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:45:25: error: 'x43' undeclared (first use in this function)
+   45 |     undefined_helper_43(x43);
+      |                         ^~~
+/src/broken_build.c:46:5: warning: implicit declaration of function 'undefined_helper_44' [-Wimplicit-function-declaration]
+   46 |     undefined_helper_44(x44);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:46:25: error: 'x44' undeclared (first use in this function)
+   46 |     undefined_helper_44(x44);
+      |                         ^~~
+/src/broken_build.c:47:5: warning: implicit declaration of function 'undefined_helper_45' [-Wimplicit-function-declaration]
+   47 |     undefined_helper_45(x45);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:47:25: error: 'x45' undeclared (first use in this function)
+   47 |     undefined_helper_45(x45);
+      |                         ^~~
+/src/broken_build.c:48:5: warning: implicit declaration of function 'undefined_helper_46' [-Wimplicit-function-declaration]
+   48 |     undefined_helper_46(x46);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:48:25: error: 'x46' undeclared (first use in this function)
+   48 |     undefined_helper_46(x46);
+      |                         ^~~
+/src/broken_build.c:49:5: warning: implicit declaration of function 'undefined_helper_47' [-Wimplicit-function-declaration]
+   49 |     undefined_helper_47(x47);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:49:25: error: 'x47' undeclared (first use in this function)
+   49 |     undefined_helper_47(x47);
+      |                         ^~~
+/src/broken_build.c:50:5: warning: implicit declaration of function 'undefined_helper_48' [-Wimplicit-function-declaration]
+   50 |     undefined_helper_48(x48);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:50:25: error: 'x48' undeclared (first use in this function)
+   50 |     undefined_helper_48(x48);
+      |                         ^~~
+/src/broken_build.c:51:5: warning: implicit declaration of function 'undefined_helper_49' [-Wimplicit-function-declaration]
+   51 |     undefined_helper_49(x49);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:51:25: error: 'x49' undeclared (first use in this function)
+   51 |     undefined_helper_49(x49);
+      |                         ^~~
+/src/broken_build.c:52:5: warning: implicit declaration of function 'undefined_helper_50' [-Wimplicit-function-declaration]
+   52 |     undefined_helper_50(x50);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:52:25: error: 'x50' undeclared (first use in this function)
+   52 |     undefined_helper_50(x50);
+      |                         ^~~
+/src/broken_build.c:53:5: warning: implicit declaration of function 'undefined_helper_51' [-Wimplicit-function-declaration]
+   53 |     undefined_helper_51(x51);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:53:25: error: 'x51' undeclared (first use in this function)
+   53 |     undefined_helper_51(x51);
+      |                         ^~~
+/src/broken_build.c:54:5: warning: implicit declaration of function 'undefined_helper_52' [-Wimplicit-function-declaration]
+   54 |     undefined_helper_52(x52);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:54:25: error: 'x52' undeclared (first use in this function)
+   54 |     undefined_helper_52(x52);
+      |                         ^~~
+/src/broken_build.c:55:5: warning: implicit declaration of function 'undefined_helper_53' [-Wimplicit-function-declaration]
+   55 |     undefined_helper_53(x53);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:55:25: error: 'x53' undeclared (first use in this function)
+   55 |     undefined_helper_53(x53);
+      |                         ^~~
+/src/broken_build.c:56:5: warning: implicit declaration of function 'undefined_helper_54' [-Wimplicit-function-declaration]
+   56 |     undefined_helper_54(x54);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:56:25: error: 'x54' undeclared (first use in this function)
+   56 |     undefined_helper_54(x54);
+      |                         ^~~
+/src/broken_build.c:57:5: warning: implicit declaration of function 'undefined_helper_55' [-Wimplicit-function-declaration]
+   57 |     undefined_helper_55(x55);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:57:25: error: 'x55' undeclared (first use in this function)
+   57 |     undefined_helper_55(x55);
+      |                         ^~~
+/src/broken_build.c:58:5: warning: implicit declaration of function 'undefined_helper_56' [-Wimplicit-function-declaration]
+   58 |     undefined_helper_56(x56);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:58:25: error: 'x56' undeclared (first use in this function)
+   58 |     undefined_helper_56(x56);
+      |                         ^~~
+/src/broken_build.c:59:5: warning: implicit declaration of function 'undefined_helper_57' [-Wimplicit-function-declaration]
+   59 |     undefined_helper_57(x57);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:59:25: error: 'x57' undeclared (first use in this function)
+   59 |     undefined_helper_57(x57);
+      |                         ^~~
+/src/broken_build.c:60:5: warning: implicit declaration of function 'undefined_helper_58' [-Wimplicit-function-declaration]
+   60 |     undefined_helper_58(x58);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:60:25: error: 'x58' undeclared (first use in this function)
+   60 |     undefined_helper_58(x58);
+      |                         ^~~
+/src/broken_build.c:61:5: warning: implicit declaration of function 'undefined_helper_59' [-Wimplicit-function-declaration]
+   61 |     undefined_helper_59(x59);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:61:25: error: 'x59' undeclared (first use in this function)
+   61 |     undefined_helper_59(x59);
+      |                         ^~~
+/src/broken_build.c:62:5: warning: implicit declaration of function 'undefined_helper_60' [-Wimplicit-function-declaration]
+   62 |     undefined_helper_60(x60);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:62:25: error: 'x60' undeclared (first use in this function)
+   62 |     undefined_helper_60(x60);
+      |                         ^~~
+/src/broken_build.c:63:5: warning: implicit declaration of function 'undefined_helper_61' [-Wimplicit-function-declaration]
+   63 |     undefined_helper_61(x61);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:63:25: error: 'x61' undeclared (first use in this function)
+   63 |     undefined_helper_61(x61);
+      |                         ^~~
+/src/broken_build.c:64:5: warning: implicit declaration of function 'undefined_helper_62' [-Wimplicit-function-declaration]
+   64 |     undefined_helper_62(x62);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:64:25: error: 'x62' undeclared (first use in this function)
+   64 |     undefined_helper_62(x62);
+      |                         ^~~
+/src/broken_build.c:65:5: warning: implicit declaration of function 'undefined_helper_63' [-Wimplicit-function-declaration]
+   65 |     undefined_helper_63(x63);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:65:25: error: 'x63' undeclared (first use in this function)
+   65 |     undefined_helper_63(x63);
+      |                         ^~~
+/src/broken_build.c:66:5: warning: implicit declaration of function 'undefined_helper_64' [-Wimplicit-function-declaration]
+   66 |     undefined_helper_64(x64);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:66:25: error: 'x64' undeclared (first use in this function)
+   66 |     undefined_helper_64(x64);
+      |                         ^~~
+/src/broken_build.c:67:5: warning: implicit declaration of function 'undefined_helper_65' [-Wimplicit-function-declaration]
+   67 |     undefined_helper_65(x65);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:67:25: error: 'x65' undeclared (first use in this function)
+   67 |     undefined_helper_65(x65);
+      |                         ^~~
+/src/broken_build.c:68:5: warning: implicit declaration of function 'undefined_helper_66' [-Wimplicit-function-declaration]
+   68 |     undefined_helper_66(x66);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:68:25: error: 'x66' undeclared (first use in this function)
+   68 |     undefined_helper_66(x66);
+      |                         ^~~
+/src/broken_build.c:69:5: warning: implicit declaration of function 'undefined_helper_67' [-Wimplicit-function-declaration]
+   69 |     undefined_helper_67(x67);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:69:25: error: 'x67' undeclared (first use in this function)
+   69 |     undefined_helper_67(x67);
+      |                         ^~~
+/src/broken_build.c:70:5: warning: implicit declaration of function 'undefined_helper_68' [-Wimplicit-function-declaration]
+   70 |     undefined_helper_68(x68);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:70:25: error: 'x68' undeclared (first use in this function)
+   70 |     undefined_helper_68(x68);
+      |                         ^~~
+/src/broken_build.c:71:5: warning: implicit declaration of function 'undefined_helper_69' [-Wimplicit-function-declaration]
+   71 |     undefined_helper_69(x69);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:71:25: error: 'x69' undeclared (first use in this function)
+   71 |     undefined_helper_69(x69);
+      |                         ^~~
+/src/broken_build.c:72:5: warning: implicit declaration of function 'undefined_helper_70' [-Wimplicit-function-declaration]
+   72 |     undefined_helper_70(x70);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:72:25: error: 'x70' undeclared (first use in this function)
+   72 |     undefined_helper_70(x70);
+      |                         ^~~
+/src/broken_build.c:73:5: warning: implicit declaration of function 'undefined_helper_71' [-Wimplicit-function-declaration]
+   73 |     undefined_helper_71(x71);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:73:25: error: 'x71' undeclared (first use in this function)
+   73 |     undefined_helper_71(x71);
+      |                         ^~~
+/src/broken_build.c:74:5: warning: implicit declaration of function 'undefined_helper_72' [-Wimplicit-function-declaration]
+   74 |     undefined_helper_72(x72);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:74:25: error: 'x72' undeclared (first use in this function)
+   74 |     undefined_helper_72(x72);
+      |                         ^~~
+/src/broken_build.c:75:5: warning: implicit declaration of function 'undefined_helper_73' [-Wimplicit-function-declaration]
+   75 |     undefined_helper_73(x73);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:75:25: error: 'x73' undeclared (first use in this function)
+   75 |     undefined_helper_73(x73);
+      |                         ^~~
+/src/broken_build.c:76:5: warning: implicit declaration of function 'undefined_helper_74' [-Wimplicit-function-declaration]
+   76 |     undefined_helper_74(x74);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:76:25: error: 'x74' undeclared (first use in this function)
+   76 |     undefined_helper_74(x74);
+      |                         ^~~
+/src/broken_build.c:77:5: warning: implicit declaration of function 'undefined_helper_75' [-Wimplicit-function-declaration]
+   77 |     undefined_helper_75(x75);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:77:25: error: 'x75' undeclared (first use in this function)
+   77 |     undefined_helper_75(x75);
+      |                         ^~~
+/src/broken_build.c:78:5: warning: implicit declaration of function 'undefined_helper_76' [-Wimplicit-function-declaration]
+   78 |     undefined_helper_76(x76);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:78:25: error: 'x76' undeclared (first use in this function)
+   78 |     undefined_helper_76(x76);
+      |                         ^~~
+/src/broken_build.c:79:5: warning: implicit declaration of function 'undefined_helper_77' [-Wimplicit-function-declaration]
+   79 |     undefined_helper_77(x77);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:79:25: error: 'x77' undeclared (first use in this function)
+   79 |     undefined_helper_77(x77);
+      |                         ^~~
+/src/broken_build.c:80:5: warning: implicit declaration of function 'undefined_helper_78' [-Wimplicit-function-declaration]
+   80 |     undefined_helper_78(x78);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:80:25: error: 'x78' undeclared (first use in this function)
+   80 |     undefined_helper_78(x78);
+      |                         ^~~
+/src/broken_build.c:81:5: warning: implicit declaration of function 'undefined_helper_79' [-Wimplicit-function-declaration]
+   81 |     undefined_helper_79(x79);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:81:25: error: 'x79' undeclared (first use in this function)
+   81 |     undefined_helper_79(x79);
+      |                         ^~~
+/src/broken_build.c:82:5: warning: implicit declaration of function 'undefined_helper_80' [-Wimplicit-function-declaration]
+   82 |     undefined_helper_80(x80);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:82:25: error: 'x80' undeclared (first use in this function)
+   82 |     undefined_helper_80(x80);
+      |                         ^~~
+/src/broken_build.c:83:5: warning: implicit declaration of function 'undefined_helper_81' [-Wimplicit-function-declaration]
+   83 |     undefined_helper_81(x81);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:83:25: error: 'x81' undeclared (first use in this function)
+   83 |     undefined_helper_81(x81);
+      |                         ^~~
+/src/broken_build.c:84:5: warning: implicit declaration of function 'undefined_helper_82' [-Wimplicit-function-declaration]
+   84 |     undefined_helper_82(x82);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:84:25: error: 'x82' undeclared (first use in this function)
+   84 |     undefined_helper_82(x82);
+      |                         ^~~
+/src/broken_build.c:85:5: warning: implicit declaration of function 'undefined_helper_83' [-Wimplicit-function-declaration]
+   85 |     undefined_helper_83(x83);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:85:25: error: 'x83' undeclared (first use in this function)
+   85 |     undefined_helper_83(x83);
+      |                         ^~~
+/src/broken_build.c:86:5: warning: implicit declaration of function 'undefined_helper_84' [-Wimplicit-function-declaration]
+   86 |     undefined_helper_84(x84);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:86:25: error: 'x84' undeclared (first use in this function)
+   86 |     undefined_helper_84(x84);
+      |                         ^~~
+/src/broken_build.c:87:5: warning: implicit declaration of function 'undefined_helper_85' [-Wimplicit-function-declaration]
+   87 |     undefined_helper_85(x85);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:87:25: error: 'x85' undeclared (first use in this function)
+   87 |     undefined_helper_85(x85);
+      |                         ^~~
+/src/broken_build.c:88:5: warning: implicit declaration of function 'undefined_helper_86' [-Wimplicit-function-declaration]
+   88 |     undefined_helper_86(x86);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:88:25: error: 'x86' undeclared (first use in this function)
+   88 |     undefined_helper_86(x86);
+      |                         ^~~
+/src/broken_build.c:89:5: warning: implicit declaration of function 'undefined_helper_87' [-Wimplicit-function-declaration]
+   89 |     undefined_helper_87(x87);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:89:25: error: 'x87' undeclared (first use in this function)
+   89 |     undefined_helper_87(x87);
+      |                         ^~~
+/src/broken_build.c:90:5: warning: implicit declaration of function 'undefined_helper_88' [-Wimplicit-function-declaration]
+   90 |     undefined_helper_88(x88);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:90:25: error: 'x88' undeclared (first use in this function)
+   90 |     undefined_helper_88(x88);
+      |                         ^~~
+/src/broken_build.c:91:5: warning: implicit declaration of function 'undefined_helper_89' [-Wimplicit-function-declaration]
+   91 |     undefined_helper_89(x89);
+      |     ^~~~~~~~~~~~~~~~~~~
+/src/broken_build.c:91:25: error: 'x89' undeclared (first use in this function)
+   91 |     undefined_helper_89(x89);
+      |                         ^~~

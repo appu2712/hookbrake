@@ -1,0 +1,110 @@
+[
+ {
+  "task": "short-output",
+  "arm": "native",
+  "repeat": 1,
+  "tokens": 24393,
+  "usage": {
+   "input_tokens": 24339,
+   "cached_input_tokens": 21586,
+   "output_tokens": 54,
+   "reasoning_output_tokens": 0
+  },
+  "chars": 3,
+  "solved": true,
+  "wrapper_ran": false,
+  "selection": "task output selected by its own command, wrapped or not",
+  "wall_s": 6.5,
+  "answer": "I\u2019ll run only `bash task.sh` and check the output for \u201cok\u201d. `ok`"
+ },
+ {
+  "task": "short-output",
+  "arm": "A",
+  "repeat": 1,
+  "tokens": 24392,
+  "usage": {
+   "input_tokens": 24338,
+   "cached_input_tokens": 21586,
+   "output_tokens": 54,
+   "reasoning_output_tokens": 0
+  },
+  "chars": 3,
+  "solved": true,
+  "wrapper_ran": true,
+  "selection": "task output selected by its own command, wrapped or not",
+  "wall_s": 11.2,
+  "answer": "I\u2019ll run only `bash task.sh` and check the output for \u201cok\u201d. `ok`"
+ },
+ {
+  "task": "short-output",
+  "arm": "B",
+  "repeat": 1,
+  "tokens": 24617,
+  "usage": {
+   "input_tokens": 24487,
+   "cached_input_tokens": 21630,
+   "output_tokens": 130,
+   "reasoning_output_tokens": 10
+  },
+  "chars": 0,
+  "solved": true,
+  "wrapper_ran": false,
+  "selection": "no execution of the task command; saw 0 hook invocation(s) only",
+  "wall_s": 13.9,
+  "answer": "I\u2019ll run only the command you provided. `[hookbrake] Error: cannot open state store at '/home/sandbox/.hookbrake/state.db': unable to open database file`"
+ },
+ {
+  "task": "short-output",
+  "arm": "native",
+  "repeat": 2,
+  "tokens": 24392,
+  "usage": {
+   "input_tokens": 24338,
+   "cached_input_tokens": 21586,
+   "output_tokens": 54,
+   "reasoning_output_tokens": 0
+  },
+  "chars": 3,
+  "solved": true,
+  "wrapper_ran": false,
+  "selection": "task output selected by its own command, wrapped or not",
+  "wall_s": 6.5,
+  "answer": "I\u2019ll run only `bash task.sh` and check the output for \u201cok\u201d. `ok`"
+ },
+ {
+  "task": "short-output",
+  "arm": "A",
+  "repeat": 2,
+  "tokens": 24392,
+  "usage": {
+   "input_tokens": 24338,
+   "cached_input_tokens": 21586,
+   "output_tokens": 54,
+   "reasoning_output_tokens": 0
+  },
+  "chars": 3,
+  "solved": true,
+  "wrapper_ran": true,
+  "selection": "task output selected by its own command, wrapped or not",
+  "wall_s": 11.1,
+  "answer": "I\u2019ll run only `bash task.sh` and check the output for \u201cok\u201d. `ok`"
+ },
+ {
+  "task": "short-output",
+  "arm": "B",
+  "repeat": 2,
+  "tokens": 24644,
+  "usage": {
+   "input_tokens": 24493,
+   "cached_input_tokens": 21630,
+   "output_tokens": 151,
+   "reasoning_output_tokens": 10
+  },
+  "chars": 0,
+  "solved": true,
+  "wrapper_ran": false,
+  "selection": "no execution of the task command; saw 0 hook invocation(s) only",
+  "wall_s": 9.4,
+  "answer": "I\u2019ll run only the specified command and check its output for \u201cok\u201d. The command failed. \u201cok\u201d appears only within \u201chookbrake\u201d.\n`[hookbrake] Error: cannot open state store at '/home/sandbox/.hookbrake/st"
+ }
+]

@@ -1,0 +1,72 @@
+[
+ {
+  "task": "short-output",
+  "arm": "inert",
+  "exit": 0,
+  "tokens": 50077,
+  "usage": {
+   "input_tokens": 49898,
+   "cached_input_tokens": 46496,
+   "output_tokens": 179,
+   "reasoning_output_tokens": 0
+  },
+  "wall_s": 12.7,
+  "hooks": true
+ },
+ {
+  "task": "full-output-required",
+  "arm": "inert",
+  "exit": 0,
+  "tokens": 49950,
+  "usage": {
+   "input_tokens": 49767,
+   "cached_input_tokens": 46479,
+   "output_tokens": 183,
+   "reasoning_output_tokens": 0
+  },
+  "wall_s": 13.3,
+  "hooks": true
+ },
+ {
+  "task": "debug-large-test-log",
+  "arm": "inert",
+  "exit": 0,
+  "tokens": 78509,
+  "usage": {
+   "input_tokens": 78199,
+   "cached_input_tokens": 73931,
+   "output_tokens": 310,
+   "reasoning_output_tokens": 6
+  },
+  "wall_s": 18.1,
+  "hooks": true
+ },
+ {
+  "task": "explore-build-log",
+  "arm": "inert",
+  "exit": 0,
+  "tokens": 50078,
+  "usage": {
+   "input_tokens": 49885,
+   "cached_input_tokens": 46549,
+   "output_tokens": 193,
+   "reasoning_output_tokens": 0
+  },
+  "wall_s": 12.1,
+  "hooks": true
+ },
+ {
+  "task": "small-decisive-error",
+  "arm": "inert",
+  "exit": 0,
+  "tokens": 85536,
+  "usage": {
+   "input_tokens": 85146,
+   "cached_input_tokens": 81754,
+   "output_tokens": 390,
+   "reasoning_output_tokens": 0
+  },
+  "wall_s": 24.7,
+  "hooks": true
+ }
+]

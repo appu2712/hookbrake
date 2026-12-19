@@ -1,0 +1,5 @@
+Auto-merging pkg/ledger/ledger.go
+CONFLICT (content): Merge conflict in pkg/ledger/ledger.go
+Auto-merging cmd/report/main.go
+CONFLICT (content): Merge conflict in cmd/report/main.go
+Automatic merge failed; fix conflicts and then commit the result.

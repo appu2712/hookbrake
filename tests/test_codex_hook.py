@@ -33,11 +33,11 @@ def test_install_codex_idempotent_and_keeps_other_hooks(tmp_path):
     p.write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo mine"}]}]}}))
     install_hooks(codex=True, project_dir=tmp_path)
     install_hooks(codex=True, project_dir=tmp_path)
-    data = json.loads(p.read_text())
+    data = json.loads(p.read_text(encoding='utf-8'))
     assert len(data["hooks"]["PreToolUse"]) == 2
     assert "hook --harness codex" in json.dumps(data)
     install_hooks(codex=True, uninstall=True, project_dir=tmp_path)
-    data = json.loads(p.read_text())
+    data = json.loads(p.read_text(encoding='utf-8'))
     assert len(data["hooks"]["PreToolUse"]) == 1 and "echo mine" in json.dumps(data)
 
 

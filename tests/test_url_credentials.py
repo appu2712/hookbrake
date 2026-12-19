@@ -134,7 +134,7 @@ class TestWrapIntegration(unittest.TestCase):
             env = {**os.environ, "HOME": home, "PYTHONPATH": SRC}
             p = subprocess.run([sys.executable, "-m", "hookbrake.cli", "wrap", "--", sys.executable, "-c", code],
                                cwd=work, env=env, capture_output=True, text=True)
-            logs = [f.read_text() for f in Path(home, ".hookbrake", "artifacts").glob("*.log")]
+            logs = [f.read_text(encoding='utf-8') for f in Path(home, ".hookbrake", "artifacts").glob("*.log")]
             return p, logs
 
     def test_stdout_and_raw_log_never_hold_the_password(self):

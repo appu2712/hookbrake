@@ -61,9 +61,13 @@ def _codex_session(path, output_text):
 
 
 class RedactCLIStrict(unittest.TestCase):
-    def test_cli_redact_default_config_keeps_generic(self):
-        # documented F2 limitation: default mode does not redact generic assignments
+    def test_cli_redact_default_config_redacts_generic(self):
+        # Decision 16 Dec 2026: strict is the default, so a generic assignment is redacted with no configuration.
         out = _cli_redact(_make_home(), GENERIC)
+        self.assertNotIn(GENERIC_SECRET, out)
+
+    def test_cli_redact_loose_config_is_an_explicit_opt_out(self):
+        out = _cli_redact(_make_home("strict_redaction = false\n"), GENERIC)
         self.assertIn(GENERIC_SECRET, out)
 
     def test_cli_redact_honors_strict_config(self):
@@ -99,9 +103,9 @@ class RedactMCPStrict(unittest.TestCase):
         self.assertNotIn(GENERIC_SECRET, r["redacted_text"])
         self.assertGreater(r["count"], 0)
 
-    def test_mcp_redact_default_config_keeps_generic(self):
+    def test_mcp_redact_default_config_redacts_generic(self):
         r = self._mcp(_make_home())._tool_redact_text({"text": GENERIC})
-        self.assertEqual(r["count"], 0)
+        self.assertGreaterEqual(r["count"], 1)
 
     def test_mcp_redact_bad_config_returns_config_error(self):
         r = self._mcp(_make_home('strict_policy = "banana"\n'))._tool_redact_text({"text": GENERIC})
@@ -117,7 +121,7 @@ class CompactArtifactStrict(unittest.TestCase):
         assert proc.returncode == 0, proc.stderr[:300]
         artifacts = list((home / "artifacts").glob("*"))
         self.assertEqual(len(artifacts), 1, "expected exactly one saved artifact")
-        return proc.stdout, artifacts[0].read_text()
+        return proc.stdout, artifacts[0].read_text(encoding='utf-8')
 
     def test_compact_artifact_strict_config_redacts(self):
         home = _make_home("strict_policy = true\ndigest_min_chars = 0\n")
@@ -125,11 +129,12 @@ class CompactArtifactStrict(unittest.TestCase):
         self.assertNotIn(GENERIC_SECRET, artifact)
         self.assertNotIn(GENERIC_SECRET, out)
 
-    def test_compact_artifact_default_config_keeps_generic(self):
-        # documented F2 limitation, unchanged by the fix
-        home = _make_home()
+    def test_compact_artifact_default_config_redacts_generic(self):
+        # digest_min_chars = 0 so the artifact is saved regardless of the compaction threshold; the redaction policy
+        # under test is the default one.
+        home = _make_home("digest_min_chars = 0\n")
         _, artifact = self._run_compact(home)
-        self.assertIn(GENERIC_SECRET, artifact)
+        self.assertNotIn(GENERIC_SECRET, artifact, "strict default must protect the stored artifact too")
 
 
 class AuditSecretScanStrict(unittest.TestCase):
@@ -150,13 +155,12 @@ class AuditSecretScanStrict(unittest.TestCase):
         report = self._audit(home, session)
         self.assertEqual(report.secrets_exposed, 1)
 
-    def test_audit_default_config_ignores_generic_secret(self):
-        # documented F2 limitation, unchanged by the fix
+    def test_audit_default_config_counts_generic_secret(self):
         home = _make_home()
         session = home / "s.jsonl"
         _codex_session(session, GENERIC)
         report = self._audit(home, session)
-        self.assertEqual(report.secrets_exposed, 0)
+        self.assertGreaterEqual(report.secrets_exposed, 1)
 
     def test_audit_known_format_counted_by_default(self):
         home = _make_home()

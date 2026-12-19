@@ -27,9 +27,14 @@ from .state import StateStore
 _OUT_EVENT = "ratelimit_output_warned"
 _REPEAT_EVENT = "ratelimit_repeat_warned"
 
+# Audit finding C9: `\b429\b` matched `rows = 429`, and `rate.?limit` matched the identifier
+# `rate_limit_warning: bool = False`. Both fired on ordinary source text, and a warning that fires on source text
+# trains the reader to ignore it. The signals now need the shape of a rejection: an HTTP status line, a status code
+# field, or the phrase itself as words rather than as part of an identifier.
 _PATTERNS = [
-    (re.compile(r"\b429\b"), "HTTP 429"),
-    (re.compile(r"rate.?limit", re.I), "rate limit message"),
+    (re.compile(r"\b(?:HTTP(?:/\d(?:\.\d)?)?|status(?:[ _]code)?)\s*[:=]?\s*429\b", re.I), "HTTP 429"),
+    (re.compile(r"\b429\s+Too Many Requests\b", re.I), "429 Too Many Requests"),
+    (re.compile(r"(?<![A-Za-z0-9_])rate[ -]limits?(?:ed|ing)?(?![A-Za-z0-9_])", re.I), "rate limit message"),
     (re.compile(r"too many requests", re.I), "too many requests"),
     (re.compile(r"quota exceeded|exceeded your (?:current )?quota", re.I), "quota exceeded"),
     (re.compile(r"retry-after", re.I), "retry-after header"),

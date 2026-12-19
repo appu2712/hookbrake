@@ -32,7 +32,7 @@ class TestInstallerMatch(unittest.TestCase):
             s.write_text(json.dumps({"hooks": {"PreToolUse": [user_hook]}}))
             install_hooks(claude=True, home_override=home)
             install_hooks(claude=True, uninstall=True, home_override=home)
-            data = json.loads(s.read_text())
+            data = json.loads(s.read_text(encoding='utf-8'))
             self.assertEqual(data["hooks"]["PreToolUse"], [user_hook])
             self.assertNotIn("PostToolUse", data["hooks"])
 
@@ -105,7 +105,7 @@ class TestUpgradeMigration(unittest.TestCase):
                 {"matcher": "shell", "hooks": [{"type": "command", "command": "/opt/corp/audit.sh", "timeout": 30000}]}]}}
             gp.write_text(json.dumps(old))
             install_hooks(gemini=True, home_override=Path(h))
-            new = json.loads(gp.read_text())
+            new = json.loads(gp.read_text(encoding='utf-8'))
             self.assertEqual(new["theme"], "x")
             bt = new["hooks"]["BeforeTool"]
             hb = [e for e in bt for x in e["hooks"] if "hookbrake" in x["command"]]
@@ -134,7 +134,7 @@ class TestInstallerPrecision(unittest.TestCase):
             ours = {"type": "command", "command": '"/usr/bin/python3" -m hookbrake.cli hook --harness claude'}
             s.write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": ".*", "hooks": [foreign, ours]}]}}))
             install_hooks(claude=True, uninstall=True, home_override=home)
-            data = json.loads(s.read_text())
+            data = json.loads(s.read_text(encoding='utf-8'))
             self.assertEqual(data["hooks"]["PreToolUse"], [{"matcher": ".*", "hooks": [foreign]}])
 
 
@@ -157,7 +157,7 @@ class TestHookTimeoutUnits(unittest.TestCase):
         from hookbrake.installer import install_hooks
         with tempfile.TemporaryDirectory() as h:
             install_hooks(claude=True, gemini=True, home_override=Path(h))
-            c = json.loads((Path(h) / ".claude" / "settings.json").read_text())
-            g = json.loads((Path(h) / ".gemini" / "settings.json").read_text())
+            c = json.loads((Path(h) / ".claude" / "settings.json").read_text(encoding='utf-8'))
+            g = json.loads((Path(h) / ".gemini" / "settings.json").read_text(encoding='utf-8'))
             self.assertEqual(c["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"], 5)
             self.assertEqual(g["hooks"]["BeforeTool"][0]["hooks"][0]["timeout"], 5000)

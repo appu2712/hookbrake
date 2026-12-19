@@ -111,7 +111,9 @@ class TestWrapCmdFileEndToEnd(unittest.TestCase):
             script = "printf '%s|%s' \"$PWD\" \"$HB_T_MARKER\"\n"
             f = Path(d) / "cmd.sh"
             f.write_text(script, encoding="utf-8")
+            # Pinned to hold: this test asserts the documented hold-mode newline normalisation.
             env = dict(os.environ, PYTHONPATH=str(src), HOOKBRAKE_HOME=str(Path(d) / "hb-home"),
+                       HOOKBRAKE_WRAP_MODE="hold",
                        HB_T_MARKER="mark-1")
             p = subprocess.run(
                 [sys.executable, "-c",
@@ -187,25 +189,36 @@ class TestDocumentedNonPreservation(unittest.TestCase):
         f.write_bytes(script if isinstance(script, bytes) else script.encode())
         buf, err = io.StringIO(), io.StringIO()
         cfg = HookBrakeConfig(home_dir=Path(d) / "hb-home")
-        with mock.patch("hookbrake.cli.load_config", return_value=cfg), \
+        # Pinned to hold: the trailing-newline normalisation asserted below is the hold-mode contract, and an
+        # inherited HOOKBRAKE_WRAP_MODE=stream in the developer's shell changed what was under test.
+        with mock.patch.dict(os.environ, {"HOOKBRAKE_WRAP_MODE": "hold"}), \
+             mock.patch("hookbrake.cli.load_config", return_value=cfg), \
              mock.patch("sys.stdout", buf), mock.patch("sys.stderr", err):
             rc = main(["wrap", "--cmd-file", str(f)])
         return rc, buf.getvalue(), err.getvalue()
 
-    def test_streams_merged_stdout_block_then_stderr(self):
-        with tempfile.TemporaryDirectory() as d:
-            rc, out, _ = self._wrap("echo out1; echo err1 >&2; echo out2; echo err2 >&2\n", d)
-            self.assertEqual(rc, 0)
-            # interleaved order is NOT preserved: both stdout lines precede both stderr lines
-            self.assertLess(out.index("out1"), out.index("out2"))
-            self.assertLess(out.index("out2"), out.index("err1"))
-            self.assertLess(out.index("err1"), out.index("err2"))
+    def test_streams_are_emitted_separately_in_arrival_order_within_each(self):
+        """Fifth directive, section 3 replaced the merged contract: stdout goes to stdout, stderr to stderr.
 
-    def test_trailing_newline_normalized(self):
+        Order within a stream is preserved; order across streams is not, and cannot be, because they are separate
+        channels. A host that needs one string merges through `execution.merge_streams` by name.
+        """
+        with tempfile.TemporaryDirectory() as d:
+            rc, out, err = self._wrap("echo out1; echo err1 >&2; echo out2; echo err2 >&2\n", d)
+            self.assertEqual(rc, 0)
+            self.assertLess(out.index("out1"), out.index("out2"))
+            self.assertLess(err.index("err1"), err.index("err2"))
+            self.assertNotIn("err1", out)
+            self.assertNotIn("out1", err)
+
+    def test_no_artificial_trailing_newline(self):
+        """The wrapper emits the payload exactly as evaluated, so it does not add a newline the command did not
+        print. This test used to assert the opposite ("abc\n"), which was the wrapper's own formatting leaking into
+        the model-visible output and into the accounting."""
         with tempfile.TemporaryDirectory() as d:
             rc, out, _ = self._wrap("printf abc\n", d)
             self.assertEqual(rc, 0)
-            self.assertIn("abc\n", out)  # direct bash -c would emit 'abc' with no newline
+            self.assertEqual(out, "abc")
 
     def test_invalid_utf8_output_replaced(self):
         """A valid-UTF-8 script that EMITS invalid bytes: output is decoded with

@@ -11,6 +11,7 @@ import textwrap
 import pytest
 
 from hookbrake import prefetch
+from conftest import same_path, same_paths  # noqa: E402
 
 
 @pytest.fixture()
@@ -54,7 +55,7 @@ def test_definition_found_single(tmp_path, src_tree):
     out = "pkg/core.py:4:def build_index(paths):\n"
     block = prefetch.prefetch_block('rg -n "def build_index" pkg/', out, str(src_tree))
     assert block.startswith("\n" + prefetch.MARKER)
-    assert "pkg/core.py, line 4" in block
+    assert same_path("pkg/core.py", block) and ", line 4" in block
     assert "idx[p] = os.path.getsize(p)" in block
     assert "class Indexer" not in block  # block ends at the next def-indent level
 
@@ -91,7 +92,7 @@ def test_ambiguous_takes_first_three(tmp_path, src_tree):
         "pkg/other.py:1:def unrelated():\n"
     )
     block = prefetch.prefetch_block('rg "def |class " pkg/', out, str(src_tree))
-    assert "pkg/other.py" not in block
+    assert not same_path("pkg/other.py", block)
     assert block.count("--- pkg/") == 3
 
 
@@ -149,7 +150,7 @@ def test_compound_semicolon_search_segment_fires(tmp_path, src_tree):
     out = " M pkg/core.py\npkg/core.py:4:def build_index(paths):\n"
     block = prefetch.prefetch_block(cmd, out, str(src_tree))
     assert prefetch.MARKER in block
-    assert "pkg/core.py, line 4" in block
+    assert same_path("pkg/core.py", block) and ", line 4" in block
 
 
 def test_compound_newline_script_fires(tmp_path, src_tree):
@@ -178,7 +179,7 @@ def test_quoted_pipe_in_pattern_does_not_break_trigger(tmp_path, src_tree):
     out = "pkg/core.py:13:class Indexer:\npkg/core.py:4:def build_index(paths):\n"
     block = prefetch.prefetch_block(cmd, out, str(src_tree))
     assert prefetch.MARKER in block
-    assert "pkg/core.py, line 13" in block
+    assert same_path("pkg/core.py", block) and ", line 13" in block
 
 
 def test_compound_still_append_only(tmp_path, src_tree):
