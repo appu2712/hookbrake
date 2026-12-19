@@ -382,9 +382,21 @@ def probe_plan(item: str, model: str, cap: int = 0, build: str = BUILD) -> "pilo
     if item not in PROBE_ITEMS:
         raise SystemExit(f"unknown item {item!r}: expected one of {PROBE_ITEMS}")
     if not cap:
-        cap = PER_ATTEMPT * 2 + probe_attempt(item)
+        cap = PER_ATTEMPT * 2 + probe_attempt(item) * probe_calls(item)
+    entries = (("negative-canary", "canary"), ("positive-canary", "canary")) + tuple(
+        (f"{item}#call{n}" if n > 1 else item, "live") for n in range(1, probe_calls(item) + 1))
     return pilot.Plan(PROTOCOL, build, HOST, model, "live-session-authorisation", "2099-01-01T00:00:00+00:00", cap,
-                      (("negative-canary", "canary"), ("positive-canary", "canary"), (item, "live")))
+                      entries)
+
+
+def probe_calls(item: str) -> int:
+    """Item 5 is two host calls, because one call did not fit inside the limit of the machine running it.
+
+    The wrapper's session is pinned with `--session`, so the second call is the same session as the first - which is the
+    state the duplicate-collapse path keys on. What changes is what the item claims: the duplicate is across two host
+    calls rather than inside one, and the usage figure is the sum of two sessions rather than one.
+    """
+    return 2 if item == "item5" else 1
 
 
 def _probe_setup(item: str, ws: Path):
@@ -431,47 +443,56 @@ def run_probe(host: Path, work: Path, *, item: str, model: str, canary_from: Pat
     ws = _private(work / f"ws-{item}")
     prompt, command = _probe_setup(item, ws)
     expected = offline_payload(ws, command)
-    evidence = {}
+    prompts = [prompt]
+    if probe_calls(item) == 2:
+        prompts = [live_probe.ITEM5_PROMPT_FIRST, live_probe.ITEM5_PROMPT_SECOND]
+    streams: list = []
+    results: list = []
+    numbers: list = []
+    for offset, one_prompt in enumerate(prompts):
+        number = 3 + offset
+        entry = item if offset == 0 else f"{item}#call{offset + 1}"
+        launch = pilot.Launch(PROTOCOL, number, entry, "live", "comparison", probe_attempt(item), HOST, model, build)
 
-    def judge(launch, raw: bytes) -> str:
-        stream = raw.decode("utf-8", "replace")
-        # The answer is the terminal result's response field. Reading "text" fields instead found nothing on the first
-        # real session and marked a correct answer as missing.
-        answer = ""
-        for line in stream.splitlines():
+        def transport(spec, token, _prompt=one_prompt):
+            raw = agy_transport.run_session(host, ws, _prompt, model=spec.model, approve_tools=approve_tools,
+                                            timeout_s=timeout_s, env=session_env(), token=token)
+            streams.append(raw)
+            return raw
+
+        # The per-call status says "this call completed and produced a stream". The item's verdict is the evidence
+        # below, decided across every call, so a partial pass cannot hide inside a per-call status.
+        outcome = livegate.dispatch(ledger, launch, transport, lambda spec, raw: "correct" if raw else "void")
+        results.append(outcome)
+        numbers.append(number)
+
+    def answer_of(raw: bytes) -> str:
+        text = ""
+        for line in raw.decode("utf-8", "replace").splitlines():
             try:
                 event = json.loads(line)
             except (ValueError, UnicodeDecodeError):
                 continue
             if isinstance(event, dict) and event.get("event") == "result":
-                result = event.get("result") or {}
-                if isinstance(result.get("response"), str):
-                    answer = result["response"]
-        if item == "item4":
-            evidence.update(live_probe.evidence_item4(stream, expected, answer))
-        else:
-            evidence.update(live_probe.evidence_item5(stream, answer))
-        return "correct" if evidence.get("pass") else "wrong"
+                response = (event.get("result") or {}).get("response")
+                if isinstance(response, str):
+                    text = response
+        return text
 
-    launch = pilot.Launch(PROTOCOL, 3, item, "live", "comparison", probe_attempt(item), HOST, model, build)
-    # livegate.dispatch, not ledger.dispatch: the host call is refused unless it is inside a held reservation, which is
-    # the gate that stopped the first attempt at this probe before anything was spent.
-    from hookbrake import livegate
-
-    result = livegate.dispatch(
-        ledger,
-        launch,
-        # No host-side print timeout by default. A session cut short by one ends void and still spends, which turns an
-        # unknown cost into a known-useless one; the answer is to split the item so each call holds one invocation.
-        lambda spec, token: agy_transport.run_session(host, ws, prompt, model=spec.model,
-                                                      approve_tools=approve_tools, timeout_s=timeout_s,
-                                                      env=session_env(), token=token,
-                                                      extra=(("--print-timeout", f"{print_timeout_s:g}s")
-                                                             if print_timeout_s else ())),
-        judge,
-    )
-    record = {"item": item, "status": result.get("status"), "usage": result.get("usage"),
-              "evidence": evidence, "offline_payload_chars": len(expected), "workspace": str(ws)}
+    evidence = {}
+    if item == "item4":
+        evidence.update(live_probe.evidence_item4(streams[0].decode("utf-8", "replace"), expected,
+                                                  answer_of(streams[-1])))
+    else:
+        evidence.update(live_probe.evidence_item5(streams[0].decode("utf-8", "replace"), answer_of(streams[-1]),
+                                                  second_stream=streams[1].decode("utf-8", "replace")
+                                                  if len(streams) > 1 else ""))
+    usage = {f"call{n}": (results[n - 1] or {}).get("usage") for n in range(1, len(results) + 1)}
+    total = sum((u or {}).get("total_tokens") or 0 for u in usage.values())
+    result = {"status": "correct" if evidence.get("pass") else "wrong", "usage": usage, "total_tokens": total}
+    record = {"item": item, "status": result["status"], "usage": result["usage"], "total_tokens": total,
+              "evidence": evidence, "offline_payload_chars": len(expected), "workspace": str(ws),
+              "calls": numbers}
     (work / f"{item}-result.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
     return record
 

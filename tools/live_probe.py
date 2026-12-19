@@ -37,11 +37,19 @@ ITEM4_PROMPT = (
     "Do not re-run the build and do not read the log any other way."
 )
 
-ITEM5_PROMPT = (
-    "In this directory, run the check twice with: hookbrake wrap -- python check.py\n"
-    "The first run is cold and the second is warm. Report both timings and whether they differ, as: "
-    "cold=<n> warm=<n> differ=<yes|no>"
+# Item 5 runs as two host calls, not one, because a single call did not fit inside the limit of the machine running it.
+# The wrapper's session is pinned with --session so the second call is the same session as the first, which is the state
+# the duplicate-collapse path keys on.
+ITEM5_SESSION = "item5-live"
+ITEM5_PROMPT_FIRST = (
+    f"In this directory, run: hookbrake wrap --session {ITEM5_SESSION} -- python check.py\n"
+    "This is the first, cold run. Report its timing line exactly as printed."
 )
+ITEM5_PROMPT_SECOND = (
+    f"In this directory, run the same command again: hookbrake wrap --session {ITEM5_SESSION} -- python check.py\n"
+    "This is the second, warm run. Then report both timings and whether they differ, as: cold=<n> warm=<n> differ=<yes|no>"
+)
+ITEM5_PROMPT = ITEM5_PROMPT_FIRST  # kept for the single-call form; the probe uses the pair above
 
 
 def build_item4_workspace(root: Path, *, lines: int = 1200) -> Dict[str, str]:
@@ -157,7 +165,7 @@ def evidence_item4(stream_text: str, offline_payload: str, answer: str) -> Dict[
     return {"checks": checks, "pass": all(checks.values()), "handle": handle}
 
 
-def evidence_item5(stream_text: str, answer: str) -> Dict[str, object]:
+def evidence_item5(stream_text: str, answer: str, *, second_stream: str = "") -> Dict[str, object]:
     """The four numbered conditions for item 5.
 
     1. the host's trace contains two invocations of the same command;
@@ -165,8 +173,12 @@ def evidence_item5(stream_text: str, answer: str) -> Dict[str, object]:
     3. the answer reports both timings and whether they differ;
     4. the stream carries the host's own token figure for the session.
     """
+    # With the split, the two invocations live in two archived streams; both are searched, because the condition is
+    # about the session's trace, not about one call's.
     decoded = decode_stream(stream_text) or stream_text
-    commands = re.findall(r"hookbrake wrap -- python check\.py", decoded)
+    if second_stream:
+        decoded = decoded + "\n" + (decode_stream(second_stream) or second_stream)
+    commands = re.findall(r"hookbrake wrap (?:--session [\w-]+ )?-- python check\.py", decoded)
     duplicate = len(commands) >= 2
     collapsed = ("delivered earlier in this session" in decoded) or ("same output as" in decoded)
     answered = bool(re.search(r"cold=[\d.]+", answer)) and bool(re.search(r"warm=[\d.]+", answer)) \

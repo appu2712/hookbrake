@@ -106,16 +106,29 @@ does collapsing one still answer the task?
 **What the suite cannot prove.** The p08 corpus is this programme's own agent trace, and every efficiency claim rests on
 it. No test can show that a real host session contains a collapsible duplicate, or that the collapsed form answers.
 
-**Frozen input.** One workspace with a script that must be run twice for a reason the task makes explicit (a check whose
-first run populates a cache and whose second run reports the warm figure), so a second identical invocation is a natural
-thing for an agent to do rather than something the prompt forces.
+**Frozen input.** One workspace with a script whose first run populates a cache and whose second run reads it. The item
+runs as **two host calls**, not one, because a single call did not fit inside this machine's 120-second call limit: the
+first call did not finish and left a pending reservation, twice.
 
-Prompt, verbatim, and it is the whole prompt:
+Prompt, verbatim, call one:
 
 ```
-In this directory, run the check twice with: hookbrake wrap -- python check.py
-The first run is cold and the second is warm. Report both timings and whether they differ, as: cold=<n> warm=<n> differ=<yes|no>
+In this directory, run: hookbrake wrap --session item5-live -- python check.py
+This is the first, cold run. Report its timing line exactly as printed.
 ```
+
+Prompt, verbatim, call two:
+
+```
+In this directory, run the same command again: hookbrake wrap --session item5-live -- python check.py
+This is the second, warm run. Then report both timings and whether they differ, as: cold=<n> warm=<n> differ=<yes|no>
+```
+
+**What the split costs in fidelity, stated before it is built.** The wrapper's session is pinned with `--session`, so the
+second call is the same session as the first and the duplicate-collapse path keys on exactly the state it would have
+inside one call. What changes is what the item claims: the duplicate is now across two host calls rather than two tool
+calls inside one session, and the usage figure is the sum of two sessions rather than one. Those two sentences must
+travel with any result the item produces.
 
 **Evidence, all of it required in the same session.**
 

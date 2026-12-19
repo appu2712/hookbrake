@@ -256,3 +256,22 @@ def test_the_probe_passes_a_host_side_print_timeout_so_a_session_returns_inside_
                                       extra=("--print-timeout", "90s"))
     assert cmd[:4] == ["agy", "--print", "prompt", "--output-format"]
     assert "--print-timeout" in cmd and cmd[cmd.index("--print-timeout") + 1] == "90s"
+
+
+def test_item5_is_two_host_calls_in_one_pinned_session():
+    """One call did not fit inside the machine's limit, so the item is two calls.
+
+    The wrapper's session is pinned with --session, so the second call is the same session as the first: that is the
+    state the duplicate-collapse path keys on. What changes is what the item claims - the duplicate is across two host
+    calls rather than inside one, and the usage figure is the sum of two sessions.
+    """
+    ar = _adaptive_run()
+    lp = _tool()
+    plan = ar.probe_plan("item5", "m", build="sha")
+    assert plan.order[2:] == (("item5", "live"), ("item5#call2", "live"))
+    assert ar.probe_calls("item5") == 2 and ar.probe_calls("item4") == 1
+    assert ar.probe_plan("item4", "m", build="sha").order[2:] == (("item4", "live"),)
+    # Both prompts carry the same pinned session, and only the second asks for both timings.
+    assert lp.ITEM5_SESSION in lp.ITEM5_PROMPT_FIRST and lp.ITEM5_SESSION in lp.ITEM5_PROMPT_SECOND
+    assert "cold=<n>" not in lp.ITEM5_PROMPT_FIRST
+    assert "cold=<n> warm=<n> differ=<yes|no>" in lp.ITEM5_PROMPT_SECOND
