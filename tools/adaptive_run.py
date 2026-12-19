@@ -168,6 +168,54 @@ def materialise(task, root: Path, *, arm: str, fresh: bool = False) -> Path:
     return root
 
 
+def hook_store() -> Path:
+    """Where the hook keeps its own per-session record, in the home the session will use."""
+    home = os.environ.get("HOOKBRAKE_HOME") or str(Path.home() / ".hookbrake")
+    return Path(home) / "session-deliveries.json"
+
+
+def hook_session_ids(store: Path = None) -> set:
+    """The session ids the hook has recorded. Read from the product's own store, not from a log this driver writes."""
+    path = Path(store) if store else hook_store()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    return {row.get("session_id") for row in data.get("deliveries", []) if row.get("session_id")}
+
+
+def assert_arm_in_force(ws: Path, arm: str) -> dict:
+    """The static half of the proof: the workspace carries exactly this arm's configuration, before the host sees it.
+
+    A native session in a workspace that still has the hook installed is not a native session, and a hookbrake session
+    in one without it measures nothing. Three item-5 runs were void because the configuration was checked somewhere
+    other than where the work happened; this refuses before the reservation rather than after the spend.
+    """
+    hooks = Path(ws) / ".agents" / "hooks.json"
+    if arm == "hookbrake" and not hooks.exists():
+        raise SystemExit(f"{ws}: the hookbrake arm has no .agents/hooks.json, so the host would run unhooked")
+    if arm == "native" and hooks.exists():
+        raise SystemExit(f"{ws}: the native arm carries .agents/hooks.json, so it is not the native arm")
+    return {"hooks_json": hooks.exists(), "arm": arm}
+
+
+def assert_arm_ran(ws: Path, arm: str, before: set) -> dict:
+    """The half that can only be answered from inside the host's execution: did the hook actually run?
+
+    The hook writes its own session record while the session is in progress. A new session id in that store is the
+    product saying it ran; no new id in the hookbrake arm means the arm measured nothing, and a new id in the native arm
+    means the arms were not separated. Either way the session's numbers cannot be labelled with that arm.
+    """
+    after = hook_session_ids()
+    new = sorted(after - before)
+    if arm == "hookbrake" and not new:
+        raise SystemExit(f"{ws}: the hookbrake arm produced no hook session record, so the hook did not run in this "
+                         "session and its numbers are not the hookbrake arm's")
+    if arm == "native" and new:
+        raise SystemExit(f"{ws}: the native arm produced hook session record(s) {new}, so the arms were not separated")
+    return {"arm": arm, "hook_sessions": new, "sessions_before": len(before), "sessions_after": len(after)}
+
+
 def session_env() -> dict:
     """The session's PATH starts with a directory that actually holds `hookbrake`.
 
@@ -315,6 +363,10 @@ def run_compare(host: Path, work: Path, *, model="", cap=COMPARE_CAP, build="", 
             base = bench_adaptive.baseline(task, pristine)
             shutil.rmtree(pristine)
         launch = pilot.Launch(PROTOCOL, number, entry, arm, pilot.kind_for(entry), PER_ATTEMPT, HOST, model, build)
+        # Both halves of the proof run for every comparison session: the static configuration before it, and the hook's
+        # own record after it. A session that fails either is not that arm's measurement.
+        proof = assert_arm_in_force(ws, arm)
+        hook_before = hook_session_ids()
         result = livegate.dispatch(
             ledger,
             launch,
@@ -323,7 +375,8 @@ def run_compare(host: Path, work: Path, *, model="", cap=COMPARE_CAP, build="", 
                                                           env=session_env(), token=token),
             _workspace_judge(task, ws, base),
         )
-        results.append({"entry": entry, "task": task_name, "pair": pair, "arm": arm, "number": number,
+        proof.update(assert_arm_ran(ws, arm, hook_before))
+        results.append({"entry": entry, "task": task_name, "pair": pair, "arm": arm, "number": number, "proof": proof,
                         "status": result.get("status"), "usage": result.get("usage"),
                         "baseline": base})
         history = json.loads((work / "progress.json").read_text(encoding="utf-8")) \

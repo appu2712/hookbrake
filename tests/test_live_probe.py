@@ -418,3 +418,70 @@ def test_the_probe_refuses_before_it_reserves_anything():
             lp.assert_host_contract = original
         assert not (work / "probe.db").exists(), "a refusal must not create a ledger"
         assert not (work / "item5-result.json").exists()
+
+
+def _ar():
+    return _adaptive_run()
+
+
+def test_the_arm_proof_refuses_a_workspace_carrying_the_wrong_arm():
+    """Static half: a native session in a hooked workspace, or the reverse, measures nothing worth reporting."""
+    import tempfile
+
+    ar = _ar()
+    with tempfile.TemporaryDirectory() as d:
+        ws = Path(d)
+        (ws / ".agents").mkdir()
+        (ws / ".agents" / "hooks.json").write_text("{}", encoding="utf-8")
+        assert ar.assert_arm_in_force(ws, "hookbrake")["hooks_json"] is True
+        try:
+            ar.assert_arm_in_force(ws, "native")
+        except SystemExit as stop:
+            assert "not the native arm" in str(stop)
+        else:
+            raise AssertionError("a hooked workspace was accepted as the native arm")
+        (ws / ".agents" / "hooks.json").unlink()
+        try:
+            ar.assert_arm_in_force(ws, "hookbrake")
+        except SystemExit as stop:
+            assert "no .agents/hooks.json" in str(stop)
+        else:
+            raise AssertionError("an unhooked workspace was accepted as the hookbrake arm")
+
+
+def test_the_arm_proof_refuses_a_session_where_the_hook_did_not_run():
+    """The half only the host's own execution can answer: the hook's session record, written while it ran."""
+    import os
+    import tempfile
+
+    import json
+
+    ar = _ar()
+    with tempfile.TemporaryDirectory() as d:
+        store = Path(d) / "session-deliveries.json"
+        saved = os.environ.get("HOOKBRAKE_HOME")
+        os.environ["HOOKBRAKE_HOME"] = d
+        try:
+            # No new session id: the hookbrake arm measured nothing.
+            try:
+                ar.assert_arm_ran(Path(d), "hookbrake", set())
+            except SystemExit as stop:
+                assert "no hook session record" in str(stop)
+            else:
+                raise AssertionError("a hookbrake session with no hook record was accepted")
+            store.write_text(json.dumps({"deliveries": [{"session_id": "hb-s-1"}, {"session_id": "hb-s-2"}]}),
+                             encoding="utf-8")
+            proof = ar.assert_arm_ran(Path(d), "hookbrake", {"hb-s-1"})
+            assert proof["hook_sessions"] == ["hb-s-2"]
+            # And the native arm must not have produced one: with hb-s-2 new since the snapshot, it is refused.
+            try:
+                ar.assert_arm_ran(Path(d), "native", {"hb-s-1"})
+            except SystemExit as stop:
+                assert "arms were not separated" in str(stop)
+            else:
+                raise AssertionError("a native session that ran the hook was accepted")
+        finally:
+            if saved is None:
+                os.environ.pop("HOOKBRAKE_HOME", None)
+            else:
+                os.environ["HOOKBRAKE_HOME"] = saved
