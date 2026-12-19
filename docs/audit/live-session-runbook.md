@@ -174,11 +174,12 @@ One row per session, written to the run directory and never edited afterwards:
 
 ## Sizing a session
 
-A session must be sized to finish inside the limit of whatever is running it, or be given a host-side timeout that
-guarantees it returns. Two item-5 attempts were killed at 118 seconds by this environment's per-call limit while the host
-was still working; both left a pending reservation, neither wrote an archive, and neither measured anything. The probe
-now passes `--print-timeout 90s`, so the host returns inside the window and the session is recorded with a real
-duration rather than being killed mid-flight.
+A session must be sized to finish inside the call limit, or split so that each call holds one invocation and the ledger
+reconciles between them. Two item-5 attempts were killed at 118 seconds by this environment's per-call limit while the
+host was still working; both left a pending reservation, neither wrote an archive, and neither measured anything.
+
+A host-side print timeout is **not** the fix: a session cut short by one ends void and still spends, which turns an
+unknown cost into a known-useless one. An unreconciled attempt is a blocking state: it is reported, not retried.
 
 ## Sizing a reservation
 
