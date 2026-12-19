@@ -630,6 +630,34 @@ def _restrict_repo(repo: Dict[str, Any], baseline: Dict[str, Any], path: Path) -
     return out
 
 
+# The four flags that say what the host does with a payload it has already been shown. Each defaults to False because
+# none of them is verified. They are deliberately absent from _BOOL_FIELDS: a repo-local hookbrake.toml may set booleans
+# to True, and a cloned repository must never be able to switch on reference emission for its own sessions.
+_HOST_CONTRACT_FLAGS = ("host_reference_support", "host_recovery_verified",
+                        "host_truncation_tolerant", "host_retains_delivered")
+
+
+def _apply_host_contract_override(cfg: HookBrakeConfig) -> HookBrakeConfig:
+    """Assume the host contract for this process only, from HOOKBRAKE_HOST_CONTRACT.
+
+    Operator-only by construction. It is read from the environment after every config file has been loaded, so no file
+    can set it, and it only ever raises a flag: a value here cannot lower one that a file turned on. Unknown names are
+    named in a warning rather than guessed at, and an unset or empty value changes nothing.
+    """
+    raw = os.environ.get("HOOKBRAKE_HOST_CONTRACT")
+    if not raw:
+        return cfg
+    wanted = [name.strip() for name in raw.split(",") if name.strip()]
+    unknown = [name for name in wanted if name not in _HOST_CONTRACT_FLAGS]
+    if unknown:
+        _warn("ignoring unknown name(s) in HOOKBRAKE_HOST_CONTRACT: " + ", ".join(unknown)
+              + ". Known: " + ", ".join(_HOST_CONTRACT_FLAGS))
+    for name in wanted:
+        if name in _HOST_CONTRACT_FLAGS:
+            setattr(cfg, name, True)
+    return cfg
+
+
 def load_config(cwd: str | Path | None = None) -> HookBrakeConfig:
     """Load configuration: global (~/.hookbrake/config.toml) plus repo-local hookbrake.toml (restricted)."""
     cfg = HookBrakeConfig()
@@ -718,4 +746,4 @@ def load_config(cwd: str | Path | None = None) -> HookBrakeConfig:
                 cfg.compact_threshold_chars = v
         except (TypeError, ValueError):
             pass
-    return cfg
+    return _apply_host_contract_override(cfg)

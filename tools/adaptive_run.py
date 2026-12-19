@@ -446,6 +446,16 @@ def run_probe(host: Path, work: Path, *, item: str, model: str, canary_from: Pat
         raise SystemExit("no model id: pass the id the canary reported")
     build = frozen_build(work, build)
     plan = probe_plan(item, model, cap=cap, build=build)
+    # The workspace, the session environment and the pre-flight all come first: the ledger reserves nothing and no host
+    # call is made until the four reference flags have been read back out of the config the wrapper will load. Three
+    # item-5 runs were void because the instrument, not the host, was wrong; a flag that does not load is now refused
+    # before it costs anything rather than discovered in the stream afterwards.
+    ws = _private(work / f"ws-{item}")
+    prompt, command = _probe_setup(item, ws)
+    session_environment = dict(session_env())
+    if item == "item5":
+        session_environment.update(live_probe.host_contract_env())
+        live_probe.assert_host_contract(ws, session_environment)
     ledger = pilot.Ledger(_private(work) / "probe.db", plan)
     write_plan_record(work, plan, extra={"item": item, "canary_source": str(canary_from),
                                          "authorisation": "supervisor, 19 December 2026 07:12"})
@@ -462,8 +472,6 @@ def run_probe(host: Path, work: Path, *, item: str, model: str, canary_from: Pat
         shutil.copyfile(archived, work / f"probe.db.attempt-{number}.ndjson")
         ledger.reconcile(number, raw, status="canary_passed")
 
-    ws = _private(work / f"ws-{item}")
-    prompt, command = _probe_setup(item, ws)
     expected = offline_payload(ws, command)
     if item == "item5":
         # The offline reproduction runs the check, which creates the cache the item's first call is supposed to create.
@@ -510,7 +518,7 @@ def run_probe(host: Path, work: Path, *, item: str, model: str, canary_from: Pat
 
         def transport(spec, token, _prompt=one_prompt):
             raw = agy_transport.run_session(host, ws, _prompt, model=spec.model, approve_tools=approve_tools,
-                                            timeout_s=timeout_s, env=session_env(), token=token)
+                                            timeout_s=timeout_s, env=session_environment, token=token)
             streams.append(raw)
             return raw
 

@@ -311,3 +311,110 @@ def test_the_usage_condition_reads_a_real_archived_stream():
     answer = "cold=0.000550 warm=0.000144 differ=yes"
     evidence = lp.evidence_item5(raw, answer)
     assert evidence["checks"]["4_usage_field_present"] is True, evidence
+
+
+def _config_module():
+    """The real config loader, imported the way the wrapper imports it."""
+    if str(ROOT / "src") not in sys.path:
+        sys.path.insert(0, str(ROOT / "src"))
+    from hookbrake import config
+    return config
+
+
+def test_a_repo_local_file_cannot_switch_on_the_host_contract_flags():
+    """A cloned repository must never be able to turn on reference emission for its own sessions.
+
+    The four flags are not in the loader's known booleans, so a repo-local hookbrake.toml naming them is ignored as
+    unknown keys. That is the property, not an accident of the file: this test also pins that they stay out of the
+    settable set, because adding them there would hand the decision to whatever repository the user happens to clone.
+    """
+    import os
+    import tempfile
+
+    config = _config_module()
+    flags = ("host_reference_support", "host_recovery_verified", "host_truncation_tolerant", "host_retains_delivered")
+    for name in flags:
+        assert name not in config._BOOL_FIELDS, f"{name} became repo-settable"
+    with tempfile.TemporaryDirectory() as d:
+        Path(d, "hookbrake.toml").write_text("".join(f"{name} = true\n" for name in flags), encoding="utf-8")
+        saved = os.environ.pop("HOOKBRAKE_HOST_CONTRACT", None)
+        try:
+            loaded = config.load_config(d)
+        finally:
+            if saved is not None:
+                os.environ["HOOKBRAKE_HOST_CONTRACT"] = saved
+        assert [name for name in flags if getattr(loaded, name)] == []
+
+
+def test_the_override_is_the_only_way_in_and_it_only_raises():
+    """HOOKBRAKE_HOST_CONTRACT is operator-only: it is read after every file, so no file can set it."""
+    import os
+    import tempfile
+
+    config = _config_module()
+    flags = ("host_reference_support", "host_recovery_verified", "host_truncation_tolerant", "host_retains_delivered")
+    with tempfile.TemporaryDirectory() as d:
+        Path(d, "hookbrake.toml").write_text("host_reference_support = true\n", encoding="utf-8")
+        saved = os.environ.get("HOOKBRAKE_HOST_CONTRACT")
+        try:
+            os.environ["HOOKBRAKE_HOST_CONTRACT"] = ",".join(flags)
+            loaded = config.load_config(d)
+            assert all(getattr(loaded, name) for name in flags)
+            # An unknown name is ignored, not guessed at, and does not disturb the known ones.
+            os.environ["HOOKBRAKE_HOST_CONTRACT"] = "host_reference_support,not_a_flag"
+            partial = config.load_config(d)
+            assert partial.host_reference_support is True and partial.host_retains_delivered is False
+        finally:
+            if saved is None:
+                os.environ.pop("HOOKBRAKE_HOST_CONTRACT", None)
+            else:
+                os.environ["HOOKBRAKE_HOST_CONTRACT"] = saved
+
+
+def test_the_preflight_refuses_when_a_flag_does_not_load():
+    """A flag that does not load measures nothing, so it must stop the probe rather than be found in the stream later."""
+    import os
+    import tempfile
+
+    lp = _tool()
+    with tempfile.TemporaryDirectory() as d:
+        lp.build_item5_workspace(Path(d))
+        env = dict(os.environ, PYTHONPATH=str(ROOT / "src"))
+        try:
+            lp.assert_host_contract(Path(d), dict(env, HOOKBRAKE_HOST_CONTRACT="host_reference_support,"
+                                                                             "host_recovery_verified,"
+                                                                             "host_truncation_tolerant"))
+        except SystemExit as stop:
+            assert "did not load" in str(stop) and "host_retains_delivered" in str(stop)
+        else:
+            raise AssertionError("the pre-flight passed with a flag missing")
+        # And it passes when the whole override is present, so the refusal is about the flags and not about the harness.
+        loaded = lp.assert_host_contract(Path(d), dict(env, **lp.host_contract_env()))
+        assert all(loaded.values()), loaded
+
+
+def test_the_probe_refuses_before_it_reserves_anything():
+    """The assertion sits inside the probe, before the ledger exists: a refusal must leave no reservation behind."""
+    import tempfile
+
+    ar = _adaptive_run()
+    lp = _tool()
+    with tempfile.TemporaryDirectory() as d:
+        work = Path(d) / "probe"
+        original = lp.assert_host_contract
+
+        def refuse(*_a, **_k):
+            raise SystemExit("item 5 pre-flight: the reference flags did not load (host_reference_support)")
+
+        lp.assert_host_contract = refuse
+        try:
+            try:
+                ar.run_probe(Path("/bin/true"), work, item="item5", model="m", canary_from=Path(d))
+            except SystemExit as stop:
+                assert "pre-flight" in str(stop)
+            else:
+                raise AssertionError("the probe started with the flags off")
+        finally:
+            lp.assert_host_contract = original
+        assert not (work / "probe.db").exists(), "a refusal must not create a ledger"
+        assert not (work / "item5-result.json").exists()

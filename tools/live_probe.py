@@ -21,9 +21,13 @@ Two premises were checked against the real compactor before the item-4 input was
 from __future__ import annotations
 
 import json
+import os
 import re
+import sys
 from pathlib import Path
 from typing import Dict, List, Optional
+
+ROOT = Path(__file__).resolve().parents[1]
 
 UNIT = "41"
 RETURN_VALUE = "137"
@@ -68,16 +72,12 @@ def build_item5_workspace(root: Path) -> Dict[str, str]:
     """Write a check whose second run is warm: it populates a cache file the first time and reads it the second."""
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
-    # The reference path is gated on these four flags, which are off by default. For this item the flag is the
-    # hypothesis under test, not a granted premise: the session runs with them on, and the outcome decides whether the
-    # flag survives. Written into the workspace's own hookbrake.toml so the session's configuration is part of the
-    # frozen input rather than something set from outside it.
-    (root / "hookbrake.toml").write_text(
-        "host_reference_support = true\n"
-        "host_recovery_verified = true\n"
-        "host_truncation_tolerant = true\n"
-        "host_retains_delivered = true\n",
-        encoding="utf-8")
+    # The reference path is gated on four flags that are off by default. For this item they are the hypothesis under
+    # test, not a granted premise: the session runs with them on and the outcome decides whether the flag survives.
+    # They are NOT written into the workspace's hookbrake.toml. They used to be, and that file cannot carry them: none
+    # of the four is a known boolean, so load_config ignored all four as unknown keys and the session ran with them off
+    # while the run book said they were on. They now come from HOOKBRAKE_HOST_CONTRACT, which no file can set, and the
+    # probe reads the loaded config back before it spends anything (assert_host_contract below).
     (root / "check.py").write_text(
         "import pathlib, time\n"
         "cache = pathlib.Path('cache.bin')\n"
@@ -93,6 +93,50 @@ def build_item5_workspace(root: Path) -> Dict[str, str]:
         "print(f'{label} {len(data)} bytes in {elapsed:.6f}s')\n",
         encoding="utf-8")
     return {"marker": "warm", "first": "cold"}
+
+
+HOST_CONTRACT_FLAGS = ("host_reference_support", "host_recovery_verified",
+                      "host_truncation_tolerant", "host_retains_delivered")
+
+
+def host_contract_env() -> Dict[str, str]:
+    """The environment that turns the four reference-path flags on for one process, and nothing else."""
+    return {"HOOKBRAKE_HOST_CONTRACT": ",".join(HOST_CONTRACT_FLAGS)}
+
+
+_PREFLIGHT = ("import json\n"
+              "from hookbrake.config import load_config\n"
+              "c = load_config()\n"
+              "print(json.dumps({name: bool(getattr(c, name)) for name in %r}))\n" % (HOST_CONTRACT_FLAGS,))
+
+
+def assert_host_contract(workspace: Path, env: Dict[str, str], *, interpreter: str = "") -> Dict[str, bool]:
+    """Read the config back the way the wrapper will load it, and refuse to run when a flag did not take.
+
+    This is an assertion inside the probe, not a test beside it: it runs before the ledger reserves anything and before
+    any host call, so a flag that does not load costs nothing. It runs in a fresh process with the session's own
+    environment and the item's own working directory, so it sees what `hookbrake wrap` in that directory would see.
+    """
+    import subprocess
+
+    python = interpreter
+    if not python:
+        venv = Path.home() / "venv-hb" / "bin" / "python3"
+        python = str(venv) if venv.exists() else sys.executable
+    proc_env = dict(env)
+    proc_env["PYTHONPATH"] = str(ROOT / "src") + (os.pathsep + proc_env["PYTHONPATH"] if proc_env.get("PYTHONPATH") else "")
+    run = subprocess.run([python, "-c", _PREFLIGHT], cwd=str(workspace), capture_output=True, text=True, env=proc_env,
+                         timeout=120)
+    if run.returncode != 0:
+        raise SystemExit(f"item 5 pre-flight: could not read the config back ({python} in {workspace}): "
+                         f"{run.stderr.strip()[:800]}. Nothing was reserved and nothing was spent.")
+    loaded = json.loads(run.stdout.strip().splitlines()[-1])
+    missing = [name for name in HOST_CONTRACT_FLAGS if not loaded.get(name)]
+    if missing:
+        raise SystemExit("item 5 pre-flight: the reference flags did not load (" + ", ".join(missing)
+                         + f"). The session would run with them off, which measures nothing. Nothing was reserved "
+                         f"and nothing was spent. Loaded: {loaded}")
+    return loaded
 
 
 def decode_stream(stream_text: str) -> str:
