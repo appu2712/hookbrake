@@ -172,6 +172,14 @@ One row per session, written to the run directory and never edited afterwards:
 | evidence checks | each of the item's numbered conditions, pass or fail, one line each |
 | answer | the agent's final text, verbatim |
 
+## Sizing a session
+
+A session must be sized to finish inside the limit of whatever is running it, or be given a host-side timeout that
+guarantees it returns. Two item-5 attempts were killed at 118 seconds by this environment's per-call limit while the host
+was still working; both left a pending reservation, neither wrote an archive, and neither measured anything. The probe
+now passes `--print-timeout 90s`, so the host returns inside the window and the session is recorded with a real
+duration rather than being killed mid-flight.
+
 ## Sizing a reservation
 
 A reservation is sized from a **measured** session of that item or its nearest comparable, never from an estimate. The

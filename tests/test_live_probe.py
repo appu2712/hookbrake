@@ -243,3 +243,16 @@ def test_each_checker_tells_a_malformed_stream_from_a_correct_one():
     for stream in ("", "{}", good5.replace("delivered earlier in this session", "fresh output"),
                    good5.replace('"total_tokens": 90', '"total_tokens": 0')):
         assert lp.evidence_item5(stream, item5_answer)["pass"] is False, stream[:60]
+
+
+def test_the_probe_passes_a_host_side_print_timeout_so_a_session_returns_inside_the_call_limit():
+    """A session killed mid-flight leaves a pending reservation and measures nothing; a host-side limit does not.
+
+    The transport has to carry the flag through, or the limit exists only in the driver's intention.
+    """
+    from hookbrake import agy_transport
+
+    cmd = agy_transport.build_command("agy", "prompt", model="m", approve_tools=False,
+                                      extra=("--print-timeout", "90s"))
+    assert cmd[:4] == ["agy", "--print", "prompt", "--output-format"]
+    assert "--print-timeout" in cmd and cmd[cmd.index("--print-timeout") + 1] == "90s"

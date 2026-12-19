@@ -407,7 +407,7 @@ def offline_payload(ws: Path, command) -> str:
 
 
 def run_probe(host: Path, work: Path, *, item: str, model: str, canary_from: Path,
-              cap: int = 0,
+              cap: int = 0, print_timeout_s: float = 90.0,
               build: str = "", approve_tools: bool = True, timeout_s: float = 900.0) -> dict:
     import live_probe
 
@@ -461,9 +461,13 @@ def run_probe(host: Path, work: Path, *, item: str, model: str, canary_from: Pat
     result = livegate.dispatch(
         ledger,
         launch,
+        # A host-side print timeout shorter than this environment's per-call limit: without it a session that runs long
+        # is killed mid-flight, the ledger keeps a pending reservation and nothing is measured. With it the host returns
+        # inside the window and the session is recorded with a real duration.
         lambda spec, token: agy_transport.run_session(host, ws, prompt, model=spec.model,
                                                       approve_tools=approve_tools, timeout_s=timeout_s,
-                                                      env=session_env(), token=token),
+                                                      env=session_env(), token=token,
+                                                      extra=("--print-timeout", f"{print_timeout_s:g}s")),
         judge,
     )
     record = {"item": item, "status": result.get("status"), "usage": result.get("usage"),

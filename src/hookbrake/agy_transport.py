@@ -43,7 +43,8 @@ def build_command(host, prompt: str, *, model, approve_tools: bool, extra: Seque
 
 
 def run_session(host, workspace: Path, prompt: str, *, model=None, approve_tools: bool = False,
-                timeout_s: float = 900.0, env: Optional[dict] = None, token=None) -> bytes:
+                timeout_s: float = 900.0, env: Optional[dict] = None, token=None,
+                extra: Sequence[str] = ()) -> bytes:
     """Run one session and return its raw stdout bytes, unmodified.
 
     Raw bytes are the evidence: the ledger hashes them, archives them privately and reconciles usage from them. A
@@ -53,7 +54,7 @@ def run_session(host, workspace: Path, prompt: str, *, model=None, approve_tools
     from .livegate import require
 
     require(token)
-    cmd = build_command(host, prompt, model=model, approve_tools=approve_tools)
+    cmd = build_command(host, prompt, model=model, approve_tools=approve_tools, extra=extra)
     try:
         proc = subprocess.run(cmd, cwd=str(workspace), capture_output=True, timeout=timeout_s, env=env)
     except subprocess.TimeoutExpired as exc:
