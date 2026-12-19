@@ -133,11 +133,14 @@ def main(argv=None) -> int:
     ap.add_argument("--quiet", action="store_true")
     # For a shell with a two-minute ceiling: the same gate, in two halves. The wrapper and the hook always run it whole.
     ap.add_argument("--part", type=int, default=None, help="run one part of the gate (1..parts())")
-    ap.add_argument("--print-parts", action="store_true", help="print how many parts this machine needs, for the wrapper")
+    ap.add_argument("--print-parts", action="store_true",
+                    help="print the parts this machine needs (1..n) for the wrapper to check, one number each")
     args = ap.parse_args(argv)
     if args.print_parts:
         # Before anything else prints: the wrapper captures this value, so a compile banner on stdout would corrupt it.
-        print(parts())
+        # It prints every part, not the count. It used to print the count, and the wrapper - which loops over what it is
+        # given - checked exactly one marker, the last part, while reporting that every part covered the tree.
+        print(" ".join(str(n) for n in range(1, parts() + 1)))
         return 0
 
     print("[pregate] compiling every Python file under src/, tests/ and tools/ ...")

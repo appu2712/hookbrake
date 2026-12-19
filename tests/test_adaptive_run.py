@@ -139,9 +139,20 @@ def test_canary_writes_the_discovered_model_and_two_reconciled_attempts(tmp_path
     assert all(r[2] == 1000 for r in rows)
 
 
+def _fake_hook_mark(monkeypatch):
+    """The fake host never runs the hook, so the arm proof is stood in for here.
+
+    These tests are about the run and its report, not about the proof; the proof's own refusals are tested against the
+    product's store in tests/test_live_probe.py. Without this the driver correctly refuses a fake session that has no
+    hook record, which is exactly the behaviour a real run relies on.
+    """
+    monkeypatch.setattr(run, "assert_arm_ran", lambda _ws, arm, _before: {"arm": arm, "hook_sessions": ["fake"]})
+
+
 def test_the_full_run_measures_nine_pairs_and_reports_a_ratio(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(Path(sys.executable).parent) + os.pathsep + os.environ.get("PATH", ""))
     monkeypatch.setenv("PYTHONPATH", str(ROOT / "src"))
+    _fake_hook_mark(monkeypatch)
     host = fake_host(tmp_path, model="fake-model-7")
     work = tmp_path / "work"
     run.run_canary(host, work)
@@ -161,6 +172,7 @@ def test_the_full_run_measures_nine_pairs_and_reports_a_ratio(tmp_path, monkeypa
 def test_a_staged_run_resumes_where_the_ledger_stopped(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(Path(sys.executable).parent) + os.pathsep + os.environ.get("PATH", ""))
     monkeypatch.setenv("PYTHONPATH", str(ROOT / "src"))
+    _fake_hook_mark(monkeypatch)
     host = fake_host(tmp_path, model="fake-model-7")
     work = tmp_path / "work"
     run.run_canary(host, work, model="fake-model-7")

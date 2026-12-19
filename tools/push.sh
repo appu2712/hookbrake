@@ -20,8 +20,11 @@ tree=$(git rev-parse HEAD)
 if [ -n "$(git status --porcelain)" ]; then tree="$tree+dirty"; fi
 if [ "$parts" = "1" ]; then
   missing=""
-  # The count comes from the gate itself, so the wrapper and the gate cannot drift apart.
-  for n in $(python3 tools/pregate.py --print-parts); do
+  # The count comes from the gate itself, so the wrapper and the gate cannot drift apart. An empty list is a refusal:
+  # a loop over nothing leaves `missing` empty and the push would go through having checked no part at all.
+  parts_list=$(python3 tools/pregate.py --print-parts) || { echo "[push] refused: the gate could not list its parts"; exit 1; }
+  case "$parts_list" in ""|*[!0-9[:space:]]*) echo "[push] refused: the gate listed no usable parts ($parts_list)"; exit 1;; esac
+  for n in $parts_list; do
     if [ "$(cat "${TMPDIR:-/tmp}/pregate-part$n.ok" 2>/dev/null)" != "$tree" ]; then missing="$missing $n"; fi
   done
   if [ -n "$missing" ]; then

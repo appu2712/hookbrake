@@ -74,3 +74,24 @@ def test_the_wrapper_asks_the_gate_how_many_parts_it_needs():
     assert len(seen) == len(set(seen)), "a file appears in more than one part"
     every = sorted(str(p) for p in (ROOT / "tests").glob("test_*.py"))
     assert sorted(seen) == every, "a test file is in no part at all"
+
+
+def test_the_wrapper_is_given_every_part_to_check():
+    """The wrapper loops over what --print-parts prints, so that list must name every part, not just the count.
+
+    It printed the count once. The wrapper then checked a single marker - the last part's - and reported that every part
+    covered the tree, so a stale marker for any other part was never noticed.
+    """
+    import subprocess
+
+    out = subprocess.run([sys.executable, str(ROOT / "tools" / "pregate.py"), "--print-parts"],
+                         capture_output=True, text=True, cwd=str(ROOT))
+    assert out.returncode == 0, out.stderr
+    listed = [int(n) for n in out.stdout.split()]
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("pregate_probe", ROOT / "tools" / "pregate.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert listed == list(range(1, module.parts() + 1)), listed
+    wrapper = (ROOT / "tools" / "push.sh").read_text(encoding="utf-8")
+    assert "no usable parts" in wrapper, "the wrapper must refuse an empty or malformed part list"
