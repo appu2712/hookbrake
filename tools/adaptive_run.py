@@ -387,9 +387,10 @@ PROBE_ITEMS = ("item4", "item5")
 # re-recorded at their historical PER_ATTEMPT reservation rather than sent again - so the cap is their sum plus this,
 # and this number is what actually bounds the one session that spends.
 # Sized per item from a measured session, never from an estimate. Item 4 measured 88,838 tokens on 19 December against a
-# 60,000 reservation, which overran and stopped that ledger; item 5's figure is that measurement rounded up, because it
-# runs two wrapped invocations where item 4 ran one.
-PROBE_ATTEMPT_BY_ITEM = {"item4": 60_000, "item5": 90_000}
+# 60,000 reservation, which overran and stopped that ledger. Item 5 measured 83,497 across its two calls on 19 December
+# (14,628 + 68,869); its reservation is that measurement rounded up to 100,000, so the reference flags being the
+# hypothesis under test cannot turn a valid measurement into an overrun by adding a few thousand tokens.
+PROBE_ATTEMPT_BY_ITEM = {"item4": 60_000, "item5": 100_000}
 
 
 def probe_attempt(item: str) -> int:

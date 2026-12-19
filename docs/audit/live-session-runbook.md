@@ -95,8 +95,9 @@ Do not re-run the build and do not read the log any other way.
 
 **Cost and cap.** **Measured on 19 December: 88,838 tokens** (input 78,885, output 9,953, cache read 565,809,
 thinking 8,141) in one session of 72.7 seconds and one agent turn. The earlier estimate of 10,000-15,000 was wrong by
-six times, and the 60,000 reservation it produced was overrun, which is terminal for that ledger. A re-run reserves
-90,000.
+six times, and the 60,000 reservation it produced was overrun, which is terminal for that ledger. A re-run would
+reserve 90,000, the measured 88,838 rounded up; `tools/adaptive_run.py` still carries 60,000 for item 4 because that
+ledger is closed and no re-run is planned.
 
 ## Item 5 - redundant interactions on a real trace
 
@@ -157,7 +158,10 @@ travel with any result the item produces.
 **Pass condition.** All four. If the duplicate does not occur, that is a fail for this item and an honest finding about
 the task family rather than a null result.
 
-**Cost and cap.** One session, 15,000-30,000 tokens expected; hard cap 60,000 through the ledger.
+**Cost and cap.** **Measured on 19 December: 83,497 tokens across the two calls** (14,628 in the first, 68,869 in
+the second), both wrap measurements, not hook ones. The earlier estimate of 15,000-30,000 for one session was wrong in
+the same direction as the item-4 estimate. The reservation is 100,000, sized from that measurement rather than from an
+estimate and rounded up so the flags under test cannot push a valid session into an overrun.
 
 ## Item 3 - the notices and the turn-9 cache reset (HELD)
 

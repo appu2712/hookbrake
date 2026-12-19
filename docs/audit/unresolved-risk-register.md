@@ -579,7 +579,9 @@ observation, recorded as one observation.
 machine's call limit; that qualifier belongs in the same sentence as the result, not in a footnote.
 
 One item, two host calls, model `gemini-4-hydrogen-high`, ledger `~/hb-live/item5f/probe.db`, attempts 3 and 4. Usage:
-14,628 and 68,869 tokens, 83,497 in total, both inside the 90,000 reservation. Both are wrap measurements, not hook ones.
+14,628 and 68,869 tokens, 83,497 in total, both inside the 90,000 reservation that run was sized with. Both are wrap
+measurements, not hook ones. The re-run under the flags-as-hypothesis directive reserves 100,000, sized from that
+measurement; the 90,000 above belongs to the run that produced the FAIL, not to the run that follows it.
 
 | # | Condition | Result |
 | --- | --- | --- |
