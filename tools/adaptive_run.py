@@ -199,6 +199,42 @@ def hook_session_ids(store: Path = None) -> set:
     return {row.get("session_id") for row in data.get("deliveries", []) if row.get("session_id")}
 
 
+# The documented adoption route, and the only one that compacts on Antigravity 1.6.1: the agent runs its own commands
+# through the wrapper. The hook surface there can only add `additional_context`, so a wrapped arm is what the savings
+# measurement has to be.
+WRAP_INSTRUCTION = ("\n\nRun every shell command through HookBrake, as `hookbrake wrap -- <command>`; for example "
+                    "`hookbrake wrap -- python -m pytest -q`. HookBrake is installed and on the path in this workspace.")
+
+
+def wrapper_compaction_marks(home: Path = None) -> int:
+    """How many deliveries the wrapper has recorded with something saved, from HookBrake's own metrics table.
+
+    The wrapped arm's proof is that the wrapper compacted - not that a hook fired. A session where the agent ignored the
+    instruction and ran its commands bare leaves this count unchanged, and its numbers are not the wrapped arm's.
+    """
+    import sqlite3
+
+    base = Path(home) if home else Path(os.environ.get("HOOKBRAKE_HOME") or (Path.home() / ".hookbrake"))
+    db = base / "state.db"
+    if not db.exists():
+        return 0
+    try:
+        row = sqlite3.connect(f"file:{db}?mode=ro", uri=True).execute(
+            "SELECT count(*) FROM metrics WHERE chars_saved > 0").fetchone()
+    except sqlite3.Error:
+        return 0
+    return int(row[0]) if row else 0
+
+
+def assert_wrapped_arm_ran(ws: Path, before: int) -> dict:
+    after = wrapper_compaction_marks()
+    if after <= before:
+        raise SystemExit(f"{ws}: the wrapper recorded no compaction in this session ({before} -> {after}), so the "
+                         "commands were not run through HookBrake and its numbers are not the wrapped arm's")
+    return {"arm": "wrapped", "compactions_before": before, "compactions_after": after,
+            "decided_by": "wrapper_metrics"}
+
+
 def host_hook_marks(directory: Path = None) -> int:
     """How many times the host's own log names our hook entry point.
 
@@ -400,7 +436,7 @@ def frozen_build(work: Path, override: str = "") -> str:
 
 
 def run_compare(host: Path, work: Path, *, model="", cap=COMPARE_CAP, build="", approve_tools=True,
-                timeout_s=900.0, max_sessions=None, continuation=False) -> dict:
+                timeout_s=900.0, max_sessions=None, continuation=False, wrap=False) -> dict:
     if not model:
         raise SystemExit("no model id: run the canary phase first, or pass the id it wrote to model.txt")
     _private(work)
@@ -445,7 +481,10 @@ def run_compare(host: Path, work: Path, *, model="", cap=COMPARE_CAP, build="", 
             break
         task_name, _, pair = entry.partition("#")
         task = bench_adaptive.task_by_name(task_name)
-        ws = materialise(task, work / "runs" / f"{entry}--{arm}", arm=arm)
+        # In wrap mode both arms are plain workspaces: the difference is what the agent does with its commands, not what
+        # the host loads. The wrapped arm gets one extra instruction; the native arm runs the task as written.
+        ws = materialise(task, work / "runs" / f"{entry}--{arm}", arm="native" if wrap else arm)
+        prompt = task.prompt + (WRAP_INSTRUCTION if wrap and arm == "hookbrake" else "")
         base = None
         if task_name == "measure-then-change":
             pristine = materialise(task, work / "runs" / f"{entry}--pristine", arm="native", fresh=True)
@@ -454,18 +493,35 @@ def run_compare(host: Path, work: Path, *, model="", cap=COMPARE_CAP, build="", 
         launch = pilot.Launch(PROTOCOL, number, entry, arm, pilot.kind_for(entry), PER_ATTEMPT, HOST, model, build)
         # Both halves of the proof run for every comparison session: the static configuration before it, and the hook's
         # own record after it. A session that fails either is not that arm's measurement.
-        proof = assert_arm_in_force(ws, arm)
-        hook_before = hook_session_ids()
-        marks_before = host_hook_marks()
+        if wrap:
+            proof = assert_arm_in_force(ws, "native")  # neither arm carries a hook in wrap mode
+            hook_before = hook_session_ids()
+            marks_before = wrapper_compaction_marks()
+        else:
+            proof = assert_arm_in_force(ws, arm)
+            hook_before = hook_session_ids()
+            marks_before = host_hook_marks()
         result = livegate.dispatch(
             ledger,
             launch,
-            lambda spec, token: agy_transport.run_session(host, ws, task.prompt, model=spec.model,
+            lambda spec, token: agy_transport.run_session(host, ws, prompt, model=spec.model,
                                                           approve_tools=approve_tools, timeout_s=timeout_s,
                                                           env=session_env(), token=token),
             _workspace_judge(task, ws, base),
         )
-        proof.update(assert_arm_ran(ws, arm, hook_before, marks_before))
+        if wrap:
+            if arm == "hookbrake":
+                proof.update(assert_wrapped_arm_ran(ws, marks_before))
+            else:
+                # The native arm must not have compacted: if it did, the arms were not separated.
+                after = wrapper_compaction_marks()
+                if after > marks_before:
+                    raise SystemExit(f"{ws}: the native arm recorded wrapper compaction ({marks_before} -> {after}), "
+                                     "so the arms were not separated")
+                proof.update({"arm": "native", "compactions_before": marks_before, "compactions_after": after,
+                              "decided_by": "wrapper_metrics"})
+        else:
+            proof.update(assert_arm_ran(ws, arm, hook_before, marks_before))
         results.append({"entry": entry, "task": task_name, "pair": pair, "arm": arm, "number": number, "proof": proof,
                         "host_version": version,
                         "status": result.get("status"), "usage": result.get("usage"),
@@ -756,6 +812,9 @@ def main(argv=None) -> int:
     parser.add_argument("--canary-from", default="", help="a run directory whose canary streams the probe re-records")
     parser.add_argument("--resume-from", default="", help="a probe directory whose completed calls are re-recorded "
                                                           "rather than sent again")
+    parser.add_argument("--wrap", action="store_true",
+                        help="measure the wrap route: the hookbrake arm runs its commands through `hookbrake wrap`, and "
+                             "its proof is that the wrapper compacted")
     parser.add_argument("--no-auto-approve", action="store_true",
                         help="leave tool approval to the host, which then prompts and stalls an unattended run")
     args = parser.parse_args(argv)
@@ -786,7 +845,7 @@ def main(argv=None) -> int:
         return 0
     model = args.model or ((work / "model.txt").read_text(encoding="utf-8").strip()
                            if (work / "model.txt").exists() else "")
-    print(json.dumps(run_compare(Path(args.host), work, model=model, approve_tools=approve,
+    print(json.dumps(run_compare(Path(args.host), work, model=model, approve_tools=approve, wrap=args.wrap,
                                  max_sessions=args.max_sessions, build=args.build,
                                  continuation=args.continuation,
                                  cap=args.cap or (CONTINUATION_CAP if args.continuation else COMPARE_CAP))

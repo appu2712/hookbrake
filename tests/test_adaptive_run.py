@@ -243,3 +243,42 @@ def test_a_pooled_figure_is_refused_across_a_host_version_change():
     assert summary["comparable"] is False
     assert summary["host_versions"] == ["1.5.9", "1.6.1"]
     assert "not comparable" in summary["note"]
+
+
+def test_the_wrap_arm_is_proved_by_the_wrapper_compacting(tmp_path, monkeypatch):
+    """In wrap mode the arms differ by what the agent does, not by what the host loads.
+
+    So the hookbrake arm carries no hook at all, its prompt tells it to run commands through `hookbrake wrap`, and its
+    proof is that the wrapper recorded a compaction. A session where the agent ignored the instruction must be refused:
+    that is the failure the proof exists to catch.
+    """
+    import sqlite3
+
+    home = tmp_path / "hbhome"
+    home.mkdir()
+    db = home / "state.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE metrics (id INTEGER PRIMARY KEY, ts REAL, session_id TEXT, event_type TEXT, "
+                "chars_saved INTEGER, secrets_redacted INTEGER, reason TEXT, gross_chars INTEGER)")
+    con.commit()
+    con.close()
+
+    monkeypatch.setenv("HOOKBRAKE_HOME", str(home))
+    before = run.wrapper_compaction_marks()
+    assert before == 0
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    try:
+        run.assert_wrapped_arm_ran(ws, before)
+    except SystemExit as stop:
+        assert "recorded no compaction" in str(stop)
+    else:
+        raise AssertionError("a session with no compaction was accepted as the wrapped arm")
+    con = sqlite3.connect(db)
+    con.execute("INSERT INTO metrics (ts, session_id, event_type, chars_saved, gross_chars) VALUES (0,'s','compact',900,2000)")
+    con.commit()
+    con.close()
+    proof = run.assert_wrapped_arm_ran(ws, before)
+    assert proof["decided_by"] == "wrapper_metrics" and proof["compactions_after"] == 1
+    # And the instruction the wrapped arm is given names the route.
+    assert "hookbrake wrap -- <command>" in run.WRAP_INSTRUCTION
