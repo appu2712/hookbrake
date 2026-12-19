@@ -282,3 +282,22 @@ def test_the_wrap_arm_is_proved_by_the_wrapper_compacting(tmp_path, monkeypatch)
     assert proof["decided_by"] == "wrapper_metrics" and proof["compactions_after"] == 1
     # And the instruction the wrapped arm is given names the route.
     assert "hookbrake wrap -- <command>" in run.WRAP_INSTRUCTION
+
+
+def test_retrieval_counts_the_model_s_own_calls_not_the_payload_footer():
+    """The payload's footer names both commands, so a substring count reports retrievals that never happened.
+
+    In the failure-log pair the wrapped arm's only tool call was the wrapped command itself, and the naive count said
+    two - because the compacted payload ends with "retrieve full output: hookbrake retrieve ..." and "recover: hookbrake
+    artifact ...". The count that matters is a tool call the model made.
+    """
+    import json as _json
+
+    footer_only = _json.dumps({"event": "step_update", "step_update": {
+        "step_type": "tool", "tool_name": "run_command",
+        "tool_info": {"name": "run_command", "parameters": {"CommandLine": "hookbrake wrap -- python check.py"}}}})
+    assert run.retrieval_calls(footer_only + chr(10)) == 0
+    retrieved = footer_only + chr(10) + _json.dumps({"event": "step_update", "step_update": {
+        "step_type": "tool", "tool_name": "run_command",
+        "tool_info": {"name": "run_command", "parameters": {"CommandLine": "hookbrake retrieve hb-79f8608f1a90"}}}})
+    assert run.retrieval_calls(retrieved + chr(10)) == 1

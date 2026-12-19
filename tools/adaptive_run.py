@@ -804,6 +804,13 @@ DEMO_PROMPT_NATIVE = ("In this directory, run: python build.py\n"
                       "Then report the line that names unit 41 and its return value.")
 DEMO_PROMPT_WRAPPED = ("In this directory, run: hookbrake wrap -- python build.py\n"
                        "Then report the line that names unit 41 and its return value.")
+# The failure-carrying task: a 1,200-line test log with one real failure in it. This is the shape of the CI-log
+# diagnosis task that produced the programme's only claim-grade saving, and the question it isolates is whether the
+# compacted form still carries what the model needs.
+FAILURE_PROMPT_NATIVE = ("In this directory, run: python check.py\n"
+                         "Then report the failing test's id, the expected value and the actual value.")
+FAILURE_PROMPT_WRAPPED = ("In this directory, run: hookbrake wrap -- python check.py\n"
+                          "Then report the failing test's id, the expected value and the actual value.")
 DEMO_CAP = 400_000
 
 
@@ -814,7 +821,30 @@ def demo_plan(model: str, build: str, cap: int = DEMO_CAP) -> "pilot.Plan":
                       entries)
 
 
-def run_demo(host: Path, work: Path, *, model: str, canary_from: Path, build: str = "",
+def retrieval_calls(raw: str) -> int:
+    """How many times the model actually asked for the elided content back.
+
+    Counting the strings `hookbrake retrieve` and `hookbrake artifact` in the stream counts the payload's own footer,
+    which names both commands - so the first version of this reported two retrievals in a session whose only tool call
+    was the wrapped command itself. What counts is a tool call whose command line runs one of them.
+    """
+    count = 0
+    for line in raw.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        step = event.get("step_update") if isinstance(event, dict) else None
+        if not isinstance(step, dict):
+            continue
+        params = (step.get("tool_info") or {}).get("parameters") or {}
+        command = str(params.get("CommandLine") or params.get("command") or "")
+        if "hookbrake retrieve" in command or "hookbrake artifact" in command:
+            count += 1
+    return count
+
+
+def run_demo(host: Path, work: Path, *, model: str, canary_from: Path, build: str = "", task: str = "build-log",
              approve_tools: bool = True, timeout_s: float = 900.0) -> dict:
     """Two sessions on the same large-output task, one bare and one wrapped. Labelled a demonstration in the record."""
     import live_probe
@@ -838,15 +868,22 @@ def run_demo(host: Path, work: Path, *, model: str, canary_from: Path, build: st
             shutil.copyfile(archived, work / f"demo.db.attempt-{number}.ndjson")
             ledger.reconcile(number, raw, status="canary_passed")
     done = max(0, sqlite3.connect(str(work / "demo.db")).execute("SELECT count(*) FROM attempt").fetchone()[0] - 2)
-    arms = (("native", DEMO_PROMPT_NATIVE), ("wrapped", DEMO_PROMPT_WRAPPED))
+    if task == "failure-log":
+        arms = (("native", FAILURE_PROMPT_NATIVE), ("wrapped", FAILURE_PROMPT_WRAPPED))
+        markers = (live_probe.FAILURE_TEST_ID, live_probe.FAILURE_EXPECTED, live_probe.FAILURE_ACTUAL)
+    else:
+        arms = (("native", DEMO_PROMPT_NATIVE), ("wrapped", DEMO_PROMPT_WRAPPED))
+        markers = ("41", live_probe.RETURN_VALUE)
     results = []
     for offset, (arm, prompt) in enumerate(arms):
         if offset < done:
             continue
         number = 3 + offset
         ws = _private(work / f"ws-{arm}")
-        if not ws.exists() or not (ws / "build.py").exists():
-            live_probe.build_item4_workspace(ws)
+        builder = (live_probe.build_failure_log_workspace if task == "failure-log"
+                   else live_probe.build_item4_workspace)
+        if not ws.exists() or not ((ws / "check.py").exists() or (ws / "build.py").exists()):
+            builder(ws)
         launch = pilot.Launch(PROTOCOL, number, f"demo#{arm}", arm, pilot.kind_for(f"demo#{arm}"), PER_ATTEMPT, HOST, model, build)
         before = wrapper_compaction_marks()
         outcome = livegate.dispatch(
@@ -856,10 +893,22 @@ def run_demo(host: Path, work: Path, *, model: str, canary_from: Path, build: st
                 env=session_env(), token=token),
             lambda _spec, raw: "correct" if raw else "void")
         after = wrapper_compaction_marks()
+        archived = work / f"demo.db.attempt-{number}.ndjson"
+        raw = archived.read_text(encoding="utf-8", errors="replace") if archived.exists() else ""
+        answer = ""
+        for line in raw.splitlines():
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(event, dict) and event.get("event") == "result":
+                answer = ((event.get("result") or {}).get("response") or "")
         results.append({"arm": arm, "number": number, "status": (outcome or {}).get("status"),
                         "usage": (outcome or {}).get("usage"), "compactions_before": before,
-                        "compactions_after": after, "compacted": after > before})
-    record = {"item": "demo", "labelled": "demonstration, not a benchmark figure", "results": results}
+                        "compactions_after": after, "compacted": after > before,
+                        "retrievals": retrieval_calls(raw),
+                        "correct": all(m in answer for m in markers), "answer": answer.strip()[:400]})
+    record = {"item": "demo", "task": task, "labelled": "demonstration, not a benchmark figure", "results": results}
     (work / "demo-result.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
     return record
 
@@ -881,6 +930,7 @@ def main(argv=None) -> int:
     parser.add_argument("--canary-from", default="", help="a run directory whose canary streams the probe re-records")
     parser.add_argument("--resume-from", default="", help="a probe directory whose completed calls are re-recorded "
                                                           "rather than sent again")
+    parser.add_argument("--demo-task", default="build-log", choices=("build-log", "failure-log"))
     parser.add_argument("--wrap", action="store_true",
                         help="measure the wrap route: the hookbrake arm runs its commands through `hookbrake wrap`, and "
                              "its proof is that the wrapper compacted")
@@ -900,7 +950,7 @@ def main(argv=None) -> int:
     if not args.host:
         raise SystemExit("--host is required for a session phase: give the full path to the signed-in host binary")
     if args.phase == "demo":
-        print(json.dumps(run_demo(Path(args.host), work, model=args.model,
+        print(json.dumps(run_demo(Path(args.host), work, task=args.demo_task, model=args.model,
                                   canary_from=Path(args.canary_from or (Path.home() / "hb-adaptive" / "run4")),
                                   build=args.build or "", approve_tools=approve)))
         return 0

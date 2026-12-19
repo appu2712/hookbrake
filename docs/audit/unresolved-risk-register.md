@@ -987,13 +987,71 @@ session's cached prefix, which is why one extra fetch can cost more than the cha
 at any output size, because every removed character returns and the round trip is charged on top. That is the question a
 future measurement has to answer first, before any further sizing work.
 
+## Pre-registered before the failure-carrying pair (19 Dec, 15:0x)
+
+Written before the session, so the result cannot afterwards be read as "the digest happened to be wrong".
+
+**The input.** A 1,200-line test log with one real failure at 72 per cent of the way down, carrying its identifier
+(`tests/test_pricing.py::test_total_with_discount`) and its expected-versus-actual values (120.50 against 112.00), in the
+shape of the CI-log diagnosis task that produced this programme's only claim-grade saving.
+
+**What the digest will keep**, measured offline on this exact input before the session: the wrapper compacts 63,905
+characters to 591 (-99.1 per cent) and the emitted payload contains the failing test's identifier, `expected 120.50 but
+got 112.00`, the assertion line, the two `where`/`and` context lines, the summary line, and a retrieve handle. The
+passing-test lines are collapsed to one line that says how many were collapsed. That is a failure-preserving digest, not
+an even trim by position: the compactor can produce one for this input, so the question below is a fair test of the
+mechanism rather than a test of a digest that was never going to work.
+
+**The three measurements, per arm.** Total tokens; whether the model retrieved (count of `hookbrake retrieve` and
+`hookbrake artifact` calls in its stream); whether it answered correctly (the answer must contain the test id, 120.50 and
+112.00).
+
+**What each outcome will be recorded as.**
+
+- wrapped retrieves nothing and totals less than native -> the mechanism holds on this input: the compacted form carried
+  what the model needed. Recorded as a demonstration with n of one, not as a benchmark figure.
+- wrapped retrieves at least once -> the pointer is the problem rather than the summary. Recorded as that, named as a
+  different and harder piece of work, and not blurred into "no saving".
+- wrapped is correct but costs more without retrieving -> the compaction removed content the model then had to reason
+  around; recorded as an overhead result, not a saving.
+
+## The failure-carrying pair: the compacted form carried what the model needed (19 Dec, n = 1)
+
+**DEMONSTRATION, not a benchmark figure.** One session per arm, host Antigravity 1.6.1, model
+`gemini-4-hydrogen-high`, work directory `~/hb-adaptive/demo2`, task `failure-log`: a 1,200-line test log with one real
+failure at 72 per cent of the way down. The pre-registration above fixes what the digest was measured to keep before the
+session, and what each outcome would be recorded as.
+
+| arm | fresh | cached | output | total | retrievals | correct |
+| --- | --- | --- | --- | --- | --- | --- |
+| native, `python check.py` | 22,444 | 41,953 | 931 | 23,375 | 0 | yes |
+| wrapped, `hookbrake wrap -- python check.py` | 14,649 | 9,832 | 284 | **14,933** | **0** | yes |
+
+The wrapped arm used **8,442 fewer tokens, 36.1 per cent lower**, answered correctly with the failing test's identifier
+and both values, and **retrieved nothing**: its only tool call in the archived stream is the wrapped command itself.
+That is the first row of the pre-registration, and it is what it says: the compacted form carried what the model needed,
+so the pointer was never needed.
+
+**One instrument fault on the way, corrected before the result was recorded.** The first reading of the stream reported
+two retrievals in the wrapped arm. They were the payload's own footer, which names `hookbrake retrieve` and `hookbrake
+artifact`; the count was of strings, not of tool calls. `retrieval_calls` now counts tool calls whose command line runs
+one of them, and a test pins the difference using that exact footer.
+
+**What this does and does not establish.** It establishes, on this input, that a failure-preserving digest is enough: the
+model answered from the summary and never asked for the original, and the session was 36 per cent cheaper. It is n of
+one, on one task, on one host, and it is a demonstration rather than a benchmark figure - the task was built to carry a
+failure, not sampled from anything. It does not overturn the two nulls on ordinary tasks (there was nothing to compact
+there) or the build-log demonstration (the digest carried nothing the model needed, so it fetched). The pattern across
+the three is consistent: **the mechanism pays when the compacted form answers the question the model is about to ask,
+and costs more when it does not.**
+
 ## The running total for the validation set (19 Dec)
 
 Measured, in tokens: item 4 88,838; item 5's first run 83,497; a call that failed `hookbrake: command not found` 46,979;
 a call whose cold run was warm 14,684; item 5 under the flags directive 78,872; item 5's fourth run 71,751; the savings
 run's first pair 74,538 (native 39,443 proven, hookbrake 35,095 refused); the plugin-discovery pair 70,134 (native 36,575
 proven, hookbrake 33,559 refused); the post-tool pair 61,327 (native 30,732 proven, hookbrake 30,595 refused - the host ran
-the hook and ignored its output). **Total 752,062 measured** (the wrap pairs add 39,201 + 26,631 + 27,912 + 27,103; the demonstration adds 19,306 + 21,289),
+the hook and ignored its output). **Total 766,995 measured** (the wrap pairs add 39,201 + 26,631 + 27,912 + 27,103; the build-log demonstration adds 19,306 + 21,289; the failure-log pair adds 23,375 + 14,933),
 plus two killed calls whose usage is not recoverable from the host. Five native-arm figures are usable; **no hookbrake arm has passed its proof on host 1.6.1**, which is why no pair
 exists. One hard finding so far: the host
 delivers HookBrake's payload with CRLF rather than the LF the wrapper emitted (item 4, condition 1). Everything else the

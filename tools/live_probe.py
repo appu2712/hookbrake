@@ -139,6 +139,36 @@ def assert_host_contract(workspace: Path, env: Dict[str, str], *, interpreter: s
     return loaded
 
 
+FAILURE_TEST_ID = "tests/test_pricing.py::test_total_with_discount"
+FAILURE_EXPECTED = "120.50"
+FAILURE_ACTUAL = "112.00"
+
+
+def build_failure_log_workspace(root: Path, *, lines: int = 1200) -> Dict[str, str]:
+    """A test log with one real failure in it, of the shape the CI-log diagnosis task uses.
+
+    The failure carries its identifier and its expected-versus-actual values, and it sits off-centre so that a digest
+    which trims evenly by position loses it. That is the point: the question is whether the compacted form still answers
+    what the model is about to ask.
+    """
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    position = int(lines * 0.72)
+    body = []
+    for index in range(lines):
+        if index == position:
+            body.append(f"FAILED {FAILURE_TEST_ID} - AssertionError: expected {FAILURE_EXPECTED} but got {FAILURE_ACTUAL}")
+            body.append(f"E   assert {FAILURE_ACTUAL} == {FAILURE_EXPECTED}")
+            body.append("E    +  where 112.00 = total_with_discount(quantity=3, unit_price=50.0, discount_pct=25)")
+            body.append("E    +  and  120.50 = round(3 * 50.0 * 0.75, 2) + 8.0")
+        else:
+            body.append(f"tests/test_pricing.py::test_case_{index:04d} PASSED [ {index % 100:3d}%]")
+    body.append("========================= 1 failed, 1199 passed in 6.42s =========================")
+    program = "print(" + repr(chr(10).join(body)) + ")" + chr(10)
+    (root / "check.py").write_text(program, encoding="utf-8")
+    return {"test_id": FAILURE_TEST_ID, "expected": FAILURE_EXPECTED, "actual": FAILURE_ACTUAL}
+
+
 def decode_stream(stream_text: str) -> str:
     """Every string value in an NDJSON stream, decoded and joined.
 
