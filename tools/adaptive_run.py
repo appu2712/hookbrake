@@ -464,6 +464,11 @@ def run_probe(host: Path, work: Path, *, item: str, model: str, canary_from: Pat
     ws = _private(work / f"ws-{item}")
     prompt, command = _probe_setup(item, ws)
     expected = offline_payload(ws, command)
+    if item == "item5":
+        # The offline reproduction runs the check, which creates the cache the item's first call is supposed to create.
+        # Leaving it in place made the session's "cold" run warm - the first call answered "warm 200000 bytes" - so the
+        # workspace is put back to the state the item describes before the host ever sees it.
+        (ws / "cache.bin").unlink(missing_ok=True)
     prompts = [prompt]
     if probe_calls(item) == 2:
         prompts = [live_probe.ITEM5_PROMPT_FIRST, live_probe.ITEM5_PROMPT_SECOND]
