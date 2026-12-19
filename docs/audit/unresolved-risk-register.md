@@ -802,11 +802,41 @@ that actually runs. The delivery-store count stays as a secondary signal and the
 (`decided_by`). The earlier refusals of 19 December - attempts 8, 10 and 12 - were made under the old mark and are not
 reinterpreted by this change; they stand as refusals of a session whose hook produced no record we could see.
 
+## What Antigravity 1.6.1 can and cannot measure, stated once (19 Dec)
+
+**The contract, from the published schema.** Agent Plugins 1.1.0 `hooks.schema.json`: `preToolUseOutput` is
+`{"decision": "allow"}` or `{"decision": "deny", "reason": ...}` and nothing else; `postToolUseOutput` is an object with
+one property, `additional_context` (non-empty string), with `additionalProperties: false`. **There is no field that
+replaces a tool result.**
+
+**Therefore.** Automatic compaction - HookBrake rewriting what the model is shown - is unavailable on Antigravity 1.6.1.
+A hook there can add a note and cannot shorten the payload. The claim on this host is **wrap-only**: the documented route
+`hookbrake wrap -- <command>`, which compacts inside the command the agent chose to run and needs nothing from the host's
+hook contract.
+
+**The boundary.** Before the 07:14 update the host read `<workspace>/.agents/hooks.json` and honoured a payload
+replacement, which is how every pre-07:14 session on this host compacted. 1.6.1 loads that file and does not execute it,
+executes a workspace plugin instead, and gives that plugin only `additional_context`. The capability did not shrink because
+of anything HookBrake did.
+
+**What a host would need for the automatic path**, and which hosts have it: a post-tool contract with a field that
+replaces the result. Claude and Grok expose `updatedToolOutput` (Grok's alias `updatedMCPToolOutput`), which the adapter
+already maps; Gemini CLI has no replacement field but a `hookSpecificOutput.tailToolCallRequest` channel that is not
+wired; Cursor's contract is not verified here. Antigravity 1.6.1 has none. On this machine only Antigravity is installed,
+so the automatic path has no measurable surface here at all.
+
+**Consequence for the programme.** The savings measurement moves to wrap, which works on this host and which item 4
+already exercised end to end. A wrapped arm's proof is that the wrapper compacted, not that a hook fired.
+
 ## The running total for the validation set (19 Dec)
 
 Measured, in tokens: item 4 88,838; item 5's first run 83,497; a call that failed `hookbrake: command not found` 46,979;
-a call whose cold run was warm 14,684; item 5 under the flags directive 78,872; item 5's fourth run 71,751. **Total
-384,621 measured**, plus two killed calls whose usage is not recoverable from the host. One hard finding so far: the host
+a call whose cold run was warm 14,684; item 5 under the flags directive 78,872; item 5's fourth run 71,751; the savings
+run's first pair 74,538 (native 39,443 proven, hookbrake 35,095 refused); the plugin-discovery pair 70,134 (native 36,575
+proven, hookbrake 33,559 refused); the post-tool pair 61,327 (native 30,732 proven, hookbrake 30,595 refused - the host ran
+the hook and ignored its output). **Total 590,620 measured**, plus two killed calls whose usage is not recoverable from the
+host. Five native-arm figures are usable; **no hookbrake arm has passed its proof on host 1.6.1**, which is why no pair
+exists. One hard finding so far: the host
 delivers HookBrake's payload with CRLF rather than the LF the wrapper emitted (item 4, condition 1). Everything else the
 validation set has produced is either a harness fault of mine or a question still open.
 
