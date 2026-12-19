@@ -605,6 +605,42 @@ rather than a reference, on this host, with the flags off. What it does not esta
 output if the reference were emitted, or that the reference path is broken. The first is untested and the second is not
 what was measured.
 
+## Item 5 under the flags-as-hypothesis directive: VOID, no evidence either way (19 Dec)
+
+**The duplicate spans two host calls in one pinned wrapper session**, because a single call did not fit inside this
+machine's call limit; that qualifier belongs in the same sentence as the result, not in a footnote.
+
+Run: `~/hb-live/item5g`, build `0067eb7`, model `gemini-4-hydrogen-high`, attempts 3 and 4. Usage 14,814 and 64,058
+tokens, 78,872 in total, each call inside a 100,000 reservation sized from the measured 83,497. Both are wrap
+measurements, not hook ones.
+
+| # | Condition | Result |
+| --- | --- | --- |
+| 1 | a genuine duplicate in the host's trace | pass |
+| 2 | collapsed into a reference | **no reference emitted** |
+| 3 | the answer reports both timings and whether they differ | pass |
+| 4 | the host's usage field | pass, 64,058 read from the terminal result's `usage` object |
+
+**Why this is void rather than evidence against the flag.** The four reference flags were written into the workspace's
+own `hookbrake.toml`, but that file cannot carry them: none of the four is in the config loader's known boolean fields,
+so `load_config` ignores them as unknown keys. The session's own stream shows the warning twice, and `load_config` run
+offline over the same file returns all four `false`. The session therefore ran with the flags off, which is the state the
+previous FAIL was recorded in: no reference is emitted because the reference path was never enabled, not because the host
+refused one.
+
+This is a wiring defect in the probe harness, recorded as one. It is the third row of the pre-registered table in
+`docs/audit/live-session-runbook.md`: the flag is untested by this run.
+
+**What would make the item testable.** The flags have to reach the loaded config. That is not a harness detail, because
+the only config surfaces are the user's global file and a repo-local file that a cloned repository supplies, and repo
+booleans may only be set to `true`: adding these four to that set would let a cloned repo switch on reference emission
+for its own sessions. The choice is the supervisor's, and the two shapes are (a) add them to the known booleans under the
+existing repo-tightening rule, or (b) an operator-only override that a repo file cannot set. Nothing is changed pending
+that decision.
+
+**Cost, stated plainly:** 78,872 tokens were spent and produced no evidence either way. The reservation held; the
+measurement is real; what it measures is a session with the flags off.
+
 ## Item 3 is closed by decision, not by measurement (19 Dec)
 
 The turn-9 prompt-cache reset is the host's cache. The experiment that would settle its cause needs the hook to answer

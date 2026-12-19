@@ -140,6 +140,12 @@ afterwards:
 The first two rows are the experiment. The third says the gate was never reached, which is a different finding from a
 refusal.
 
+**Recorded after the first run under this table (19 Dec, `~/hb-live/item5g`): row 3.** No reference was emitted, and the
+reason is not the host's: the four flags were written to the workspace's `hookbrake.toml`, which cannot carry them, so
+`load_config` ignored all four as unknown keys and the session ran with them off. The table above is unchanged; the run
+that lands in row 3 for that reason is a harness defect, and the item stays untested until the flags reach the loaded
+config.
+
 **What the split costs in fidelity, stated before it is built.** The wrapper's session is pinned with `--session`, so the
 second call is the same session as the first and the duplicate-collapse path keys on exactly the state it would have
 inside one call. What changes is what the item claims: the duplicate is now across two host calls rather than two tool
