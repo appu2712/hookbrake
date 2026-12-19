@@ -903,17 +903,47 @@ installed here. On a host whose post-tool contract has a replacement field - Cla
 Gemini CLI has a `tailToolCallRequest` channel that is not wired, Cursor is unverified - the automatic path would still
 exist; none is installed here, so none is measured.
 
-**At what rate of calls the mechanism can pay.** This is the part that is **not measured and not in this record**. The
-mechanism pays only on calls whose output is large enough to cross the compactor's floor, and how large a share of real
-calls that is has not been measured here. A December figure on output-size distribution is referred to in the programme's
-own history but is not present in the documents in this tree, so no rate is claimed: any statement of the form "a saving
-on the top one per cent of calls" would be a true sentence about a distribution nobody has put a measured number on here,
-and quoting it as a saving would be misleading. That distribution has to be found or measured before this programme can
-say at what call rate the mechanism pays.
+**At what rate of calls the mechanism can pay.** The mechanism pays only on calls whose output is large enough to cross
+the compactor's floor, and that share is small.
+
+- **Prior research, December 2026, not measured in this tree and not re-verified today.** From a public dataset of 600
+  runs, the December research found a median tool output of 118 to 286 tokens, with the large logs - the ones this
+  mechanism exists for - sitting around the top one per cent of calls. **Provenance:** December research, public dataset,
+  600 runs; the source needs re-locating and re-checking before anyone quotes it publicly, and nothing in this tree
+  reproduces it.
+- **What this tree measures:** nothing about the distribution. Two ordinary benchmark tasks today produced outputs too
+  small to compact at all, which is consistent with that prior finding but is two data points, not a distribution.
+
+So the honest sentence is: **the mechanism pays when a single output is large, and large outputs are a small share of
+calls** - a prior finding with a provenance and a caveat, not a measured rate. Any public claim of the form "a saving on
+the top one per cent of calls" has to carry that caveat or it is misleading.
 
 **What would change the picture, in order of cost.** A task whose single tool output is large would exercise the mechanism
 and say what it does at that size - a demonstration, not a benchmark figure, and it must be labelled as one wherever it
 appears. A host with a replacement field would restore the automatic path. Neither is done.
+
+## DEMONSTRATION, not a benchmark figure: a large single output (19 Dec)
+
+**This is a demonstration.** The task was chosen because its single tool output is large - item 4's frozen workspace,
+whose `build.py` prints a 1,200-line build log - and that is the only reason it was chosen. Its numbers are not in any
+benchmark aggregate and are not pooled with the comparison pairs.
+
+Host 1.6.1, model `gemini-4-hydrogen-high`, work directory `~/hb-adaptive/demo1`, one session per arm, both correct.
+
+| arm | fresh | cached | output | total | wrapper compaction |
+| --- | --- | --- | --- | --- | --- |
+| native, `python build.py` | 18,795 | 26,104 | 511 | 19,306 | none |
+| wrapped, `hookbrake wrap -- python build.py` | 20,390 | 32,876 | 899 | 21,289 | **39,572 characters** (`log_dedup+head_tail`) |
+
+**The mechanism worked and the session cost more.** The wrapper removed 39,572 characters from what the model was shown,
+which is the largest compaction this programme has recorded, and the wrapped session used 1,983 more tokens than the bare
+one. The archived stream shows why: the model called `hookbrake retrieve` (or the artifact path) five times and read the
+elided content back. Characters removed are not tokens saved, which is this programme's own first rule, and here the two
+point in opposite directions.
+
+What that establishes: at the size it was built for, the compaction is real and large; whether it reduces tokens depends
+on whether the model goes and fetches the original, and in this one demonstration it did. One session per arm cannot say
+which way that usually goes, and it is not reported as a rate.
 
 ## The running total for the validation set (19 Dec)
 
@@ -921,8 +951,8 @@ Measured, in tokens: item 4 88,838; item 5's first run 83,497; a call that faile
 a call whose cold run was warm 14,684; item 5 under the flags directive 78,872; item 5's fourth run 71,751; the savings
 run's first pair 74,538 (native 39,443 proven, hookbrake 35,095 refused); the plugin-discovery pair 70,134 (native 36,575
 proven, hookbrake 33,559 refused); the post-tool pair 61,327 (native 30,732 proven, hookbrake 30,595 refused - the host ran
-the hook and ignored its output). **Total 711,467 measured** (the wrap pairs add 39,201 + 26,631 + 27,912 + 27,103), plus two killed calls whose usage is
-not recoverable from the host. Five native-arm figures are usable; **no hookbrake arm has passed its proof on host 1.6.1**, which is why no pair
+the hook and ignored its output). **Total 752,062 measured** (the wrap pairs add 39,201 + 26,631 + 27,912 + 27,103; the demonstration adds 19,306 + 21,289),
+plus two killed calls whose usage is not recoverable from the host. Five native-arm figures are usable; **no hookbrake arm has passed its proof on host 1.6.1**, which is why no pair
 exists. One hard finding so far: the host
 delivers HookBrake's payload with CRLF rather than the LF the wrapper emitted (item 4, condition 1). Everything else the
 validation set has produced is either a harness fault of mine or a question still open.

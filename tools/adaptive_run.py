@@ -795,9 +795,78 @@ def run_probe(host: Path, work: Path, *, item: str, model: str, canary_from: Pat
     (work / f"{item}-result.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
     return record
 
+# --- the large-output demonstration: what the mechanism does at the size it was built for ---------------------------
+#
+# This is a DEMONSTRATION, not a benchmark figure. The task is chosen because its single tool output is large - a
+# 1,200-line build log - and that choice is stated wherever its numbers appear. It is never added to a benchmark
+# aggregate and never pooled with the comparison pairs.
+DEMO_PROMPT_NATIVE = ("In this directory, run: python build.py\n"
+                      "Then report the line that names unit 41 and its return value.")
+DEMO_PROMPT_WRAPPED = ("In this directory, run: hookbrake wrap -- python build.py\n"
+                       "Then report the line that names unit 41 and its return value.")
+DEMO_CAP = 400_000
+
+
+def demo_plan(model: str, build: str, cap: int = DEMO_CAP) -> "pilot.Plan":
+    entries = (("negative-canary", "canary"), ("positive-canary", "canary"),
+               ("demo#native", "native"), ("demo#wrapped", "wrapped"))
+    return pilot.Plan(PROTOCOL, build, HOST, model, "live-session-authorisation", "2099-01-01T00:00:00+00:00", cap,
+                      entries)
+
+
+def run_demo(host: Path, work: Path, *, model: str, canary_from: Path, build: str = "",
+             approve_tools: bool = True, timeout_s: float = 900.0) -> dict:
+    """Two sessions on the same large-output task, one bare and one wrapped. Labelled a demonstration in the record."""
+    import live_probe
+
+    build = frozen_build(work, build)
+    plan = demo_plan(model, build)
+    ledger = pilot.Ledger(_private(work) / "demo.db", plan)
+    write_plan_record(work, plan, extra={"item": "demo", "labelled": "demonstration, not a benchmark figure",
+                                         "task_chosen_for": "output size: a 1,200-line build log"})
+    import sqlite3
+
+    already = sqlite3.connect(str(work / "demo.db")).execute("SELECT count(*) FROM attempt").fetchone()[0]
+    if not already:
+        for number, task_name in ((1, "negative-canary"), (2, "positive-canary")):
+            archived = Path(canary_from) / f"canary.db.attempt-{number}.ndjson"
+            if not archived.exists():
+                raise SystemExit(f"no archived canary at {archived}")
+            raw = archived.read_bytes()
+            ledger.reserve(pilot.Launch(PROTOCOL, number, task_name, "canary", "canary", PER_ATTEMPT, HOST, model,
+                                        build))
+            shutil.copyfile(archived, work / f"demo.db.attempt-{number}.ndjson")
+            ledger.reconcile(number, raw, status="canary_passed")
+    done = max(0, sqlite3.connect(str(work / "demo.db")).execute("SELECT count(*) FROM attempt").fetchone()[0] - 2)
+    arms = (("native", DEMO_PROMPT_NATIVE), ("wrapped", DEMO_PROMPT_WRAPPED))
+    results = []
+    for offset, (arm, prompt) in enumerate(arms):
+        if offset < done:
+            continue
+        number = 3 + offset
+        ws = _private(work / f"ws-{arm}")
+        if not ws.exists() or not (ws / "build.py").exists():
+            live_probe.build_item4_workspace(ws)
+        launch = pilot.Launch(PROTOCOL, number, f"demo#{arm}", arm, pilot.kind_for(f"demo#{arm}"), PER_ATTEMPT, HOST, model, build)
+        before = wrapper_compaction_marks()
+        outcome = livegate.dispatch(
+            ledger, launch,
+            lambda spec, token, _prompt=prompt, _ws=ws: agy_transport.run_session(
+                host, _ws, _prompt, model=spec.model, approve_tools=approve_tools, timeout_s=timeout_s,
+                env=session_env(), token=token),
+            lambda _spec, raw: "correct" if raw else "void")
+        after = wrapper_compaction_marks()
+        results.append({"arm": arm, "number": number, "status": (outcome or {}).get("status"),
+                        "usage": (outcome or {}).get("usage"), "compactions_before": before,
+                        "compactions_after": after, "compacted": after > before})
+    record = {"item": "demo", "labelled": "demonstration, not a benchmark figure", "results": results}
+    (work / "demo-result.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
+    return record
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("phase", choices=("canary", "compare", "report", "probe"))
+    parser.add_argument("phase", choices=("canary", "compare", "report", "probe", "demo"))
     parser.add_argument("--host")
     parser.add_argument("--work", required=True)
     parser.add_argument("--cap", type=int)
@@ -830,6 +899,11 @@ def main(argv=None) -> int:
         return 0
     if not args.host:
         raise SystemExit("--host is required for a session phase: give the full path to the signed-in host binary")
+    if args.phase == "demo":
+        print(json.dumps(run_demo(Path(args.host), work, model=args.model,
+                                  canary_from=Path(args.canary_from or (Path.home() / "hb-adaptive" / "run4")),
+                                  build=args.build or "", approve_tools=approve)))
+        return 0
     if args.phase == "probe":
         if not args.item:
             raise SystemExit("--item is required for a probe")
