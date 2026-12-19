@@ -56,9 +56,17 @@ def _chunks() -> list:
 
 
 def parts() -> int:
-    """How many calls this machine needs to hold the gate. One core cannot run the suite in one shell call, so the gate
-    is split into parts; each part writes a marker keyed to the tree, and the wrapper requires every part's marker."""
-    return 4 if (os.cpu_count() or 1) == 1 else 2
+    """How many calls this machine needs to hold the gate.
+
+    One core cannot run the suite in one shell call, so the gate is split into parts; each part writes a marker keyed to
+    the tree, and the wrapper requires every part's marker. The count is a property of the machine, not a weakening: the
+    parts are disjoint slices, so the whole suite still runs exactly once across them.
+
+    It went from four to eight on 19 December, when this box dropped to one core and a quarter of the suite stopped
+    fitting in a 120-second call: a part that cannot finish inside the call is a part that is killed, and a killed part
+    records no marker.
+    """
+    return 8 if (os.cpu_count() or 1) == 1 else 2
 
 
 def _files_for(part):
@@ -125,7 +133,12 @@ def main(argv=None) -> int:
     ap.add_argument("--quiet", action="store_true")
     # For a shell with a two-minute ceiling: the same gate, in two halves. The wrapper and the hook always run it whole.
     ap.add_argument("--part", type=int, default=None, help="run one part of the gate (1..parts())")
+    ap.add_argument("--print-parts", action="store_true", help="print how many parts this machine needs, for the wrapper")
     args = ap.parse_args(argv)
+    if args.print_parts:
+        # Before anything else prints: the wrapper captures this value, so a compile banner on stdout would corrupt it.
+        print(parts())
+        return 0
 
     print("[pregate] compiling every Python file under src/, tests/ and tools/ ...")
     failures, count = compile_everything()

@@ -54,3 +54,23 @@ def test_the_hook_is_committed_even_though_this_environment_disables_it():
     hook = ROOT / ".githooks" / "pre-push"
     assert hook.is_file()
     assert "tools/pregate.py" in hook.read_text()
+
+
+def test_the_wrapper_asks_the_gate_how_many_parts_it_needs():
+    """The count is a property of the machine, and the two must not drift.
+
+    push.sh used to hard-code four; when the box dropped to one core a quarter of the suite stopped fitting inside a
+    call, so the gate needs eight parts and the wrapper has to know that without being edited separately.
+    """
+    gate = _tool()
+    wrapper = (ROOT / "tools" / "push.sh").read_text(encoding="utf-8")
+    assert "pregate.py --print-parts" in wrapper, "the wrapper must ask the gate rather than count for itself"
+    assert "for n in 1 2 3 4" not in wrapper, "a hard-coded count is what drifted"
+    assert gate.parts() >= 4
+    # The parts are disjoint slices: every test file appears in exactly one of them.
+    seen = []
+    for part in range(1, gate.parts() + 1):
+        seen.extend(gate._files_for(part))
+    assert len(seen) == len(set(seen)), "a file appears in more than one part"
+    every = sorted(str(p) for p in (ROOT / "tests").glob("test_*.py"))
+    assert sorted(seen) == every, "a test file is in no part at all"

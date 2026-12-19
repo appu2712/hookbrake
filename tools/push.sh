@@ -20,7 +20,8 @@ tree=$(git rev-parse HEAD)
 if [ -n "$(git status --porcelain)" ]; then tree="$tree+dirty"; fi
 if [ "$parts" = "1" ]; then
   missing=""
-  for n in 1 2 3 4; do
+  # The count comes from the gate itself, so the wrapper and the gate cannot drift apart.
+  for n in $(python3 tools/pregate.py --print-parts); do
     if [ "$(cat "${TMPDIR:-/tmp}/pregate-part$n.ok" 2>/dev/null)" != "$tree" ]; then missing="$missing $n"; fi
   done
   if [ -n "$missing" ]; then
