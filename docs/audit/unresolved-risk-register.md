@@ -602,3 +602,17 @@ What this item establishes: a repeat of the same command in the same pinned wrap
 rather than a reference, on this host, with the flags off. What it does not establish: that the host would retain the
 output if the reference were emitted, or that the reference path is broken. The first is untested and the second is not
 what was measured.
+
+## Item 3 is closed by decision, not by measurement (19 Dec)
+
+The turn-9 prompt-cache reset is the host's cache. The experiment that would settle its cause needs the hook to answer
+silently on clean calls, which is a new mechanism the 16:49 directive forbids, and a correlation-only result would carry
+no action: nothing would be changed by knowing that the reset recurs.
+
+So the item is closed by decision. **The 80,000-token estimate was never spent** - no session was run for item 3 - and
+that distinction is the point of this entry: an item closed by a decision is not an item measured and found negative, and
+nothing in the record may read as though the question was tested.
+
+What remains true and unmeasured: one pair's +19,507-token gap is dominated by a single turn whose prompt cache reset,
+worth about 11,000 tokens, and why that reset happened is not established. If a future directive permits a silence
+switch, the experiment in `docs/TURN-TRACE.md` is written and ready.

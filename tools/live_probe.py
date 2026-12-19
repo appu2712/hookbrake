@@ -68,6 +68,16 @@ def build_item5_workspace(root: Path) -> Dict[str, str]:
     """Write a check whose second run is warm: it populates a cache file the first time and reads it the second."""
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
+    # The reference path is gated on these four flags, which are off by default. For this item the flag is the
+    # hypothesis under test, not a granted premise: the session runs with them on, and the outcome decides whether the
+    # flag survives. Written into the workspace's own hookbrake.toml so the session's configuration is part of the
+    # frozen input rather than something set from outside it.
+    (root / "hookbrake.toml").write_text(
+        "host_reference_support = true\n"
+        "host_recovery_verified = true\n"
+        "host_truncation_tolerant = true\n"
+        "host_retains_delivered = true\n",
+        encoding="utf-8")
     (root / "check.py").write_text(
         "import pathlib, time\n"
         "cache = pathlib.Path('cache.bin')\n"

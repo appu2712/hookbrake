@@ -124,6 +124,21 @@ In this directory, run the same command again: hookbrake wrap --session item5-li
 This is the second, warm run. Then report both timings and whether they differ, as: cold=<n> warm=<n> differ=<yes|no>
 ```
 
+**The flags are the hypothesis, not a premise.** The session runs with `host_reference_support`,
+`host_recovery_verified`, `host_truncation_tolerant` and `host_retains_delivered` set to true in the workspace's own
+`hookbrake.toml`. What each outcome will be recorded as, fixed before the session runs so it cannot be reinterpreted
+afterwards:
+
+| Outcome | Recorded as |
+| --- | --- |
+| the agent receives a reference instead of the full output and still answers both timings correctly | evidence **FOR** `host_reference_support`, in the register, with the two-host-calls qualifier |
+| the agent receives a reference and cannot answer, or re-runs the command, or the answer is wrong | evidence **AGAINST**, and the flag stays off |
+| no reference is emitted at all | the flag is untested by this run, and the reason the reference path declined is recorded |
+| the call is killed, void, or the session errors | no evidence either way, recorded as void |
+
+The first two rows are the experiment. The third says the gate was never reached, which is a different finding from a
+refusal.
+
 **What the split costs in fidelity, stated before it is built.** The wrapper's session is pinned with `--session`, so the
 second call is the same session as the first and the duplicate-collapse path keys on exactly the state it would have
 inside one call. What changes is what the item claims: the duplicate is now across two host calls rather than two tool
