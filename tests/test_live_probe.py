@@ -69,14 +69,14 @@ def test_item4_needs_all_three_conditions_and_a_partial_pass_is_a_fail():
     offline = ("[hookbrake: compacted 40,000 -> 900 chars (-97.8%) | retrieve full output: hookbrake retrieve hb-abc123def456]\n"
                "[build] compiling module_0000.o ok")
     answer = f"unit={lp.UNIT} return={lp.RETURN_VALUE}"
-    full = offline + "\nnext: hookbrake retrieve abc123def456\n" + answer
+    full = offline + "\nnext: hookbrake retrieve hb-abc123def456\n" + answer
     result = lp.evidence_item4(full, offline, answer)
     assert result["pass"], result
 
     no_pointer = offline + "\n" + answer
     assert lp.evidence_item4(no_pointer, offline, answer)["pass"] is False
 
-    wrong_answer = offline + "\nhookbrake retrieve abc123def456\nunit=41 return=1"
+    wrong_answer = offline + "\nhookbrake retrieve hb-abc123def456\nunit=41 return=1"
     assert lp.evidence_item4(wrong_answer, offline, "unit=41 return=1")["pass"] is False
 
     altered = offline.replace("40,000", "40,001")
@@ -98,3 +98,90 @@ def test_item5_needs_a_duplicate_the_collapse_an_answer_and_a_usage_field():
     one = stream.replace('"command": "hookbrake wrap -- python check.py"\n', "", 1)
     assert lp.evidence_item5(one, answer)["pass"] is False
     assert lp.evidence_item5(stream, "cold=0.031 warm=0.002")["pass"] is False
+
+
+def _adaptive_run():
+    spec = importlib.util.spec_from_file_location("adaptive_run", ROOT / "tools" / "adaptive_run.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["adaptive_run"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_probe_plan_puts_the_canaries_first_and_accepts_only_a_known_item():
+    ar = _adaptive_run()
+    plan = ar.probe_plan("item4", "m", cap=1000, build="sha")
+    assert plan.order[:2] == (("negative-canary", "canary"), ("positive-canary", "canary"))
+    assert plan.order[2] == ("item4", "live")
+    try:
+        ar.probe_plan("item9", "m")
+    except SystemExit as exc:
+        assert "unknown item" in str(exc)
+    else:
+        raise AssertionError("an unknown item must be refused before any session")
+
+
+def test_a_probe_without_archived_canaries_refuses_before_it_can_spend():
+    import tempfile
+
+    ar = _adaptive_run()
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            ar.run_probe(Path("/nonexistent/agy"), Path(d) / "work", item="item4", model="m",
+                         canary_from=Path(d) / "empty")
+        except SystemExit as exc:
+            assert "archived canary" in str(exc)
+        else:
+            raise AssertionError("a probe must refuse when there is no archived canary to re-record")
+
+
+def test_a_probe_records_a_pass_and_a_fail_from_the_stream_alone():
+    import json
+    import tempfile
+
+    ar = _adaptive_run()
+    lp = _tool()
+    payload = "[hookbrake: compacted 42,036 -> 2,402 chars | retrieve full output: hookbrake retrieve hb-b187ee46cf1d]"
+
+    def fake_offline(ws, command):
+        return payload
+
+    ar.offline_payload = fake_offline
+    with tempfile.TemporaryDirectory() as d:
+        d = Path(d)
+        canary = d / "canary"
+        canary.mkdir()
+        # The canary streams are re-recorded, not re-sent, and the ledger reconciles their usage from the bytes. A
+        # stream it cannot read becomes an integrity failure and stops the stage, which is the gate working: so the
+        # fixture has to be the host's real terminal-result shape.
+        usage = {"event": "result",
+                 "result": {"usage": {"input_tokens": 7, "output_tokens": 3, "cache_read_tokens": 0,
+                                      "thinking_tokens": 0, "total_tokens": 10}}}
+        for n in (1, 2):
+            (canary / f"canary.db.attempt-{n}.ndjson").write_text(json.dumps(usage) + "\n", encoding="utf-8")
+
+        # Every line of a real stream is JSON; one unparsable line makes the ledger's usage read fail, which is an
+        # integrity failure and a stop. The fixture is NDJSON for that reason.
+        result_usage = json.dumps(usage)
+        good = "\n".join([
+            json.dumps({"event": "step", "tool_result": payload}),
+            json.dumps({"event": "step", "command": "hookbrake retrieve hb-b187ee46cf1d"}),
+            json.dumps({"event": "step", "text": f"unit={lp.UNIT} return={lp.RETURN_VALUE}"}),
+            result_usage,
+        ])
+        ar.agy_transport.run_session = lambda *a, **k: good.encode()
+        result = ar.run_probe(Path("/nonexistent/agy"), d / "w1", item="item4", model="m", canary_from=canary)
+        assert result["status"] == "correct", result
+        assert result["evidence"]["checks"]["1_payload_byte_identical"] is True
+        assert result["evidence"]["checks"]["2_pointer_used"] is True
+        assert json.loads((d / "w1" / "item4-result.json").read_text(encoding="utf-8"))["status"] == "correct"
+
+        bad = "\n".join([
+            json.dumps({"event": "step", "tool_result": payload}),
+            json.dumps({"event": "step", "text": f"unit={lp.UNIT} return=1"}),
+            result_usage,
+        ])
+        ar.agy_transport.run_session = lambda *a, **k: bad.encode()
+        result = ar.run_probe(Path("/nonexistent/agy"), d / "w2", item="item4", model="m", canary_from=canary)
+        assert result["status"] == "wrong", result

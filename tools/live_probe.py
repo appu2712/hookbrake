@@ -95,9 +95,15 @@ def evidence_item4(stream_text: str, offline_payload: str, answer: str) -> Dict[
     marker = _marker_block(offline_payload or "")
     handle = ""
     if marker:
-        found = re.search(r"retrieve\s+([0-9a-f]{8,})", marker) or re.search(r"([0-9a-f]{12})\.log", marker)
+        # A handle is `hb-<hex>` in the retrieve marker and `<hex>.log` in the path marker; both are read as they are
+        # printed, because a handle compared in the wrong form would silently never match.
+        found = (re.search(r"retrieve\s+(hb-[0-9a-f]{8,})", marker)
+                 or re.search(r"([0-9a-f]{12})\.log", marker))
         handle = found.group(1) if found else ""
-    retrieves = re.findall(r"hookbrake retrieve\s+([0-9a-f]{8,})", stream_text)
+    # The payload's own marker prints the retrieve command as a suggestion, so searching the whole stream would always
+    # find one. What counts is a retrieve the agent ran: the stream with the payload itself removed.
+    outside_payload = stream_text.replace(offline_payload, "") if offline_payload else stream_text
+    retrieves = re.findall(r"hookbrake retrieve\s+(hb-[0-9a-f]{8,}|[0-9a-f]{8,})", outside_payload)
     pointer_used = bool(retrieves) and (not handle or handle in retrieves)
     answered = (f"unit={UNIT}" in answer) and (f"return={RETURN_VALUE}" in answer)
     checks = {

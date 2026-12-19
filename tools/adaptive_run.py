@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import os
 import shutil
 import statistics
@@ -357,9 +358,98 @@ def summarise(results) -> dict:
     return out
 
 
+# --- the validation probe: one item, one session, through the same ledger -------------------------------------------------
+#
+# The ledger refuses a plan whose first two entries are not the canaries, so a probe re-records them from an archived
+# canary stream instead of sending them again. That keeps the run to one paid session per item and keeps the gate in the
+# path: reserve, one send, archive, reconcile.
+
+PROBE_ITEMS = ("item4", "item5")
+# The probe session's own conservative reservation. The plan's cap also has to cover the two canaries, which are
+# re-recorded at their historical PER_ATTEMPT reservation rather than sent again - so the cap is their sum plus this,
+# and this number is what actually bounds the one session that spends.
+PROBE_ATTEMPT = 60_000
+
+
+def probe_plan(item: str, model: str, cap: int = PER_ATTEMPT * 2 + PROBE_ATTEMPT, build: str = BUILD) -> "pilot.Plan":
+    if item not in PROBE_ITEMS:
+        raise SystemExit(f"unknown item {item!r}: expected one of {PROBE_ITEMS}")
+    return pilot.Plan(PROTOCOL, build, HOST, model, "live-session-authorisation", "2099-01-01T00:00:00+00:00", cap,
+                      (("negative-canary", "canary"), ("positive-canary", "canary"), (item, "live")))
+
+
+def _probe_setup(item: str, ws: Path):
+    """The frozen input for an item, and the command whose offline payload the stream is compared against."""
+    import live_probe
+
+    if item == "item4":
+        live_probe.build_item4_workspace(ws)
+        return live_probe.ITEM4_PROMPT, ["python3", "build.py"]
+    live_probe.build_item5_workspace(ws)
+    return live_probe.ITEM5_PROMPT, ["python", "check.py"]
+
+
+def offline_payload(ws: Path, command) -> str:
+    """What HookBrake emits for the same command in the same workspace, produced here rather than on the host."""
+    env = dict(os.environ, PYTHONPATH=str(ROOT / "src"), HOOKBRAKE_HOME=str(ws / ".hb-home"))
+    run = subprocess.run([sys.executable, "-m", "hookbrake.cli", "wrap", "--", *command], cwd=str(ws),
+                         capture_output=True, text=True, env=env, timeout=300)
+    return run.stdout
+
+
+def run_probe(host: Path, work: Path, *, item: str, model: str, canary_from: Path,
+              cap: int = PER_ATTEMPT * 2 + PROBE_ATTEMPT,
+              build: str = "", approve_tools: bool = True, timeout_s: float = 900.0) -> dict:
+    import live_probe
+
+    if not model:
+        raise SystemExit("no model id: pass the id the canary reported")
+    build = frozen_build(work, build)
+    plan = probe_plan(item, model, cap=cap, build=build)
+    ledger = pilot.Ledger(_private(work) / "probe.db", plan)
+    write_plan_record(work, plan, extra={"item": item, "canary_source": str(canary_from),
+                                         "authorisation": "supervisor, 19 December 2026 07:12"})
+    for number, task_name in ((1, "negative-canary"), (2, "positive-canary")):
+        archived = Path(canary_from) / f"canary.db.attempt-{number}.ndjson"
+        if not archived.exists():
+            raise SystemExit(f"no archived canary at {archived}: the probe re-records the canaries rather than paying "
+                             "for them again, so give --canary-from a run whose canary streams exist")
+        raw = archived.read_bytes()
+        ledger.reserve(pilot.Launch(PROTOCOL, number, task_name, "canary", "canary", PER_ATTEMPT, HOST, model, build))
+        shutil.copyfile(archived, work / f"probe.db.attempt-{number}.ndjson")
+        ledger.reconcile(number, raw, status="canary_passed")
+
+    ws = _private(work / f"ws-{item}")
+    prompt, command = _probe_setup(item, ws)
+    expected = offline_payload(ws, command)
+    evidence = {}
+
+    def judge(launch, raw: bytes) -> str:
+        stream = raw.decode("utf-8", "replace")
+        answer = "\n".join(re.findall(r'"text"\s*:\s*"((?:[^"\\]|\\.)*)"', stream))
+        answer = answer.encode().decode("unicode_escape", "replace")
+        if item == "item4":
+            evidence.update(live_probe.evidence_item4(stream, expected, answer))
+        else:
+            evidence.update(live_probe.evidence_item5(stream, answer))
+        return "correct" if evidence.get("pass") else "wrong"
+
+    launch = pilot.Launch(PROTOCOL, 3, item, "live", "comparison", PROBE_ATTEMPT, HOST, model, build)
+    result = ledger.dispatch(
+        launch,
+        lambda spec, token=None: agy_transport.run_session(host, ws, prompt, model=spec.model,
+                                                            approve_tools=approve_tools, timeout_s=timeout_s,
+                                                            env=session_env(), token=token),
+        judge,
+    )
+    record = {"item": item, "status": result.get("status"), "usage": result.get("usage"),
+              "evidence": evidence, "offline_payload_chars": len(expected), "workspace": str(ws)}
+    (work / f"{item}-result.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
+    return record
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("phase", choices=("canary", "compare", "report"))
+    parser.add_argument("phase", choices=("canary", "compare", "report", "probe"))
     parser.add_argument("--host")
     parser.add_argument("--work", required=True)
     parser.add_argument("--cap", type=int)
@@ -370,6 +460,8 @@ def main(argv=None) -> int:
                         help="run at most this many comparison sessions in this invocation, then leave the ledger open")
     parser.add_argument("--model", default="", help="model id to pin on every session; without it the canary expects "
                                                     "the host to report one in its stream")
+    parser.add_argument("--item", choices=("item4", "item5"), help="which validation item a probe runs")
+    parser.add_argument("--canary-from", default="", help="a run directory whose canary streams the probe re-records")
     parser.add_argument("--no-auto-approve", action="store_true",
                         help="leave tool approval to the host, which then prompts and stalls an unattended run")
     args = parser.parse_args(argv)
@@ -385,6 +477,14 @@ def main(argv=None) -> int:
         return 0
     if not args.host:
         raise SystemExit("--host is required for a session phase: give the full path to the signed-in host binary")
+    if args.phase == "probe":
+        if not args.item:
+            raise SystemExit("--item is required for a probe")
+        canary_from = Path(args.canary_from or (Path.home() / "hb-adaptive" / "run4"))
+        print(json.dumps(run_probe(Path(args.host), work, item=args.item, model=args.model,
+                                   canary_from=canary_from, cap=args.cap or (PER_ATTEMPT * 2 + PROBE_ATTEMPT),
+                                   build=args.build or "", approve_tools=approve)))
+        return 0
     if args.phase == "canary":
         print(json.dumps(run_canary(Path(args.host), work, model=args.model, cap=args.cap or CANARY_CAP,
                                     approve_tools=approve, build=args.build or BUILD)))

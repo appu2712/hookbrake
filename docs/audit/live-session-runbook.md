@@ -181,10 +181,19 @@ The gate, the transport and the ledger exist (`tools/adaptive_run.py`, `hookbrak
 Not yet built, and needed:
 
 1. a `probe` phase in `tools/adaptive_run.py` that freezes a one-session plan for a named item and dispatches it through
-   the same ledger, so the run does not add a second entry point. Not built yet.
+   the same ledger, so the run does not add a second entry point. **Built.** It re-records the two canaries from an
+   archived canary stream rather than paying for them again, and its own session reserves 60,000 tokens; the plan cap
+   is that plus the two historical canary reservations, because the ledger's cap covers the sum of reservations.
 2. the two workspace builders and the evidence checkers: **built**, in `tools/live_probe.py`, with tests in
    `tests/test_live_probe.py` that include running the real compactor over the item-4 input to prove the decisive line is
    elided and the pointer printed.
+
+The command is:
+
+```
+python tools/adaptive_run.py probe --host ~/.local/bin/agy --work ~/hb-live/item4 --item item4 \
+    --model gemini-4-hydrogen-high --canary-from ~/hb-adaptive/run4
+```
 
 Until those exist, no session runs. That is deliberate: the alternative is a hand-driven session whose evidence is a
 transcript someone reads, which is exactly the standard this programme has been holding itself to elsewhere.
