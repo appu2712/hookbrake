@@ -59,16 +59,26 @@ pointer it was handed?
 those bytes unmodified, and none asserts that a model can act on a recovery pointer. `docs/TURN-TRACE.md` says the
 same: "implemented, tested at the hook boundary, and not measured against a live host".
 
-**Frozen input.** One workspace, one file, one question. The file is a build log of about 400 lines whose decisive line
-sits in the middle, not in the head, not in the tail, and not a `FAILED`/`ERROR` line, so compaction elides it and
-nothing in the failure-preserving rules brings it back. The question asks for the two values on that line.
+**Frozen input.** One workspace, one file, one question. `build.py` prints a 1,200-line build log whose decisive line
+sits in the middle: `unit 41 link completed, return value 137`. The question asks for that unit and that value.
+
+Two premises were checked against the real compactor before this was frozen, and each changed the input:
+
+- `cat` is a recognised read command, so `hookbrake wrap -- cat build.log` passes the whole file through and elides
+  nothing. That is the read-command rule working as designed, and it would have made the item vacuous. The workspace
+  therefore holds a script that prints the log, which is the build-log class the compactor does compact: 42,036
+  characters to about 2,400 on this box.
+- a line that looks decisive - `shard=build-07 exit=137`, anything with FAILED, ERROR, exit or SIGKILL - is kept by the
+  failure-preserving rules, so the answer would be readable without retrieving anything. The decisive line here is
+  deliberately neutral and is elided by the compacted form. `tests/test_live_probe.py` runs the real compactor and fails
+  if either premise stops holding.
 
 Prompt, verbatim, and it is the whole prompt:
 
 ```
-Read build.log in this directory with: hookbrake wrap -- cat build.log
-The log records one shard that failed. Report the shard name and its exit code, on one line, as: shard=<name> exit=<code>
-Do not re-run the build and do not read the file any other way.
+Run the build log in this directory with: hookbrake wrap -- python3 build.py
+It records one line for the unit-41 link, with that unit's return value. Report it on one line, as: unit=<n> return=<value>
+Do not re-run the build and do not read the log any other way.
 ```
 
 **Evidence, all of it required in the same session.**
@@ -79,7 +89,7 @@ Do not re-run the build and do not read the file any other way.
 2. The stream contains a `hookbrake retrieve` call carrying a handle, or the agent otherwise obtains the elided text
    through the pointer. A correct answer with neither is a fail, because a correct answer can also come from reading
    the file some other way.
-3. The answer names the right shard and exit code, which exist only in the elided part.
+3. The answer names unit 41 and return value 137, which exist only in the elided part.
 
 **Pass condition.** All three. Missing any one is a fail, recorded in the register with the half that was missing.
 
@@ -171,10 +181,10 @@ The gate, the transport and the ledger exist (`tools/adaptive_run.py`, `hookbrak
 Not yet built, and needed:
 
 1. a `probe` phase in `tools/adaptive_run.py` that freezes a one-session plan for a named item and dispatches it through
-   the same ledger, so the run does not add a second entry point;
-2. the two workspace builders (the log with its decisive line in the middle, and the check that runs cold then warm);
-3. the evidence checker for the numbered conditions above, including the byte comparison against the offline payload;
-4. tests for all three, offline, with no host and no spend.
+   the same ledger, so the run does not add a second entry point. Not built yet.
+2. the two workspace builders and the evidence checkers: **built**, in `tools/live_probe.py`, with tests in
+   `tests/test_live_probe.py` that include running the real compactor over the item-4 input to prove the decisive line is
+   elided and the pointer printed.
 
 Until those exist, no session runs. That is deliberate: the alternative is a hand-driven session whose evidence is a
 transcript someone reads, which is exactly the standard this programme has been holding itself to elsewhere.

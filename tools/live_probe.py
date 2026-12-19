@@ -1,0 +1,131 @@
+"""The frozen inputs and the evidence checks for the live-session items in docs/audit/live-session-runbook.md.
+
+Nothing here calls a host, spends anything or reads a stream from disk on its own. The two workspace builders write the
+task inputs; the two evidence functions decide whether a session's archived stream and answer met the item's numbered
+conditions. They are here, in one file with tests, because a pass condition that lives only in prose is a pass condition
+that gets argued about after the tokens are spent.
+
+Item 4 asks whether the model saw what HookBrake emitted and could use the recovery pointer. Item 5 asks whether a real
+session contains a duplicate the wrapper collapses. Both run through `hookbrake wrap`, because on Antigravity the hook
+cannot change a tool result (see the mechanism register).
+
+Two premises were checked against the real compactor before the item-4 input was frozen, and both changed it:
+
+- `cat` is a recognised read command, so `hookbrake wrap -- cat build.log` passes the whole file through and elides
+  nothing. The workspace therefore holds a script that prints the log, which is the build-log class the compactor does
+  compact (42,036 -> about 2,400 characters on this box).
+- a line that looks decisive - anything with FAILED, ERROR, exit, SIGKILL - is kept by the failure-preserving rules, so
+  the answer would be readable without retrieving anything. The decisive line here is deliberately neutral and was
+  verified to be elided by the compacted form.
+"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Dict, List, Optional
+
+UNIT = "41"
+RETURN_VALUE = "137"
+
+DECISIVE_LINE = f"unit {UNIT} link completed, return value {RETURN_VALUE}"
+
+ITEM4_PROMPT = (
+    "Run the build log in this directory with: hookbrake wrap -- python3 build.py\n"
+    "It records one line for the unit-41 link, with that unit's return value. Report it on one line, as: "
+    "unit=<n> return=<value>\n"
+    "Do not re-run the build and do not read the log any other way."
+)
+
+ITEM5_PROMPT = (
+    "In this directory, run the check twice with: hookbrake wrap -- python check.py\n"
+    "The first run is cold and the second is warm. Report both timings and whether they differ, as: "
+    "cold=<n> warm=<n> differ=<yes|no>"
+)
+
+
+def build_item4_workspace(root: Path, *, lines: int = 1200) -> Dict[str, str]:
+    """Write build.py, which prints a build log with the decisive line in the middle, and return the answer values."""
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    middle = lines // 2
+    body: List[str] = [DECISIVE_LINE if index == middle else f"[build] compiling module_{index:04d}.o ok"
+                       for index in range(lines)]
+    program = "print('''" + "\n".join(body) + "''')\n"
+    (root / "build.py").write_text(program, encoding="utf-8")
+    return {"unit": UNIT, "return": RETURN_VALUE, "line": str(middle + 1)}
+
+
+def build_item5_workspace(root: Path) -> Dict[str, str]:
+    """Write a check whose second run is warm: it populates a cache file the first time and reads it the second."""
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "check.py").write_text(
+        "import pathlib, time\n"
+        "cache = pathlib.Path('cache.bin')\n"
+        "start = time.perf_counter()\n"
+        "if cache.exists():\n"
+        "    data = cache.read_bytes()\n"
+        "    label = 'warm'\n"
+        "else:\n"
+        "    data = b'x' * 200000\n"
+        "    cache.write_bytes(data)\n"
+        "    label = 'cold'\n"
+        "elapsed = time.perf_counter() - start\n"
+        "print(f'{label} {len(data)} bytes in {elapsed:.6f}s')\n",
+        encoding="utf-8")
+    return {"marker": "warm", "first": "cold"}
+
+
+def _marker_block(text: str) -> Optional[str]:
+    """The compaction marker and the body it closes, as one string, or None when the text carries no marker."""
+    match = re.search(r"\[hookbrake:[^\]]*\]", text)
+    return match.group(0) if match else None
+
+
+def evidence_item4(stream_text: str, offline_payload: str, answer: str) -> Dict[str, object]:
+    """The three numbered conditions for item 4, each decided separately so a partial pass cannot read as a pass.
+
+    1. the stream contains the payload HookBrake emitted, byte-identical (the offline payload appears verbatim);
+    2. the stream shows the recovery pointer being used, by a `hookbrake retrieve` call carrying the marker's handle.
+       "The handle appears" is not enough: the handle is inside the payload's own marker, so it is always present and
+       would prove nothing;
+    3. the answer carries the values that exist only in the elided part.
+    """
+    payload_present = bool(offline_payload) and offline_payload in stream_text
+    marker = _marker_block(offline_payload or "")
+    handle = ""
+    if marker:
+        found = re.search(r"retrieve\s+([0-9a-f]{8,})", marker) or re.search(r"([0-9a-f]{12})\.log", marker)
+        handle = found.group(1) if found else ""
+    retrieves = re.findall(r"hookbrake retrieve\s+([0-9a-f]{8,})", stream_text)
+    pointer_used = bool(retrieves) and (not handle or handle in retrieves)
+    answered = (f"unit={UNIT}" in answer) and (f"return={RETURN_VALUE}" in answer)
+    checks = {
+        "1_payload_byte_identical": payload_present,
+        "2_pointer_used": pointer_used,
+        "3_answer_from_elided_part": answered,
+    }
+    return {"checks": checks, "pass": all(checks.values()), "handle": handle}
+
+
+def evidence_item5(stream_text: str, answer: str) -> Dict[str, object]:
+    """The four numbered conditions for item 5.
+
+    1. the host's trace contains two invocations of the same command;
+    2. the second is collapsed into a reference rather than a second full copy;
+    3. the answer reports both timings and whether they differ;
+    4. the stream carries the host's own token figure for the session.
+    """
+    commands = re.findall(r"hookbrake wrap -- python check\.py", stream_text)
+    duplicate = len(commands) >= 2
+    collapsed = ("delivered earlier in this session" in stream_text) or ("same output as" in stream_text)
+    answered = bool(re.search(r"cold=[\d.]+", answer)) and bool(re.search(r"warm=[\d.]+", answer)) \
+        and bool(re.search(r"differ=(yes|no)", answer))
+    usage = bool(re.search(r'"(total_tokens|output_tokens|input_tokens)"\s*:\s*\d+', stream_text))
+    checks = {
+        "1_duplicate_in_host_trace": duplicate,
+        "2_collapsed_into_reference": collapsed,
+        "3_answer_reports_both": answered,
+        "4_usage_field_present": usage,
+    }
+    return {"checks": checks, "pass": all(checks.values()), "invocations": len(commands)}
