@@ -675,6 +675,32 @@ and both are decisions rather than harness work: (1) a way to get the contract i
 transport question and not something the wrapper can arrange from inside, and (2) an item-5 input whose two runs produce
 an identical payload, which is a different task from the one the item was written around.
 
+## Item 5 is BLOCKED, not failed, and not pursued further (19 Dec, supervisor's decision)
+
+Item 5 is closed as **blocked**. It is not a fail, because no run has yet put the two things it needs together, and it is
+not pursued further: the supervisor's decision is that it waits on the transport question and that the transport change
+is not built unless the user asks for it.
+
+**Two independent reasons, either of which alone would block it.**
+
+1. **The override does not reach the host's child process.** `HOOKBRAKE_HOST_CONTRACT` is set for the session, and the
+   host does not pass its environment on to the command it runs, so the wrapper inside the session loads the contract
+   off. The evidence is the product's own delivery store: it records `availability = unknown`,
+   `availability_basis = assumed-from-delivery`, which is written only when `host_retains_delivered` is false in the
+   deduplicating process. A pre-flight run in a process the agent starts cannot see this; the proof has to come from
+   inside the host's execution.
+2. **The item's input makes the payloads differ by construction.** Its two calls print `cold 200000 bytes in 0.000213s`
+   and `warm 200000 bytes in 0.000136s`, two different content hashes. Collapse is content-identical only, so a repeat of
+   the command is not a repeat of the payload, and this item would emit no reference even with the contract on.
+
+**What item 5 did establish, which stands on its own.** With the contract on and a genuinely repeated payload, the
+collapse works end to end: verified offline on 19 December with the same wrapper and the same override, the second call
+emitted `[hookbrake: identical to the payload delivered earlier in this session (delivery 1, 18 chars)]` and the store
+recorded `availability = available`, `availability_basis = host_reported`. That is a test of HookBrake's plumbing under an
+assumed host contract, not evidence about the host.
+
+**Running total, unchanged by this entry:** see below. Item 5's four runs are part of it.
+
 ## The running total for the validation set (19 Dec)
 
 Measured, in tokens: item 4 88,838; item 5's first run 83,497; a call that failed `hookbrake: command not found` 46,979;
