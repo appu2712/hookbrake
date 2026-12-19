@@ -3,6 +3,21 @@
 What is still open, and what would close it. Statuses follow the implementation register: `REPRODUCED`,
 `PARTIALLY_FIXED`, `CONTAINED`, `BLOCKED`, `NOT_YET_INVESTIGATED`.
 
+## Where things stand after 19 December 2026
+
+In plain words, and without softening.
+
+- **Wrap compacts, and the model can use the pointer.** Proven: the wrapper replaces a large output with a bounded form,
+  a marker and a handle, and the task is still answered correctly.
+- **Automatic compaction is unavailable on this host by contract.** Proven: Antigravity 1.6.1's hook protocol lets a hook
+  add a note and gives it no way to replace what the model is shown, so nothing runs automatically there.
+- **On ordinary tasks the mechanism saves nothing, because there is nothing to compact.** Measured twice, on two
+  different tasks, with the wrapper recording no compaction at all in either.
+- **On the one task where compaction was substantial, the session cost more.** Measured once: 39,572 characters removed,
+  and 1,983 more tokens than the bare session, because the model fetched the elided content back.
+- **Nothing in this repository is a live measured saving.** There is none. The numbers in the older result documents are
+  measurements of earlier builds on other hosts, and the register says so where they appear.
+
 ## Open findings (13 REPRODUCED, not yet fixed)
 
 | Finding | Risk | Phase |
@@ -944,6 +959,33 @@ point in opposite directions.
 What that establishes: at the size it was built for, the compaction is real and large; whether it reduces tokens depends
 on whether the model goes and fetches the original, and in this one demonstration it did. One session per arm cannot say
 which way that usually goes, and it is not reported as a rate.
+
+## The mechanism can pay for itself only if the model does not fetch the content back (19 Dec)
+
+**Surface.** The wrap route on Antigravity CLI 1.6.1, model `gemini-4-hydrogen-high`, route `hookbrake wrap`. Not the hook
+route: 1.6.1 gives a hook no way to replace a tool result.
+
+**Path.** Compaction removes characters from what the model is shown, the payload carries a marker and a handle, and the
+model decides whether to retrieve the elided content. When it does, the removed characters come back as fresh input, with
+the retrieve round trips charged on top.
+
+**Measured effect.** One demonstration session, one session per arm: 39,572 characters removed (`log_dedup+head_tail`),
+and the wrapped session used 21,289 tokens against the bare session's 19,306 - **1,983 more**, with fresh input 20,390 vs
+18,795 and cache read 32,876 vs 26,104. The archived stream shows five retrieve or artifact calls in the wrapped session.
+**This is one session per arm and it is stated here rather than in a caveat: it cannot say whether retrieval-back is the
+usual behaviour.** The December record, from other configurations, shows the same pattern repeatedly - digests that sent
+the model back to the raw log two to six times, a hook that cut long source reads and drew thirty whole-file re-reads
+against one - so this is not an unprecedented observation, but none of that is a measurement of this build.
+
+**Correctness guarantee.** Intact. Both arms answered the task correctly, and every wrapped session today solved its
+task. Nothing here is a saving bought with a wrong answer.
+
+**Overhead.** The retrieve calls, and the re-billed context each one carries: a round trip on this host re-bills the
+session's cached prefix, which is why one extra fetch can cost more than the characters it recovers.
+
+**Abandonment criterion.** If retrieval-back is the usual behaviour rather than this session's, the mechanism cannot pay
+at any output size, because every removed character returns and the round trip is charged on top. That is the question a
+future measurement has to answer first, before any further sizing work.
 
 ## The running total for the validation set (19 Dec)
 
