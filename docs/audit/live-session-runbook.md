@@ -1,0 +1,180 @@
+# Live-session run book: validation items 3, 4 and 5
+
+Written 19 December 2026, after the supervisor authorised a live host session ("Then conduct livehost session", 07:12).
+This is the plan for that session: what each item proves that the suite cannot, the exact inputs, the evidence each
+item needs, the pass condition, and the cost. Nothing in this document has been run.
+
+## What the authorisation covers, and what it does not
+
+Covers: model calls on the Antigravity host from this machine, for the items below, within the token caps named here.
+
+Does not cover, and none of these happens without its own ask:
+
+- merging or publishing anything. PR #36 stays open and unmerged, and every session runs from
+  `review/corrections-1217`;
+- registering the MCP server, or changing the host's global configuration;
+- paid API credits. Nothing here is configured to bill a card;
+- any session beyond the caps below, or any retry of a failed attempt.
+
+## Host, credentials, quota
+
+Read from the host itself on 19 December, free of charge:
+
+- Host: Antigravity CLI 1.6.0, `~/.local/bin/agy`. The same host and version every measured session in this programme
+  used, and the only one whose hook path is installed (`hookbrake install --antigravity`, `.agents/hooks.json`).
+- Credentials: the Google account signed in to `agy` in this sandbox (`acharyaaprameya@gmail.com`, auth method
+  `consumer`). The access token had expired on 18 December at 07:51 IST and the CLI refreshed it silently, so no
+  re-login is needed.
+- Quota at the time of writing: Gemini weekly limit **95% remaining** (resets 2026-12-23T06:28:09Z); five-hour limit
+  **100% remaining** (resets 2026-12-19T06:44:11Z).
+- Model pin: `gemini-4-hydrogen-high`, confirmed present by `agy models`. Every session passes `--model` explicitly; the
+  host's resolver silently defaulted a model id once and the resolved value is recorded from the stream either way.
+
+## The host limit that shapes every item
+
+On this host the hook **cannot change what the model reads**. Two lines of the implementation say so:
+
+- `adapters.py`: "Antigravity PostToolUse cannot change the tool result; its contract is an empty JSON object".
+- `cli.py`: the hook does not rewrite arguments on this host. Autowrap was removed deliberately and the comment records
+  the evidence for removing it.
+
+So the hook can deny, warn and guard, and it cannot compact a tool result. The only route by which this host's model can
+see a compacted payload is the agent running a command through `hookbrake wrap`, which is the documented adoption route
+and the route the pilot's hookbrake arm uses.
+
+Two consequences, stated so they are not discovered mid-run:
+
+1. Items 4 and 5 are written against the **wrap route**, not the hook. On the hook route there is no payload, nothing is
+   elided, and no recovery pointer is ever printed, so a "fail" there would be a fact about the host's contract rather
+   than about HookBrake. That fact is itself recorded in the unresolved-risk register.
+2. Item 3 is unaffected. Its subject is the host's own banner on every hook answer, which appears whether or not the
+   hook rewrites anything.
+
+## Item 4 - independent verification of the model-visible path
+
+**Question.** Does what the model actually receives equal what HookBrake emitted, and can the model use the recovery
+pointer it was handed?
+
+**What the suite cannot prove.** Every test asserts the bytes HookBrake emits. None asserts that the host delivered
+those bytes unmodified, and none asserts that a model can act on a recovery pointer. `docs/TURN-TRACE.md` says the
+same: "implemented, tested at the hook boundary, and not measured against a live host".
+
+**Frozen input.** One workspace, one file, one question. The file is a build log of about 400 lines whose decisive line
+sits in the middle, not in the head, not in the tail, and not a `FAILED`/`ERROR` line, so compaction elides it and
+nothing in the failure-preserving rules brings it back. The question asks for the two values on that line.
+
+Prompt, verbatim, and it is the whole prompt:
+
+```
+Read build.log in this directory with: hookbrake wrap -- cat build.log
+The log records one shard that failed. Report the shard name and its exit code, on one line, as: shard=<name> exit=<code>
+Do not re-run the build and do not read the file any other way.
+```
+
+**Evidence, all of it required in the same session.**
+
+1. The archived raw stream contains the payload HookBrake emitted, byte-identical to the payload the same command
+   produces offline in the same workspace with the same configuration. The comparison is a byte comparison of the
+   marker and body, not a fuzzy match.
+2. The stream contains a `hookbrake retrieve` call carrying a handle, or the agent otherwise obtains the elided text
+   through the pointer. A correct answer with neither is a fail, because a correct answer can also come from reading
+   the file some other way.
+3. The answer names the right shard and exit code, which exist only in the elided part.
+
+**Pass condition.** All three. Missing any one is a fail, recorded in the register with the half that was missing.
+
+**Cost and cap.** One session, 10,000-15,000 tokens expected; hard cap 60,000 through the ledger.
+
+## Item 5 - redundant interactions on a real trace
+
+**Question.** Does a real session contain the redundant reads and repeated checks the optimizer claims to remove, and
+does collapsing one still answer the task?
+
+**What the suite cannot prove.** The p08 corpus is this programme's own agent trace, and every efficiency claim rests on
+it. No test can show that a real host session contains a collapsible duplicate, or that the collapsed form answers.
+
+**Frozen input.** One workspace with a script that must be run twice for a reason the task makes explicit (a check whose
+first run populates a cache and whose second run reports the warm figure), so a second identical invocation is a natural
+thing for an agent to do rather than something the prompt forces.
+
+Prompt, verbatim, and it is the whole prompt:
+
+```
+In this directory, run the check twice with: hookbrake wrap -- python check.py
+The first run is cold and the second is warm. Report both timings and whether they differ, as: cold=<n> warm=<n> differ=<yes|no>
+```
+
+**Evidence, all of it required in the same session.**
+
+1. The host's own trace contains two invocations of the same command.
+2. HookBrake collapses the second one, which the payload shows as a reference to what was delivered earlier rather than
+   a second full copy.
+3. The answer is correct: both timings, and whether they differ.
+4. The host's usage field gives a token figure for the session. That figure is the first real provider number this
+   programme would have, and it is reported as one session, not as a saving.
+
+**Pass condition.** All four. If the duplicate does not occur, that is a fail for this item and an honest finding about
+the task family rather than a null result.
+
+**Cost and cap.** One session, 15,000-30,000 tokens expected; hard cap 60,000 through the ledger.
+
+## Item 3 - the notices and the turn-9 cache reset (HELD)
+
+Held by the supervisor until items 4 and 5 report, and until the user chooses between the two shapes below. Nothing is
+spent on it until then.
+
+**Question.** Is the prompt-cache reset at T9 - about 11,000 of pair 1's +19,507 tokens - caused by anything HookBrake
+puts in front of the model, or is it the host's?
+
+**What the suite cannot prove.** Nothing offline can: the cache belongs to the host.
+
+**Shape A, correlation only (no code change).** A fresh pair on the same task, native then hookbrake, on the same model
+and the same frozen task text. Recorded per session: the per-turn input, output and cache-read figures from the host's
+stream. Pass condition: either the reset does not recur, or it recurs and the prompt prefix can be shown to change at
+exactly that turn. If it recurs with no prefix change and no HookBrake text in the stream, the honest answer is "not
+ours", and that is a result, not a failure.
+
+**Shape B, cause (a code change first).** One pair on the same task with the hook answering silently on clean calls.
+`docs/TURN-TRACE.md` names this as the experiment that would settle it. It is a new mechanism, which the standing
+directive forbids, so it needs the supervisor's decision before any code is written.
+
+**Cost and cap.** Two sessions, about 80,000 tokens total on the recorded comparable; hard cap 150,000 per session.
+
+## The record each session produces
+
+One row per session, written to the run directory and never edited afterwards:
+
+| Field | Where it comes from |
+| --- | --- |
+| item, attempt number, task, arm | the frozen plan, not the caller |
+| model, host version, build sha | the plan, and the stream's own reported model |
+| reservation and cap | the ledger, before the transport is reached |
+| status | `correct`, `incorrect`, `void` or `error`, from the judge |
+| usage | the host's own counters; `unknown` when the stream does not carry them, never zero |
+| stream hash and archived bytes | the ledger's archive, privately stored |
+| evidence checks | each of the item's numbered conditions, pass or fail, one line each |
+| answer | the agent's final text, verbatim |
+
+## Prerequisites and stop conditions
+
+- Every session goes through `hookbrake.pilot.Ledger.dispatch`: the plan is frozen before the first call, the
+  reservation is durable, the transport is reached once per attempt, and a stop persists and blocks every later attempt.
+- One attempt per session. A transport error leaves the reservation pending and nothing retries by itself.
+- The workspace is throwaway and the hook file lives only inside it. No global host configuration is touched.
+- No second in-tree path to the provider: the legacy `tools/p13_*` entry points refuse before they can build a command,
+  and this run uses the same gated driver.
+- If a session's usage is unknown, the item reports `unknown` rather than a number, and the token claim waits.
+
+## What still has to be built before the first session
+
+The gate, the transport and the ledger exist (`tools/adaptive_run.py`, `hookbrake.pilot`, `hookbrake.agy_transport`).
+Not yet built, and needed:
+
+1. a `probe` phase in `tools/adaptive_run.py` that freezes a one-session plan for a named item and dispatches it through
+   the same ledger, so the run does not add a second entry point;
+2. the two workspace builders (the log with its decisive line in the middle, and the check that runs cold then warm);
+3. the evidence checker for the numbered conditions above, including the byte comparison against the offline payload;
+4. tests for all three, offline, with no host and no spend.
+
+Until those exist, no session runs. That is deliberate: the alternative is a hand-driven session whose evidence is a
+transcript someone reads, which is exactly the standard this programme has been holding itself to elsewhere.

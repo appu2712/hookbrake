@@ -257,6 +257,63 @@ the writer's four failure returns fired. The writer now prints its reason to std
 set, which the suite sets. One leg later the branch was named. A failure marker that says only "could not be saved" is a
 guess waiting to be made; a reason is one CI cycle.
 
+## Output compaction is unreachable through the Antigravity hook
+
+1. **Supported integration surface.** Antigravity CLI 1.6.0, through the project hook file `hookbrake install
+   --antigravity` writes (`.agents/hooks.json`). This is the host every live session in this programme has run on.
+2. **Actual invocation path.** The pre-tool hook can deny, warn and guard. It cannot change what the model reads: the
+   host's PostToolUse contract is an empty JSON object, and `adapters.py` says so in one line ("Antigravity PostToolUse
+   cannot change the tool result; its contract is an empty JSON object"). Argument rewriting, which was the route by
+   which a command reached `hookbrake wrap`, was removed deliberately (`cli.py`, with the evidence in
+   `docs/TURN-TRACE.md`). So on this host there is no path from the hook to a compacted tool result.
+3. **Adoption requirements.** The only route is the agent running the command through `hookbrake wrap` itself, which is
+   a choice the agent makes, not something the hook can impose. That makes compaction on this host an adoption question,
+   not an interception question.
+4. **Correctness guarantees.** Unchanged for everything the hook does do: the guard denies, warnings are emitted, and
+   nothing the hook sends alters the model's view. What is lost is the claim that this host's hook compacts output -
+   it does not, and it cannot.
+5. **Total overhead.** The hook's own work only: a decision per tool call. No compaction, so no saving and no cost from
+   compaction.
+6. **Measurable benefit.** **None measured, and none measurable through the hook on this host.** The check that
+   established this is in the next section and is the reason this entry exists: every archived live session in the
+   programme contains zero compaction markers, so no efficiency figure the programme holds is a live measurement of
+   hook compaction.
+7. **Explicit abandonment criteria.** If a future host version lets a post-tool hook replace the result, this entry is
+   re-measured before any claim is made. Until then, no saving may be attributed to the hook on this host, and any
+   document that does is corrected rather than qualified.
+
+This is a limit of the host's hook contract, not a defect introduced here. The hook does what the contract allows, and
+the contract does not include the result.
+
+## No live session in this programme has compacted anything
+
+Checked 19 December over every archived live stream the programme holds - 34 ndjson files under `~/hb-adaptive`
+(`run`, `run2`, `run3`, `run4` and the canaries) and the three probe directories:
+
+- `[hookbrake` appears in exactly one file, `hb-probe-a2/probe.db.attempt-1.ndjson`, three times, and all three are the
+  destructive-rm guard denying a command. That is the guard, not compaction.
+- `compacted`, `raw log` and `hookbrake wrap`: zero occurrences in every one of the 34.
+- The hookbrake arms of `run3` and `run4` contain the host's notice ("A pre-tool hook changed the arguments of this tool
+  call before it ran") 7, 6, 5 and 5, 4 times; the native arms contain nothing.
+
+What that means for the numbers, stated plainly because a misattributed saving is the failure this register exists to
+prevent:
+
+- **No live measurement of hook compaction exists**, and none can on this host.
+- **No live measurement of wrap compaction exists either.** The four comparison sessions in `TURNCOUNT-RESULT.md` and
+  the three in `run3` compared a hook that answered allow, plus the host's banner, against no hook at all.
+- The +19,507 and +4,789 token differences between arms are model behaviour inside the same task, which
+  `docs/TURN-TRACE.md` already concluded. They are not a saving, a cost, or anything about compaction.
+- Every efficiency figure in the repository is **modelled from the trace corpus**. None is a live measurement.
+
+**Open, and not yet settled:** in `run3` the rewrite was still enabled, the host reported `Changed: CommandLine` on
+every call, and the recorded commands in the stream are nevertheless unwrapped, with no wrap state, no payload and no
+marker anywhere for those sessions. Either the host reported a rewrite it did not apply, or it applied one and the
+wrapped command produced nothing, which the pytest-sized outputs in those workspaces make unlikely. Distinguishing the
+two needs the host's own log (which records only workspace paths) or one live session, and it decides whether the wrap
+route is reachable from a rewritten command at all. Until it is settled, item 4 and item 5 of the live-session run book
+are the first test of that route rather than a second measurement of it.
+
 ## Read-command pass-through
 
 A read the agent will review in full is passed through byte-identical instead of being compacted, because eliding it
