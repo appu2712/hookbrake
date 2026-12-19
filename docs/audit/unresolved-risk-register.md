@@ -701,6 +701,38 @@ assumed host contract, not evidence about the host.
 
 **Running total, unchanged by this entry:** see below. Item 5's four runs are part of it.
 
+## The host updated itself mid-programme: 1.6.1 at 07:14 on 19 December (found offline)
+
+The `agy` binary was replaced at 07:14 today, during the programme, without notice. Everything measured before that time
+was measured on an earlier host, and two things changed with it.
+
+**The hook stopped running.** The workspace's `.agents/hooks.json` is loaded - the host's own log says
+`loaded 1 named hooks from 1 hooks.json file(s)` at 10:11:46 - and never executed: the agent ran `run_command` six times
+in that session and the hook recorded nothing. The hook's own records stop at 06:57, the last session before the update,
+and 51 of them exist. The three candidate causes were settled offline: the baked interpreter works (the exact command
+returns `{"decision": "allow"}`, exit 0, and writes `state.db` under three interpreter and path combinations); the host
+loads the file; and what remains is the host's own change. Its notes for 1.6.1 say workspace-local hooks now load *after
+trusting a folder*, and its state file records no trusted workspaces at all. Its binary also carries the strings
+`Ignoring hooks of plugin %s: hooks.json $schema is %q, want %q` and `fail-closed plugin hooks at %s require Agent
+Plugins spec v1.1`, with the schema at `https://agent-plugins.org/schemas/1.1.0/hooks.schema.json`.
+
+**What that means, stated as a decision rather than a fix.** The three routes are (a) a global install into
+`~/.gemini/config/hooks.json`, which the changelog names as the shared path, and which breaks this programme's own rule
+that the hook file lives only inside a throwaway workspace and no global host configuration is touched; (b) trusting the
+workspace through the host's own mechanism, which is a session-level action on the user's machine; (c) installing as a
+plugin with a `plugin.json` declaring the Agent Plugins 1.1.0 `$schema`. None is a schema-version patch to the install,
+and each changes what "install" means for a user, so the choice belongs to the supervisor. Nothing has been changed.
+
+**Usage accounting across the boundary.** The arithmetic is unchanged on both sides of 07:14: in the streams, `total` is
+`input + output` and `cache_read` is reported separately, checked on yesterday's attempts 3 and 4 and today's 7 and 8. But
+1.6.1 changed `read_file` to omit the `<line>:` prefixes by default and turned on multimodal reading by default, so the
+same task consumes a different number of tokens on either side for reasons that have nothing to do with HookBrake.
+**Figures from before 07:14 and after it are not comparable**, and nothing in the register adds them together.
+
+**Recorded in the tool.** `tools/adaptive_run.py` now stamps every comparison row with the host's own version and refuses
+to pool a set that spans more than one, with `summarise` returning `comparable: false` and a note naming the versions;
+`tests/test_adaptive_run.py` pins both the single-version and the mixed case.
+
 ## The running total for the validation set (19 Dec)
 
 Measured, in tokens: item 4 88,838; item 5's first run 83,497; a call that failed `hookbrake: command not found` 46,979;

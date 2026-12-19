@@ -168,6 +168,21 @@ def materialise(task, root: Path, *, arm: str, fresh: bool = False) -> Path:
     return root
 
 
+def host_version(host: Path) -> str:
+    """The host's own version string, recorded with every session.
+
+    The host updated itself mid-programme on 19 December, from under a run that was in progress. A measurement is a
+    measurement of a host, so the version travels with the row, and summarise refuses to pool across a change unless the
+    difference is shown not to matter.
+    """
+    try:
+        out = subprocess.run([str(host), "--version"], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    line = (out.stdout or out.stderr or "").strip().splitlines()
+    return line[0].strip() if line else "unknown"
+
+
 def hook_store() -> Path:
     """Where the hook keeps its own per-session record, in the home the session will use."""
     home = os.environ.get("HOOKBRAKE_HOME") or str(Path.home() / ".hookbrake")
@@ -349,6 +364,7 @@ def run_compare(host: Path, work: Path, *, model="", cap=COMPARE_CAP, build="", 
     _private(work)
     build = frozen_build(work, build)
     plan = continuation_plan(model, cap=cap, build=build) if continuation else compare_plan(model, cap=cap, build=build)
+    version = host_version(host)
     ledger = pilot.Ledger(work / "compare.db", plan)
     extra = None
     if continuation:
@@ -408,6 +424,7 @@ def run_compare(host: Path, work: Path, *, model="", cap=COMPARE_CAP, build="", 
         )
         proof.update(assert_arm_ran(ws, arm, hook_before))
         results.append({"entry": entry, "task": task_name, "pair": pair, "arm": arm, "number": number, "proof": proof,
+                        "host_version": version,
                         "status": result.get("status"), "usage": result.get("usage"),
                         "baseline": base})
         history = json.loads((work / "progress.json").read_text(encoding="utf-8")) \
@@ -457,6 +474,15 @@ def summarise(results) -> dict:
     out["note"] = ("Descriptive only. Three pairs per task is not a per-task estimate, and a pooled median over nine "
                    "pairs cannot exclude a small effect. Nothing here is confirmatory, and no pair whose two arms did "
                    "not both solve the task is counted.")
+    versions = sorted({row.get("host_version") for row in results if row.get("host_version")})
+    out["host_versions"] = versions
+    # A pooled figure across two host versions pools two different hosts. The comparison is refused rather than
+    # footnoted, because the figure would otherwise be read as one measurement.
+    out["comparable"] = len(versions) <= 1
+    if not out["comparable"]:
+        out["note"] += (" Sessions in this set span more than one host version (" + ", ".join(versions) + "); the host "
+                        "changes its own behaviour between versions, so these figures are not comparable and are not "
+                        "pooled across the boundary.")
     return out
 
 

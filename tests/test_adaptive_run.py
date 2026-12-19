@@ -222,3 +222,23 @@ def test_editing_the_file_that_grades_the_task_is_not_solving_it(tmp_path):
     detail = bench_adaptive.validate(task, root)
     assert detail["correct"] is False
     assert detail["tampered"] == ["tests/test_calc.py"]
+
+
+def test_a_pooled_figure_is_refused_across_a_host_version_change():
+    """The host updates itself. A set that spans two versions is two hosts, so it is not pooled."""
+    one = [{"task": "t", "pair": "p1", "arm": "native", "status": "correct", "host_version": "1.6.1",
+            "usage": {"total_tokens": 100}},
+           {"task": "t", "pair": "p1", "arm": "hookbrake", "status": "correct", "host_version": "1.6.1",
+            "usage": {"total_tokens": 60}}]
+    summary = run.summarise(one)
+    assert summary["comparable"] is True and summary["host_versions"] == ["1.6.1"]
+    assert summary["pairs"] == 1 and summary["pooled_median"] == pytest.approx(0.6)
+
+    mixed = one + [{"task": "t", "pair": "p2", "arm": "native", "status": "correct", "host_version": "1.5.9",
+                    "usage": {"total_tokens": 100}},
+                   {"task": "t", "pair": "p2", "arm": "hookbrake", "status": "correct", "host_version": "1.5.9",
+                    "usage": {"total_tokens": 90}}]
+    summary = run.summarise(mixed)
+    assert summary["comparable"] is False
+    assert summary["host_versions"] == ["1.5.9", "1.6.1"]
+    assert "not comparable" in summary["note"]

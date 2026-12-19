@@ -258,6 +258,16 @@ the new hook handling causes it is open. It cannot be answered by another paid s
 spec, not in its behaviour - so the next step is offline: compare a `hooks.json` in the shape 1.6.1 documents against the
 one `hookbrake install --antigravity` writes, and make the install write the documented shape.
 
+## The host updates itself
+
+The host updated itself at 07:14 on 19 December, from under a run that was in progress, and its hooks stopped executing
+while its log still said they were loaded. Any measurement on a consumer host carries that risk.
+
+So: every session records the host's own version (`host_version` on each comparison row, from `<host> --version`), and a
+set that spans more than one version is not pooled. `summarise` returns `comparable: false` and names the versions rather
+than producing a figure that would be read as one measurement. A version difference may be shown not to matter, but that
+has to be shown, not assumed.
+
 ## A check that reports on its own coverage must be tested by making it fail
 
 The push wrapper claimed every gate part covered the tree while checking one marker, because `--print-parts` gave it the
