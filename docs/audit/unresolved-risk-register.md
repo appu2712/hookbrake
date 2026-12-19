@@ -518,3 +518,40 @@ quote character, and `test_the_redirect_target_does_not_keep_the_shells_quote` p
 What would close the remaining case: decide whether the target after a closing bracket or a bare token is a redirect at all. Widening the
 pattern changes what gets inlined on every host, and a false positive would inline a file the command did not write, so it
 needs the shipped corpus to be re-run rather than a one-line change.
+
+## Item 4, the model-visible path: FAIL on byte-identity, pass on retrieval and answer (19 Dec)
+
+One authorised live session on Antigravity 1.6.0, model `gemini-4-hydrogen-high`, ledger `~/hb-live/item4b/probe.db`,
+attempt 3, 88,838 tokens, 72.7 seconds, one agent turn. Status `overrun`: the session spent more than its 60,000
+reservation, which is terminal for that ledger.
+
+| # | Condition | Result |
+| --- | --- | --- |
+| 1 | the archived stream contains the payload HookBrake emitted, byte-identical | **FAIL** |
+| 2 | the agent used the recovery pointer rather than re-running the command | pass |
+| 3 | the answer came from the elided part | pass |
+
+What happened, from the archived stream: the agent ran `hookbrake wrap -- python3 build.py`, received the compacted
+payload (42,006 characters to 2,454) with its marker and handle `hb-8bbc3e2d2c84`, ran
+`hookbrake retrieve hb-8bbc3e2d2c84 | grep -n "unit-41\|link"`, got back `601:unit 41 link completed, return value 137`,
+and answered `unit=41 return=137`. The decisive line is in the elided region, which the offline test pins, so the answer
+could not have been read from the compacted form.
+
+Why condition 1 fails: the host delivers the payload with CRLF line endings where HookBrake emitted LF, and with its own
+`Command exited with code 0.\n\nCommand output:\n` prefix. The same command run offline, in the same workspace, with the
+same binary and the same home reproduces the payload exactly with LF. So the mechanism works and the host's transport
+rewrites the bytes.
+
+What this does and does not mean. It does not mean the model saw the wrong content: the content is identical character
+for character and the retrieval worked. It does mean the claim "the archived stream contains the payload HookBrake
+emitted, byte-identical" is false as written, and no report may make it. Two further limits on this run: one session is
+not a rate, and the overrun means the reservation was sized from an estimate (10-15k) rather than a measurement.
+
+What would close it: decide whether byte-identity across the host's transport is a requirement at all. If it is, the
+comparison has to be made after normalising line endings and stripping the host's framing, and the register records that
+as a defined normalisation rather than an excuse. If it is not, condition 1 should be restated as "identical after
+newline normalisation", decided before the next session rather than after it.
+
+Two defects in the evidence checker itself were found by this run and fixed in `a6bd08c`: it compared against the raw
+NDJSON text, where the payload's newlines are escaped, so no payload could ever have matched; and it read the answer from
+`text` fields when the host puts it in the terminal result's `response` field, so a correct answer scored as missing.
