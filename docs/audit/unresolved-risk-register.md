@@ -1074,6 +1074,20 @@ results support: the mechanism pays when the compacted form answers the question
 **Scope, stated once.** One task family - a test log with a real failure - on one host build, one model, and the wrap
 route. Five pairs is a demonstration with a repeat, not a benchmark; nothing here is pooled with any other figure, and
 the task was built to carry a failure rather than sampled from real use.
+**What it is not, said plainly.** It is not a benchmark: the task was built to carry a failure, not sampled from real use.
+It is not pooled with anything else in this register or anywhere else, and it must not be added to another figure or
+averaged into one. It is not a figure for ordinary tasks, where the measured result is parity - two tasks, four sessions,
+the wrapper compacting nothing because there was nothing to compact. It is one task family, one host build, one model,
+one route, five pairs.
+
+**What this means for the product, and it is no longer a measurement question.** The mechanism's precondition is a digest
+that carries the failure: the identifier, the expected-versus-actual, and the context lines that make the failure
+readable. Every wrapped arm in these five pairs produced one, and every model answered from it without retrieving. So the
+engineering question has changed from "can compaction pay" to "does the compactor reliably produce that digest across the
+shapes real logs take" - pytest summaries, compiler errors, stack traces, interleaved CI output, logs where the failure is
+not a test at all. That is the next piece of work whenever it is wanted, and it is engineering rather than measurement:
+build the digest shapes, and check them offline against real logs before anything is measured again.
+
 
 ## The running total for the validation set (19 Dec)
 
