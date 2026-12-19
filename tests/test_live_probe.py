@@ -101,10 +101,15 @@ def test_item5_needs_a_duplicate_the_collapse_an_answer_and_a_usage_field():
 
 
 def _adaptive_run():
-    spec = importlib.util.spec_from_file_location("adaptive_run", ROOT / "tools" / "adaptive_run.py")
+    # A unique module name: registering it as "adaptive_run" let this file's patches leak into test_adaptive_run.py when
+    # both ran in one process, which is how three of that file's tests failed only in the chunked run.
+    name = "adaptive_run_under_test"
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, ROOT / "tools" / "adaptive_run.py")
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
-    sys.modules["adaptive_run"] = module
+    sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
 
@@ -136,7 +141,7 @@ def test_a_probe_without_archived_canaries_refuses_before_it_can_spend():
             raise AssertionError("a probe must refuse when there is no archived canary to re-record")
 
 
-def test_a_probe_records_a_pass_and_a_fail_from_the_stream_alone():
+def test_a_probe_records_a_pass_and_a_fail_from_the_stream_alone(monkeypatch):
     import json
     import tempfile
 
@@ -147,7 +152,9 @@ def test_a_probe_records_a_pass_and_a_fail_from_the_stream_alone():
     def fake_offline(ws, command):
         return payload
 
-    ar.offline_payload = fake_offline
+    # monkeypatch, so the patch is undone: setting the attribute directly left the module patched for every later test
+    # in the same process.
+    monkeypatch.setattr(ar, "offline_payload", fake_offline)
     with tempfile.TemporaryDirectory() as d:
         d = Path(d)
         canary = d / "canary"
@@ -170,7 +177,7 @@ def test_a_probe_records_a_pass_and_a_fail_from_the_stream_alone():
             json.dumps({"event": "result", "result": {"response": f"unit={lp.UNIT} return={lp.RETURN_VALUE}",
                                                       "usage": usage["result"]["usage"]}}),
         ])
-        ar.agy_transport.run_session = lambda *a, **k: good.encode()
+        monkeypatch.setattr(ar.agy_transport, "run_session", lambda *a, **k: good.encode())
         result = ar.run_probe(Path("/nonexistent/agy"), d / "w1", item="item4", model="m", canary_from=canary)
         assert result["status"] == "correct", result
         assert result["evidence"]["checks"]["1_payload_byte_identical"] is True
@@ -182,7 +189,7 @@ def test_a_probe_records_a_pass_and_a_fail_from_the_stream_alone():
             json.dumps({"event": "result", "result": {"response": f"unit={lp.UNIT} return=1",
                                                       "usage": usage["result"]["usage"]}}),
         ])
-        ar.agy_transport.run_session = lambda *a, **k: bad.encode()
+        monkeypatch.setattr(ar.agy_transport, "run_session", lambda *a, **k: bad.encode())
         result = ar.run_probe(Path("/nonexistent/agy"), d / "w2", item="item4", model="m", canary_from=canary)
         assert result["status"] == "wrong", result
 
