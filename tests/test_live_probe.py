@@ -570,10 +570,17 @@ def test_the_antigravity_install_writes_a_valid_agent_plugins_plugin():
         # It runs the hook: a PreToolUse event returns the allow decision the host expects.
         event = json.dumps({"hook_event_name": "PreToolUse", "session_id": "s1", "cwd": d, "tool_use_id": "t1",
                             "tool_name": "run_command", "tool_input": {"command": "ls"}})
-        run = subprocess.run([str(launcher), "hook", "--harness", "antigravity"], input=event, capture_output=True,
-                             text=True, env=dict(__import__("os").environ, HOOKBRAKE_HOME=str(Path(d) / "hbhome")))
-        assert run.returncode == 0, run.stderr
-        assert json.loads(run.stdout.strip())["decision"] == "allow", run.stdout
+        if os.name == "posix":
+            run = subprocess.run([str(launcher), "hook", "--harness", "antigravity"], input=event,
+                                 capture_output=True, text=True,
+                                 env=dict(__import__("os").environ, HOOKBRAKE_HOME=str(Path(d) / "hbhome")))
+            assert run.returncode == 0, run.stderr
+            assert json.loads(run.stdout.strip())["decision"] == "allow", run.stdout
+        else:
+            # The launcher is a POSIX shell script: Windows has no way to execute it, and asking it to would fail on
+            # the platform rather than on the installer. Check the file is a script with a shebang instead, so the
+            # assertion still says something about what was written.
+            assert launcher.read_text(encoding="utf-8", errors="replace").startswith("#!"), launcher
         # And it is reversible: uninstall removes the plugin directory and nothing else.
         installer.install_hooks(antigravity=True, project_dir=root, uninstall=True)
         assert not plugin_dir.exists()

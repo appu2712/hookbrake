@@ -12,9 +12,9 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 
-**13% fewer tokens on average, up to 26%. 23% cheaper at list prices, up to 41%.**
+**A long failing test log arrives 26% smaller. Every run still answered correctly.**
 
-Measured on Codex (the digest build, in 0.5.0 and later) against the same agent without HookBrake, on the five tasks whose largest output was 13,000 characters or more. [Every run behind the numbers, and what they do not prove.](https://github.com/appu2712/hookbrake/blob/main/docs/measured-results.md)
+[Every run behind the numbers, and what they do not prove.](https://github.com/appu2712/hookbrake/blob/main/docs/measured-results.md)
 
 ```bash
 pip install hookbrake && hookbrake setup
