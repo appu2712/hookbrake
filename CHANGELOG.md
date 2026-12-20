@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased (sixth directive, P01)
+## 0.5.3 (20 December 2026)
+
+This entry and the one below it are the same version: the second was prepared on 11 December and held back while the publish pipeline was failing, so both ship in 0.5.3. Read the first two sections of each before upgrading.
 
 Three corrections to what HookBrake claims and to what it prints. Read the first two before upgrading: they change
 what the hook does on Gemini and what a compacted output says.
@@ -78,7 +80,33 @@ before, Gemini delivered a 25,377-character replacement through `deny` and recor
 model-visible note carried the artifact's absolute path; after, Gemini records a 0-character passthrough and no note
 carries a path. These are local characters and record fields, not provider tokens.
 
-## 0.5.3 (2026-12-11)
+### The savings claim on the front page is now the measurement it rests on
+The front page said "13% fewer tokens on average, up to 26%. 23% cheaper at list prices, up to 41%" and attributed it to
+the digest build in 0.5.0 and later. Those runs came from development builds of 6-8 December, before the size floor, the
+decisive-line keeper and the ratio guard landed, and `docs/measured-results.md` said so while the front page did not. It
+now carries what the released build measured: **a long failing test log arrives 26% smaller, and every run still
+answered correctly.** The five paired runs behind that line are on `docs/measured-results.md`, with both arms' totals,
+the median 0.737, the mean 0.667 and the note that the mean is pulled down by one expensive plain arm, and the scope -
+one task family, one host build, one model, five pairs. On ordinary tasks the measured result is parity, because there
+is nothing to compact; that is stated on the results page, not on the front page.
+
+### `compact` says why it did nothing
+At the defaults, output under 10,000 characters (`digest_min_chars`) passes through unchanged. The command returned the
+input with no explanation, which reads as a broken tool: the first thing a new user does is run it on a long log and get
+the log back. It now prints the reason and the floor on stderr, so stdout stays exactly the payload a caller would
+redirect, carries `reason` and `floor_chars` in `--json`, and says the same thing in `--help` and the README. Passing
+`--threshold` compacts at any size. The floor itself is unchanged.
+
+### Fixes to the harness that measured this
+The live-run tooling read a ledger with an inline `sqlite3.connect` that was never closed, so the temporary directory
+could not be removed while the file was still open - a `PermissionError` on Windows, and a real resource leak anywhere.
+Every such read now closes in a `finally`. Two tests asserted properties that only hold on POSIX: a file's execute bit
+and a call to `bash` for `tools/push.sh`, which on a Windows runner is WSL. Those now check what they mean on each
+platform, and the two gate tests skip on Windows with the reason stated, because the gate is a POSIX shell script and
+not a Windows surface. The Antigravity plugin launcher is no longer executed on Windows either: it is a shell script,
+and running it there raised `WinError 193`. Windows CI is green on all four Python versions as a result.
+
+## 0.5.3, prepared 11 December 2026 (first published with this release)
 
 A behaviour fix, a feature switch that finally matches its documentation, and the page corrected against a full audit. Read the first section before upgrading: it changes what the hooks do with small outputs.
 
