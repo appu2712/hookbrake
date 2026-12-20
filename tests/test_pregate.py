@@ -66,7 +66,9 @@ def test_the_wrapper_asks_the_gate_how_many_parts_it_needs():
     wrapper = (ROOT / "tools" / "push.sh").read_text(encoding="utf-8")
     assert "pregate.py --print-parts" in wrapper, "the wrapper must ask the gate rather than count for itself"
     assert "for n in 1 2 3 4" not in wrapper, "a hard-coded count is what drifted"
-    assert gate.parts() >= 4
+    # The number of parts is a property of the machine: eight on this box at its slowest, two on a CI runner.
+    # Asserting "at least four" tested this machine rather than the property, and failed on every runner leg.
+    assert gate.parts() >= 1
     # The parts are disjoint slices: every test file appears in exactly one of them.
     seen = []
     for part in range(1, gate.parts() + 1):
@@ -114,14 +116,21 @@ def test_the_wrapper_refuses_when_a_part_marker_is_missing(tmp_path):
     dirty = subprocess.run(["git", "status", "--porcelain"], cwd=str(ROOT), capture_output=True, text=True).stdout.strip()
     if dirty:
         head += "+dirty"
-    for n in range(1, 9):
-        if n != 3:
+    # Which parts exist is the gate's answer, not this machine's: writing markers for 1..8 and deleting part 3 tests
+    # nothing on a runner that has two parts, where no marker is missing and the wrapper pushes instead of refusing.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("pregate_probe", ROOT / "tools" / "pregate.py")
+    gate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gate)
+    missing = 1
+    for n in range(1, gate.parts() + 1):
+        if n != missing:
             (tmp_path / f"pregate-part{n}.ok").write_text(head + "\n", encoding="utf-8")
     out = subprocess.run(["bash", str(ROOT / "tools" / "push.sh"), "--parts", "https://example.invalid/none.git",
                           "no-such-branch"], cwd=str(ROOT), capture_output=True, text=True,
                          env=dict(os.environ, TMPDIR=str(tmp_path)))
     assert out.returncode != 0, out.stdout
-    assert "refused" in out.stdout and "missing: 3" in out.stdout, out.stdout + out.stderr
+    assert "refused" in out.stdout and f"missing: {missing}" in out.stdout, out.stdout + out.stderr
     assert "To https" not in out.stdout and "git push" not in out.stdout
 
 
