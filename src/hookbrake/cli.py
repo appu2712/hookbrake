@@ -857,6 +857,12 @@ def _handle_compact(args: argparse.Namespace) -> int:
         pointer_mode=cfg.recovery_pointer,
     )
     res = _select_surface_candidate(raw, res, cfg)
+    # A silent no-op is indistinguishable from a broken tool: a user who runs this on a log under the floor gets their
+    # log back and concludes nothing works. Say what happened and how to override it.
+    reason = None
+    if not res.was_compacted and len(raw) <= floor:
+        reason = (f"unchanged: {len(raw):,} characters is below the {floor:,}-character floor "
+                  f"(max of compact_min_input_chars and digest_min_chars); pass --threshold to compact anyway")
     if args.json:
         out = {
             "was_compacted": res.was_compacted,
@@ -868,10 +874,15 @@ def _handle_compact(args: argparse.Namespace) -> int:
             "handle": res.handle,
             "original_tokens": res.original_tokens,
             "final_tokens": res.final_tokens,
+            "reason": reason,
+            "floor_chars": floor,
             "text": res.text,
         }
         print(json.dumps(out, indent=2))
         return 0
+    if reason:
+        # stderr, so the payload on stdout stays exactly the text a caller would redirect.
+        print(f"hookbrake: {reason}", file=sys.stderr)
     print(res.text)
     return 0
 
@@ -1662,7 +1673,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_compact = sub.add_parser("compact", help="Compact a noisy test log or diff file.", description="Compact a noisy test log or diff file.")
     p_compact.add_argument("target", help="File path or '-' for stdin.")
-    p_compact.add_argument("--threshold", type=int, default=None, help="Compaction character threshold (default: compact_threshold_chars from config).")
+    p_compact.add_argument("--threshold", type=int, default=None, help="Compaction character threshold (default: compact_threshold_chars from config, 2500). Without this flag, output at or under the floor (max of compact_min_input_chars and digest_min_chars, 10000 by default) passes through unchanged; passing --threshold applies that threshold to any size.")
     p_compact.add_argument("--save-artifacts", action="store_true")
     p_compact.add_argument("--json", action="store_true")
 

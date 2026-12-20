@@ -219,11 +219,30 @@ def wrapper_compaction_marks(home: Path = None) -> int:
     if not db.exists():
         return 0
     try:
-        row = sqlite3.connect(f"file:{db}?mode=ro", uri=True).execute(
-            "SELECT count(*) FROM metrics WHERE chars_saved > 0").fetchone()
+        conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        try:
+            row = conn.execute("SELECT count(*) FROM metrics WHERE chars_saved > 0").fetchone()
+        finally:
+            conn.close()
     except sqlite3.Error:
         return 0
     return int(row[0]) if row else 0
+
+
+def _attempt_count(db: Path) -> int:
+    """How many attempts a ledger holds, with the connection closed before this returns.
+
+    `with sqlite3.connect(...)` commits but does not close, and a connection left to the garbage collector keeps the
+    file open on Windows long enough for the caller's temp-directory cleanup to fail with WinError 32. The same defect
+    was already fixed in tools/passthrough_baseline.py and left in every copy here.
+    """
+    import sqlite3
+
+    conn = sqlite3.connect(str(db))
+    try:
+        return int(conn.execute("SELECT count(*) FROM attempt").fetchone()[0])
+    finally:
+        conn.close()
 
 
 def assert_wrapped_arm_ran(ws: Path, before: int) -> dict:
@@ -458,7 +477,7 @@ def run_compare(host: Path, work: Path, *, model="", cap=COMPARE_CAP, build="", 
     results = []
     import sqlite3
 
-    already = sqlite3.connect(str(work / "compare.db")).execute("SELECT count(*) FROM attempt").fetchone()[0]
+    already = _attempt_count(work / "compare.db")
     for number, task_name in (() if already else ((1, "negative-canary"), (2, "positive-canary"))):
         archived = work / f"canary.db.attempt-{number}.ndjson"
         if not archived.exists():
@@ -670,7 +689,7 @@ def run_probe(host: Path, work: Path, *, item: str, model: str, canary_from: Pat
                                          "authorisation": "supervisor, 19 December 2026 07:12"})
     import sqlite3
 
-    already = sqlite3.connect(str(work / "probe.db")).execute("SELECT count(*) FROM attempt").fetchone()[0]
+    already = _attempt_count(work / "probe.db")
     for number, task_name in ((() if already else ((1, "negative-canary"), (2, "positive-canary")))):
         archived = Path(canary_from) / f"canary.db.attempt-{number}.ndjson"
         if not archived.exists():
@@ -714,7 +733,7 @@ def run_probe(host: Path, work: Path, *, item: str, model: str, canary_from: Pat
             ledger.reserve(launch)
             shutil.copyfile(archived, work / f"probe.db.attempt-{number}.ndjson")
             ledger.reconcile(number, archived.read_bytes(), status=statuses.get(number, ("correct", None))[0])
-    already = sqlite3.connect(str(work / "probe.db")).execute("SELECT count(*) FROM attempt").fetchone()[0]
+    already = _attempt_count(work / "probe.db")
     done = max(0, already - 2)
     for offset, one_prompt in enumerate(prompts):
         if offset < done:
@@ -856,7 +875,7 @@ def run_demo(host: Path, work: Path, *, model: str, canary_from: Path, build: st
                                          "task_chosen_for": "output size: a 1,200-line build log"})
     import sqlite3
 
-    already = sqlite3.connect(str(work / "demo.db")).execute("SELECT count(*) FROM attempt").fetchone()[0]
+    already = _attempt_count(work / "demo.db")
     if not already:
         for number, task_name in ((1, "negative-canary"), (2, "positive-canary")):
             archived = Path(canary_from) / f"canary.db.attempt-{number}.ndjson"
@@ -867,7 +886,7 @@ def run_demo(host: Path, work: Path, *, model: str, canary_from: Path, build: st
                                         build))
             shutil.copyfile(archived, work / f"demo.db.attempt-{number}.ndjson")
             ledger.reconcile(number, raw, status="canary_passed")
-    done = max(0, sqlite3.connect(str(work / "demo.db")).execute("SELECT count(*) FROM attempt").fetchone()[0] - 2)
+    done = max(0, _attempt_count(work / "demo.db") - 2)
     if task == "failure-log":
         arms = (("native", FAILURE_PROMPT_NATIVE), ("wrapped", FAILURE_PROMPT_WRAPPED))
         markers = (live_probe.FAILURE_TEST_ID, live_probe.FAILURE_EXPECTED, live_probe.FAILURE_ACTUAL)

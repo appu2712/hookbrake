@@ -6,6 +6,7 @@ a session has been paid for, and that a partial pass cannot be reported as a pas
 from __future__ import annotations
 
 import importlib.util
+import os
 import sys
 from pathlib import Path
 
@@ -554,7 +555,11 @@ def test_the_antigravity_install_writes_a_valid_agent_plugins_plugin():
             assert handler["command"] == "./hookbrake-hook", handler
             assert "matcher" not in handler, "the 1.1.0 schema has no matcher and forbids extra properties"
         launcher = plugin_dir / "hookbrake-hook"
-        assert launcher.exists() and launcher.stat().st_mode & 0o111
+        assert launcher.exists(), launcher
+        if os.name == "posix":
+            # The execute bit is a POSIX property. Windows file modes carry no such bit, so asserting it there
+            # would test the platform rather than the installer.
+            assert launcher.stat().st_mode & 0o111, oct(launcher.stat().st_mode)
         # The host fact a user would otherwise rediscover: the spec flags are on by default in 1.6.1, so there is
         # nothing to enable. It is written into the plugin itself rather than into a commit message.
         index = json.loads((root / ".agents" / "plugins.json").read_text(encoding="utf-8"))

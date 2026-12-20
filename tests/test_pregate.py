@@ -7,10 +7,19 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+
+import pytest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / "tools" / "pregate.py"
+
+# tools/push.sh is a POSIX shell script and the gate is not a Windows surface: on a Windows runner `bash`
+# resolves to WSL, which is not installed there. Skipped with the reason stated, not silenced.
+_posix_gate_only = pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="tools/push.sh is a POSIX shell script; the gate is not a Windows surface (bash on Windows is WSL)",
+)
 
 
 def _tool():
@@ -99,6 +108,7 @@ def test_the_wrapper_is_given_every_part_to_check():
     assert "no usable parts" in wrapper, "the wrapper must refuse an empty or malformed part list"
 
 
+@_posix_gate_only
 def test_the_wrapper_refuses_when_a_part_marker_is_missing(tmp_path):
     """The check is tested by making it fail, not by reading it.
 
@@ -134,6 +144,7 @@ def test_the_wrapper_refuses_when_a_part_marker_is_missing(tmp_path):
     assert "To https" not in out.stdout and "git push" not in out.stdout
 
 
+@_posix_gate_only
 def test_the_wrapper_refuses_an_empty_part_list(tmp_path):
     """No markers at all is a refusal, not a vacuous pass: a loop over nothing checks nothing."""
     import os
