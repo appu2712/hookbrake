@@ -20,14 +20,39 @@ def _pre(cmd, name="run_command", **extra):
 def test_parse_antigravity_pre_tool():
     ev = parse_hook_event(_pre("npm test"))
     assert ev.harness == HarnessType.ANTIGRAVITY and ev.phase == "pre_tool"
-    assert ev.tool_name == "run_command" and ev.tool_input["CommandLine"] == "npm test" and ev.session_id == "conv-1"
+    assert ev.tool_name == "run_command" and ev.tool_input["CommandLine"] == "npm test"
+    # P06.1: the scope is a digest over the host id and the project, so the raw conversation id is not the session key.
+    assert ev.session_id.startswith("hb-s-") and "conv-1" not in ev.session_id
 
 
 def test_parse_antigravity_post_tool_phase():
     raw = json.dumps({"hookEventName": "PostToolUse", "toolCall": {"id": "t", "name": "run_command", "args": {}}, "conversationId": "c"})
     ev = parse_hook_event(raw)
     assert ev.phase == "post_tool" and ev.harness == HarnessType.ANTIGRAVITY
-    assert format_hook_decision(ev, "allow", modified_output="x") == (0, "{}")
+    # The Agent Plugins 1.1.0 post-tool output is `additional_context` and nothing else: the host logs an empty object
+    # as invalid output and ignores it. There is no field for replacing the tool result, so a note is all this path can
+    # carry - and with nothing to say, the valid answer is no output at all.
+    code, out = format_hook_decision(ev, "allow", modified_output="x", warning="read the handle instead")
+    assert code == 0
+    payload = json.loads(out)
+    assert set(payload) == {"additional_context"}, payload
+    assert payload["additional_context"] == "read the handle instead"
+    assert format_hook_decision(ev, "allow", modified_output="x") == (0, "")
+
+
+def test_the_post_tool_output_matches_the_published_schema():
+    """Checked against the schema's own requirements rather than against what we expect it to be.
+
+    https://agent-plugins.org/schemas/1.1.0/hooks.schema.json defines postToolUseOutput as an object with a single
+    required property, `additional_context`, a non-empty string, and additionalProperties false.
+    """
+    raw = json.dumps({"hookEventName": "PostToolUse", "toolCall": {"id": "t", "name": "run_command", "args": {}},
+                      "conversationId": "c"})
+    ev = parse_hook_event(raw)
+    _code, out = format_hook_decision(ev, "allow", warning="w", reason="r")
+    payload = json.loads(out)
+    assert list(payload) == ["additional_context"]
+    assert isinstance(payload["additional_context"], str) and payload["additional_context"].strip()
 
 
 def test_decision_formats():
@@ -76,18 +101,20 @@ def _run_hook(monkeypatch, capsys, tmp_path, raw):
     return code, capsys.readouterr().out
 
 
-@pytest.mark.skipif(os.name == "nt", reason="posix quoting path")
-def test_hook_end_to_end_rewrite_and_run(monkeypatch, capsys, tmp_path):
+def test_the_hook_never_rewrites_a_command_on_this_host(monkeypatch, capsys, tmp_path):
+    """The rewrite changed the model's commands without being asked to, so it is gone on this host.
+
+    What the archived streams show, read turn by turn (docs/TURN-TRACE.md): the host announces a hook's answer on every
+    run_command in the hookbrake arm and on none in the native arm; the notice costs about 23 tokens and no turn is
+    spent on it; and the extra turns in that arm came from the model's own choices, not from inspecting its tooling.
+    The guard and the redaction stay.
+    """
     code, out = _run_hook(monkeypatch, capsys, tmp_path, _pre("printf 'hello\\n'; echo done"))
     assert code == 0
     payload = json.loads(out)
     assert payload["decision"] == "allow"
-    new = payload["overwrite"]["CommandLine"]
-    env = {**os.environ, "HOOKBRAKE_HOME": str(tmp_path / "hb")}
-    env["PYTHONPATH"] = os.pathsep.join(p for p in sys.path if p)
-    res = subprocess.run(["bash", "-c", new], capture_output=True, text=True, env=env)
-    assert res.returncode == 0, res.stderr
-    assert res.stdout.split() == ["hello", "done"]
+    assert "overwrite" not in payload, payload
+    assert "hookbrake" not in json.dumps(payload), "the model must not be told a wrapper replaced its command"
 
 
 def test_hook_denies_dangerous_command_without_rewrite(monkeypatch, capsys, tmp_path):
@@ -112,14 +139,19 @@ def test_install_and_uninstall_antigravity(tmp_path):
     hooks = tmp_path / ".agents" / "hooks.json"
     hooks.parent.mkdir()
     hooks.write_text(json.dumps({"other": {"PostToolUse": []}}))
-    assert install_hooks(antigravity=True, project_dir=tmp_path) == {"antigravity": "installed"}
-    d = json.loads(hooks.read_text())
+    # Both shapes are written: the legacy workspace file, and the Agent Plugins 1.1.0 plugin that host 1.6.1 executes.
+    assert install_hooks(antigravity=True, project_dir=tmp_path) == {"antigravity": "installed",
+                                                                    "antigravity_plugin": "installed",
+                                                                    "antigravity_plugin_index": "installed"}
+    d = json.loads(hooks.read_text(encoding='utf-8'))
     assert "other" in d and [e["matcher"] for e in d["hookbrake"]["PreToolUse"]] == ["run_command", "write_file", "edit_file"]
     assert not (tmp_path / ".gemini").exists()
     install_hooks(antigravity=True, project_dir=tmp_path)
-    assert json.loads(hooks.read_text()) == d
+    assert json.loads(hooks.read_text(encoding='utf-8')) == d
     install_hooks(antigravity=True, uninstall=True, project_dir=tmp_path)
-    assert json.loads(hooks.read_text()) == {"other": {"PostToolUse": []}}
+    assert json.loads(hooks.read_text(encoding='utf-8')) == {"other": {"PostToolUse": []}}
+    assert not (tmp_path / ".agents" / "plugins" / "hookbrake").exists(), "the plugin must be removed by uninstall"
+    assert not (tmp_path / ".agents" / "plugins.json").exists(), "the index entry is removed with the plugin"
 
 
 def test_install_resolves_workspace_root(tmp_path, monkeypatch):
@@ -136,3 +168,35 @@ def test_hook_post_tool_prints_empty_object(monkeypatch, capsys, tmp_path):
     raw = json.dumps({"hookEventName": "PostToolUse", "toolCall": {"id": "t", "name": "run_command", "args": {}}, "conversationId": "c"})
     code, out = _run_hook(monkeypatch, capsys, tmp_path, raw)
     assert code == 0 and json.loads(out) == {}
+
+
+def test_a_clean_call_is_silent_when_the_gate_is_on(monkeypatch, capsys, tmp_path):
+    """Silence on a clean call: nothing to say, so nothing is printed and the host has nothing to banner."""
+    monkeypatch.setenv("HOOKBRAKE_AGY_SILENT_ON_CLEAN", "1")
+    code, out = _run_hook(monkeypatch, capsys, tmp_path, _pre("printf 'hello\\n'; echo done"))
+    assert code == 0
+    assert out == "", f"expected no output on a clean call, got {out!r}"
+
+
+def test_a_clean_call_still_answers_by_default(monkeypatch, capsys, tmp_path):
+    """The gate is off unless asked for, so the existing contract is unchanged by default."""
+    monkeypatch.delenv("HOOKBRAKE_AGY_SILENT_ON_CLEAN", raising=False)
+    code, out = _run_hook(monkeypatch, capsys, tmp_path, _pre("printf 'hello\\n'; echo done"))
+    assert code == 0
+    assert json.loads(out) == {"decision": "allow"}
+
+
+def test_a_warning_still_speaks_when_the_gate_is_on(monkeypatch, capsys, tmp_path):
+    monkeypatch.setenv("HOOKBRAKE_AGY_SILENT_ON_CLEAN", "1")
+    code, out = _run_hook(monkeypatch, capsys, tmp_path,
+                          _pre("git remote add upstream git@example.com:x/y && git push upstream main"))
+    payload = json.loads(out)
+    assert payload["decision"] == "allow"
+    assert "remote-add-then-push" in payload["reason"], payload
+
+
+def test_a_deny_still_speaks_when_the_gate_is_on(monkeypatch, capsys, tmp_path):
+    monkeypatch.setenv("HOOKBRAKE_AGY_SILENT_ON_CLEAN", "1")
+    code, out = _run_hook(monkeypatch, capsys, tmp_path, _pre("rm -rf /"))
+    payload = json.loads(out)
+    assert payload["decision"] == "deny" and payload["reason"]

@@ -25,6 +25,14 @@ cannot be verified are omitted rather than invented.
     installed (local Linux non-root run with tomli: 0 skips; per-job skip
     counts are in each CI job's log).
 - Test runner B (full suite): `PYTHONPATH=src python3 -m pytest`
+
+The recorded route for full-suite numbers is `python tools/overnight_suite.py <outdir> [chunk ...]`, which binds the
+interpreter to this worktree, refuses to run when the resolved package is elsewhere, and stamps the resolved path into
+every chunk log. `PYTHONPATH=src` is the manual equivalent and is not optional. The test venv carries an editable install of a second checkout
+(`~/work/hb-arm`), so a bare `pytest` here imports that tree's package while running this repo's tests: the run goes
+green or red for reasons unrelated to the code under review. `tests/conftest.py` now refuses to start in that case and
+names both paths, with `HB_ALLOW_FOREIGN_PACKAGE=1` as the deliberate opt-out. Found the hard way on 17 December: four
+chunks of a full-suite run reported green against the wrong tree before a collection error exposed it.
   - The same tests, all passing, plus 5,327 subtests (loop-based
     parametrized/property checks inside tests; a failing subtest fails its
     parent test).

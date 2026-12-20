@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import shlex
 import stat
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional, Set, Tuple
 
 from .retrieval import handle_for_path
-from .shapes import compact_shape
+from .shapes import _no_duplicate_keys, _no_nonfinite, compact_json, compact_shape, shape_preservation
 from .tokens import estimate_tokens, is_smaller
 
 _LOCKFILE_NAMES = (
@@ -98,10 +100,17 @@ class CompactionResult:
     final_tokens: int = 0
     # Stable retrieve handle for the stored original, when it was saved (see retrieval.py).
     handle: Optional[str] = None
+    # What the candidate provably keeps, when the mechanism can say: "lexical-lossless" for a JSON document whose
+    # values and lexemes are unchanged, "" when the mechanism makes no such claim. The controller verifies against this.
+    preservation: str = ""
 
     @property
     def chars_saved(self) -> int:
-        return max(0, self.original_chars - self.final_chars)
+        """Signed: a replacement larger than the original reports a negative saving (audit A2).
+
+        The 0.5.x property floored this at zero, so a payload that grew recorded no cost at all.
+        """
+        return self.original_chars - self.final_chars
 
 
 def _collapse_lockfile_diffs(text: str) -> Optional[str]:
@@ -1022,6 +1031,18 @@ def _raw_log_hint(path: Path) -> str:
     return f"[hookbrake: some failures are not shown here. {how}. {tail}]"
 
 
+def _artifact_failure(reason: str) -> None:
+    """Say why a save failed safe, but only when HOOKBRAKE_ARTIFACT_DEBUG is set.
+
+    The marker the caller prints does not change: it still says the output could not be saved. Without the reason,
+    though, a failure on one platform and not another is a guess - the reuse path, the fallback path and a refused
+    rename all end in the same sentence. The suite sets this variable, so a failing leg names the path it took; a user
+    never sees it unless they ask.
+    """
+    if os.environ.get("HOOKBRAKE_ARTIFACT_DEBUG"):
+        print(f"[hookbrake] artifact not saved: {reason}", file=sys.stderr)
+
+
 def _write_artifact(text: str, artifacts_dir: Path) -> Optional[Path]:
     """
     Save already-redacted text under artifacts_dir as <sha256 prefix>.log, mode 0600, and return its path, or None
@@ -1043,6 +1064,7 @@ def _write_artifact(text: str, artifacts_dir: Path) -> Optional[Path]:
     tmp = None
     try:
         if artifacts_dir.is_symlink():
+            _artifact_failure(f"{artifacts_dir} is a symlink")
             return None
         existed = artifacts_dir.exists()
         artifacts_dir.mkdir(parents=True, exist_ok=True)
@@ -1061,7 +1083,19 @@ def _write_artifact(text: str, artifacts_dir: Path) -> Optional[Path]:
             fh.write(data)
         try:
             os.link(str(tmp), str(path))  # atomic, fails instead of overwriting
-        except FileExistsError:
+        except OSError as exc:
+            if not isinstance(exc, FileExistsError):
+                # A hard link needs a privilege or a filesystem Windows may not have, and when it failed the whole save
+                # returned None: every compaction on such a host said "full output could not be saved" and the raw log
+                # was lost. The fallback keeps both properties the hard link was there for: the final name is never
+                # written through a partial file (the bytes are complete in the temp before the rename), and an
+                # existing name is not overwritten - checked here, and refused by rename itself on Windows.
+                if path.exists():
+                    _artifact_failure(f"link refused ({exc!r}) and {path} already exists")
+                    return None
+                os.rename(str(tmp), str(path))
+                tmp = None
+                return path
             # Something already sits at the content-derived name. Inspect it through a
             # no-follow fd: only a regular file owned by this user with identical content is
             # reused (a concurrent or repeated write of the same output); its mode is tightened
@@ -1069,14 +1103,21 @@ def _write_artifact(text: str, artifacts_dir: Path) -> Optional[Path]:
             # (hash-prefix collision or plant), a symlink, another user's file - is left
             # untouched and the write fails safe with None.
             try:
-                efd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
-            except OSError:
+                # O_BINARY: on Windows a text-mode fd translates CRLF to LF on read, so the identical-content
+                # comparison failed for any log carrying the platform's own line endings and the second save of the
+                # same output was refused - the raw log was lost on exactly the runs that repeat.
+                efd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+                              | getattr(os, "O_BINARY", 0))
+            except OSError as exc:
+                _artifact_failure(f"cannot open {path} for reuse: {exc!r}")
                 return None
             try:
                 est = os.fstat(efd)
                 if not stat.S_ISREG(est.st_mode):
+                    _artifact_failure(f"{path} is not a regular file")
                     return None
                 if os.name == "posix" and est.st_uid != os.geteuid():
+                    _artifact_failure(f"{path} belongs to another user")
                     return None
                 existing = b""
                 while True:
@@ -1085,8 +1126,10 @@ def _write_artifact(text: str, artifacts_dir: Path) -> Optional[Path]:
                         break
                     existing += chunk
                     if len(existing) > len(data):
+                        _artifact_failure(f"{path} is longer than the content it is named for")
                         return None
                 if existing != data:
+                    _artifact_failure(f"{path} holds different content")
                     return None  # different content at the id: never clobber, advertise no file
                 if os.name == "posix" and stat.S_IMODE(est.st_mode) != 0o600:
                     os.fchmod(efd, 0o600)  # same content, our file: tighten legacy loose mode
@@ -1100,7 +1143,8 @@ def _write_artifact(text: str, artifacts_dir: Path) -> Optional[Path]:
                 pass
             tmp = None
         return path
-    except OSError:
+    except OSError as exc:
+        _artifact_failure(f"writing into {artifacts_dir} failed: {exc!r}")
         return None
     finally:
         if tmp is not None:
@@ -1108,6 +1152,124 @@ def _write_artifact(text: str, artifacts_dir: Path) -> Optional[Path]:
                 os.unlink(str(tmp))
             except OSError:
                 pass
+
+def machine_readable(text: str) -> Optional[str]:
+    """'json' for one JSON object/array, 'ndjson' for a payload whose every non-empty line is a JSON value, else None.
+
+    A machine-readable payload is one a program is expected to parse, so the rules for it differ from a log's: an
+    elision marker or a footer line turns it into something no parser accepts, and a dropped item changes its meaning.
+    Detection is deliberately strict - the whole document must parse, and duplicate keys and NaN/Infinity are refused
+    (as everywhere else), because "almost JSON" is not machine-readable.
+    """
+    stripped = text.strip(" \t\r\n")
+    if not stripped or stripped[0] not in "{[":
+        return None
+    try:
+        parsed = json.loads(stripped, object_pairs_hook=_no_duplicate_keys, parse_constant=_no_nonfinite)
+    except (ValueError, RecursionError):
+        parsed = None
+    if isinstance(parsed, (dict, list)):
+        return "json"
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    if len(lines) < 2:
+        return None
+    for ln in lines:
+        try:
+            json.loads(ln, object_pairs_hook=_no_duplicate_keys, parse_constant=_no_nonfinite)
+        except (ValueError, RecursionError):
+            return None
+    return "ndjson"
+
+
+def _compact_machine_readable(text: str, kind: str, *, shapes: bool) -> CompactionResult:
+    """Only a transformation that keeps the payload parseable and value-identical is allowed here.
+
+    For one JSON document that is whitespace removal, which is lexical-lossless and verified below. For NDJSON there is
+    no such transformation - dropping or merging records changes the data - so it passes through. When the shapes
+    feature is off nothing happens at all: a disabled feature must not fall back to a lossy path.
+    """
+    orig_len = len(text)
+
+    def passthrough(reason: str) -> CompactionResult:
+        return CompactionResult(text=text, was_compacted=False, original_chars=orig_len, final_chars=orig_len,
+                                strategy=reason)
+
+    if not shapes:
+        return passthrough("machine_readable_shapes_off")
+    if kind == "ndjson":
+        return passthrough("machine_readable_ndjson_passthrough")
+    out = compact_json(text)
+    if out is None or len(out) >= orig_len:
+        return passthrough("machine_readable_passthrough")
+    from .invariants import verify as verify_invariants
+
+    ok, _note = verify_invariants("lexical-lossless", text, out)
+    if not ok:
+        return passthrough("machine_readable_unverified_passthrough")
+    return CompactionResult(text=out, was_compacted=True, original_chars=orig_len, final_chars=len(out),
+                            strategy="json_whitespace", preservation="lexical-lossless")
+
+
+TABLE_MIN_COLUMNS = 3
+TABLE_MIN_ROWS = 3
+_TABLE_STATED = re.compile(r"table rows left out of this view")
+
+
+def _columns(line: str) -> int:
+    return len([c for c in re.split(r"\s{2,}", line.strip()) if c])
+
+
+def table_row_like(line: str) -> bool:
+    """A line shaped like a table row: at least three aligned columns and at least one value in it."""
+    return _columns(line) >= TABLE_MIN_COLUMNS and any(ch.isdigit() for ch in line)
+
+
+def table_like(text: str) -> Optional[dict]:
+    """An aligned table: a header of at least three columns and at least three rows shaped like it.
+
+    A table is data but it is not a document: a parser cannot recover a row that was dropped, so no lexical rewrite
+    keeps it whole. What it can do is say what was left out, which is what the stated-omission level is for.
+    """
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    if len(lines) < TABLE_MIN_ROWS + 1:
+        return None
+    header = lines[0]
+    if _columns(header) < TABLE_MIN_COLUMNS or any(ch.isdigit() for ch in header):
+        return None          # a header names its columns; a line with numbers in it is data, not a header
+
+    rows = sum(1 for ln in lines[1:] if table_row_like(ln))
+    if rows < TABLE_MIN_ROWS or rows < 0.6 * (len(lines) - 1):
+        return None
+    return {"columns": _columns(header), "rows": rows}
+
+
+def _state_table_omission(text: str, res: "CompactionResult", info: dict) -> "CompactionResult":
+    """A compacted table must state how many rows it left out, and that they are recoverable.
+
+    If no artifact was written there is nothing to recover from, so the omission cannot be stated honestly and the
+    original passes through instead. The count is of rows shaped like the header, in and out, so it is a number a
+    reader can check against the payload they were given.
+    """
+    if not res.was_compacted:
+        return res
+    rows_out = sum(1 for ln in res.text.splitlines() if ln.strip() and table_row_like(ln))
+    omitted = info["rows"] - rows_out
+    if omitted <= 0:
+        return res
+    if res.handle is None:
+        return CompactionResult(text=text, was_compacted=False, original_chars=len(text), final_chars=len(text),
+                                strategy="table_omission_unrecoverable_passthrough")
+    if _TABLE_STATED.search(res.text):
+        res.preservation = "stated-omission"
+        return res
+    statement = ("\n[hookbrake: %d of %d table rows left out of this view; all recoverable with handle %s]"
+                 % (omitted, info["rows"], res.handle))
+    new_text = res.text.rstrip("\n") + statement + "\n"
+    return CompactionResult(text=new_text, was_compacted=True, original_chars=res.original_chars,
+                            final_chars=len(new_text), strategy=res.strategy + "+stated_rows",
+                            artifact_path=res.artifact_path, original_tokens=res.original_tokens,
+                            final_tokens=res.final_tokens, handle=res.handle, preservation="stated-omission")
+
 
 def compact_output(
     text: str,
@@ -1126,8 +1288,15 @@ def compact_output(
     detail, footer and hint) would exceed the documented total cap, min(raw size, 2 x threshold), the whole
     compaction is redone without the inventory, so the result is then exactly what it was without that feature.
     """
+    kind = machine_readable(text)
+    if kind is not None:
+        # A machine-readable payload never reaches the log path: an elision marker or a footer breaks its parser.
+        return _compact_machine_readable(text, kind, shapes=shapes)
     res = _compact_output_impl(text, threshold_chars, artifacts_dir, min_input_chars, pointer_mode, True,
                                token_gate=token_gate, shapes=shapes, banner=banner)
+    table = table_like(text)
+    if table is not None:
+        res = _state_table_omission(text, res, table)
     if (res.was_compacted and len(_strip_id_block(res.text)) > min(res.original_chars, 2 * threshold_chars)
             and "failing files, from pytest-style" in res.text):
         res = _compact_output_impl(text, threshold_chars, artifacts_dir, min_input_chars, pointer_mode, False,
@@ -1190,12 +1359,26 @@ def _compact_output_impl(
     # would break structured text (a JSON document must stay parseable). Each shape is gated on the token
     # estimate and returns None when it cannot shrink the text, and then the log path handles it as before.
     shaped = False
+    # A lexical-lossless shape leaves the token-run sequence identical to the input's, so the heuristic estimate
+    # below cannot separate the two documents. That is a fact about the estimate, not a reason to decline the
+    # candidate: the controller decides profitability on the complete payload (`candidate.admission_basis`).
+    lexical_shaped = False
     if shapes and len(candidate) > threshold_chars:
         shape_result = compact_shape(candidate)
         if shape_result is not None:
             candidate, shape_name = shape_result
             strategy = shape_name if strategy == "none" else f"{strategy}+{shape_name}"
             shaped = True
+            _pres = shape_preservation(shape_name)
+            if _pres == "lexical-lossless":
+                from .tokens import _TOKENISH
+                lexical_shaped = _TOKENISH.findall(candidate) == _TOKENISH.findall(text)
+            elif _pres == "diagnostic-facts":
+                # The diagnostics shape is verified by re-extracting every identity and expected/actual pair from the
+                # original, so the compactor is not the place to veto it on a heuristic count: the controller decides
+                # on the complete payload, as section 1 requires.
+                from .diagnostics import facts_preserved
+                lexical_shaped = facts_preserved(text, candidate)[0]
 
     if not shaped:
         test_compacted = _compact_test_output(candidate)
@@ -1286,6 +1469,19 @@ def _compact_output_impl(
     )
     # The stored file is named after the content hash, so the handle is stable and free (retrieval.py).
     handle: Optional[str] = handle_for_path(artifact_path) if artifact_path is not None else None
+    if artifact_path is not None and handle is not None:
+        # Index the artifact for bounded retrieval (fifth directive, section 8). Best effort: an indexing failure must
+        # never cost the compaction, and the pointer plus `hookbrake retrieve <handle>` still works without it.
+        try:
+            from .artifacts import index_artifact
+            from .diagnostics import parse_detailed
+
+            parsed = parse_detailed(text)
+            index_artifact(artifacts_dir, handle, artifact_path, text,
+                           events=parsed.events if parsed else (),
+                           parser=parsed.parser if parsed else "")
+        except Exception:  # noqa: BLE001
+            pass
 
     # The documented total bound: body + footer + hint <= min(raw size, 2 x threshold).
     _cap_total = min(orig_len, 2 * threshold_chars)
@@ -1357,7 +1553,7 @@ def _compact_output_impl(
         )
     # Fail-closed token gate: a shorter string is not automatically fewer tokens, and a replacement that
     # does not lower the local token estimate is not worth the risk of hiding something. Keep the original.
-    if token_gate and not is_smaller(text, final_text):
+    if token_gate and not is_smaller(text, final_text) and not lexical_shaped:
         return CompactionResult(
             text=text,
             was_compacted=False,
@@ -1398,10 +1594,17 @@ def digestable_log(text: str) -> bool:
 # +2.5 calls/round on Flask-WTF (ratio 1.181, a significant loss). Test-runner digests were
 # the real win (Flask-Login 0.880). So: compact bulk/test output, never elide content the
 # agent edits or reviews.
+#: Readers whose output is content the agent reviews in full. The list is not POSIX-only: `type` is the Windows
+#: shell's reader and `Get-Content` (with its `gc` alias) is PowerShell's, and without them a Windows read was
+#: classified "unknown", compacted, and forced a re-read - a correctness gap and a token cost on the platform where the
+#: command names differ. Matching is case-insensitive because Windows command names are.
 _READ_CMD_RE = re.compile(
-    r"^\s*(cat|bat|head|tail|less|more|sed\s+-[a-zA-Z]*n\b|sed\s+--quiet\b|awk\b|perl\s+-[a-zA-Z]*n)"
+    r"^\s*(cat|bat|head|tail|less|more|type|get-content|gc|sed\s+-[a-zA-Z]*n\b|sed\s+--quiet\b|awk\b|"
+    r"perl\s+-[a-zA-Z]*n)\b",
+    re.IGNORECASE,
 )
-_SEARCH_CONTENT_RE = re.compile(r"^\s*(rg|grep|egrep|fgrep|ag|ack)\b")
+#: Content search, the same way: `findstr` is the Windows shell's, `Select-String` (with its `sls` alias) PowerShell's.
+_SEARCH_CONTENT_RE = re.compile(r"^\s*(rg|grep|egrep|fgrep|ag|ack|findstr|select-string|sls)\b", re.IGNORECASE)
 _GIT_REVIEW_RE = re.compile(r"^\s*git\s+(diff|show|blame|log)\b")
 _BULK_RE = re.compile(
     r"(^|[\s/\\])(python[\d.]*\s+-m\s+)(pytest|py\.test|pip|build|unittest|coverage)\b"

@@ -1,0 +1,70 @@
+[+] Building 41.2s (18/24)
+ => [internal] load build definition from Dockerfile
+ => CACHED [stage-1 1/60] RUN apt-get install -y lib-01
+ => CACHED [stage-2 2/60] RUN apt-get install -y lib-02
+ => CACHED [stage-3 3/60] RUN apt-get install -y lib-03
+ => CACHED [stage-0 4/60] RUN apt-get install -y lib-04
+ => CACHED [stage-1 5/60] RUN apt-get install -y lib-05
+ => CACHED [stage-2 6/60] RUN apt-get install -y lib-06
+ => CACHED [stage-3 7/60] RUN apt-get install -y lib-07
+ => CACHED [stage-0 8/60] RUN apt-get install -y lib-08
+ => CACHED [stage-1 9/60] RUN apt-get install -y lib-09
+ => CACHED [stage-2 10/60] RUN apt-get install -y lib-10
+ => CACHED [stage-3 11/60] RUN apt-get install -y lib-11
+ => CACHED [stage-0 12/60] RUN apt-get install -y lib-12
+ => CACHED [stage-1 13/60] RUN apt-get install -y lib-13
+ => CACHED [stage-2 14/60] RUN apt-get install -y lib-14
+ => CACHED [stage-3 15/60] RUN apt-get install -y lib-15
+ => CACHED [stage-0 16/60] RUN apt-get install -y lib-16
+ => CACHED [stage-1 17/60] RUN apt-get install -y lib-17
+ => CACHED [stage-2 18/60] RUN apt-get install -y lib-18
+ => CACHED [stage-3 19/60] RUN apt-get install -y lib-19
+ => CACHED [stage-0 20/60] RUN apt-get install -y lib-20
+ => CACHED [stage-1 21/60] RUN apt-get install -y lib-21
+ => CACHED [stage-2 22/60] RUN apt-get install -y lib-22
+ => CACHED [stage-3 23/60] RUN apt-get install -y lib-23
+ => CACHED [stage-0 24/60] RUN apt-get install -y lib-24
+ => CACHED [stage-1 25/60] RUN apt-get install -y lib-25
+ => CACHED [stage-2 26/60] RUN apt-get install -y lib-26
+ => CACHED [stage-3 27/60] RUN apt-get install -y lib-27
+ => CACHED [stage-0 28/60] RUN apt-get install -y lib-28
+ => CACHED [stage-1 29/60] RUN apt-get install -y lib-29
+ => CACHED [stage-2 30/60] RUN apt-get install -y lib-30
+ => CACHED [stage-3 31/60] RUN apt-get install -y lib-31
+ => CACHED [stage-0 32/60] RUN apt-get install -y lib-32
+ => CACHED [stage-1 33/60] RUN apt-get install -y lib-33
+ => CACHED [stage-2 34/60] RUN apt-get install -y lib-34
+ => CACHED [stage-3 35/60] RUN apt-get install -y lib-35
+ => CACHED [stage-0 36/60] RUN apt-get install -y lib-36
+ => CACHED [stage-1 37/60] RUN apt-get install -y lib-37
+ => CACHED [stage-2 38/60] RUN apt-get install -y lib-38
+ => CACHED [stage-3 39/60] RUN apt-get install -y lib-39
+ => CACHED [stage-0 40/60] RUN apt-get install -y lib-40
+ => CACHED [stage-1 41/60] RUN apt-get install -y lib-41
+ => CACHED [stage-2 42/60] RUN apt-get install -y lib-42
+ => CACHED [stage-3 43/60] RUN apt-get install -y lib-43
+ => CACHED [stage-0 44/60] RUN apt-get install -y lib-44
+ => CACHED [stage-1 45/60] RUN apt-get install -y lib-45
+ => CACHED [stage-2 46/60] RUN apt-get install -y lib-46
+ => CACHED [stage-3 47/60] RUN apt-get install -y lib-47
+ => CACHED [stage-0 48/60] RUN apt-get install -y lib-48
+ => CACHED [stage-1 49/60] RUN apt-get install -y lib-49
+ => CACHED [stage-2 50/60] RUN apt-get install -y lib-50
+ => CACHED [stage-3 51/60] RUN apt-get install -y lib-51
+ => CACHED [stage-0 52/60] RUN apt-get install -y lib-52
+ => CACHED [stage-1 53/60] RUN apt-get install -y lib-53
+ => CACHED [stage-2 54/60] RUN apt-get install -y lib-54
+ => CACHED [stage-3 55/60] RUN apt-get install -y lib-55
+ => CACHED [stage-0 56/60] RUN apt-get install -y lib-56
+ => CACHED [stage-1 57/60] RUN apt-get install -y lib-57
+ => CACHED [stage-2 58/60] RUN apt-get install -y lib-58
+ => CACHED [stage-3 59/60] RUN apt-get install -y lib-59
+ => CACHED [stage-0 60/60] RUN apt-get install -y lib-60
+ => ERROR [build 7/9] RUN python -m compileall src
+------
+ > [build 7/9] RUN python -m compileall src:
+0.412   File "/src/engine.py", line 212
+0.412     budget: int = compute(chars)
+0.412 SyntaxError: invalid syntax
+------
+ERROR: failed to solve: process "/bin/sh -c python -m compileall src" did not complete successfully: exit code: 1

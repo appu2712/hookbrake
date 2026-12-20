@@ -174,7 +174,14 @@ def rotate(home: Path, keep_archives: int = DEFAULT_KEEP_ARCHIVES) -> Dict[str, 
     with _Lock(path) as got:
         if not got:
             return {"rotated": False, "reason": "lock timeout", "archived": "", "pruned": 0}
-        head = verify(home)["head"]
+        check = verify(home)
+        if not check["ok"]:
+            # A chain that does not verify is evidence, not a rotation candidate: rotating it would move the
+            # tampered file into an archive and anchor a fresh, clean-looking chain to a hash that hides the
+            # edit (audit finding C5).
+            return {"rotated": False, "reason": f"chain does not verify ({check['problem']}); the log was left as it is",
+                    "archived": "", "pruned": 0}
+        head = check["head"]
         stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
         archive = home / f"actions-{stamp}-{head[:12]}.log"  # head-derived: unique per chain state, collision-proof across same-second rotations
         os.replace(path, archive)

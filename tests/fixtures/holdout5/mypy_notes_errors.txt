@@ -1,0 +1,74 @@
+src/mod_01.py:5: note: Revealed type is "builtins.int"
+src/mod_01.py:6: error: Incompatible return value type (got "int", expected "str")  [return-value]
+src/mod_02.py:10: note: Revealed type is "builtins.int"
+src/mod_02.py:11: error: Incompatible return value type (got "int", expected "str")  [return-value]
+src/mod_03.py:15: note: Revealed type is "builtins.int"
+src/mod_03.py:16: error: Incompatible return value type (got "int", expected "str")  [return-value]
+src/mod_04.py:20: note: Revealed type is "builtins.int"
+src/mod_04.py:21: error: Incompatible return value type (got "int", expected "str")  [return-value]
+src/mod_05.py:25: note: Revealed type is "builtins.int"
+src/mod_05.py:26: error: Incompatible return value type (got "int", expected "str")  [return-value]
+src/mod_06.py:30: note: Revealed type is "builtins.int"
+src/mod_06.py:31: error: Incompatible return value type (got "int", expected "str")  [return-value]
+src/mod_07.py:35: note: Revealed type is "builtins.int"
+src/mod_07.py:36: error: Incompatible return value type (got "int", expected "str")  [return-value]
+src/mod_08.py:40: note: Revealed type is "builtins.int"
+src/mod_08.py:41: error: Incompatible return value type (got "int", expected "str")  [return-value]
+src/mod_09.py:45: note: Revealed type is "builtins.int"
+src/mod_09.py:46: error: Incompatible return value type (got "int", expected "str")  [return-value]
+src/mod_10.py:50: note: Revealed type is "builtins.int"
+src/mod_10.py:51: error: Incompatible return value type (got "int", expected "str")  [return-value]
+src/mod_11.py:55: note: Revealed type is "builtins.int"
+src/mod_11.py:56: error: Incompatible return value type (got "int", expected "str")  [return-value]
+src/mod_12.py:60: note: Revealed type is "builtins.int"
+src/mod_12.py:61: error: Incompatible return value type (got "int", expected "str")  [return-value]
+src/mod_13.py:65: note: Revealed type is "builtins.int"
+src/mod_13.py:66: error: Incompatible return value type (got "int", expected "str")  [return-value]
+src/mod_14.py:70: note: Revealed type is "builtins.int"
+src/mod_14.py:71: error: Incompatible return value type (got "int", expected "str")  [return-value]
+src/mod_15.py:75: note: Revealed type is "builtins.int"
+src/mod_15.py:76: error: Incompatible return value type (got "int", expected "str")  [return-value]
+src/mod_16.py:80: note: Revealed type is "builtins.int"
+src/mod_16.py:81: error: Incompatible return value type (got "int", expected "str")  [return-value]
+src/mod_17.py:85: note: Revealed type is "builtins.int"
+src/mod_17.py:86: error: Incompatible return value type (got "int", expected "str")  [return-value]
+src/mod_18.py:90: note: Revealed type is "builtins.int"
+src/mod_18.py:91: error: Incompatible return value type (got "int", expected "str")  [return-value]
+src/mod_19.py:95: note: Revealed type is "builtins.int"
+src/mod_19.py:96: error: Incompatible return value type (got "int", expected "str")  [return-value]
+src/mod_20.py:100: note: Revealed type is "builtins.int"
+src/mod_20.py:101: error: Incompatible return value type (got "int", expected "str")  [return-value]
+src/mod_21.py:105: note: Revealed type is "builtins.int"
+src/mod_21.py:106: error: Incompatible return value type (got "int", expected "str")  [return-value]
+src/mod_22.py:110: note: Revealed type is "builtins.int"
+src/mod_22.py:111: error: Incompatible return value type (got "int", expected "str")  [return-value]
+src/mod_23.py:115: note: Revealed type is "builtins.int"
+src/mod_23.py:116: error: Incompatible return value type (got "int", expected "str")  [return-value]
+src/mod_24.py:120: note: Revealed type is "builtins.int"
+src/mod_24.py:121: error: Incompatible return value type (got "int", expected "str")  [return-value]
+src/mod_25.py:125: note: Revealed type is "builtins.int"
+src/mod_25.py:126: error: Incompatible return value type (got "int", expected "str")  [return-value]
+src/mod_26.py:130: note: Revealed type is "builtins.int"
+src/mod_26.py:131: error: Incompatible return value type (got "int", expected "str")  [return-value]
+src/mod_27.py:135: note: Revealed type is "builtins.int"
+src/mod_27.py:136: error: Incompatible return value type (got "int", expected "str")  [return-value]
+src/mod_28.py:140: note: Revealed type is "builtins.int"
+src/mod_28.py:141: error: Incompatible return value type (got "int", expected "str")  [return-value]
+src/mod_29.py:145: note: Revealed type is "builtins.int"
+src/mod_29.py:146: error: Incompatible return value type (got "int", expected "str")  [return-value]
+src/mod_30.py:150: note: Revealed type is "builtins.int"
+src/mod_30.py:151: error: Incompatible return value type (got "int", expected "str")  [return-value]
+src/mod_31.py:155: note: Revealed type is "builtins.int"
+src/mod_31.py:156: error: Incompatible return value type (got "int", expected "str")  [return-value]
+src/mod_32.py:160: note: Revealed type is "builtins.int"
+src/mod_32.py:161: error: Incompatible return value type (got "int", expected "str")  [return-value]
+src/mod_33.py:165: note: Revealed type is "builtins.int"
+src/mod_33.py:166: error: Incompatible return value type (got "int", expected "str")  [return-value]
+src/mod_34.py:170: note: Revealed type is "builtins.int"
+src/mod_34.py:171: error: Incompatible return value type (got "int", expected "str")  [return-value]
+src/mod_35.py:175: note: Revealed type is "builtins.int"
+src/mod_35.py:176: error: Incompatible return value type (got "int", expected "str")  [return-value]
+src/engine.py:212: error: Incompatible types in assignment (expression has type "int", variable has type "str")  [assignment]
+src/engine.py:248: error: Name "budget" is not defined  [name-defined]
+src/engine.py:251: note: By default the bodies of untyped functions are not checked
+Found 37 errors in 36 files (checked 41 source files)

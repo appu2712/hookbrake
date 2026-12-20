@@ -10,10 +10,12 @@ import sqlite3
 import stat
 import sys
 from pathlib import Path
+from .localquery import OPERATIONS as _LQ_OPERATIONS
 from typing import List, Optional
 
 from . import __version__
-from .adapters import HarnessType, format_hook_decision, parse_hook_event
+from .adapters import (HarnessType, format_hook_decision, parse_hook_event, replacement_channel,
+                      replacement_evidence, replacement_observed)
 from .ceiling import CeilingReport, analyze_transcript
 from .circuit_breaker import _hash_args, check_loop_breaker
 from .caps import check_caps
@@ -22,7 +24,8 @@ from .config import ConfigError, HookBrakeConfig, _default_home, load_config
 from .firewall import check_pre_tool_firewall
 from .state import StateStore, compute_git_state_hash, stable_output_hash
 from .ledger import build_ledger, format_ledger
-from .retrieval import HandleError, read as read_handle, search_dirs as retrieval_dirs
+from .retrieval import (DEFAULT_LIMIT_CHARS, HandleError, read as read_handle, read_window as read_handle_window,
+                        search_dirs as retrieval_dirs)
 
 
 def audit_sessions(*a, **k):
@@ -54,7 +57,8 @@ def run_wrapped_command(*a, **k):
 
     return f(*a, **k)
 from .autowrap import rewrite_run_command
-from .compactor import CompactionResult, command_compaction_class, digestable_log
+from .compactor import CompactionResult, _pointer_display, command_compaction_class, digestable_log
+from .config import strict_redaction_enabled as _strict_redaction
 
 def _tool_input_command(tool_input):
     """Best-effort shell command string from a tool call's input (Bash/shell tools)."""
@@ -345,13 +349,16 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
         style = run_feature("style", lambda: style_note_for(event, store, config), "", store, event.session_id)
 
         if event.harness == HarnessType.ANTIGRAVITY:
+            # No argument rewriting on this host. Autowrap substituted every run_command with a wrapper invocation, and
+            # the host announces a hook's answer to the model on every call: "A pre-tool hook changed the arguments of
+            # this tool call before it ran." What the archived streams show, read turn by turn (docs/TURN-TRACE.md):
+            # the notice appeared on every run_command output in the hookbrake arm and on none in the native arm; it
+            # costs about 23 tokens per occurrence and no turn is spent on it; and the extra turns in that arm came
+            # from the model's own choices - a second invocation spelling in one pair, a second edit in the other -
+            # not from inspecting its own tooling. The rewriting was removed because it changed the model's commands
+            # without being asked to, not because of the notice. The guard and the redaction are untouched: neither
+            # rewrites arguments, and they are what the mechanism exists for.
             rewritten = None
-            if event.tool_name.strip().lower() == "run_command":
-                rewritten = rewrite_run_command(
-                    event.tool_input,
-                    session_id="agy-" + event.session_id,
-                    cmds_dir=config.artifacts_dir.parent / "cmds",
-                )
             note = ""
             if event.tool_name.strip().lower() in ("edit_file", "write_file"):
                 # Non-blocking notice when an edit reaches for test-client internals, edits a test helper,
@@ -394,6 +401,10 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                             sys.stderr.write(reason + "\n")
                         return code
             warn = "\n".join(p for p in (fw.reason if fw.action == "warn" else "", cap_warning, budget_warning, style, rl, note) if p)
+            if not warn and silent_on_clean():
+                # Nothing to say, so say nothing: the host banners any answer, and that banner reads as a change to the
+                # model's own command. Off by default; see silent_on_clean().
+                return 0
             code, out = format_hook_decision(event, "allow", warning=warn, rewritten_args=rewritten)
             if out:
                 print(out)
@@ -460,6 +471,7 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                 tool_name=event.tool_name,
                 output_hash=stable_output_hash(text or ""),
                 is_error=event.is_error,
+                outcome=event.outcome,
                 args_hash=_hash_args(event.tool_name, event.tool_input) if event.tool_input else None,
                 git_hash=compute_git_state_hash(event.cwd),
                 output_chars=len(text or ""),
@@ -500,7 +512,7 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
     secrets_count = 0
     secret_warning = ""
     if config.redact_secrets:
-        red = redact_secrets(text, strict=config.strict_policy)
+        red = redact_secrets(text, strict=_strict_redaction(config))
         text = red.text
         secrets_count = red.count
         if secrets_count > 0:
@@ -528,6 +540,54 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
             or comp.final_chars > int(0.6 * comp.original_chars)
         ):
             comp = CompactionResult(text=text, was_compacted=False, original_chars=len(text), final_chars=len(text), strategy="passthrough")
+    if comp.was_compacted or comp.preservation:
+        from . import candidate as _cand
+
+        _pres = (_cand.LEXICAL if "json" in comp.strategy.split("+")
+                 else (_cand.ARTIFACT if (comp.artifact_path is not None or comp.preservation) else _cand.LOSSY))
+        _cands = _cand.post_tool_candidates(text, comp.strategy, comp.text, _pres,
+                                            str(comp.artifact_path) if comp.artifact_path else None,
+                                            True, comp.handle)
+        if _cands:
+            _sel = _cand.select(text, _cands, original=text)
+            if _sel.name != "baseline" and _sel.payload != comp.text:
+                comp = CompactionResult(text=_sel.payload, was_compacted=True, original_chars=len(text),
+                                        final_chars=len(_sel.payload), strategy=_sel.name,
+                                        artifact_path=comp.artifact_path, handle=comp.handle,
+                                        preservation=comp.preservation)
+
+    if comp.was_compacted or comp.preservation:
+        from . import candidate as _cand
+
+        _pres = (_cand.LEXICAL if "json" in comp.strategy.split("+")
+                 else (_cand.ARTIFACT if (comp.artifact_path is not None or comp.preservation) else _cand.LOSSY))
+        _cands = _cand.post_tool_candidates(text, comp.strategy, comp.text, _pres,
+                                            str(comp.artifact_path) if comp.artifact_path else None,
+                                            True, comp.handle)
+        if _cands:
+            _sel = _cand.select(text, _cands, original=text)
+            if _sel.name != "baseline" and _sel.payload != comp.text:
+                comp = CompactionResult(text=_sel.payload, was_compacted=True, original_chars=len(text),
+                                        final_chars=len(_sel.payload), strategy=_sel.name,
+                                        artifact_path=comp.artifact_path, handle=comp.handle,
+                                        preservation=comp.preservation)
+
+    if comp.was_compacted or comp.preservation:
+        from . import candidate as _cand
+
+        _pres = (_cand.LEXICAL if "json" in comp.strategy.split("+")
+                 else (_cand.ARTIFACT if (comp.artifact_path is not None or comp.preservation) else _cand.LOSSY))
+        _cands = _cand.post_tool_candidates(text, comp.strategy, comp.text, _pres,
+                                            str(comp.artifact_path) if comp.artifact_path else None,
+                                            True, comp.handle, config.recovery_pointer)
+        if _cands:
+            _sel = _cand.select(text, _cands, original=text)
+            if _sel.name != "baseline" and _sel.payload != comp.text:
+                comp = CompactionResult(text=_sel.payload, was_compacted=True, original_chars=len(text),
+                                        final_chars=len(_sel.payload), strategy=_sel.name,
+                                        artifact_path=comp.artifact_path, handle=comp.handle,
+                                        preservation=comp.preservation)
+
     if store is not None:
         try:
             store.attach_post_result(
@@ -535,6 +595,7 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                 tool_name=event.tool_name,
                 output_hash=stable_output_hash(text),
                 is_error=event.is_error,
+                outcome=event.outcome,
                 args_hash=_hash_args(event.tool_name, event.tool_input) if event.tool_input else None,
                 output_chars=len(text),
             )
@@ -559,17 +620,88 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                 )
             except Exception:
                 pass
-        modified = comp.text if (comp.was_compacted or secrets_count > 0) else None
+        # What this host can actually deliver decides what may be recorded (directive 5.1.3). On a host with no
+        # post-tool replacement channel the model keeps the original output, so a compaction is not delivered and
+        # the note describing it would describe something the model cannot see. A secret is different: redaction is
+        # a mandatory security action, so on Gemini the documented deny+reason route is used for it and for nothing
+        # else (directive 03.8, 5.1).
+        purpose = "security" if secrets_count > 0 else "optimization"
+        channel = replacement_channel(event, purpose)
+        modified = comp.text if (channel and (comp.was_compacted or secrets_count > 0)) else None
         compact_note = ""
-        if comp.was_compacted and comp.artifact_path is not None:
+        if channel and comp.was_compacted and comp.artifact_path is not None:
             compact_note = (
                 f"[hookbrake] Compacted output {comp.original_chars:,} -> {comp.final_chars:,} chars "
-                f"({comp.strategy}). Raw log saved at {comp.artifact_path}"
+                f"({comp.strategy}). {_pointer_display(comp.artifact_path, config.recovery_pointer)}"
             )
             if comp.handle:
                 compact_note += f". Retrieve full output: hookbrake retrieve {comp.handle}"
         combined_note = "\n".join(p for p in (secret_warning, compact_note, injection_warning) if p)
-        code, out = format_hook_decision(event, "allow", modified_output=modified, warning=combined_note)
+        if secrets_count > 0 and not channel:
+            # The secret is in the output the model is about to see and this host's post-tool hook cannot replace
+            # it. Say so on the operator's stream rather than recording a redaction that never happened.
+            sys.stderr.write(
+                f"[hookbrake] {secrets_count} secret(s) found in tool output, but this host's post-tool hook cannot "
+                "replace the result; the output was passed through unchanged. Rotate the credential.\n"
+            )
+        # Fifth directive, section 10: the same gate as the wrapper, on the payload this hook will hand the host.
+        if modified:
+            from . import session_dedup as _dedup
+            # 06.2: the exposure record names the event, the producer and the representation that reached the model.
+            from . import session_identity as _si
+            modified, _ = _dedup.apply(modified, event.session_id, config, store, command=_cmd or "",
+                                       event_ids=(str(getattr(event, "call_id", "") or ""),), producer="hook",
+                                       representation=("compacted" if compact_note else "full"),
+                                       recovery=(comp.handle if "comp" in dir() and getattr(comp, "handle", None)
+                                                 else ""),
+                                       source_version=_si.source_version(event.cwd or os.getcwd()),
+                                       policy_version=_si.policy_fingerprint(config))
+        if store is not None:
+            # Fifth directive, section 4, corrected by the sixth: the hook path is accounted on what the model will
+            # actually see, not on what the adapter generated. A payload the host ignores is a passthrough, and the
+            # note text is charged on the side it lands on: model-visible context on Claude, Cursor and generic
+            # hosts, the user's own screen on Gemini's systemMessage, nowhere at all where nothing is emitted.
+            visible = len(modified) if modified is not None else len(text)
+            model_notice = len(combined_note) if event.harness in (
+                HarnessType.CLAUDE, HarnessType.CURSOR, HarnessType.GENERIC) else 0
+            action = ("deny-for-security" if channel == "deny-security"
+                      else ("replace" if modified is not None else "passthrough"))
+            basis = ("artifact-recoverable" if (modified is not None and comp.artifact_path is not None)
+                     else ("lossy" if modified is not None else "passthrough"))
+            try:
+                store.record_metric(
+                    session_id=event.session_id,
+                    event_type="hook_accounting",
+                    chars_saved=len(text) - visible - model_notice,
+                    secrets_redacted=secrets_count if modified is not None else 0,
+                    reason=(f"basis={basis}; strategy={comp.strategy}; action={action}; "
+                            f"channel={channel or 'none'}; delivery={replacement_evidence(event)}"
+                            + (f"; observed={replacement_observed(event)}" if replacement_observed(event) else "")),
+                    gross_chars=len(text),
+                    overhead_chars=model_notice,
+                    provider_usage_tokens=None,
+                )
+            except Exception:
+                pass
+        if store is not None:
+            # One typed record per decision, in the directive's 5.3 field set. Fields this path cannot fill stay
+            # null rather than zero, and the record says which ones they are.
+            try:
+                from . import decision as _decision
+
+                rec = _decision.for_hook(
+                    host=event.harness.value, mode="hook", baseline=text, selected=modified,
+                    notes=combined_note, security_action="redacted" if secrets_count else "none",
+                    secrets=secrets_count, action=action, channel=channel,
+                    delivery=replacement_evidence(event), strategy=comp.strategy, basis=basis,
+                    artifact_id=(comp.handle or None), duration_ms=None, session=event.session_id,
+                    config=config)
+                store.record_metric(session_id=event.session_id, event_type="decision_record",
+                                    reason=rec.to_json())
+            except Exception:
+                pass
+        code, out = format_hook_decision(event, "allow", modified_output=modified, warning=combined_note,
+                                         replacement_purpose=purpose)
         if out:
             print(out)
         return code
@@ -676,22 +808,61 @@ def _handle_ceiling(args: argparse.Namespace) -> int:
     return rc
 
 
+def _select_surface_candidate(text: str, comp: "CompactionResult", cfg) -> "CompactionResult":
+    """Choose among the rendered candidates exactly as the hook and wrapper paths do.
+
+    The standalone command used to stop at the compactor's own strategy, so the same capture produced a different payload
+    from `hookbrake compact` than from `hookbrake wrap` or a hook. Directive 01.7 allows differences only where a host
+    contract differs, and two local CLI surfaces do not. This is the one selection step, shared.
+    """
+    if not (comp.was_compacted or comp.preservation):
+        return comp
+    from . import candidate as _cand
+
+    preservation = (_cand.LEXICAL if "json" in comp.strategy.split("+")
+                    else (_cand.ARTIFACT if (comp.artifact_path is not None or comp.preservation) else _cand.LOSSY))
+    candidates = _cand.post_tool_candidates(text, comp.strategy, comp.text, preservation,
+                                            str(comp.artifact_path) if comp.artifact_path else None,
+                                            True, comp.handle, getattr(cfg, "recovery_pointer", "path"))
+    if not candidates:
+        return comp
+    selected = _cand.select(text, candidates, original=text)
+    if selected.name == "baseline" or selected.payload == comp.text:
+        return comp
+    return CompactionResult(text=selected.payload, was_compacted=True, original_chars=len(text),
+                            final_chars=len(selected.payload), strategy=selected.name,
+                            artifact_path=comp.artifact_path, handle=comp.handle,
+                            preservation=comp.preservation)
+
+
 def _handle_compact(args: argparse.Namespace) -> int:
     raw = _read_text_input(args.target)
     cfg = load_config()
     artifacts = cfg.artifacts_dir if args.save_artifacts else None
     if artifacts is not None and cfg.redact_secrets:
         # Never persist raw secrets to the shared artifacts dir.
-        raw = redact_secrets(raw, strict=cfg.strict_policy).text
+        raw = redact_secrets(raw, strict=_strict_redaction(cfg)).text
+    # An explicit --threshold is a statement about this invocation. The digest floor is a default about what is worth
+    # compacting at all; applying it here made `--threshold 500` silently decline a 5,869-character log that the
+    # compactor itself compacts at 500. Keep the floor only when the caller did not ask for something lower.
+    floor = (cfg.compact_min_input_chars if args.threshold is not None
+             else max(cfg.compact_min_input_chars, cfg.digest_min_chars))
     res = compact_output(
         raw,
         threshold_chars=args.threshold if args.threshold is not None else cfg.compact_threshold_chars,
-        min_input_chars=max(cfg.compact_min_input_chars, cfg.digest_min_chars),
+        min_input_chars=floor,
         artifacts_dir=artifacts,
         token_gate=cfg.compact_token_gate,
         shapes=cfg.compact_shapes and not feature_disabled("shapes"),
         pointer_mode=cfg.recovery_pointer,
     )
+    res = _select_surface_candidate(raw, res, cfg)
+    # A silent no-op is indistinguishable from a broken tool: a user who runs this on a log under the floor gets their
+    # log back and concludes nothing works. Say what happened and how to override it.
+    reason = None
+    if not res.was_compacted and len(raw) <= floor:
+        reason = (f"unchanged: {len(raw):,} characters is below the {floor:,}-character floor "
+                  f"(max of compact_min_input_chars and digest_min_chars); pass --threshold to compact anyway")
     if args.json:
         out = {
             "was_compacted": res.was_compacted,
@@ -703,10 +874,15 @@ def _handle_compact(args: argparse.Namespace) -> int:
             "handle": res.handle,
             "original_tokens": res.original_tokens,
             "final_tokens": res.final_tokens,
+            "reason": reason,
+            "floor_chars": floor,
             "text": res.text,
         }
         print(json.dumps(out, indent=2))
         return 0
+    if reason:
+        # stderr, so the payload on stdout stays exactly the text a caller would redirect.
+        print(f"hookbrake: {reason}", file=sys.stderr)
     print(res.text)
     return 0
 
@@ -724,6 +900,30 @@ _ARTIFACT_LINES_MAX_BYTES = 20000       # most bytes --lines will print
 _ARTIFACT_CHUNK = 1 << 16
 
 
+def _artifact_indexed_view(args: argparse.Namespace) -> int:
+    """Serve a bounded, event-indexed view of a stored artifact, integrity-checked and session-scoped."""
+    from .artifacts import ArtifactError, retrieve
+
+    handle = "hb-" + (args.id or "")
+    mode, selector = ("errors", None)
+    if args.event:
+        mode, selector = ("event", args.event)
+    elif args.test:
+        mode, selector = ("test", args.test)
+    elif args.search:
+        mode, selector = ("search", args.search)
+    cfg = load_config()
+    try:
+        text = retrieve(cfg.artifacts_dir, handle, mode=mode, session_id=args.session,
+                        allow_cross_session=args.allow_cross_session, event_id=selector, test_id=selector,
+                        query=selector, context=args.context)
+    except ArtifactError as exc:
+        sys.stderr.write(f"[hookbrake] Error: {exc}\n")
+        return 2
+    emit_payload(text if text.endswith("\n") else text + "\n")
+    return 0
+
+
 def _handle_artifact(args: argparse.Namespace) -> int:
     """Print a saved raw-log artifact by its recovery id.
 
@@ -738,6 +938,10 @@ def _handle_artifact(args: argparse.Namespace) -> int:
         sys.stderr.write(_ARTIFACT_ERROR + "\n")
         return 2
 
+    if any((getattr(args, "errors", False), getattr(args, "event", None), getattr(args, "test", None),
+            getattr(args, "search", None))):
+        return _artifact_indexed_view(args)
+
     # usage errors are local and leak nothing; validate before touching the filesystem
     lines_range = None
     if args.lines is not None and not args.full:
@@ -749,7 +953,11 @@ def _handle_artifact(args: argparse.Namespace) -> int:
     if not _ARTIFACT_ID_RE.fullmatch(args.id or ""):
         return _deny()
     cfg = load_config()
-    target = cfg.artifacts_dir / (args.id + ".log")
+    # Search every store this workspace can have, not just the configured one: when the configured home is read-only
+    # the wrapper writes to the workspace fallback store, and a pointer whose handle cannot be opened is worse than no
+    # pointer at all. The first existing candidate wins; the open flags below still refuse symlinks and foreign owners.
+    candidates = [d / (args.id + ".log") for d in retrieval_dirs(cfg.artifacts_dir)]
+    target = next((c for c in candidates if c.exists()), candidates[0])
     # O_NONBLOCK: a FIFO planted at the target must fail the regular-file check, not hang the
     # open. O_NOCTTY: never acquire a controlling terminal from a planted device node.
     flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0)
@@ -862,7 +1070,7 @@ def _handle_artifact(args: argparse.Namespace) -> int:
 def _handle_redact(args: argparse.Namespace) -> int:
     raw = _read_text_input(args.target)
     cfg = load_config()
-    res = redact_secrets(raw, strict=args.strict or cfg.strict_policy)
+    res = redact_secrets(raw, strict=args.strict or _strict_redaction(cfg))
     if args.json:
         print(json.dumps({"count": res.count, "types_found": res.types_found, "text": res.text}, indent=2))
         return 0
@@ -881,6 +1089,7 @@ def _handle_install(args: argparse.Namespace) -> int:
         cursor=args.cursor,
         antigravity=args.antigravity,
         codex=args.codex,
+        grok=getattr(args, "grok", False),
         uninstall=args.uninstall,
     )
     if args.json:
@@ -902,21 +1111,40 @@ def _handle_install(args: argparse.Namespace) -> int:
 
 
 def _default_wrap_session() -> str:
-    """Per-project (and per-CI-run) default so unrelated wrap calls do not share loop history."""
-    import hashlib
+    """The wrap CLI's own scope: the exact project, not a conversation (P06.1).
+
+    A command-line invocation has no conversation to be scoped by, so its scope is the working tree - exact filesystem
+    identity, worktree and branch - plus the CI run when there is one. Two checkouts of the same repository therefore
+    never share loop history or rerun baselines, and the id is an opaque digest rather than a path.
+    """
     import os
 
-    parts = [os.getcwd()]
+    from . import session_identity as _si
+
+    ci = ""
     for var in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "CI_PIPELINE_ID", "BUILD_ID", "BUILDKITE_BUILD_ID"):
         if os.environ.get(var):
-            parts.append(f"{var}={os.environ[var]}")
-    return "wrap-" + hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:12]
+            ci += f"{var}={os.environ[var]};"
+    return _si.derive(None, os.getcwd(), integration="wrap", invocation_id="cli:" + ci).scope_id
 
 
 def _handle_mcp(args: argparse.Namespace) -> int:
     from .mcp_server import serve
 
     return serve()
+
+
+
+def silent_on_clean() -> bool:
+    """Whether the Antigravity hook stays silent when it has nothing to say.
+
+    The host announces any hook answer to the model ("A pre-tool hook changed the arguments of this tool call before it
+    ran"), so a bare allow payload is not free: it reads as a change to the model's own command even when nothing was
+    rewritten. With this on, a clean call emits nothing and only a deny or a warning speaks. Off by default because
+    whether the host treats silence as allow is a contract this repository cannot verify offline; set
+    HOOKBRAKE_AGY_SILENT_ON_CLEAN=1 to turn it on.
+    """
+    return os.environ.get("HOOKBRAKE_AGY_SILENT_ON_CLEAN") == "1"
 
 
 def _expand_cmd_file(path: str, windows: Optional[bool] = None) -> List[str]:
@@ -949,6 +1177,18 @@ def _expand_cmd_file(path: str, windows: Optional[bool] = None) -> List[str]:
     if not shutil.which("bash"):
         raise ValueError("bash not found on PATH; --cmd-file requires POSIX bash (no sh fallback)")
     return ["bash", "-c", script]
+
+
+def _handle_ask(args: argparse.Namespace) -> int:
+    from .agenttools import answer as _answer
+
+    root = Path(args.root).resolve()
+    if not root.is_dir():
+        sys.stderr.write(f"ask: not a directory: {root}\n")
+        return 2
+    result = _answer(" ".join(args.query), root)
+    sys.stdout.write(result.render() + "\n")
+    return 0 if result.found else 1
 
 
 def _handle_wrap(args: argparse.Namespace) -> int:
@@ -984,6 +1224,8 @@ def _handle_wrap(args: argparse.Namespace) -> int:
 
 
 def _handle_stats(args: argparse.Namespace) -> int:
+    from .migration import MigrationError, NewerStateError
+
     cfg = load_config()
     if not cfg.db_path.exists():
         stats = {
@@ -1000,7 +1242,7 @@ def _handle_stats(args: argparse.Namespace) -> int:
     else:
         try:
             stats = StateStore(cfg.db_path).get_lifetime_stats()
-        except sqlite3.Error as exc:
+        except (sqlite3.Error, MigrationError, NewerStateError) as exc:
             sys.stderr.write(f"[hookbrake] Error: cannot read state store at '{cfg.db_path}': {exc}\n")
             return 1
     if args.json:
@@ -1021,15 +1263,120 @@ def _handle_stats(args: argparse.Namespace) -> int:
     return 0
 
 
+def _handle_query(args: argparse.Namespace) -> int:
+    """One typed local answer. Reads local text only; no shell, no eval, no arbitrary SQL."""
+    import json as _json
+
+    from . import localquery as _lq
+
+    if getattr(args, "artifact", None):
+        cfg = load_config()
+        dirs = retrieval_dirs(cfg.artifacts_dir)
+        try:
+            text = read_handle(args.artifact, dirs)
+        except Exception as exc:  # noqa: BLE001 - a missing artifact is a refusal, not a traceback
+            sys.stderr.write(f"query: cannot read artifact {args.artifact}: {exc}\n")
+            return 2
+        source = {"artifact": args.artifact}
+    else:
+        try:
+            with open(args.file, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+        except OSError as exc:
+            sys.stderr.write(f"query: cannot read {args.file}: {exc}\n")
+            return 2
+        source = {"file": args.file}
+    qargs = {"limit": args.limit}
+    if args.key:
+        qargs["key"] = args.key
+    if args.text:
+        qargs["text"] = args.text
+    if args.other:
+        try:
+            with open(args.other, encoding="utf-8", errors="replace") as fh:
+                qargs["other"] = fh.read()
+        except OSError as exc:
+            sys.stderr.write(f"query: cannot read {args.other}: {exc}\n")
+            return 2
+    try:
+        answer = _lq.run(_lq.Query(args.op, qargs), text, source=source)
+    except _lq.QueryError as exc:
+        sys.stderr.write(f"query: {exc}\n")
+        return 2
+    if getattr(args, "json", False):
+        print(_json.dumps({"op": answer.op, "ok": answer.ok, "value": answer.value, "rows": list(answer.rows),
+                           "total": answer.total, "complete": answer.complete, "note": answer.note,
+                           "error": answer.error, "provenance": answer.provenance}, default=str))
+    else:
+        print(answer.render())
+    return 0 if answer.ok else 2
+
+
+def _handle_repo(args: argparse.Namespace) -> int:
+    """Bounded source queries over the existing index. Reads only; never executes anything in the repository."""
+    import json as _json
+
+    from . import repotools as _rt
+
+    root = Path(getattr(args, "root", ".") or ".").resolve()
+    if getattr(args, "symbol", None):
+        result = _rt.symbol_search(root, args.symbol, kind=getattr(args, "kind", None),
+                                   path_glob=getattr(args, "glob", None), limit=args.limit, cursor=args.cursor)
+    elif getattr(args, "read", None):
+        if not args.start or not args.end:
+            sys.stderr.write("repo --read needs --start and --end\n")
+            return 2
+        result = _rt.read_symbol(root, args.read, args.start, args.end, expected_hash=getattr(args, "hash", ""),
+                                 include_context=getattr(args, "context", 0))
+    elif getattr(args, "find", None):
+        result = _rt.find_text(root, args.find, regex=bool(getattr(args, "regex", False)), limit=args.limit,
+                               cursor=args.cursor)
+    elif getattr(args, "refs", None):
+        result = _rt.references(root, args.refs, limit=args.limit, cursor=args.cursor)
+    elif getattr(args, "tests", None):
+        result = _rt.relevant_tests(root, args.tests, limit=args.limit)
+    elif getattr(args, "changes", False):
+        result = _rt.change_summary(root, limit=args.limit)
+    else:
+        sys.stderr.write("repo needs one of --symbol, --read, --find, --refs, --tests, --changes\n")
+        return 2
+    if getattr(args, "json", False):
+        print(_json.dumps({"query": result.query, "matched": result.matched, "returned": result.returned,
+                           "truncated": result.truncated, "cursor": result.cursor, "note": result.note,
+                           "certainty": result.certainty, "bytes_read": result.bytes_read,
+                           "bytes_emitted": result.bytes_emitted, "elapsed_ms": result.elapsed_ms,
+                           "provenance": [p.render() for p in result.provenance],
+                           "items": [i if isinstance(i, str) else getattr(i, "render", lambda: str(i))()
+                                     for i in result.items]}))
+        return 0
+    print(result.render())
+    for item in result.items:
+        if isinstance(item, str):
+            print(item)
+        else:
+            print(getattr(item, "render", lambda: str(item))())
+    return 0
+
+
 def _handle_retrieve(args: argparse.Namespace) -> int:
     """Print the stored original for a retrieve handle, byte-exact."""
     cfg = load_config()
     dirs = retrieval_dirs(cfg.artifacts_dir)
     try:
-        text = read_handle(args.handle, dirs)
+        if getattr(args, "full", False) or args.out:
+            text = read_handle(args.handle, dirs)
+            window = None
+        else:
+            _limit = getattr(args, "limit", None)
+            window = read_handle_window(args.handle, dirs, offset=getattr(args, "offset", 0),
+                                        limit=(DEFAULT_LIMIT_CHARS if _limit is None else _limit))
+            text = None if window is None else window[0]
     except HandleError as exc:
         sys.stderr.write(f"[hookbrake] Error: {exc}\n")
         return 2
+    except KeyboardInterrupt:  # a cancelled read is a cancelled read, not a traceback
+        sys.stderr.write("[hookbrake] retrieve cancelled.\n")
+        return 130
     if text is None:
         sys.stderr.write(
             f"[hookbrake] No stored output for handle '{args.handle}'. Looked in {cfg.artifacts_dir}. "
@@ -1041,17 +1388,34 @@ def _handle_retrieve(args: argparse.Namespace) -> int:
         target = Path(args.out)
         try:
             fd = os.open(str(target), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
                 fh.write(text)
         except OSError as exc:
             sys.stderr.write(f"[hookbrake] Error: cannot write '{target}': {exc}\n")
             return 1
         print(str(target))
         return 0
+    if window is not None:
+        body, total, nxt = window
+        if not body:
+            sys.stderr.write(f"[hookbrake] Offset {getattr(args, 'offset', 0):,} is past the end of {total:,} "
+                             "characters; nothing to show.\n")
+        elif nxt is not None:
+            sys.stderr.write(
+                f"[hookbrake] Showing characters {getattr(args, 'offset', 0):,}-"
+                f"{getattr(args, 'offset', 0) + len(body):,} of {total:,}. Continue with: "
+                f"hookbrake retrieve {args.handle} --offset {nxt}. "
+                f"Whole file (operator): hookbrake retrieve {args.handle} --full.\n")
+        if args.json:
+            print(json.dumps({"handle": args.handle, "chars": total, "offset": getattr(args, "offset", 0),
+                              "next_offset": nxt, "text": body}, indent=2))
+            return 0
+        emit_payload(body)
+        return 0
     if args.json:
         print(json.dumps({"handle": args.handle, "chars": len(text), "text": text}, indent=2))
         return 0
-    sys.stdout.write(text)
+    emit_payload(text)
     return 0
 
 
@@ -1131,9 +1495,28 @@ def _handle_style_note(args: argparse.Namespace) -> int:
 
         if feature_disabled("style"):
             return 0
-        _read_stdin_safe()  # drain the hook payload
+        raw = _read_stdin_safe()
         cfg = load_config()
         if not cfg.concise_output_note:
+            return 0
+        # Audit finding C11: this path used to print the note with no session marker, so a session that also ran the
+        # pre-tool hook got it twice. It now shares the hook path's marker.
+        session_id = ""
+        try:
+            payload = json.loads(raw) if raw.strip() else {}
+            if isinstance(payload, dict):
+                session_id = str(payload.get("session_id") or payload.get("sessionId") or "")
+        except (ValueError, TypeError):
+            session_id = ""
+        from .state import StateStore
+        from .stylenote import note_once
+
+        store = None
+        try:
+            store = StateStore(cfg.db_path)
+        except Exception:  # noqa: BLE001 - no store means no dedup, and the note still goes out
+            store = None
+        if session_id and store is not None and not note_once(store, session_id):
             return 0
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": NOTE}}))
     except Exception as exc:  # noqa: BLE001
@@ -1154,7 +1537,13 @@ def _handle_mcp_vet(args: argparse.Namespace) -> int:
     for path in args.tools_json or []:
         servers.update(mcpcost.load_tools_json(path))
     if args.config and args.probe:
-        got, notes = mcpcost.probe_servers(mcpcost.load_server_config(args.config), timeout=args.timeout)
+        if not getattr(args, "trust_config", False):
+            sys.stderr.write(
+                "--probe starts the server programs named in the config. Review that file first, then re-run "
+                "with --trust-config. Nothing was started.\n"
+            )
+            return 2
+        got, notes = mcpcost.probe_servers(mcpcost.load_server_config(args.config), timeout=args.timeout, trusted=True)
         servers.update(got)
     if not servers:
         sys.stderr.write("Nothing to check. Give --tools-json FILE or --config FILE --probe.\n")
@@ -1215,7 +1604,15 @@ def _handle_mcp_cost(args: argparse.Namespace) -> int:
     if cfg_path:
         cfg = mcpcost.load_server_config(cfg_path)
         if args.probe:
-            got, notes = mcpcost.probe_servers(cfg, timeout=args.timeout)
+            if not getattr(args, "trust_config", False):
+                # --probe runs the commands in the file (audit finding C4). A config is untrusted input until the
+                # user says otherwise, so starting its programs needs an explicit flag on the same command line.
+                sys.stderr.write(
+                    "--probe starts the server programs named in the config. Review that file first, then re-run "
+                    "with --trust-config. Nothing was started.\n"
+                )
+                return 2
+            got, notes = mcpcost.probe_servers(cfg, timeout=args.timeout, trusted=True)
             servers.update(got)
         else:
             notes.append(
@@ -1261,7 +1658,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command")
 
     p_hook = sub.add_parser("hook", help="Process PreToolUse / PostToolUse JSON hook event from stdin.", description="Process PreToolUse / PostToolUse JSON hook event from stdin.")
-    p_hook.add_argument("--harness", default="auto", choices=["auto", "claude", "gemini", "cursor", "antigravity", "codex", "generic"])
+    p_hook.add_argument("--harness", default="auto",
+                        choices=["auto"] + [h.value for h in HarnessType])
     p_hook.add_argument("--strict-tests", action="store_true", help="Hard-block suspected test-skip/assertion tampering.")
 
     p_audit = sub.add_parser("audit", help="Scan historical Claude/Codex/Gemini JSONL logs for waste, loops, secrets, and cache breaks.", description="Scan historical Claude/Codex/Gemini JSONL logs for waste, loops, secrets, and cache breaks.")
@@ -1275,7 +1673,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_compact = sub.add_parser("compact", help="Compact a noisy test log or diff file.", description="Compact a noisy test log or diff file.")
     p_compact.add_argument("target", help="File path or '-' for stdin.")
-    p_compact.add_argument("--threshold", type=int, default=None, help="Compaction character threshold (default: compact_threshold_chars from config).")
+    p_compact.add_argument("--threshold", type=int, default=None, help="Compaction character threshold (default: compact_threshold_chars from config, 2500). Without this flag, output at or under the floor (max of compact_min_input_chars and digest_min_chars, 10000 by default) passes through unchanged; passing --threshold applies that threshold to any size.")
     p_compact.add_argument("--save-artifacts", action="store_true")
     p_compact.add_argument("--json", action="store_true")
 
@@ -1283,6 +1681,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_art.add_argument("id", help="The 12 lowercase hex characters from a compacted output's footer: the file name in the default `raw log: <path>` marker, or the id in the `recover:` marker when recovery_pointer = \"handle\".")
     p_art.add_argument("--full", action="store_true", help="Print the whole artifact byte-exactly.")
     p_art.add_argument("--lines", metavar="A:B", default=None, help="Print only lines A through B (1-based, inclusive).")
+    # Event-indexed views (fifth directive, section 8). The index is written when the artifact is stored; these flags
+    # read it, so a bounded view never needs the whole log. Without one of them the command behaves exactly as before.
+    p_art.add_argument("--errors", action="store_true", help="Only the failing diagnostic events, one line each.")
+    p_art.add_argument("--event", metavar="ID", default=None, help="One diagnostic event by identity, with context.")
+    p_art.add_argument("--test", metavar="TEST", default=None, help="Events whose identity contains this test id.")
+    p_art.add_argument("--search", metavar="TEXT", default=None, help="Lines matching TEXT (case-insensitive).")
+    p_art.add_argument("--context", type=int, default=3, metavar="N", help="Source lines of context (default 3).")
+    p_art.add_argument("--session", default=None, metavar="ID", help="Require the artifact to belong to this session.")
+    p_art.add_argument("--allow-cross-session", action="store_true", help="Serve another session's artifact.")
 
     p_redact = sub.add_parser("redact", help="Scan and scrub secrets from a log file or stdin.", description="Scan and scrub secrets from a log file or stdin.")
     p_redact.add_argument("target", help="File path or '-' for stdin.")
@@ -1305,6 +1712,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_inst.add_argument("--cursor", action="store_true", help="Install the Cursor hook in ~/.cursor/hooks.json.")
     p_inst.add_argument("--antigravity", action="store_true", help="Install the Antigravity CLI hook in this project (.agents/hooks.json).")
     p_inst.add_argument("--codex", action="store_true", help="Install the Codex CLI hook in this project (.codex/hooks.json).")
+    p_inst.add_argument("--grok", action="store_true",
+                        help="Install the experimental Grok Build hook in this project (.grok/hooks). Prepared from one "
+                             "live observation and disabled by default; needs HOOKBRAKE_GROK_EXPERIMENTAL=1.")
     p_inst.add_argument("--uninstall", action="store_true", help="Remove the hook entries HookBrake added.")
     p_inst.add_argument("--json", action="store_true")
 
@@ -1317,15 +1727,64 @@ def build_parser() -> argparse.ArgumentParser:
     p_stats.add_argument("--json", action="store_true")
 
     p_ret = sub.add_parser("retrieve", help="Print the full original of a compacted output from its retrieve handle.", description="Print the full original of a compacted output from its retrieve handle.")
+    p_ret.add_argument("--offset", type=int, default=0, help="Start character of the window (default 0).")
+    p_ret.add_argument("--limit", type=int, default=DEFAULT_LIMIT_CHARS,
+                       help=f"Characters to show (default {DEFAULT_LIMIT_CHARS}). The whole file needs --full.")
+    p_ret.add_argument("--full", action="store_true",
+                       help="Print the whole stored output. This is the operator path: it puts the raw log in the "
+                            "model's context, which is what the compaction existed to avoid.")
     p_ret.add_argument("handle", help="Handle printed by a compacted output (hb-...).")
     p_ret.add_argument("--out", default=None, help="Write the original to this file (mode 0600) instead of stdout.")
     p_ret.add_argument("--json", action="store_true")
+
+    p_query = sub.add_parser(
+        "query",
+        help="Answer one typed question about a local artifact or file (P08).",
+        description="One whitelisted local operation over text that is already local: failed test ids, failures by "
+                    "file, expected/actual pairs, diagnostics by file, first/last occurrence, distinct values, a JSON "
+                    "group count, a set comparison, or a literal count. The answer is the requested fact, not a "
+                    "shorter log.")
+    src = p_query.add_mutually_exclusive_group(required=True)
+    src.add_argument("--artifact", help="Retrieve handle (hb-...) of a stored output.")
+    src.add_argument("--file", help="Path to a local text file.")
+    p_query.add_argument("--op", required=True, choices=list(_LQ_OPERATIONS), help="The operation to run.")
+    p_query.add_argument("--key", default="", help="With distinct_values / json_group_count: the key to group by.")
+    p_query.add_argument("--text", default="", help="With first_last_occurrence / text_count: the literal to find.")
+    p_query.add_argument("--other", default="", help="With compare_sets: the file to compare against.")
+    p_query.add_argument("--limit", type=int, default=200, help="Maximum rows (default 200).")
+    p_query.add_argument("--json", action="store_true")
+
+    p_repo = sub.add_parser(
+        "repo",
+        help="Bounded source queries over the repository index (P07).",
+        description="Bounded source queries over the repository index: symbol search, exact symbol or range reads, "
+                    "bounded text search, references, advisory tests, and what changed since the snapshot.")
+    p_repo.add_argument("--root", default=".", help="Repository root (default: the current directory).")
+    p_repo.add_argument("--symbol", metavar="QUERY", help="Symbols whose name or qualified name contains QUERY.")
+    p_repo.add_argument("--kind", default=None, help="With --symbol: only this kind (function, class, method).")
+    p_repo.add_argument("--glob", default=None, help="With --symbol: only paths matching this glob.")
+    p_repo.add_argument("--read", metavar="PATH", help="Read an exact line range: needs --start and --end.")
+    p_repo.add_argument("--start", type=int, default=0, help="First line of the range (1-based).")
+    p_repo.add_argument("--end", type=int, default=0, help="Last line of the range (inclusive).")
+    p_repo.add_argument("--hash", default="", help="Refuse the read unless the file's content hash is this one.")
+    p_repo.add_argument("--context", type=int, default=0, help="With --read: extra lines either side.")
+    p_repo.add_argument("--find", metavar="TEXT", help="Bounded literal text search.")
+    p_repo.add_argument("--regex", action="store_true", help="With --find: treat TEXT as a regular expression.")
+    p_repo.add_argument("--refs", metavar="NAME", help="Who refers to NAME: parsed imports, then text matches.")
+    p_repo.add_argument("--tests", metavar="TARGET", help="Test files that mention TARGET (advisory).")
+    p_repo.add_argument("--changes", action="store_true", help="Files whose bytes differ from the index snapshot.")
+    p_repo.add_argument("--limit", type=int, default=20, help="Maximum results (default 20).")
+    p_repo.add_argument("--cursor", type=int, default=0, help="Where to resume a truncated result.")
+    p_repo.add_argument("--json", action="store_true")
 
     p_led = sub.add_parser("ledger", help="What HookBrake trimmed per day and per session, from local counters only.", description="What HookBrake trimmed per day and per session, from local counters only.")
     p_led.add_argument("--days", type=int, default=7, help="Window in days (default 7).")
     p_led.add_argument("--price-per-mtok", type=float, default=None, help="Your own list price per million input tokens, for an estimated saving figure. Omit for tokens only.")
     p_led.add_argument("--json", action="store_true")
 
+    p_ask = sub.add_parser("ask", help="Answer a repository question (definition, lexical callers, import hints, or reach module.Class.method from module.entry with mode).", description="Answer a repository question (definition, lexical callers, import hints, or reach module.Class.method from module.entry with mode).")
+    p_ask.add_argument("query", nargs="+", help="The question, in words.")
+    p_ask.add_argument("--root", default=".", help="Repository root (default: the current directory).")
     p_wrap = sub.add_parser("wrap", help="Run any command with HookBrake firewall, loop breaker, redactor, and compactor.", description="Run any command with HookBrake firewall, loop breaker, redactor, and compactor.")
     p_wrap.add_argument("--session", default=None, help="Session ID for stateful loop tracking (default: derived from the working directory and CI run id, if any).")
     p_wrap.add_argument("--threshold", type=int, default=None, help="Compaction character threshold override.")
@@ -1364,7 +1823,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_mv = sub.add_parser("mcp-vet", help="Scan MCP tool names/descriptions/schemas for injection-style text (heuristic, warn only).", description="Scan MCP tool names/descriptions/schemas for injection-style text (heuristic, warn only).")
     p_mv.add_argument("--tools-json", action="append")
     p_mv.add_argument("--config", default=None)
-    p_mv.add_argument("--probe", action="store_true")
+    p_mv.add_argument("--probe", action="store_true", help="Start each server in --config to read its tools. Needs --trust-config.")
+    p_mv.add_argument("--trust-config", action="store_true", help="Required with --probe: you have reviewed this config and trust its commands to run.")
     p_mv.add_argument("--timeout", type=float, default=15.0)
     p_mv.add_argument("--json", action="store_true")
 
@@ -1374,7 +1834,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_mc = sub.add_parser("mcp-cost", help="Estimate the token cost of MCP tool lists (name, description, schema) per server and tool.", description="Estimate the token cost of MCP tool lists (name, description, schema) per server and tool.")
     p_mc.add_argument("--tools-json", action="append", help="Saved tools/list JSON ({'tools': [...]} or {server: ...}); '-' for stdin. Repeatable.")
     p_mc.add_argument("--config", default=None, help="MCP config file with mcpServers (default: ./.mcp.json if present).")
-    p_mc.add_argument("--probe", action="store_true", help="Start each stdio server in --config and read its tool list (runs those commands).")
+    p_mc.add_argument("--probe", action="store_true", help="Start each stdio server in --config and read its tool list (runs those commands; needs --trust-config).")
+    p_mc.add_argument("--trust-config", action="store_true", help="Required with --probe: you have reviewed this config and trust its commands to run.")
     p_mc.add_argument("--timeout", type=float, default=15.0, help="Seconds to wait per server reply when probing.")
     p_mc.add_argument("--top", type=int, default=5, help="Tools to list per server.")
     p_mc.add_argument("--json", action="store_true")
@@ -1405,6 +1866,13 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def emit_payload(text: str) -> None:
+    """Write a payload exactly as it is. One implementation, in `execution`, so the CLI and the wrapper cannot differ."""
+    from .execution import emit_exact
+
+    emit_exact(text)
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     harden_stdio()
     parser = build_parser()
@@ -1422,8 +1890,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         "artifact": _handle_artifact,
         "install": _handle_install,
         "stats": _handle_stats,
-        "retrieve": _handle_retrieve,
+        "retrieve": _handle_retrieve, "repo": _handle_repo, "query": _handle_query,
         "ledger": _handle_ledger,
+        "ask": _handle_ask,
         "wrap": _handle_wrap,
         "mcp": _handle_mcp,
         "doctor": _handle_doctor,

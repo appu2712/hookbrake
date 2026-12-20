@@ -104,7 +104,8 @@ class TestLegacy(unittest.TestCase):
         self.assertEqual(out[0]["result"]["protocolVersion"], "2025-11-25")
         self.assertIn("tools", out[0]["result"]["capabilities"])
         self.assertEqual({t["name"] for t in out[1]["result"]["tools"]},
-                         {"hookbrake_check_command", "hookbrake_redact_text", "hookbrake_retrieve"})
+                         {"hookbrake_check_command", "hookbrake_redact_text", "hookbrake_retrieve",
+                          "hookbrake_ask"})
         self.assertNotIn("resultType", out[1]["result"])
         self.assertNotIn("ttlMs", out[1]["result"])
 

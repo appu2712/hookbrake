@@ -29,11 +29,24 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
+import pytest
 from pathlib import Path
 
 from hookbrake.compactor import compact_output
 
 SRC = str(Path(__file__).resolve().parent.parent / "src")
+#: These goldens are the byte-for-byte contract of a POSIX command's output. Their command file contains `cat '<path>'`,
+#: which `wrap --cmd-file` runs through bash on POSIX and through PowerShell on Windows - where `cat` is an alias for
+#: Get-Content and re-joins the lines with CRLF. The payload then differs from the golden by one character per line, and
+#: the difference is the shell's, not HookBrake's. Declared POSIX-only rather than bending the fixture to a shell that
+#: would not be there for a user either.
+POSIX_ONLY = pytest.mark.skipif(
+    os.name == "nt",
+    reason="the command file uses POSIX `cat`; on Windows --cmd-file runs it through PowerShell, whose cat is "
+           "Get-Content and re-joins lines with CRLF, so the bytes differ for a reason outside HookBrake",
+)
+
 FIX = Path(__file__).resolve().parent / "fixtures"
 
 # Goldens are generated with an artifacts-dir path of exactly this length; tests must match it
@@ -52,7 +65,7 @@ INPUTS = {
 
 
 def _input_text(key: str) -> str:
-    return NOISE_INPUT if INPUTS[key] is None else (FIX / INPUTS[key]).read_text(encoding="utf-8")
+    return NOISE_INPUT if INPUTS[key] is None else (FIX / INPUTS[key]).read_text(encoding='utf-8')
 
 
 def _norm(text: str) -> str:
@@ -87,7 +100,7 @@ class TestCompactionGoldens(unittest.TestCase):
             self.assertTrue(r.was_compacted)
             self.assertIsNotNone(r.artifact_path)
             _assert_self_consistent_count(self, r.text)
-            golden = (FIX / f"golden_compact_{key}_pathmode.txt").read_text(encoding="utf-8")
+            golden = (FIX / f"golden_compact_{key}_pathmode.txt").read_text(encoding='utf-8')
             self.assertEqual(_norm(r.text.replace(str(artdir), "{ARTDIR}")), _norm(golden),
                              f"compacted output drifted from golden_compact_{key}_pathmode.txt")
             return r
@@ -121,7 +134,7 @@ class TestHandleModeGoldens(unittest.TestCase):
                                pointer_mode="handle")
             self.assertTrue(r.was_compacted)
             _assert_self_consistent_count(self, r.text)
-            golden = (FIX / f"golden_compact_{key}_handlemode.txt").read_text(encoding="utf-8")
+            golden = (FIX / f"golden_compact_{key}_handlemode.txt").read_text(encoding='utf-8')
             self.assertEqual(_norm(r.text.replace(str(artdir), "{ARTDIR}")), _norm(golden),
                              f"handle-mode output drifted from golden_compact_{key}_handlemode.txt")
             self.assertNotIn(str(artdir), r.text)
@@ -146,20 +159,28 @@ class TestHandleModeGoldens(unittest.TestCase):
         self.assertIn("hookbrake artifact " + r.artifact_path.stem + " --full | grep", r.text)
 
 
+@POSIX_ONLY
 class TestRealWrapStdoutGoldens(unittest.TestCase):
     """End-to-end through the real `wrap --cmd-file` CLI (the path hooks drive).
 
-    stdout must equal the compacted golden plus exactly one trailing newline. The footer is a
+    stdout must equal the compacted golden exactly. The footer is a
     marker line, then an OPTIONAL hint line (the hint only appears when failures were omitted;
     this fixture has one failure, so no hint fires here - the hint branch is pinned by the
-    manyfail goldens above). Nothing follows the final "]" + newline.
+    manyfail goldens above).
+
+    The goldens lost their final newline on purpose: the buffered path no longer appends one. The wrapper used to
+    add "\n" to a payload that did not end with one and then subtract that character from the recorded saving; the
+    candidate has to be emitted exactly as it was evaluated, so the newline is gone and the accounting no longer
+    compensates for it. The expected bytes changed with the code, which is the only reason a golden may change.
     """
 
     def _run_wrap(self, home: Path, work: Path) -> subprocess.CompletedProcess:
         fixture = FIX / "noisy_pytest_1fail59pass.txt"
         cmdfile = work / "cmd.sh"
         cmdfile.write_text(f"cat '{fixture}'\n", encoding="utf-8")
-        env = dict(os.environ, PYTHONPATH=SRC, HOOKBRAKE_HOME=str(home), **{"HOOKBRAKE_DIGEST_MIN_CHARS": "0"})
+        # Pinned: these goldens are the hold-mode contract, so an inherited HOOKBRAKE_WRAP_MODE must not change them.
+        env = dict(os.environ, PYTHONPATH=SRC, HOOKBRAKE_HOME=str(home),
+                   **{"HOOKBRAKE_DIGEST_MIN_CHARS": "0", "HOOKBRAKE_WRAP_MODE": "hold"})
         return subprocess.run(
             [sys.executable, "-c",
              "import sys; from hookbrake.cli import main; sys.exit(main())",
@@ -171,14 +192,17 @@ class TestRealWrapStdoutGoldens(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             home = _padded_dir(d, len("/artifacts") + 1)
             home.mkdir()
+            # Pinned: this golden is the path-mode contract. The default is "handle" since the sixth directive, so
+            # the mode this file asserts has to be asked for rather than inherited.
+            (home / "config.toml").write_text('recovery_pointer = "path"\n', encoding="utf-8")
             self.assertEqual(len(str(home / "artifacts")), FIXED_ART_LEN)
             p = self._run_wrap(home, Path(d))
             self.assertEqual(p.returncode, 0, p.stderr[:500])
-            golden = (FIX / "golden_wrap_stdout_pathmode.txt").read_text(encoding="utf-8")
+            golden = (FIX / "golden_wrap_stdout_pathmode.txt").read_text(encoding='utf-8')
             stdout = _norm(p.stdout.replace(str(home), "{HBHOME}"))
             self.assertEqual(stdout, _norm(golden),
                              "wrap stdout drifted from golden_wrap_stdout_pathmode.txt")
-            self.assertTrue(stdout.endswith("]\n") and not stdout.endswith("]\n\n"))
+            self.assertTrue(stdout.endswith("]"))  # no artificial trailing newline any more
             self.assertIn("| raw log: ", stdout.rstrip("\n").splitlines()[-1])
             # artifact-content equality is covered by test_wrap_recovery.py
 
@@ -189,11 +213,11 @@ class TestRealWrapStdoutGoldens(unittest.TestCase):
             (home / "config.toml").write_text('recovery_pointer = "handle"\n', encoding="utf-8")
             p = self._run_wrap(home, Path(d))
             self.assertEqual(p.returncode, 0, p.stderr[:500])
-            golden = (FIX / "golden_wrap_stdout_handlemode.txt").read_text(encoding="utf-8")
+            golden = (FIX / "golden_wrap_stdout_handlemode.txt").read_text(encoding='utf-8')
             stdout = _norm(p.stdout.replace(str(home), "{HBHOME}"))
             self.assertEqual(stdout, _norm(golden),
                              "wrap stdout drifted from golden_wrap_stdout_handlemode.txt")
-            self.assertTrue(stdout.endswith("]\n"))
+            self.assertTrue(stdout.endswith("]"))  # no artificial trailing newline any more
             self.assertNotIn(str(home), p.stdout)
             self.assertNotIn(str(Path(d)), p.stdout)
             self.assertNotIn("| raw log: ", stdout)

@@ -1,0 +1,21 @@
+$ cargo build
+error[E0308]: mismatched types
+  --> src/ledger.rs:42:9
+   |
+42 |     let total: u64 = rows.sum();
+   |                ---   ^^^^^^^^^^ expected `u64`, found `f64`
+   |                |
+   |                expected due to this
+   |
+help: you can convert an `f64` to a `u64` and panic if the converted value doesn't fit
+   |
+42 |     let total: u64 = rows.sum() as u64;
+   |                     ++++++++++++++++++
+
+error[E0425]: cannot find value `expected` in this scope
+  --> src/ledger.rs:51:22
+   |
+51 |     assert_eq!(total, expected);
+   |                       ^^^^^^^^ not found in this scope
+
+error: aborting due to 2 previous errors

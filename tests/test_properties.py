@@ -134,7 +134,7 @@ class TestCompactorProperties(unittest.TestCase):
                 self.assertIn(marker, r.text, "failure line lost by compaction")
                 self.assertLessEqual(r.final_chars, r.original_chars)
                 if r.artifact_path:
-                    self.assertEqual(Path(r.artifact_path).read_text(), text)
+                    self.assertEqual(Path(r.artifact_path).read_text(encoding='utf-8'), text)
 
     def test_never_raises_on_random_input(self):
         rng = random.Random(SEED + 5)

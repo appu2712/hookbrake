@@ -1,0 +1,110 @@
+[
+ {
+  "task": "short-output",
+  "arm": "native",
+  "repeat": 1,
+  "tokens": 24401,
+  "usage": {
+   "input_tokens": 24340,
+   "cached_input_tokens": 21586,
+   "output_tokens": 61,
+   "reasoning_output_tokens": 0
+  },
+  "chars": 3,
+  "solved": true,
+  "wrapper_ran": false,
+  "selection": "task output selected by its own command, wrapped or not",
+  "wall_s": 8.0,
+  "answer": "I\u2019ll run only `bash task.sh` and check the output for `ok`. The script completed successfully and printed:\n`ok`"
+ },
+ {
+  "task": "short-output",
+  "arm": "A",
+  "repeat": 1,
+  "tokens": 24398,
+  "usage": {
+   "input_tokens": 24338,
+   "cached_input_tokens": 21586,
+   "output_tokens": 60,
+   "reasoning_output_tokens": 0
+  },
+  "chars": 3,
+  "solved": true,
+  "wrapper_ran": false,
+  "selection": "task output selected by its own command, wrapped or not",
+  "wall_s": 8.8,
+  "answer": "I\u2019ll run only `bash task.sh` and check the output for \u201cok\u201d. The command succeeded and printed:\n`ok`"
+ },
+ {
+  "task": "short-output",
+  "arm": "B",
+  "repeat": 1,
+  "tokens": 23098,
+  "usage": {
+   "input_tokens": 22997,
+   "cached_input_tokens": 20898,
+   "output_tokens": 101,
+   "reasoning_output_tokens": 0
+  },
+  "chars": 0,
+  "solved": true,
+  "wrapper_ran": false,
+  "selection": "no execution of the task command; saw 2 hook invocation(s) only",
+  "wall_s": 8.3,
+  "answer": "I\u2019ll run only the specified command. The command failed. No standalone \u201cok\u201d was printed.\n`/usr/bin/python3: Error while finding module specification for 'hookbrake.cli' (ModuleNotFoundError: No module"
+ },
+ {
+  "task": "short-output",
+  "arm": "native",
+  "repeat": 2,
+  "tokens": 24391,
+  "usage": {
+   "input_tokens": 24339,
+   "cached_input_tokens": 21586,
+   "output_tokens": 52,
+   "reasoning_output_tokens": 0
+  },
+  "chars": 3,
+  "solved": true,
+  "wrapper_ran": false,
+  "selection": "task output selected by its own command, wrapped or not",
+  "wall_s": 8.0,
+  "answer": "I\u2019ll run only `bash task.sh` and check the output for `ok`. ok"
+ },
+ {
+  "task": "short-output",
+  "arm": "A",
+  "repeat": 2,
+  "tokens": 24395,
+  "usage": {
+   "input_tokens": 24341,
+   "cached_input_tokens": 21586,
+   "output_tokens": 54,
+   "reasoning_output_tokens": 0
+  },
+  "chars": 3,
+  "solved": true,
+  "wrapper_ran": false,
+  "selection": "task output selected by its own command, wrapped or not",
+  "wall_s": 7.9,
+  "answer": "I\u2019ll run only `bash task.sh` and check the output for \u201cok\u201d. `ok`"
+ },
+ {
+  "task": "short-output",
+  "arm": "B",
+  "repeat": 2,
+  "tokens": 23127,
+  "usage": {
+   "input_tokens": 23006,
+   "cached_input_tokens": 20898,
+   "output_tokens": 121,
+   "reasoning_output_tokens": 10
+  },
+  "chars": 0,
+  "solved": true,
+  "wrapper_ran": false,
+  "selection": "no execution of the task command; saw 2 hook invocation(s) only",
+  "wall_s": 9.7,
+  "answer": "I\u2019ll run only the requested command and check the output for \u201cok\u201d. The command failed. The only line containing \u201cok\u201d is:\n`/usr/bin/python3: Error while finding module specification for 'hookbrake.cli'"
+ }
+]

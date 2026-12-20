@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import stat
+import tempfile
 import re
 import sys
 from dataclasses import dataclass, field
@@ -237,12 +239,137 @@ def _read_toml_file(path: Path, strict: bool = False) -> Dict[str, Any]:
     except ConfigError:
         raise
     except Exception as exc:
-        raise ConfigError(f"malformed {which} '{path}': {exc}") from exc
+        raise ConfigError(f"malformed {which} '{path}': {exc}{_path_hint(raw, exc)}") from exc
+
+
+def _path_hint(text: str, exc: Exception) -> str:
+    """The sentence a user needs when a path in the file is what broke the parse.
+
+    A Windows path inside a double-quoted TOML string is invalid TOML, because a backslash starts an escape: the same
+    file fails on Linux and on Windows, and the platform is not what makes it wrong. The parser is right to refuse it,
+    so the fix is a hint rather than leniency - and the hint has to work in both directions, a Windows path arriving on
+    a POSIX machine as much as the other way round.
+    """
+    line_no = getattr(exc, "lineno", None)
+    lines = (text or "").splitlines()
+    candidates = []
+    if isinstance(line_no, int) and 0 < line_no <= len(lines):
+        candidates = [lines[line_no - 1]]
+    else:
+        candidates = [ln for ln in lines if "\\" in ln and '"' in ln]
+    for line in candidates:
+        if "\\" in line and '"' in line and "'" not in line:
+            return (" - a path in a double-quoted TOML string needs its backslashes escaped, or write it in single "
+                    "quotes: artifacts_dir = 'C:\\Users\\me\\art'")
+    return ""
+
+
+def strict_redaction_enabled(cfg) -> bool:
+    """Should redaction use the strict patterns? True when either strict switch is on.
+
+    Two switches, because they decide different things: `strict_redaction` is about generic credential assignments
+    (default on), `strict_policy` is the broader firewall posture (default off). Redaction takes the union, so a user who
+    turns on strict policy also gets strict redaction, and a user who turns off strict redaction but leaves strict
+    policy on still gets it - the safer reading in both directions.
+    """
+    return bool(getattr(cfg, "strict_redaction", True) or getattr(cfg, "strict_policy", False))
+
+
+def fallback_state_dir(cwd: "str | os.PathLike[str] | None" = None) -> "Path | None":
+    """A writable per-workspace state directory that is never inside the tracked working tree.
+
+    Used when the configured home is unreachable, which is the normal case inside a host sandbox: the process gets a
+    read-only home and a writable workspace. The order matters.
+
+    1. A repository's own ``.git`` directory. Git never commits anything inside it, so state and artifacts cannot
+       contaminate the repository, cannot be staged by ``git add -A``, and cannot be published by accident.
+    2. A per-user runtime or temporary directory keyed by the workspace path, so two workspaces do not share state and
+       a non-repository workspace still gets somewhere to write.
+
+    It is deliberately NOT ``<cwd>/.hookbrake``. That path is inside the working tree: it can be committed, it holds
+    command lines and artifact paths, and a ``git add -A`` would carry it into a repository.
+    """
+    base = Path(cwd if cwd is not None else os.getcwd())
+    try:
+        base = base.resolve()
+    except OSError:
+        pass
+    dot_git = base / ".git"
+    # A symlinked .git is refused: following it would write state wherever the link points, which on a shared or
+    # attacker-controlled path is exactly the temporary-directory attack this fallback must not enable.
+    if not os.path.islink(dot_git):
+        if dot_git.is_dir():
+            candidate = dot_git / "hookbrake"
+            if _owned_by_us(candidate if candidate.exists() else dot_git):
+                return candidate
+        elif dot_git.is_file():  # a linked worktree: .git is a file naming the real git directory
+            try:
+                text = dot_git.read_text(encoding="utf-8", errors="replace").strip()
+            except OSError:
+                text = ""
+            if text.startswith("gitdir:"):
+                target = Path(text.split(":", 1)[1].strip())
+                if not target.is_absolute():
+                    target = base / target
+                try:
+                    target = target.resolve()
+                except OSError:
+                    pass
+                if not os.path.islink(target):
+                    candidate = target / "hookbrake"
+                    if _owned_by_us(candidate if candidate.exists() else target):
+                        return candidate
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    root = Path(runtime) if runtime and Path(runtime).is_dir() else Path(tempfile.gettempdir())
+    uid = os.getuid() if hasattr(os, "getuid") else 0
+    key = hashlib.sha1(str(base).encode("utf-8", "replace")).hexdigest()[:12]
+    candidate = root / f"hookbrake-{uid}-{key}"
+    # A pre-existing path that is a symlink, is not a directory, or belongs to another user is not ours to write to.
+    # The caller then runs the command unwrapped, which is the fail-open path rather than a write into someone else's
+    # directory.
+    if candidate.exists() or candidate.is_symlink():
+        if candidate.is_symlink() or not candidate.is_dir() or not _owned_by_us(candidate):
+            return None  # type: ignore[return-value]
+    return candidate
+
+
+def _owned_by_us(path: Path) -> bool:
+    """True when this process may safely own writes under `path` (POSIX ownership, no-op elsewhere)."""
+    if os.name != "posix" or not hasattr(os, "geteuid"):
+        return True
+    try:
+        st = path.stat()
+    except OSError:
+        return True  # does not exist yet: the mkdir will create it as us, or fail
+    return st.st_uid == os.geteuid()
 
 
 @dataclass
 class HookBrakeConfig:
     """Runtime policy and threshold configuration for HookBrake."""
+
+    # Audit finding C19: send the payload once (structuredContent only) instead of twice. The default keeps the
+    # duplicate until a live host shows whether it reads the structured field.
+    mcp_duplicate_payload: bool = True
+
+    # Fifth directive, section 1: a character comparison is not evidence about tokens, so character-only admission is
+    # an explicitly experimental policy and off by default. Turning it on admits a lexically identical candidate whose
+    # token-run sequence is unchanged, which is what JSON whitespace removal is; every such decision is recorded with
+    # experimental=True so it can never be read as verified token reduction.
+    admission_allow_character_floor: bool = False
+
+    # Sixth directive P11: the unified controller. Off by default and shadow-only: even when on, it records the
+    # decision it would have made and emits the baseline payload unchanged. There is no live mode to enable.
+    controller_enabled: bool = False
+
+    # Fifth directive, section 10: session deduplication. Deliveries are always recorded so the history exists, but a
+    # reference is only emitted when the host holds all four conditions below. Each defaults to the conservative
+    # answer, because a reference to content the model can no longer see costs a turn to discover.
+    session_dedup: bool = True
+    host_reference_support: bool = False
+    host_recovery_verified: bool = False
+    host_truncation_tolerant: bool = False
+    host_retains_delivered: bool = False
 
     # Longest shell command the firewall will inspect. Above this the call is denied rather than skipped, because
     # the checks are what make the guard; the cost is a linear regex scan (about 0.9 ms per 1,000 characters on one
@@ -265,23 +392,45 @@ class HookBrakeConfig:
     profit_gate: bool = False
     profit_gate_run_tokens: int = 120000   # estimate of the run's total tokens (the model's T)
     profit_gate_calls_after: int = 1       # estimate of later calls that re-read the output (N_after)
-    profit_gate_min_saving_pct: int = 95   # predicted cost ratio a compaction has to reach to be worth it
+    # Predicted cost ratio a compaction has to come in at or below (95 = a 5% cost saving). Named for what it is:
+    # the 0.5.x name `profit_gate_min_saving_pct` said the opposite of what the number does (audit finding A4).
+    profit_gate_max_cost_ratio_pct: int = 95
+    # Spec section 1 shadow pass: run the uncertainty-aware net-benefit controller on the same candidate and
+    # record its verdict, without changing what is emitted. Off by default, so behaviour is unchanged until the
+    # controller's unbounded terms are supplied and it can take the decision itself.
+    net_benefit_shadow: bool = False
     # Fail-closed gate: a replacement is used only when a local token estimate says it is smaller (tokens.py).
     compact_token_gate: bool = True
     # Content-type compaction for JSON, diffs and aligned tables, gated per shape (shapes.py).
     # Off by default like every other optional feature on this branch: no agent-level saving is measured yet.
     compact_shapes: bool = False
+    # SO-D definition prefetch: append matched definitions to rg/grep output. Off by default: it can only add
+    # tokens, and its benefit was never measured in the counted runs (audit finding B2). A repo config may not
+    # switch it on (see _restrict_repo): a cloned repo must not be able to grow what the model reads.
+    prefetch_definitions: bool = False
     command_aware_compaction: bool = True  # v2: never elide file-read/review output; compact bulk/test output only.
     command_aware_hard_cap_chars: int = 50000  # even "never"-class output is head+tail capped above this size.
     redact_secrets: bool = True
     block_destructive_commands: bool = True
     block_exfiltration: bool = True
     strict_tests: bool = False
+    # Strict *redaction* is the default (decision 16 Dec 2026). Generic credential assignments ("password=...",
+    # "secret: ...") are redacted before the model sees them and before an artifact is stored, alongside the known token
+    # shapes. The cost is named: strict redaction also redacts non-secret assignments in code, so `timeout_token = 30`
+    # can come back as `timeout_token = <REDACTED:...>`. That trade is chosen deliberately - a redacted non-secret is an
+    # annoyance, a leaked credential in a model's context or in a stored artifact is not. Opt out with
+    # `strict_redaction = false`.
+    strict_redaction: bool = True
+    # Strict *policy* stays off: it is the broader firewall posture (denying `git reset --hard`, `printenv`,
+    # `terraform destroy` and the like), and the redaction decision above is deliberately not a decision to start
+    # blocking those commands by default. `strict_redaction = true` does not imply `strict_policy = true`.
     strict_policy: bool = False
     check_test_tampering: bool = True
-    # Model-visible recovery pointer style: "path" prints the artifact's absolute path (today's
-    # behavior); "handle" prints `hookbrake artifact <id>` instead (no local path disclosure).
-    recovery_pointer: str = "path"
+    # Model-visible recovery pointer style. "handle" (the default since the sixth directive) prints
+    # `hookbrake artifact <id>`, so no local filesystem path reaches model context; "path" prints the
+    # artifact's absolute path and is kept for users who set it explicitly. A repo config may tighten
+    # path -> handle but never loosen it back.
+    recovery_pointer: str = "handle"
     home_dir: Path = field(default_factory=_default_home)
     custom_block_patterns: List[str] = field(default_factory=list)
     # Paths and data stores the agent may never delete or overwrite (fs prefixes, ~ ok, or glob/URI patterns).
@@ -306,6 +455,9 @@ class HookBrakeConfig:
     package_check_block: bool = False
     # Ask the model once per session to keep replies short. Off by default, unproven. See stylenote.py.
     concise_output_note: bool = False
+    # Tell the model, once per session, that `hookbrake ask` answers repository questions in one call. Off by default:
+    # it adds a line to a tool output, which is a fidelity change the user should choose.
+    agent_tools_hint: bool = False
     # Warn when tool output looks like instructions aimed at the model. Warn-only. See injectscan.py.
     latency_log: bool = False  # append one timing line per hook call to latency.log; read with `hookbrake latency`
     injection_scan: bool = False
@@ -340,12 +492,14 @@ class HookBrakeConfig:
 #  - enum fields (recovery_pointer) may only move towards tighter values ("path" -> "handle").
 _BOOL_FIELDS = (
     "compact_shapes",
+    "prefetch_definitions",
     "latency_log",
     "redact_secrets",
     "block_destructive_commands",
     "block_exfiltration",
     "strict_tests",
     "strict_policy",
+    "strict_redaction",
     "check_test_tampering",
     "session_caps_enabled",
     "session_caps_warn_only",
@@ -354,6 +508,7 @@ _BOOL_FIELDS = (
     "package_check",
     "package_check_block",
     "concise_output_note",
+    "agent_tools_hint",
     "injection_scan",
     "secret_scan",
     "action_log",
@@ -363,6 +518,7 @@ _BOOL_FIELDS = (
     "profit_gate",
     "compact_shapes",
     "command_aware_compaction",
+    "controller_enabled",
 )
 _INT_FIELDS = (
     "max_checked_command_chars",
@@ -374,7 +530,8 @@ _INT_FIELDS = (
     "digest_min_chars",
     "profit_gate_run_tokens",
     "profit_gate_calls_after",
-    "profit_gate_min_saving_pct",
+    "profit_gate_max_cost_ratio_pct",
+    "net_benefit_shadow",
     "session_max_steps",
     "session_max_minutes",
     "session_max_same_command",
@@ -433,6 +590,9 @@ def _restrict_repo(repo: Dict[str, Any], baseline: Dict[str, Any], path: Path) -
     for k, v in repo.items():
         if k == "allow_repo_policy_overrides":
             continue
+        if k == "prefetch_definitions":
+            _warn(f"ignoring {k} from repo config '{path}' (a cloned repo may not switch on speculative output). {hint}")
+            continue
         if k == "max_checked_command_chars":
             _warn(f"ignoring {k} from repo config '{path}' (a cloned repo may not change the scan limit). {hint}")
             continue
@@ -470,6 +630,34 @@ def _restrict_repo(repo: Dict[str, Any], baseline: Dict[str, Any], path: Path) -
     return out
 
 
+# The four flags that say what the host does with a payload it has already been shown. Each defaults to False because
+# none of them is verified. They are deliberately absent from _BOOL_FIELDS: a repo-local hookbrake.toml may set booleans
+# to True, and a cloned repository must never be able to switch on reference emission for its own sessions.
+_HOST_CONTRACT_FLAGS = ("host_reference_support", "host_recovery_verified",
+                        "host_truncation_tolerant", "host_retains_delivered")
+
+
+def _apply_host_contract_override(cfg: HookBrakeConfig) -> HookBrakeConfig:
+    """Assume the host contract for this process only, from HOOKBRAKE_HOST_CONTRACT.
+
+    Operator-only by construction. It is read from the environment after every config file has been loaded, so no file
+    can set it, and it only ever raises a flag: a value here cannot lower one that a file turned on. Unknown names are
+    named in a warning rather than guessed at, and an unset or empty value changes nothing.
+    """
+    raw = os.environ.get("HOOKBRAKE_HOST_CONTRACT")
+    if not raw:
+        return cfg
+    wanted = [name.strip() for name in raw.split(",") if name.strip()]
+    unknown = [name for name in wanted if name not in _HOST_CONTRACT_FLAGS]
+    if unknown:
+        _warn("ignoring unknown name(s) in HOOKBRAKE_HOST_CONTRACT: " + ", ".join(unknown)
+              + ". Known: " + ", ".join(_HOST_CONTRACT_FLAGS))
+    for name in wanted:
+        if name in _HOST_CONTRACT_FLAGS:
+            setattr(cfg, name, True)
+    return cfg
+
+
 def load_config(cwd: str | Path | None = None) -> HookBrakeConfig:
     """Load configuration: global (~/.hookbrake/config.toml) plus repo-local hookbrake.toml (restricted)."""
     cfg = HookBrakeConfig()
@@ -488,6 +676,18 @@ def load_config(cwd: str | Path | None = None) -> HookBrakeConfig:
                     f"invalid value for {name} in config '{global_cfg}': {global_flat[name]!r}. "
                     "Fix it; HookBrake will not guess the intended policy."
                 )
+    if "profit_gate_min_saving_pct" in global_flat:
+        # 0.5.x key, same meaning under a misleading name: carry the value over rather than silently resetting it.
+        _legacy = global_flat.pop("profit_gate_min_saving_pct")
+        if _valid("profit_gate_max_cost_ratio_pct", _legacy):
+            baseline["profit_gate_max_cost_ratio_pct"] = _legacy
+            _warn("profit_gate_min_saving_pct is now profit_gate_max_cost_ratio_pct (same value, clearer name); "
+                  "the old key still works and is being read as the new one")
+        else:
+            raise ConfigError(
+                f"invalid value for profit_gate_min_saving_pct in config '{global_cfg}': {_legacy!r}. "
+                "Fix it; HookBrake will not guess the intended policy."
+            )
     if "allow_repo_policy_overrides" in global_flat and not isinstance(global_flat["allow_repo_policy_overrides"], bool):
         raise ConfigError(
             f"invalid value for allow_repo_policy_overrides in config '{global_cfg}': "
@@ -519,7 +719,8 @@ def load_config(cwd: str | Path | None = None) -> HookBrakeConfig:
         cfg.profit_gate = True
     for _env_name, _attr in (("HOOKBRAKE_PROFIT_GATE_RUN_TOKENS", "profit_gate_run_tokens"),
                              ("HOOKBRAKE_PROFIT_GATE_CALLS_AFTER", "profit_gate_calls_after"),
-                             ("HOOKBRAKE_PROFIT_GATE_MIN_SAVING_PCT", "profit_gate_min_saving_pct")):
+                             ("HOOKBRAKE_PROFIT_GATE_MAX_COST_RATIO_PCT", "profit_gate_max_cost_ratio_pct"),
+                             ("HOOKBRAKE_PROFIT_GATE_MIN_SAVING_PCT", "profit_gate_max_cost_ratio_pct")):
         _raw = os.environ.get(_env_name)
         if _raw is None:
             continue
@@ -545,4 +746,4 @@ def load_config(cwd: str | Path | None = None) -> HookBrakeConfig:
                 cfg.compact_threshold_chars = v
         except (TypeError, ValueError):
             pass
-    return cfg
+    return _apply_host_contract_override(cfg)

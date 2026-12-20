@@ -1,0 +1,219 @@
+{
+  "pilot": "first authenticated five-arm pilot",
+  "status": "not run: no authenticated usage has been spent",
+  "pinned": {
+    "host": {
+      "name": "codex",
+      "version": "codex-cli 0.177.4 (recorded 2026-12-14; the model id and reasoning setting stay unrecorded until an authenticated session exists)"
+    },
+    "model": "RECORD BEFORE THE FIRST TRIAL: the model id the host reports, not a guessed name",
+    "reasoning_setting": "RECORD BEFORE THE FIRST TRIAL: the host's own reasoning/effort setting",
+    "repository_state": "RECORD BEFORE THE FIRST TRIAL: git rev-parse HEAD of the tree under test, plus the hookbrake commit",
+    "task_instructions": "the per-family task text in src/hookbrake/bench_tasks.py, pinned by content hash before the first trial"
+  },
+  "arms": {
+    "A": {
+      "name": "native",
+      "hookbrake": "none: no hooks installed, no wrapper",
+      "harness_arm": "native"
+    },
+    "B": {
+      "name": "inert hooks",
+      "hookbrake": "hooks installed, every decision passes through",
+      "harness_arm": "inert-hooks"
+    },
+    "C": {
+      "name": "wrapper without optimisation",
+      "hookbrake": "hookbrake wrap, compaction disabled",
+      "harness_arm": "wrapper-no-compaction"
+    },
+    "D": {
+      "name": "existing compaction",
+      "hookbrake": "hookbrake wrap with compaction and the candidate pipeline",
+      "harness_arm": "hookbrake"
+    },
+    "E": {
+      "name": "adaptive architecture",
+      "hookbrake": "parsers, templates, artifact index, repoindex, efficiency, dedup",
+      "harness_arm": "adaptive"
+    }
+  },
+  "trials": {
+    "repeats": 3,
+    "order": "interleaved and rotated per round (harness.interleaved)",
+    "families": [
+      "debugging",
+      "repository-exploration",
+      "negative-control"
+    ]
+  },
+  "measurements": [
+    "total provider tokens per successful task (failed attempts included)",
+    "fresh input tokens",
+    "cached input tokens",
+    "output tokens",
+    "model calls",
+    "tool calls",
+    "polling",
+    "retrieval",
+    "runtime",
+    "task correctness"
+  ],
+  "prohibited": [
+    "quoting local payload compression as session-level savings",
+    "borrowing OpenAI tokenizer measurements as evidence about Claude or Gemini",
+    "running any arm before this manifest is filled in"
+  ],
+  "findings_before_the_first_trial": {
+    "recorded": "2026-12-14, offline, no provider usage spent",
+    "scope": "findings about the instrument, not results: none of these is a token, cost or correctness figure",
+    "arm_collapse_before_b23469a": "tools/run_bench.py passed only wrap=bool(arm['wrap']) and never applied ARMS' features, so inert-hooks, wrapper-no-compaction, hookbrake and adaptive all ran the default wrapper and emitted identical characters (46,308 each over the 10 tasks reachable then)",
+    "arm_wiring_in_b23469a": "each feature is mapped to a switch this tree has (compaction-off to the wrapper's compact flag, parsers/templates to compact_shapes, dedup to session_dedup); features that are in every wrapped arm are recorded as always_on, and features with no call site in the wrapper path as unwired",
+    "negative_controls_were_unreachable": "the negative-control family was absent from bench_tasks.FAMILIES, so --all-families silently dropped the three control tasks and --family negative-control was rejected as unknown; b23469a makes it a family",
+    "local_characters_after_b23469a": {
+      "measure": "local characters emitted over 13 tasks, one repeat; provider_usage is None on every row; this is local payload, not tokens and not savings",
+      "native": 81971,
+      "inert-hooks": 81971,
+      "wrapper-no-compaction": 81971,
+      "hookbrake": 49892,
+      "adaptive": 62755
+    },
+    "adaptive_is_worse_than_hookbrake_locally": "the adaptive arm emits more local characters than the existing compaction arm (62,755 against 49,892), because the shape compactor is the only reachable path for the parsers and templates features",
+    "unwired_in_the_wrapper_path": [
+      "repoindex",
+      "efficiency"
+    ],
+    "pass_through_arms": "inert-hooks and wrapper-no-compaction emit the same characters as native by design; on fixtures with no secrets, redaction changes nothing, so three of the five arms measure HookBrake present and deciding nothing",
+    "negative_controls_held": "the three control tasks emit 3,584 characters in both native and hookbrake: compaction left all three alone",
+    "suite_at_b23469a": "1554 passed, 5 skipped (1548 before the six new tests)"
+  },
+  "domain_finding_2026_12_14": {
+    "statement": "The digest's domain is aggregate and analytical reads, where the answer exists only across the whole output. It is not single-cause debugging, where a real regression usually collapses to one root cause and is therefore greppable by construction.",
+    "evidence": [
+      "Two of the three large-output tasks that cleared the 13,483-character bar are aggregate tasks over real repository history (57,520 and 76,189 characters), where a tail sees only the last commits and a grep cannot produce a count.",
+      "The only debugging task that cleared the bar (145,197 characters, 277 failures) is the weakest of the three on the criterion that matters: 128 distinct first E lines, but a single grep finds a class and the failures share few independent causes.",
+      "A single-cause 205-failure variant was dropped for the same reason: 85,984 characters, one shared error line, so the whole read is never required."
+    ],
+    "limit_stated_plainly": "For single-cause debugging the product has no measured domain: the digest compresses an output the agent did not need to read in full, and one induced re-read costs far more than the characters saved.",
+    "transparent_wrapper": "Positive finding, same date: the wrapper does not alter what a command does. Exit codes pass through (3 -> 3), a failing pytest exits 1 through the wrapper with byte-identical output (1,809 characters both arms), the PreToolUse hook returns only the rewritten command, and `codex debug prompt-input` is identical in a bare and a hook-installed copy of the same tree apart from message ids.",
+    "why_the_location_line_was_rejected": "A location tells an agent where to look; it does not tell it what differed."
+  },
+  "host_result_replacement_2026_12_14": {
+    "question": "On which hosts can this product see a tool result, and replace what the model sees?",
+    "method": "Generated schema from the installed Codex app-server, the installed Cursor CLI's own bundle, the installed Gemini CLI, and each vendor's published hook documentation. Only the Codex and Cursor entries were checked against a local installation; Claude Code and Gemini rest on documentation.",
+    "table": [
+      {
+        "host": "Codex CLI 0.177.4",
+        "hook": "postToolUse",
+        "sees_the_tool_result": true,
+        "can_replace_it": false,
+        "evidence": "`codex app-server generate-json-schema --experimental` gives postToolUse output fields warning, stop, feedback, context, error and no replacement field. Measured on this box: in the guarded arm a 119,836-character MCP tool result reached the model untouched (runs/codex-mcp-2039, ratio 0.9984, both arms answered the task correctly)."
+      },
+      {
+        "host": "Claude Code",
+        "hook": "PostToolUse",
+        "sees_the_tool_result": true,
+        "can_replace_it": "unverified",
+        "evidence": "docs.claude.com/en/docs/claude-code/hooks: PostToolUse receives tool_response. No documented field replaces it. The page was truncated at 50,000 characters, so an undocumented field cannot be ruled out."
+      },
+      {
+        "host": "Cursor agent CLI 2026.12.10-bbb5732 (engine: Grok Build 2.0.21 unified)",
+        "hook": "PostToolUse",
+        "sees_the_tool_result": true,
+        "can_replace_it": "MCP results, verified end to end in one direction",
+        "evidence": "Measured, not documented. Native hook files are <project>/.grok/hooks/*.json with PascalCase PostToolUse; the replacement key is hookSpecificOutput.updatedToolOutput, with updatedMCPToolOutput as its MCP alias. A .cursor/hooks.json entry does not run on this build: `agent inspect` reports 'this Cursor hook won't run, because [features] cursor_hook_entries is off, so Grok runs none of this file's own entries'. Project hooks do not load at all in a shared temp dir such as /tmp, and need the folder trusted (--trust). Measured on the mcp-small-catalog fixture: hook replaced one MCP result, 15,982 -> 5,372 chars, and the model's next action was to open a path that appears only inside the replacement text, which is direct evidence that the replacement is what the model read."
+      },
+      {
+        "host": "Gemini CLI 0.73.0",
+        "hook": "AfterTool",
+        "sees_the_tool_result": true,
+        "can_replace_it": true,
+        "evidence": "docs/hooks: AfterTool can hide or replace the tool result. Installed 0.73.0 locally; it refuses to run without GEMINI_API_KEY, GOOGLE_GENAI_USE_GCA or Vertex credentials."
+      },
+      {
+        "host": "Antigravity",
+        "hook": "PostToolUse",
+        "sees_the_tool_result": true,
+        "can_replace_it": false,
+        "evidence": "The package's own adapter returns an empty JSON object for this host with the note that its PostToolUse cannot change the tool result (src/hookbrake/adapters.py, format_hook_decision)."
+      }
+    ],
+    "consequence": "Tool-result compaction, as opposed to shell-output compaction, has one host with a verified replacement channel for MCP results (Cursor, code-level) and one documented one (Gemini). On Codex, the host every arm in this manifest was measured on, a tool result cannot be replaced at all, so the measured ratios describe Bash output only."
+  },
+  "cursor_adapter_2026_12_14": {
+    "built": "A postToolUse adapter that emits updated_mcp_tool_output, with parsing from hookbrake.adapters and compaction from hookbrake.compactor. No second digest implementation.",
+    "offline_result": "Fed the live 109,785-character MCP result from the mcp-large-payload fixture, the adapter returns a 2,845-character replacement and logs orig=109,785, final=2,845, strategy=log_dedup+head_tail.",
+    "finding": "On a structured JSON document the pytest-shaped digest misfires. It read 152 lines containing words like failure and error inside description strings as failures, kept 18 of them, deduplicated repeated blocks, and kept the head and tail. The token /advisories, which the fixture's second question needs, does not survive. An agent given only the replacement must open the raw log it points at, which costs a call and restores the full content.",
+    "status": "Offline checks pass: 15,982 -> 5,265 chars, all 40 records kept, all three aggregate answers recompute exactly, and compact_output alone still fails on the same payload (637 chars, 0 of 40 paths). One live pass confirmed the hook fires and the replacement reaches the model. The bare-vs-hooked comparison has not run.",
+    "emission": "hookSpecificOutput.updatedToolOutput (Grok native) plus updated_mcp_tool_output (Cursor compatibility). Both keys are sent; on MCP tools the native one is what the engine reads."
+  },
+  "cursor_host_2026_12_14_measured": {
+    "what_was_run": "One hooked print-mode pass on mcp-small-catalog (40 records, 15,982 characters) through a local stdio MCP tool, after the account was signed in on the free tier.",
+    "result": "Hook fired once: orig 15,982, final 5,372, strategy json_structure. The run then ended on the free tier's usage limit before the model produced its answer, so the model's own character count was not collected. The replacement's delivery to the model is still evidenced: the model asked to glob a path that exists only in the replacement's footer.",
+    "free_tier": "No published limit. The account hit it after four calls in five minutes; the CLI's error text is 'You've hit your usage limit: Premium gives you more Agent usage, plus Grok Bot, Grok, and X.' So the pool is unknown but small, and any comparison has to be planned one call at a time.",
+    "design_lesson": "A replacement that names the raw log's path hands the agent a route back to the full document. The artifact path now stays in the hook log only. The footer the model sees states the compaction and nothing more.",
+    "not_proven": "Bare vs hooked token comparison on this host. It needs a reset usage pool and, on the evidence so far, would measure a loss: the model opened the raw log the moment it was pointed at, which costs a call and restores the content."
+  },
+  "grok_build_hook_contract_2026_12_14": {
+    "why": "The `agent` CLI installed from cursor.com is Cursor 2026.12.10 on top of the Grok Build 2.0.21 engine. Its hooks follow Grok's contract, and every fact here was read off the installed build or its shipped docs (docs/user-guide/10-hooks.md), not off a vendor web page.",
+    "config_paths_that_fire": "<project>/.grok/hooks/*.json with PascalCase event names, and ~/.grok/hooks/*.json. Verified: a PostToolUse entry in .grok/hooks fired on a run_terminal_command call.",
+    "config_paths_that_do_not": "<project>/.cursor/hooks.json is read but its entries do not run on this build: `agent inspect` reports 'hook hooks:post_tool_use[0] in <path>/.cursor/hooks.json: this Cursor hook won't run, because [features] cursor_hook_entries is off, so Grok runs none of this file's own entries'.",
+    "trust": "Project hooks need the folder trusted (--trust). A headless run counts the folder as trusted for the user's own hooks but not for project hooks.",
+    "temp_dirs": "No project hooks load when the workspace is under a shared temporary directory such as /tmp, nor in $HOME, nor at a filesystem root. Measured: a workdir under /tmp produced zero hook events; the same workdir under /downloads with --trust produced them.",
+    "event_shape": "camelCase. Common fields: hookEventName, sessionId, cwd, workspaceRoot, timestamp, permissionMode. Tool events add toolName, toolInput, toolUseId, and on PostToolUse toolResult (typed, or the model-facing text as a JSON string when it exceeds 128 KiB, with toolResultTruncated true) plus a snake_case mirror of the same fields.",
+    "mcp_tool_names": "Measured: <server>__<tool>, e.g. spec__read_catalog. Matchers use MCP:<tool_name>.",
+    "replacement_key": "hookSpecificOutput.updatedToolOutput, universal; updatedMCPToolOutput is the MCP-only alias. On an MCP tool a JSON string becomes the model-facing text verbatim. Cursor's updated_mcp_tool_output is the compatibility spelling and is not what this engine reads.",
+    "caps": "A replacement may be up to 64K characters longer than the text it replaces; additionalContext and block reasons are clipped at 10,000 characters.",
+    "measured": "One live pass: hook replaced an MCP result 15,982 -> 5,372 chars; the model then asked to open a path that exists only inside the replacement, which is evidence the replacement is what it read."
+  },
+  "pointer_policy_2026_12_14": {
+    "finding": "A digest that saves characters and then names the raw log invites the agent to read the thing it just removed. A competent agent follows pointers, so the product pays to compress and then pays again for the retrieval it invited. Measured on the free tier: the one hooked pass that produced a replacement ended with the model globbing the artifact directory named in the footer.",
+    "policy": "Default to no pointer: the model gets the compacted text and the compaction facts, never a path or a retrieve command. The artifact stays in the hook log for the operator. If the compacted text cannot answer the question, do not compact at all: compressing and pointing is the worst of both.",
+    "evidence": "pointer_policy.py, offline, no model call. small catalog 15,982 -> 5,265 chars and large spec 109,785 -> 49,289 chars; in both, every aggregate answer recomputes exactly from the compacted text alone with no pointer present. The generic log path strips the package's own footer the same way: a 25,597-character pytest log became 533 characters with all six failures preserved and no path in it."
+  },
+  "gemini_cli_path_2026_12_14": {
+    "installed": "@google/gemini-cli 0.73.0, local, no account needed to install.",
+    "hook_contract": "AfterTool. Input: tool_name, tool_input, tool_response {llmContent, returnDisplay, error}, mcp_context. Replacement is not a field: the hook returns decision 'deny' with reason, and that reason replaces the tool result the model reads. hookSpecificOutput.additionalContext appends instead. Exit 2 with stderr replaces too. MCP tools are named mcp_<server>_<tool>.",
+    "auth_without_browser": "Yes: GEMINI_API_KEY as an environment variable. The CLI's own refusal lists GEMINI_API_KEY, GOOGLE_GENAI_USE_VERTEXAI and GOOGLE_GENAI_USE_GCA as the accepted methods, so a key needs no browser and no interactive login. An AI Studio key is the free-tier route; a paid key or Vertex billing is money and was not proposed.",
+    "status": "Nothing built, nothing run, nothing spent. The Gemini adapter would be the same compactor with a different emission: decision deny plus reason."
+  },
+  "decline_gates_2026_12_14": {
+    "rule": "A digest may not silently drop the one line the agent needs. Declining is a legitimate outcome; losing a failure is not.",
+    "log_route": "After the package's digest runs, every line beginning FAILED or ERROR in the original must appear in the compacted text. If one is missing, the original passes through untouched and the decision is logged as declined/would_drop_failures with the first missing line.",
+    "structured_route": "Eliding prose must leave every key, array length, number, boolean and short string identical; long strings must be replaced by the elision marker and nothing else. If any structural fact changes, the original passes through and the decision is logged as declined/structure_not_preserved with the path that differed.",
+    "evidence": "gate_test.py, offline: a healthy 25k log is compacted with all three FAILED/ERROR lines kept; a digest missing one FAILED line is refused with '1 of 3 failure lines would be dropped'; an elision-only change passes the structure gate; a dropped key and a changed number are both refused with the path named. pointer_policy.py still passes on both fixtures afterwards.",
+    "status": "Nothing live has exercised a decline, because no healthy payload has needed one yet. The gates are proven by construction and by the unit checks above, not by a run that declined."
+  },
+  "gemini_aftertool_deny_is_not_a_channel_2026_12_15": {
+    "verdict": "Permanently out. A deny cannot carry a compacted result.",
+    "evidence": "Read from the installed 0.73.0 bundle, the scheduler's after-tool branch. Paraphrased: when the AfterTool hook returns a blocking decision, the scheduler returns the text 'Tool result blocked: <reason>' as llmContent and returnDisplay, and attaches error {type: execution_failed, message: <reason>}. So the model is told the call failed and the replacement text is prefixed with the words 'Tool result blocked: '. Both are wrong for compaction: a failure the model will react to, wrapped around a document it is supposed to read.",
+    "other_channels": "additionalContext is appended, not substituted: the text is wrapped in a hook_context tag and appended to the real result, so it cannot save characters. hookSpecificOutput.tailToolCallRequest is the only substitution channel in this host."
+  },
+  "gemini_tail_call_2026_12_15": {
+    "mechanism": "The AfterTool hook returns hookSpecificOutput.tailToolCallRequest {name, args}. The scheduler takes that request, looks the named tool up in the registry, and builds a new request that reuses the ORIGINAL callId and records originalRequestName as the original tool. The queue entry for the original call is replaced by the tail call (the scheduler's own comment: 'Used for Tail Calls to chain execution without finalizing the original call').",
+    "what_the_model_sees_verified": "One call, not two: the original call never completes as its own entry, its queue slot is replaced, and the response carries the original call id. The original call is still written to the tool-call log for telemetry.",
+    "what_the_model_sees_inferred": "Attribution back to the original tool name: the tail request keeps originalRequestName, and the error path builds its functionResponse name as 'originalRequestName || name'. I did not find the success-path builder by name in the minified bundle, so 'the model sees the replacement attributed to the original tool' is inference from that shared field, not a read of the success branch.",
+    "cost_in_the_tool_list": "The named tool has to exist in the registry, so it appears in the model's tool list on every request: its name, its description and its schema are tokens on every turn. A minimal echo tool (name, one-line description, one optional string argument) is on the order of 40 to 60 tokens per request. Against a 10,000-character compaction that is noise; against a small one it can exceed the saving, which is the same floor problem the digest already has.",
+    "open_questions": "Whether a hook's reply has a size cap that would truncate a large tail request; whether the tail call's args are visible anywhere the model can read; and whether the model, on seeing a result attributed to the original tool, behaves as if the call succeeded."
+  },
+  "gemini_adapter_2026_12_15": {
+    "emission": "hookSpecificOutput.tailToolCallRequest {name: hb_emit, args: {path}}. The compacted text travels through a file so the hook's reply stays 161 bytes, which sidesteps any cap on hook replies. The echo tool is an MCP server with one one-line tool, registered so the tail call can name it.",
+    "floor": "Config, not code: echo_tool_cost_chars 240 plus footer_cost_chars 120 means a required saving of 360 characters. 240 is a conservative stand-in for a minimal tool's name, description and schema in the tool list, which every request of the session carries. Below the floor the hook declines and the original passes through.",
+    "offline_evidence": "check_offline.py, no model call: settings shape; a real 15,982-character catalog result produces a tail call naming hb_emit with a path, a 161-byte reply, a 5,195-character compacted file in which all 40 records and all three aggregate answers recompute exactly, no pointer inside the replacement, saving 10,787 against a 360-character floor; a payload whose only saving is 169 characters is declined as below_tail_floor; the log route still declines or replaces cleanly under the failure gate.",
+    "side_finding": "The structured rule also strips JSON's whitespace, so on pretty-printed input its saving is much larger than the elided prose alone. Measured: 2,571 characters saved on a payload whose only long string was 250 characters. That is worth knowing before attributing a saving to elision.",
+    "probe": "probe_attribution.py fixes four assertions before the call: the result is attributed to the original tool name and not hb_emit; the call reads as success; the tail arguments are not visible to the model; and the character count the model reports is the compacted length rather than 15,982. It refuses to run unauthenticated, which is its current state, and spends nothing when it does."
+  },
+  "gemini_pkce_blocked_2026_12_15": {
+    "verdict": "Gemini CLI is parked. The blocker is in the CLI's own authorization request, not in the user's Google account.",
+    "error_reported": "Google answered the CLI's authorization URL with 400 invalid_request and the message 'Code Challenge must be base64 encoded', before the account was ever reached.",
+    "challenge_encoding": "The CLI generated a 43-character unpadded base64url challenge, e.g. 'qC_wraqXK_AMqFFRiocgrWrYbIkw394NZ94tk4Sdcec' - the URL-safe alphabet, '-' and '_', no '=' padding. RFC 7636 specifies exactly that, so the request is spec-correct and Google's endpoint is refusing it anyway. That is a defect on one side or the other that cannot be fixed from here without changing the CLI.",
+    "matches_dec_8": "Same in kind as the Dec 8 refusal: the account is never the thing that is rejected.",
+    "not_pursued": "No key route either: the vault is write-only and cannot place a secret in an environment variable, and a key will not be pasted through chat."
+  },
+  "cursor_free_pool_reset_2026_12_15": {
+    "answer": "Unknown from the CLI.",
+    "what_was_checked": "The refusal text the CLI printed carries no date: 'You've hit your usage limit: Premium gives you more Agent usage, plus Grok Bot, Grok, and X.' `agent about` prints the tier ('Free') and nothing about usage. The API surface does model a reset - the bundled proto has GetXaiUserUsageSnapshotResponse with current_period_start_ms, current_period_end_ms and usage_percent - but no CLI command prints it.",
+    "routes_rejected": "Reading it would mean either calling that RPC with the CLI's stored auth token, which is credential harvesting, or driving the interactive TUI's /usage, which earlier tonight switched the CLI's provider and logged the account out. Neither is worth a guess about a reset schedule.",
+    "route_available_if_wanted": "The account's own dashboard in a browser session would show the plan's period end. That needs a browser lease on his signed-in profile, and it is his call, not something to do unasked."
+  }
+}

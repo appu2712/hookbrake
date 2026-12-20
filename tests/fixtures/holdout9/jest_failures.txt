@@ -1,0 +1,43 @@
+PASS src/util/total.test.ts
+PASS src/util/round.test.ts
+PASS src/legacy/old01.test.ts
+PASS src/legacy/old02.test.ts
+PASS src/legacy/old03.test.ts
+PASS src/legacy/old04.test.ts
+PASS src/legacy/old05.test.ts
+PASS src/legacy/old06.test.ts
+PASS src/legacy/old07.test.ts
+PASS src/legacy/old08.test.ts
+PASS src/legacy/old09.test.ts
+PASS src/legacy/old10.test.ts
+PASS src/legacy/old11.test.ts
+PASS src/legacy/old12.test.ts
+FAIL src/window/width.test.ts
+  ● width › rounds up to the next even value
+
+    expect(received).toBe(expected)
+
+    Expected: 72
+    Received: 71
+
+      16 |   const width = nextEven(41);
+      17 |
+    > 18 |   expect(width).toBe(56);
+         |                 ^
+      19 | });
+
+      at Object.<anonymous> (src/window/width.test.ts:22:9)
+
+  ● width › rejects a negative width
+
+    expect(received).toThrow(expected)
+
+    Expected substring: "width must be positive"
+    Received message:   "width must be even"
+
+      at Object.<anonymous> (src/window/width.test.ts:29:11)
+
+Test Suites: 1 failed, 13 passed, 14 total
+Tests:       2 failed, 1 skipped, 61 passed, 64 total
+Snapshots:   0 total
+Time:        3.284 s

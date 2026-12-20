@@ -9,7 +9,7 @@ the same words the front page used to carry, so nothing is claimed beyond what w
 | Gemini CLI | No |
 | Cursor | Only `wrap` and MCP, in one toy CLI test; native hooks not confirmed |
 | Codex CLI | Only `wrap` and MCP, in one toy Codex session (wrap, MCP and retry-block checks passed; the MCP non-execution was constrained by the prompt, so it is advisory, not enforcement proof). The project-level hook file is covered by tests, not a live session |
-| Antigravity CLI | No |
+| Antigravity CLI | `wrap` and the advisory MCP server, in live 1.6.0 sessions; native hooks not confirmed live. MCP: registration accepted, tools not surfaced in print mode (see STAGE1-PROBE.md) |
 
 "Live-tested: No" means the adapters follow each tool's documented hook format but have not been run in live
 sessions by the maintainers. The Cursor row records the one live toy test that was run; it is not evidence for
@@ -38,6 +38,12 @@ tests, not a live session.
 
 **Antigravity CLI.** Project-level hooks: `hookbrake install --antigravity` writes `.agents/hooks.json`, runs the
 firewall on `run_command`, `write_file` and `edit_file`, and rewrites `run_command` through `hookbrake wrap`. The
-advisory MCP server (`hookbrake mcp`, stdio) can also be added through Antigravity's documented MCP config. Tested
-with payload fixtures and a real bash run; the Windows PowerShell path of `wrap --cmd-file` is untested, and no live
-Antigravity session has been run.
+advisory MCP server (`hookbrake mcp`, stdio) can be added through Antigravity's documented MCP config. Tested
+with payload fixtures and a real bash run; the Windows PowerShell path of `wrap --cmd-file` is untested.
+
+Live sessions on 1.6.0 now exist: fourteen comparison sessions plus canaries exercising `wrap`, and one authorised
+probe session for MCP. What the probe established: `agy mcp add` registers the server and the host lists it as
+enabled, but the session's tool inventory is unchanged, with no hookbrake tool and no namespaced variant, and the host
+log shows no attempt to start the server. That is non-discovery under the tested configuration (global
+`mcp_config.json`, print mode, pinned model), not a statement that Antigravity cannot load MCP servers at all: the
+host's lazy `call_mcp_tool` dispatch path is untested. Details in [STAGE1-PROBE.md](STAGE1-PROBE.md).

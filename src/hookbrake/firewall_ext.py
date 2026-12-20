@@ -44,11 +44,62 @@ RULES: List[Tuple[str, re.Pattern, str]] = [
 ]
 
 
+# Audit finding C16: these rules are lexical, so `git commit -m "docs: never run TRUNCATE TABLE users"` was flagged
+# as a database wipe. The distinction that matters is data versus command: text inside a message argument or an echo is
+# data, text inside a shell or a client's -c argument is a command. Only the former is masked before matching, so an
+# ambiguous real command stays denied.
+_MESSAGE_FLAG = re.compile(
+    r"(?:^|[\s=])(?:-m|--message|-F|--file|--body|--title|--description|--summary|--notes?)(?:=|\s+)$")
+_DATA_COMMAND = re.compile(
+    r"(?:^|[;&|(]\s*)(?:echo|printf|cat|tee|git\s+commit|git\s+tag|git\s+notes|gh\s+pr\s+create|"
+    r"gh\s+issue\s+create|gh\s+release\s+create)\b")
+
+
+def _quoted_spans(cmd: str) -> List[Tuple[int, int, int]]:
+    """(start, end, segment_start) for each quoted span, honouring backslash escapes."""
+    spans: List[Tuple[int, int, int]] = []
+    i = 0
+    seg = 0
+    while i < len(cmd):
+        ch = cmd[i]
+        if ch in ";|&(":
+            seg = i + 1
+        if ch in "'\"":
+            j = i + 1
+            while j < len(cmd):
+                if cmd[j] == "\\" and ch == '"':
+                    j += 2
+                    continue
+                if cmd[j] == ch:
+                    break
+                j += 1
+            spans.append((i, min(j + 1, len(cmd)), seg))
+            i = j + 1
+            continue
+        i += 1
+    return spans
+
+
+def _mask_data_spans(cmd: str) -> str:
+    """Replace quoted spans that are message data or echo text with a placeholder, keeping everything else."""
+    out = cmd
+    for start, end, seg in reversed(_quoted_spans(cmd)):
+        prefix = cmd[seg:start]
+        if _MESSAGE_FLAG.search(prefix) or _DATA_COMMAND.search(cmd[seg:start] + " "):
+            out = out[:start] + '""' + out[end:]
+    return out
+
+
 def check_extended(cmd: str, search_only: bool = False) -> Tuple[str, str]:
-    """Return (rule_id, message) for the first matching rule, or ("", "")."""
+    """Return (rule_id, message) for the first matching rule, or ("", "").
+
+    Quoted message and echo data is masked first, so documentation that quotes a destructive command is not treated as
+    one. A destructive command inside a shell or client argument is not masked and still matches.
+    """
+    masked = _mask_data_spans(cmd)
     for rule_id, pat, msg in RULES:
         if search_only and rule_id in ("ext-sql-wipe", "ext-datastore-wipe"):
             continue
-        if pat.search(cmd):
+        if pat.search(masked):
             return rule_id, msg
     return "", ""

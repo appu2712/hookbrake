@@ -63,7 +63,7 @@ class TestInstallerNoSilentDataChange(unittest.TestCase):
                 f = self._setup(home, rel, original)
                 rc, _out, _err = self._run(home, "install", flag)
                 self.assertEqual(rc, 0)
-                data = json.loads(f.read_text(encoding="utf-8"))
+                data = json.loads(f.read_text(encoding='utf-8'))
                 self.assertEqual(data.get("model"), "m")
                 self.assertTrue(data["hooks"][events[0]])
 

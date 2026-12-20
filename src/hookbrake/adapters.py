@@ -4,13 +4,21 @@ from __future__ import annotations
 
 import json
 import os
+import uuid
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Dict, Optional, Tuple
 
+from . import session_identity as _session_identity
+
 
 class HarnessType(str, Enum):
     CLAUDE = "claude"
+    # Grok Build is the engine behind Cursor's CLI. It has its own project hook file (`.grok/hooks`) and its own
+    # post-tool replacement contract (`hookSpecificOutput.updatedToolOutput`), which is the one channel in this
+    # project with a live observation behind it (14 Dec 2026). The adapter is PREPARED, not verified: that
+    # observation cannot be repeated until the Cursor pool resets, so it ships disabled by default.
+    GROK = "grok"
     GEMINI = "gemini"
     CURSOR = "cursor"
     ANTIGRAVITY = "antigravity"
@@ -31,6 +39,19 @@ class HookEvent:
     is_error: bool = False
     cwd: str = ""
     raw: Dict[str, Any] = field(default_factory=dict)
+    # B4: the two streams are kept apart instead of being joined and having stderr imply failure. `tool_output`
+    # above stays the joined form so existing callers keep working; these are additive.
+    stdout: str = ""
+    stderr: str = ""
+    exit_code: Optional[int] = None
+    # Tri-state, never defaulted: "success" or "failure" only when the host said so (an explicit error flag, an
+    # exit status, or a host outcome), otherwise "unknown". A caller that needs an answer must handle "unknown"
+    # rather than read a missing error field as success (audit finding B4).
+    outcome: str = "unknown"
+    # B5: where the session identity came from, and whether stateful checks are safe to run for this event.
+    session_identity: str = "host"          # "host" | "none"
+    stateful_allowed: bool = True           # False when the host gave no session identity
+    stateful_reason: str = ""
 
 
 def _extract_output_text(response: Any) -> Tuple[str, bool]:
@@ -62,6 +83,63 @@ def _extract_output_text(response: Any) -> Tuple[str, bool]:
             return "\n".join(parts), is_err
         return json.dumps(response), is_err
     return str(response), False
+
+
+def _extract_streams(response: Any) -> Tuple[str, str, Optional[int], str]:
+    """(stdout, stderr, exit_code, outcome) with the streams kept apart and the outcome never guessed.
+
+    Only evidence from the host sets an outcome: an explicit error flag, a non-zero exit status, a host success
+    flag, or a string `status`. Everything else is "unknown", which is a real answer and not a synonym for
+    success. A command that writes a warning to stderr and exits 0 is a success (finding B4).
+    """
+    if response is None:
+        return "", "", None, "unknown"
+    if isinstance(response, str):
+        return response, "", None, "unknown"
+    if not isinstance(response, dict):
+        return str(response), "", None, "unknown"
+
+    exit_code = response.get("exitCode", response.get("exit_code"))
+    if isinstance(exit_code, bool) or not isinstance(exit_code, int):
+        exit_code = None
+    stdout_parts = []
+    for key in ("stdout", "output", "text", "result"):
+        val = response.get(key)
+        if isinstance(val, str) and val:
+            stdout_parts.append(val)
+    stderr = response.get("stderr")
+    if not isinstance(stderr, str):
+        stderr = ""
+    if not stdout_parts and isinstance(response.get("content"), list):
+        for block in response["content"]:
+            if isinstance(block, dict) and isinstance(block.get("text"), str):
+                stdout_parts.append(block["text"])
+    if not stderr:
+        err_val = response.get("error")
+        if isinstance(err_val, str) and err_val:
+            stderr = err_val
+    stdout = "\n".join(stdout_parts) if stdout_parts else ("" if (stderr or exit_code is not None) else json.dumps(response))
+
+    outcome = "unknown"
+    explicit_err = response.get("isError", response.get("is_error"))
+    if explicit_err is True:
+        outcome = "failure"
+    elif explicit_err is False:
+        # The host said the tool did not error. That is evidence of success even with no exit status: the hook
+        # envelope carries this flag instead of an exit code.
+        outcome = "success"
+    if response.get("success") is False:
+        outcome = "failure"
+    elif response.get("success") is True and outcome == "unknown":
+        outcome = "success"
+    status = response.get("status")
+    if isinstance(status, str) and status.lower() in ("success", "succeeded", "ok"):
+        outcome = "success"
+    elif isinstance(status, str) and status.lower() in ("failure", "failed", "error"):
+        outcome = "failure"
+    if exit_code is not None:
+        outcome = "success" if exit_code == 0 else "failure"
+    return stdout, stderr, exit_code, outcome
 
 
 def _detect_harness(data: Dict[str, Any], hint: str = "auto") -> HarnessType:
@@ -127,16 +205,29 @@ def parse_hook_event(raw_json: str, harness_hint: str = "auto") -> HookEvent:
         raw_resp = data.get("tool_output")
     if raw_resp is None:
         raw_resp = data.get("output") if "output" in data else data.get("result")
-    output_text, is_err = _extract_output_text(raw_resp)
+    output_text, _legacy_err = _extract_output_text(raw_resp)
+    stdout_text, stderr_text, exit_code, outcome = _extract_streams(raw_resp)
+    # The old inference (any stderr means error) is what recorded a successful command that logged a warning as a
+    # failure, which then fed the loop breaker and the rerun delta the wrong baseline (finding B4). The flag now
+    # follows the host's own evidence only; when there is none, `outcome` says "unknown" and this stays False.
+    is_err = outcome == "failure"
 
-    session_id = str(
-        data.get("session_id")
-        or data.get("conversation_id")
-        or data.get("conversationId")
-        or os.environ.get("HOOKBRAKE_SESSION_ID")
-        or "default"
-    )
+    # B5: the literal "default" made every session without a host identity share one bucket, so one workspace's
+    # repeats blocked another's legitimate calls. A host identity is used when it exists. When it does not, the
+    # stateful checks are declined for this call (each call gets its own scope, so nothing accumulates) and the
+    # refusal is recorded rather than silent.
+    host_session = (data.get("session_id") or data.get("conversation_id") or data.get("conversationId")
+                    or os.environ.get("HOOKBRAKE_SESSION_ID"))
     cwd = str(data.get("cwd") or os.getcwd())
+    # P06.1: the host id alone is not an identity. The scope is the host id namespaced by the exact project identity,
+    # the worktree and branch, the integration and the policy generation, and it is an opaque digest - state is keyed
+    # on it, and it is safe to put in model-visible text because it spells out neither a path nor an account.
+    scope = _session_identity.derive(host_session, cwd, integration=str(harness or ""),
+                                     policy_generation=str(data.get("policy_generation") or ""))
+    session_id = scope.scope_id
+    session_identity = scope.source
+    stateful_allowed = scope.stateful
+    stateful_reason = "" if scope.stateful else scope.reason
 
     return HookEvent(
         harness=harness,
@@ -148,6 +239,13 @@ def parse_hook_event(raw_json: str, harness_hint: str = "auto") -> HookEvent:
         is_error=is_err,
         cwd=cwd,
         raw=data,
+        stdout=stdout_text,
+        stderr=stderr_text,
+        exit_code=exit_code,
+        outcome=outcome,
+        session_identity=session_identity,
+        stateful_allowed=stateful_allowed,
+        stateful_reason=stateful_reason,
     )
 
 
@@ -199,6 +297,71 @@ def deny_reason_with_allow_hint(reason: str) -> str:
     return reason + " To allow it, run the command yourself, or review the rules with `hookbrake config list`."
 
 
+# Which post-tool replacement channel a host actually has, and for what purpose. The distinction is not cosmetic:
+# on a host with no channel the model keeps the original output, so nothing may be recorded as saved (directive
+# 5.1.3), and on Gemini the only way to change the result is a `decision: deny` that reports the tool as failed,
+# which the directive forbids for compression and permits only as a mandatory security action (03.8, 5.1).
+REPLACEMENT_EVIDENCE = {
+    HarnessType.GROK: "observed-live-once",
+    HarnessType.CLAUDE: "documented",
+    HarnessType.CURSOR: "unverified",
+    HarnessType.GENERIC: "unverified",
+    HarnessType.GEMINI: "documented-deny",
+    HarnessType.CODEX: "none",
+    HarnessType.ANTIGRAVITY: "none",
+}
+
+# A live observation belongs to a channel, not to a host family. The one observation that exists was made on Grok
+# Build's own contract (`hookSpecificOutput.updatedToolOutput` written to `.grok/hooks`, with `updatedMCPToolOutput`
+# as the MCP alias): a 15,982-character MCP result came back as 5,372 and the model then globbed an artifact path
+# that appears only in the replacement's footer, so it can only have read the replacement. The field this adapter
+# emits for Cursor (`modified_output`) is not that channel, and the Cursor-branded `updated_mcp_tool_output` in
+# `.cursor/hooks.json` was never observed either: on that build the engine refused `.cursor/hooks.json` outright
+# because `cursor_hook_entries` was off. So a host may have an observed channel and an unverified one at once, and
+# the record says which is which rather than lending one channel's evidence to the other.
+OBSERVED_DELIVERY = {
+    "grok-build": {
+        "channel": "hookSpecificOutput.updatedToolOutput (+ updatedMCPToolOutput) via .grok/hooks",
+        "observation": "observed live once, 14 Dec 2026: 15,982 -> 5,372 characters, and the model read a path "
+                       "that exists only in the replacement's footer",
+        "host_family": HarnessType.GROK,
+    },
+}
+
+
+def replacement_channel(event: HookEvent, purpose: str = "optimization") -> str:
+    """The post-tool replacement channel this host has for that purpose, or "" when it has none."""
+    if event.phase != "post_tool":
+        return ""
+    if event.harness in (HarnessType.CODEX, HarnessType.ANTIGRAVITY):
+        return ""
+    if event.harness == HarnessType.GEMINI:
+        return "deny-security" if purpose == "security" else ""
+    if event.harness in (HarnessType.CLAUDE, HarnessType.GROK):
+        return "updatedToolOutput"
+    return "modified_output"
+
+
+def replacement_observed(event: HookEvent) -> str:
+    """The live observation that covers a channel in this host family, if one exists, named by channel.
+
+    Empty when no observation covers any channel this host uses. It never upgrades the emitted field's own evidence:
+    a channel that was seen is a different channel from the one being emitted unless the names match.
+    """
+    for name, obs in OBSERVED_DELIVERY.items():
+        if obs["host_family"] == event.harness:
+            return f"{name}:{obs['channel']}"
+    return ""
+
+
+def replacement_evidence(event: HookEvent) -> str:
+    """How well delivery of a replacement is established for this host: documented, unverified, or none.
+
+    None of these is `live`: no host has been asked whether the field arrives, so no record may say it did.
+    """
+    return REPLACEMENT_EVIDENCE.get(event.harness, "unverified")
+
+
 def format_hook_decision(
     event: HookEvent,
     decision: str,
@@ -206,6 +369,7 @@ def format_hook_decision(
     modified_output: Optional[str] = None,
     warning: str = "",
     rewritten_args: Optional[Dict[str, Any]] = None,
+    replacement_purpose: str = "optimization",
 ) -> Tuple[int, str]:
     """
     Format a normalized decision ('allow', 'deny', 'warn') into the target harness JSON contract.
@@ -276,10 +440,20 @@ def format_hook_decision(
     if event.harness == HarnessType.CODEX:
         return 0, ""  # Codex PostToolUse cannot replace a result; HookBrake installs no PostToolUse hook for it
     if event.harness == HarnessType.ANTIGRAVITY:
-        return 0, "{}"  # Antigravity PostToolUse cannot change the tool result; its contract is an empty JSON object
+        # Agent Plugins 1.1.0 (host 1.6.1): a PostToolUse handler's only output is `additional_context`. The schema
+        # requires it and forbids any other property, and the host logs "wrote invalid output and is ignored: neither
+        # additional_context nor decision" for the empty object this used to return - so the hook ran and said nothing.
+        # There is no field for replacing the tool result: the Antigravity post-tool path cannot compact, it can only
+        # add a note. Nothing to say means no output at all, which is valid.
+        antigravity_notes = [p for p in (warning, reason) if p]
+        if antigravity_notes:
+            return 0, json.dumps({"additional_context": "\n".join(antigravity_notes)})
+        return 0, ""
     payload: Dict[str, Any] = {}
     notes = [p for p in (warning, reason) if p]
-    if event.harness == HarnessType.CLAUDE:
+    if event.harness in (HarnessType.CLAUDE, HarnessType.GROK):
+        # Grok Build's own contract, the one channel observed live (14 Dec 2026): hookSpecificOutput.updatedToolOutput,
+        # with updatedMCPToolOutput as the MCP alias. Prepared from that observation, not re-verified here.
         hook_out: Dict[str, Any] = {"hookEventName": "PostToolUse"}
         if notes:
             hook_out["additionalContext"] = "\n".join(notes)
@@ -289,10 +463,11 @@ def format_hook_decision(
                 payload["updatedMCPToolOutput"] = modified_output
         payload["hookSpecificOutput"] = hook_out
     elif event.harness == HarnessType.GEMINI:
-        # Gemini CLI AfterTool has no output-replacement field. The documented way to replace what
-        # the model sees is decision "deny" + reason ("This text replaces the tool result").
-        # https://geminicli.com/docs/hooks/reference/
-        if modified_output is not None:
+        # Gemini CLI AfterTool has no output-replacement field. The documented `decision: deny` + reason route
+        # does replace what the model sees, but it reports the tool as failed, so it is used only for a mandatory
+        # security action and never to deliver a compressed result (directive 03.8, 5.1). The optimisation route
+        # is the tail-call channel (`hookSpecificOutput.tailToolCallRequest`), which is not wired here.
+        if modified_output is not None and replacement_purpose == "security":
             payload["decision"] = "deny"
             payload["reason"] = modified_output
         if notes:

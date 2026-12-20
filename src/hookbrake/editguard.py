@@ -12,11 +12,14 @@ _PATCH_PATH = re.compile(r"^\*\*\* (?:Update|Add|Delete) File: (.+?)\s*$", re.M)
 _MOVE_PATH = re.compile(r"^\*\*\* Move to: (.+?)\s*$", re.M)
 MAX_NOTICES = 3
 
+# Audit finding C18: the wording read as suspicion of any test edit, and adding a test is normal work on exactly the
+# tasks where tests are failing. It now says what it is (information), states the one pattern to avoid, and leaves the
+# judgement with the reader. Non-blocking and once per path, as before.
 NOTICE = (
-    "HookBrake notice: this patch edits {paths}, a test file or test helper. "
-    "If it is only there to make failing tests pass (shims, warning filters, changed fixtures), do not ship it. "
-    "Fix the code under test instead. If the remaining failures cannot be fixed without changing tests, "
-    "stop and report the failing test names and why."
+    "HookBrake information: this patch edits {paths}, a test file or test helper. Adding or extending tests is normal "
+    "work. The pattern worth avoiding is changing tests only to make a failing suite pass (shims, warning filters, "
+    "relaxed assertions); if the failures are real, fix the code under test, or stop and report the failing test names "
+    "and why."
 )
 
 
@@ -160,7 +163,8 @@ def log_fire(session_id: str, note: str, action: str = "") -> None:
                 else "test-client-shim" if "test-client internals" in note
                 else "monkeypatch" if "monkeypatches a library" in note else "warnings-filter")
         with open(path, "a", encoding="utf-8") as fh:
-            detail = re.sub(r"\s+", " ", note)[len("HookBrake notice: this patch "):][:110]
+            detail = re.sub(r"\s+", " ", note)
+            detail = re.sub(r"^HookBrake (?:notice|information): this patch ", "", detail)[:110]
             act = f" action={action}" if action else ""
             fh.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} session={session_id} kind={kind}{act} detail={detail}\n")
     except Exception:

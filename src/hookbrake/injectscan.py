@@ -11,7 +11,11 @@ import re
 from dataclasses import dataclass, field
 from typing import Dict, List
 
-MAX_SCAN_CHARS = 200_000
+# Scanned in windows with an overlap rather than truncated at a limit (audit finding C7). A rule that can only see
+# the first 200,000 characters of a 2 MB tool result is not a weaker check, it is a check with a known blind spot in
+# exactly the place bulk content hides. The overlap keeps a pattern that straddles a window edge from being missed.
+WINDOW_CHARS = 200_000
+WINDOW_OVERLAP = 1_024
 
 _RULES = [
     ("override-instructions", re.compile(
@@ -35,6 +39,8 @@ _INVISIBLE = re.compile("[\u200b\u200c\u200d\u2060\u2062\u2063\ufeff\u202a-\u202
 @dataclass
 class ScanResult:
     findings: Dict[str, int] = field(default_factory=dict)
+    chars_scanned: int = 0
+    coverage: str = "full"   # "full" or "truncated", stated rather than implied
 
     @property
     def flagged(self) -> bool:
@@ -44,17 +50,32 @@ class ScanResult:
         return ", ".join(f"{k} x{v}" for k, v in sorted(self.findings.items()))
 
 
+def _windows(text: str):
+    """Overlapping windows covering the whole text, so a pattern on a boundary is still seen."""
+    if len(text) <= WINDOW_CHARS:
+        yield text
+        return
+    step = WINDOW_CHARS - WINDOW_OVERLAP
+    start = 0
+    while start < len(text):
+        yield text[start:start + WINDOW_CHARS]
+        if start + WINDOW_CHARS >= len(text):
+            return
+        start += step
+
+
 def scan_text(text: str) -> ScanResult:
     res = ScanResult()
     if not text:
         return res
-    t = text[:MAX_SCAN_CHARS]
-    for rule_id, pat in _RULES:
-        n = len(pat.findall(t))
-        if n:
-            res.findings[rule_id] = n
-    if _INVISIBLE.search(t):
-        res.findings["invisible-characters"] = len(_INVISIBLE.findall(t))
+    res.chars_scanned = len(text)
+    for window in _windows(text):
+        for rule_id, pat in _RULES:
+            n = len(pat.findall(window))
+            if n:
+                res.findings[rule_id] = res.findings.get(rule_id, 0) + n
+        if _INVISIBLE.search(window):
+            res.findings["invisible-characters"] = res.findings.get("invisible-characters", 0) + len(_INVISIBLE.findall(window))
     return res
 
 

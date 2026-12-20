@@ -1,0 +1,286 @@
+   Compiling hookbrake v0.6.0 (/repo)
+warning: unused import `os`
+  --> src/mod_01.rs:3:5
+   |
+   | use std::os;   // warning 1
+   |
+
+  --> src/mod_02.rs:6:5
+   |
+   | use std::os;   // warning 2
+   |
+
+  --> src/mod_03.rs:9:5
+   |
+   | use std::os;   // warning 3
+   |
+
+  --> src/mod_04.rs:12:5
+   |
+   | use std::os;   // warning 4
+   |
+
+  --> src/mod_05.rs:15:5
+   |
+   | use std::os;   // warning 5
+   |
+
+  --> src/mod_06.rs:18:5
+   |
+   | use std::os;   // warning 6
+   |
+
+  --> src/mod_07.rs:21:5
+   |
+   | use std::os;   // warning 7
+   |
+
+  --> src/mod_08.rs:24:5
+   |
+   | use std::os;   // warning 8
+   |
+
+  --> src/mod_09.rs:27:5
+   |
+   | use std::os;   // warning 9
+   |
+
+  --> src/mod_10.rs:30:5
+   |
+   | use std::os;   // warning 10
+   |
+
+  --> src/mod_11.rs:33:5
+   |
+   | use std::os;   // warning 11
+   |
+
+  --> src/mod_12.rs:36:5
+   |
+   | use std::os;   // warning 12
+   |
+
+  --> src/mod_13.rs:39:5
+   |
+   | use std::os;   // warning 13
+   |
+
+  --> src/mod_14.rs:42:5
+   |
+   | use std::os;   // warning 14
+   |
+
+  --> src/mod_15.rs:45:5
+   |
+   | use std::os;   // warning 15
+   |
+
+  --> src/mod_16.rs:48:5
+   |
+   | use std::os;   // warning 16
+   |
+
+  --> src/mod_17.rs:51:5
+   |
+   | use std::os;   // warning 17
+   |
+
+  --> src/mod_18.rs:54:5
+   |
+   | use std::os;   // warning 18
+   |
+
+  --> src/mod_19.rs:57:5
+   |
+   | use std::os;   // warning 19
+   |
+
+  --> src/mod_20.rs:60:5
+   |
+   | use std::os;   // warning 20
+   |
+
+  --> src/mod_21.rs:63:5
+   |
+   | use std::os;   // warning 21
+   |
+
+  --> src/mod_22.rs:66:5
+   |
+   | use std::os;   // warning 22
+   |
+
+  --> src/mod_23.rs:69:5
+   |
+   | use std::os;   // warning 23
+   |
+
+  --> src/mod_24.rs:72:5
+   |
+   | use std::os;   // warning 24
+   |
+
+  --> src/mod_25.rs:75:5
+   |
+   | use std::os;   // warning 25
+   |
+
+  --> src/mod_26.rs:78:5
+   |
+   | use std::os;   // warning 26
+   |
+
+  --> src/mod_27.rs:81:5
+   |
+   | use std::os;   // warning 27
+   |
+
+  --> src/mod_28.rs:84:5
+   |
+   | use std::os;   // warning 28
+   |
+
+  --> src/mod_29.rs:87:5
+   |
+   | use std::os;   // warning 29
+   |
+
+  --> src/mod_30.rs:90:5
+   |
+   | use std::os;   // warning 30
+   |
+
+  --> src/mod_31.rs:93:5
+   |
+   | use std::os;   // warning 31
+   |
+
+  --> src/mod_32.rs:96:5
+   |
+   | use std::os;   // warning 32
+   |
+
+  --> src/mod_33.rs:99:5
+   |
+   | use std::os;   // warning 33
+   |
+
+  --> src/mod_34.rs:102:5
+   |
+   | use std::os;   // warning 34
+   |
+
+  --> src/mod_35.rs:105:5
+   |
+   | use std::os;   // warning 35
+   |
+
+  --> src/mod_36.rs:108:5
+   |
+   | use std::os;   // warning 36
+   |
+
+  --> src/mod_37.rs:111:5
+   |
+   | use std::os;   // warning 37
+   |
+
+  --> src/mod_38.rs:114:5
+   |
+   | use std::os;   // warning 38
+   |
+
+  --> src/mod_39.rs:117:5
+   |
+   | use std::os;   // warning 39
+   |
+
+  --> src/mod_40.rs:120:5
+   |
+   | use std::os;   // warning 40
+   |
+
+error[E0308]: mismatched types
+  --> src/engine.rs:212:19
+   |
+   |     let budget: u32 = compute(chars);
+   |
+
+warning: variable `tmp_1` is never read
+  --> src/engine.rs:301:9
+
+warning: variable `tmp_2` is never read
+  --> src/engine.rs:302:9
+
+warning: variable `tmp_3` is never read
+  --> src/engine.rs:303:9
+
+warning: variable `tmp_4` is never read
+  --> src/engine.rs:304:9
+
+warning: variable `tmp_5` is never read
+  --> src/engine.rs:305:9
+
+warning: variable `tmp_6` is never read
+  --> src/engine.rs:306:9
+
+warning: variable `tmp_7` is never read
+  --> src/engine.rs:307:9
+
+warning: variable `tmp_8` is never read
+  --> src/engine.rs:308:9
+
+warning: variable `tmp_9` is never read
+  --> src/engine.rs:309:9
+
+warning: variable `tmp_10` is never read
+  --> src/engine.rs:310:9
+
+warning: variable `tmp_11` is never read
+  --> src/engine.rs:311:9
+
+warning: variable `tmp_12` is never read
+  --> src/engine.rs:312:9
+
+warning: variable `tmp_13` is never read
+  --> src/engine.rs:313:9
+
+warning: variable `tmp_14` is never read
+  --> src/engine.rs:314:9
+
+warning: variable `tmp_15` is never read
+  --> src/engine.rs:315:9
+
+warning: variable `tmp_16` is never read
+  --> src/engine.rs:316:9
+
+warning: variable `tmp_17` is never read
+  --> src/engine.rs:317:9
+
+warning: variable `tmp_18` is never read
+  --> src/engine.rs:318:9
+
+warning: variable `tmp_19` is never read
+  --> src/engine.rs:319:9
+
+warning: variable `tmp_20` is never read
+  --> src/engine.rs:320:9
+
+warning: variable `tmp_21` is never read
+  --> src/engine.rs:321:9
+
+warning: variable `tmp_22` is never read
+  --> src/engine.rs:322:9
+
+warning: variable `tmp_23` is never read
+  --> src/engine.rs:323:9
+
+warning: variable `tmp_24` is never read
+  --> src/engine.rs:324:9
+
+error[E0432]: unresolved import `crate::retrieval::window`
+  --> src/engine.rs:8:5
+
+error: could not compile `hookbrake` due to 2 previous errors
+
+warning: build failed, waiting for other jobs to finish...

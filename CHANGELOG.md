@@ -1,5 +1,83 @@
 # Changelog
 
+## Unreleased (sixth directive, P01)
+
+Three corrections to what HookBrake claims and to what it prints. Read the first two before upgrading: they change
+what the hook does on Gemini and what a compacted output says.
+
+### A host that cannot deliver a replacement no longer gets credited for one
+The hook recorded the compaction's character saving on every host, including hosts where the adapter emits nothing the
+host can use, so `stats` credited bytes the model kept. The record is now written against what the model will
+actually see: `action` (`replace`, `passthrough`, `deny-for-security`), `channel` and `delivery`
+(`documented`, `unverified`, `none`, never `live`), and a payload the host ignores records a passthrough with a
+non-positive net. Codex and Antigravity already returned before the pipeline ran; they still do, and the test pins
+that they record nothing at all.
+
+### Gemini's deny is a security channel only
+Gemini CLI's AfterTool has no output-replacement field. Its documented `decision: deny` + reason route does replace
+what the model sees, but it reports the tool as failed, so using it to deliver a compressed result marks a successful
+command as failed. The sixth directive forbids that (03.8, 5.1). Compaction on Gemini is now a passthrough: the hook
+emits nothing and claims nothing. Redaction still uses the deny route, because a credential reaching the model is
+worse than a false failure mark, and the record says `action=deny-for-security` when it does. The optimisation route
+on that host is the tail-call channel (`hookSpecificOutput.tailToolCallRequest`), which is not wired here.
+
+### The recovery pointer defaults to a handle, not a filesystem path
+`recovery_pointer` now defaults to `"handle"`: a compacted output says `recover: hookbrake artifact <id>` instead of
+printing the artifact's absolute path into model context. The artifact is unchanged and still under the HookBrake home
+directory; only the pointer text changes. `hookbrake config set recovery_pointer path` restores the old text, and a
+repo-local `hookbrake.toml` may still tighten `path` to `handle` but not loosen it back. The pointer detector that
+feeds the `P(retrieval)` denominator now recognises both forms; before, a handle-mode session was silently dropped
+from it.
+
+### Experimental: a Grok Build adapter, disabled by default
+Grok Build is the engine behind Cursor's CLI, and `hookSpecificOutput.updatedToolOutput` written to `.grok/hooks` is
+the only replacement channel in this project a live model was ever seen to act on (14 Dec 2026: a 15,982-character
+MCP result came back as 5,372 and the model then read a path that appears only in the replacement's footer).
+`hookbrake install --grok` writes that hook, and the record marks its delivery `observed-live-once`. It is
+**prepared, not verified**: the file's schema and the pre-tool shape are assumed, and the observation cannot be
+repeated until the Cursor pool resets. It refuses to install unless `HOOKBRAKE_GROK_EXPERIMENTAL=1` is set, and
+says so when it does install.
+
+### The streaming wrapper keeps stderr on stderr
+`hookbrake wrap` in stream mode started the child with `stderr=subprocess.STDOUT`, so a command's diagnostics arrived
+on its stdout. The hold path already kept the two apart. Stream mode now gives the child two pipes and writes each
+stream to its own descriptor, with stderr redacted in place and never digested or held, so nothing is claimed for it.
+The `terminal-stream` entry in `execution.MERGED_HOSTS` is gone: a merge is only ever a named host contract, and this
+one no longer exists. A terminal still shows both streams, because the shell interleaves two descriptors.
+
+### The profit curve is recorded as unsupported
+`profit.py` carries 0.978 * exp(-0.64 X); an earlier report carries 0.975 * exp(-0.70 X). The counted rows that
+produced either are not in the repository, so neither can be reproduced. The module now says so in `FIT_PROVENANCE`,
+`profit_gate` stays off by default, and no admission or document may cite the curve as evidence.
+
+### A decision record, and a harness that refuses to compare an arm with itself
+Every hook decision now writes one typed record (`hookbrake/decision.py`) in the sixth directive's field set, with
+unknown values null and named in `unknown_fields`. The benchmark harness resolves each arm's settings, declares the
+one pair that still collapses (`diagnostic-engine` and `template-factoring`, both reaching the diagnostics path
+through `compact_shapes`), and refuses to report a ratio between two arms that resolve identically.
+
+### Template factoring gets a switch of its own
+`diagnostics.TEMPLATES_ENABLED` (and a `templates=` argument on `diagnostics.candidates`) separates the template
+mechanism from the shape gate it used to share. The benchmark harness turns it off for every arm that does not
+declare it, which is what makes `template-factoring` a different arm from `diagnostic-engine` rather than the same
+arm under two names. The product default is unchanged.
+
+### The recovery route now returns a window, not the whole log (register finding D1) — read this if you compact
+This is the one change in this batch you will notice. When a compacted output says "retrieve full output: hookbrake
+retrieve hb-...", that command used to print the entire stored log. It now prints a 20,000-character window and says
+how much more there is, so the model does not re-ingest the whole log through the recovery route - which is exactly the
+cost the compaction existed to avoid. Continue with `--offset` (exact, nothing skipped or repeated), narrow with
+`--limit`, and print everything with `--full`, which is the operator export. A window request above 200,000 characters
+is refused and points at `--full`, so a typo cannot become a 50 MB read. `--out` still writes the whole file, `--json`
+reports `chars`, `offset` and `next_offset`, and a cancelled read exits 130 instead of printing a traceback.
+
+### Evidence
+Full suite at this change: 1,566 passed, 5 skipped, 5,357 subtests (Python 3.10.12, Linux). Before/after measured with
+`HB_SRC=<tree>/src python3 tools/p01_measure.py`, which prints each host's post-tool response and the accounting row:
+before, Gemini delivered a 25,377-character replacement through `deny` and recorded 29,255 characters saved, and every
+model-visible note carried the artifact's absolute path; after, Gemini records a 0-character passthrough and no note
+carries a path. These are local characters and record fields, not provider tokens.
+
 ## 0.5.3 (2026-12-11)
 
 A behaviour fix, a feature switch that finally matches its documentation, and the page corrected against a full audit. Read the first section before upgrading: it changes what the hooks do with small outputs.

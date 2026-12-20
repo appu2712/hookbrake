@@ -7,6 +7,7 @@ already keeps, so no new storage is needed.
 
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass
 from typing import Optional
@@ -38,7 +39,18 @@ def _warn_or_deny(config: HookBrakeConfig, msg: str, over: bool, rule: str) -> C
     return CapResult(warn=f"[hookbrake:{rule}] {msg}", reason=rule)
 
 
+def _warn_at(limit: int) -> int:
+    """First call that gets the "nearly reached" notice: 80% rounded UP, so a 7-call cap warns at 6."""
+    return max(2, math.ceil(limit * WARN_FRACTION))
+
+
 def check_caps(event: HookEvent, store: Optional[StateStore], config: HookBrakeConfig) -> CapResult:
+    """Check every configured cap, then decide once.
+
+    All limits are evaluated before any notice is produced (audit finding C1): a "nearly reached" warning on
+    one cap must never mask a breached cap on another. A breach denies (unless warn-only); warnings are
+    collected into one bounded notice.
+    """
     if store is None or not caps_active(config):
         return CapResult()
     steps, first_ts, same = store.session_usage(
@@ -47,24 +59,33 @@ def check_caps(event: HookEvent, store: Optional[StateStore], config: HookBrakeC
     )
     # The call being checked is about to be step number steps + 1.
     nxt = steps + 1
+    breached = []
+    near = []
     if config.session_max_steps:
         limit = config.session_max_steps
         if nxt > limit:
-            return _warn_or_deny(config, f"Step cap reached: {steps} tool calls this session (cap {limit}).", True, "step-cap")
-        if nxt >= int(limit * WARN_FRACTION) and nxt > 1:
-            w = _warn_or_deny(config, f"Step cap nearly reached: call {nxt} of {limit}.", False, "step-cap-warn")
-            return w
+            breached.append(("step-cap", f"Step cap reached: {steps} tool calls this session (cap {limit})."))
+        elif nxt >= _warn_at(limit) and nxt > 1:
+            near.append(("step-cap-warn", f"Step cap nearly reached: call {nxt} of {limit}."))
     if config.session_max_minutes and first_ts:
         minutes = (time.time() - first_ts) / 60.0
         limit_m = config.session_max_minutes
         if minutes >= limit_m:
-            return _warn_or_deny(config, f"Time cap reached: session running {minutes:.0f} min (cap {limit_m}).", True, "time-cap")
-        if minutes >= limit_m * WARN_FRACTION:
-            return _warn_or_deny(config, f"Time cap nearly reached: {minutes:.0f} of {limit_m} min.", False, "time-cap-warn")
+            breached.append(("time-cap", f"Time cap reached: session running {minutes:.0f} min (cap {limit_m})."))
+        elif minutes >= limit_m * WARN_FRACTION:
+            near.append(("time-cap-warn", f"Time cap nearly reached: {minutes:.0f} of {limit_m} min."))
     if config.session_max_same_command and same is not None:
         limit_s = config.session_max_same_command
         if same + 1 > limit_s:
-            return _warn_or_deny(
-                config, f"Repeat cap reached: this exact call was already made {same} times this session (cap {limit_s}).", True, "repeat-cap"
+            breached.append(
+                ("repeat-cap", f"Repeat cap reached: this exact call was already made {same} times this session (cap {limit_s}).")
             )
+    if breached:
+        rule, msg = breached[0]
+        extra = "".join(f" [hookbrake:{r}] {m}" for r, m in breached[1:])
+        return _warn_or_deny(config, msg + extra, True, rule)
+    if near:
+        rule, msg = near[0]
+        extra = "".join(f" [hookbrake:{r}] {m}" for r, m in near[1:])
+        return _warn_or_deny(config, msg + extra, False, rule)
     return CapResult()

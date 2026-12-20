@@ -30,7 +30,9 @@ def run_feature(name: str, fn: Callable[[], T], default: T, store: Optional[Any]
         return fn()
     except Exception as exc:  # noqa: BLE001 - the whole point is that a feature bug cannot stop the command
         try:
-            sys.stderr.write(f"[hookbrake] feature '{name}' skipped after an internal error ({exc.__class__.__name__}: {exc}).\n")
+            # Only the class name is model-visible: an exception message can carry the very input the
+            # redactor is meant to hide (audit finding C6).
+            sys.stderr.write(f"[hookbrake] feature '{name}' skipped after an internal error ({exc.__class__.__name__}).\n")
         except Exception:
             pass
         if store is not None:

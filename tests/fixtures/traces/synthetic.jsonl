@@ -1,0 +1,15 @@
+{"ts": "2026-12-16T09:00:00", "command": "cd /repo && sed -n '1,40p' src/a.py"}
+{"ts": "2026-12-16T09:00:05", "command": "cd /repo && sed -n '1,40p' src/b.py"}
+{"ts": "2026-12-16T09:00:09", "command": "cd /repo && grep -n total src/c.py"}
+{"ts": "2026-12-16T09:00:20", "command": "cd /repo && sed -n '1,40p' src/a.py"}
+{"ts": "2026-12-16T09:00:30", "command": "cd /repo && python -m pytest -q"}
+{"ts": "2026-12-16T09:00:35", "command": "cd /repo && python -m pytest -q"}
+{"ts": "2026-12-16T09:00:40", "command": "cd /repo && python -m pytest -q"}
+{"ts": "2026-12-16T09:00:50", "command": "cd /repo && echo done > out.txt"}
+{"ts": "2026-12-16T09:01:00", "command": "cd /repo && sed -n '1,40p' src/a.py"}
+{"ts": "2026-12-16T09:01:10", "command": "which python3"}
+{"ts": "2026-12-16T09:01:20", "command": "which python3"}
+{"ts": "2026-12-16T09:01:30", "command": "cd /repo && python3 -c \"import os; os.remove('x')\""}
+{"ts": "2026-12-16T09:01:40", "command": "cd /repo && hookbrake artifact hb-0123456789ab"}
+{"ts": "2026-12-16T09:01:50", "command": "cd /repo && cat src/a.py"}
+{"ts": "2026-12-16T09:01:55", "command": "cd /repo && cat src/d.py"}

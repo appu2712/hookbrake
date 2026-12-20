@@ -37,7 +37,7 @@ class ArtifactSafety(unittest.TestCase):
                 d = tmp_path / "a"; d.mkdir(); victim = tmp_path / "victim.txt"; victim.write_text("VICTIM"); os.chmod(victim, 0o644)
                 os.symlink(victim, d / _name(text))
                 out, full = _run(kind, d)
-                self.assertEqual(victim.read_text(), "VICTIM"); self.assertEqual(stat.S_IMODE(os.stat(victim).st_mode), 0o644)
+                self.assertEqual(victim.read_text(encoding='utf-8'), "VICTIM"); self.assertEqual(stat.S_IMODE(os.stat(victim).st_mode), 0o644)
                 f = d / _name(text)
                 self.assertTrue(f.is_symlink(), "planted symlink must be left in place, not replaced")
                 self.assertIn("could not be saved", out)
@@ -62,7 +62,7 @@ class ArtifactSafety(unittest.TestCase):
                 text = DENSE if kind == "window" else LOG
                 d = tmp_path / "a"; d.mkdir(); (d / _name(text)).write_text("OLD PARTIAL")
                 out, full = _run(kind, d)
-                self.assertEqual((d / _name(text)).read_text(), "OLD PARTIAL")
+                self.assertEqual((d / _name(text)).read_text(encoding='utf-8'), "OLD PARTIAL")
                 self.assertIn("could not be saved", out)
 
     def test_unwritable_dir_does_not_raise_and_advertises_no_file(self):

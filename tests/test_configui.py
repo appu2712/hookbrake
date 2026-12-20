@@ -30,7 +30,7 @@ def test_set_replaces_existing_line(home):
     cfg = load_config()
     configui.set_value(cfg, "session_max_steps", 50)
     configui.set_value(cfg, "session_max_steps", 75)
-    text = (home / "config.toml").read_text()
+    text = (home / "config.toml").read_text(encoding='utf-8')
     assert text.count("session_max_steps") == 1
     assert load_config().session_max_steps == 75
 

@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from .compactor import compact_output
 from .config import HookBrakeConfig
 from .redactor import redact_secrets
+from .config import strict_redaction_enabled as _strict_redaction
 
 _WRITE_NAMES = {"write", "edit", "multiedit", "apply_patch", "replace", "replace_file_content", "write_file", "write_to_file"}
 
@@ -441,7 +442,7 @@ def _audit_single_file(path: Path, agent_hint: str, config: HookBrakeConfig, rep
             report.original_output_chars += len(out_txt)
 
             # Check secrets
-            red = redact_secrets(out_txt, strict=config.strict_policy)
+            red = redact_secrets(out_txt, strict=_strict_redaction(config))
             if red.count > 0:
                 report.secrets_exposed += red.count
                 for kind in red.types_found:

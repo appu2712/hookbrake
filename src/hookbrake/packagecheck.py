@@ -10,6 +10,8 @@ requirement files are all treated as "unknown" and let through. Results are cach
 
 from __future__ import annotations
 
+import os
+
 import json
 import re
 import shlex
@@ -152,6 +154,35 @@ def _save_cache(path: Path, cache: Dict[str, List[float]]) -> None:
         pass
 
 
+_INDEX_OPTS = ("-i", "--index-url", "--extra-index-url", "--registry", "--find-links", "-f")
+_INDEX_ENV = re.compile(r"^(?:PIP_INDEX_URL|PIP_EXTRA_INDEX_URL|npm_config_registry)=(.+)$")
+
+
+def private_index_sources(cmd: str) -> List[str]:
+    """Index, extra-index, registry or find-links values in the command (env assignments included).
+
+    A name resolved against one of these is not the public registry's to answer, so the check reports the
+    source as unverifiable instead of asking PyPI or npm about an internal package (audit finding C3).
+    """
+    out: List[str] = []
+    for seg in _split_segments(cmd):
+        try:
+            toks = shlex.split(seg, posix=True)
+        except ValueError:
+            continue
+        for i, tok in enumerate(toks):
+            name, sep, inline = tok.partition("=")
+            if name in _INDEX_OPTS:
+                val = inline if sep else (toks[i + 1] if i + 1 < len(toks) else "")
+                if val and not val.startswith("-"):
+                    out.append(f"{name} {val}")
+                continue
+            m = _INDEX_ENV.match(tok)
+            if m:
+                out.append(f"{tok.split('=')[0]} {m.group(1)}")
+    return out
+
+
 def find_unverifiable_installs(cmd: str) -> List[str]:
     """Install arguments pointing at a URL, VCS or file source, so no registry existence check is possible."""
     out: List[str] = []
@@ -180,7 +211,75 @@ def find_unverifiable_installs(cmd: str) -> List[str]:
                 continue
             if "://" in t or t.startswith(("git+", "file:", "github:")):
                 out.append(t)
+    for src in private_index_sources(cmd):
+        if src not in out:
+            out.append(src)
     return out[:MAX_NAMES]
+
+
+_PIP_CONF_KEYS = ("index-url", "extra-index-url")
+_NPM_CONF_KEY = re.compile(r"^(?:@[^:]+:)?registry\s*=\s*(\S+)\s*$")
+
+
+def _read_conf_keys(path: Path, pattern: "re.Pattern[str]") -> List[str]:
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    out: List[str] = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith(("#", ";")):
+            continue
+        m = pattern.match(line)
+        if m:
+            out.append(f"{path}: {m.group(0)}")
+    return out
+
+
+def configured_index_sources(cwd: Optional[str] = None) -> List[str]:
+    """Indexes configured in files rather than on the command line (audit finding C3, widened).
+
+    pip reads pip.conf (PIP_CONFIG_FILE, then the user file, then the site file) and npm reads .npmrc (project, then
+    user, then the npm_config_userconfig override), including scoped registries. A package installed under any of
+    those is not the public registry's to answer for, so the existence check must decline instead of asking PyPI or
+    npm about a name it cannot resolve. Precedence is reported in the order the tools read it, so a later entry
+    overriding an earlier one is visible rather than collapsed.
+    """
+    out: List[str] = []
+    home = Path(os.path.expanduser("~"))
+    pip_conf = os.environ.get("PIP_CONFIG_FILE")
+    candidates: List[Path] = []
+    if pip_conf:
+        candidates.append(Path(pip_conf))
+    xdg = os.environ.get("XDG_CONFIG_HOME") or str(home / ".config")
+    candidates += [home / ".pip" / "pip.conf", Path(xdg) / "pip" / "pip.conf", Path("/etc/pip.conf")]
+    # Windows: pip reads pip.ini under %APPDATA%\pip (and a site-wide one under %PROGRAMDATA%\pip). Without these a
+    # user whose private index is configured the way pip documents on Windows was treated as having no configured
+    # index, and the existence check went to the public registry for a name it cannot resolve - the exact failure the
+    # C3 finding was about, on the platform where the config path is different.
+    for env_name in ("APPDATA", "PROGRAMDATA"):
+        base = os.environ.get(env_name)
+        if base:
+            candidates.append(Path(base) / "pip" / "pip.ini")
+    pip_pattern = re.compile(r"^(?:%s)\s*=\s*(\S+)\s*$" % "|".join(_PIP_CONF_KEYS))
+    for path in candidates:
+        out.extend(_read_conf_keys(path, pip_pattern))
+    npm_conf = os.environ.get("npm_config_userconfig") or os.environ.get("NPM_CONFIG_USERCONFIG")
+    npm_paths: List[Path] = []
+    if cwd:
+        npm_paths.append(Path(cwd) / ".npmrc")
+    if npm_conf:
+        npm_paths.append(Path(npm_conf))
+    npm_paths.append(home / ".npmrc")
+    # npm's builtin config on Windows, next to the node install; the user file above is %USERPROFILE%\.npmrc, which
+    # expanduser("~") already covers there.
+    appdata = os.environ.get("APPDATA")
+    if appdata:
+        npm_paths.append(Path(appdata) / "npm" / "etc" / "npmrc")
+    for path in npm_paths:
+        out.extend(_read_conf_keys(path, _NPM_CONF_KEY))
+    return out
 
 
 def unverifiable_message(sources: List[str]) -> str:
@@ -189,7 +288,11 @@ def unverifiable_message(sources: List[str]) -> str:
             "). Review the source before installing.")
 
 
-def find_missing_packages(cmd: str, config: HookBrakeConfig) -> List[Tuple[str, str]]:
+def find_missing_packages(cmd: str, config: HookBrakeConfig, cwd: Optional[str] = None) -> List[Tuple[str, str]]:
+    if private_index_sources(cmd) or configured_index_sources(cwd):
+        # A private or alternate index answers for these names, not the public registry: no network lookup,
+        # and the caller reports the source as unverifiable.
+        return []
     targets = extract_install_targets(cmd)
     if not targets:
         return []

@@ -1,0 +1,4285 @@
+[
+  {
+    "id": 1000,
+    "number": 400,
+    "title": "slow query on large table (0)",
+    "state": "open",
+    "user": {
+      "login": "omar",
+      "id": 5034
+    },
+    "labels": [
+      {
+        "name": "needs-repro"
+      },
+      {
+        "name": "docs"
+      },
+      {
+        "name": "needs-repro"
+      }
+    ],
+    "assignee": {
+      "login": "mei"
+    },
+    "comments": 24,
+    "created_at": "2026-04-27T02:35:16Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 0\\ndetail line 0\\ndetail line 0\\ndetail line 0\\ndetail line 0\\ndetail line 0\\n",
+    "files": [
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 37,
+        "deletions": 2
+      }
+    ]
+  },
+  {
+    "id": 1001,
+    "number": 401,
+    "title": "memory grows on reload (1)",
+    "state": "open",
+    "user": {
+      "login": "nadia",
+      "id": 5061
+    },
+    "labels": [
+      {
+        "name": "performance"
+      },
+      {
+        "name": "regression"
+      },
+      {
+        "name": "docs"
+      }
+    ],
+    "assignee": {
+      "login": "ravi"
+    },
+    "comments": 16,
+    "created_at": "2026-01-23T18:12:16Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 1\\ndetail line 1\\ndetail line 1\\ndetail line 1\\ndetail line 1\\ndetail line 1\\n",
+    "files": [
+      {
+        "filename": "docs/usage.md",
+        "additions": 50,
+        "deletions": 9
+      },
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 57,
+        "deletions": 23
+      },
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 54,
+        "deletions": 35
+      }
+    ]
+  },
+  {
+    "id": 1002,
+    "number": 402,
+    "title": "memory grows on reload (2)",
+    "state": "open",
+    "user": {
+      "login": "tomas",
+      "id": 5023
+    },
+    "labels": [
+      {
+        "name": "bug"
+      },
+      {
+        "name": "regression"
+      }
+    ],
+    "assignee": {
+      "login": "ravi"
+    },
+    "comments": 21,
+    "created_at": "2026-08-22T22:04:09Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 2\\ndetail line 2\\ndetail line 2\\ndetail line 2\\ndetail line 2\\ndetail line 2\\n",
+    "files": [
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 35,
+        "deletions": 3
+      },
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 12,
+        "deletions": 31
+      },
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 60,
+        "deletions": 2
+      }
+    ]
+  },
+  {
+    "id": 1003,
+    "number": 403,
+    "title": "lost update under load (3)",
+    "state": "open",
+    "user": {
+      "login": "dana",
+      "id": 5052
+    },
+    "labels": [
+      {
+        "name": "needs-repro"
+      },
+      {
+        "name": "docs"
+      },
+      {
+        "name": "docs"
+      }
+    ],
+    "assignee": null,
+    "comments": 9,
+    "created_at": "2026-06-07T09:05:39Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 3\\ndetail line 3\\ndetail line 3\\ndetail line 3\\ndetail line 3\\ndetail line 3\\n",
+    "files": [
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 82,
+        "deletions": 18
+      },
+      {
+        "filename": "src/app/models.py",
+        "additions": 87,
+        "deletions": 33
+      }
+    ]
+  },
+  {
+    "id": 1004,
+    "number": 404,
+    "title": "unicode mangled in export (4)",
+    "state": "closed",
+    "user": {
+      "login": "sam",
+      "id": 5095
+    },
+    "labels": [
+      {
+        "name": "bug"
+      },
+      {
+        "name": "performance"
+      },
+      {
+        "name": "regression"
+      }
+    ],
+    "assignee": {
+      "login": "nadia"
+    },
+    "comments": 20,
+    "created_at": "2026-01-22T06:13:59Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 4\\ndetail line 4\\ndetail line 4\\ndetail line 4\\ndetail line 4\\ndetail line 4\\n",
+    "files": [
+      {
+        "filename": "src/app/models.py",
+        "additions": 61,
+        "deletions": 36
+      },
+      {
+        "filename": "src/app/models.py",
+        "additions": 50,
+        "deletions": 21
+      },
+      {
+        "filename": "docs/usage.md",
+        "additions": 13,
+        "deletions": 5
+      }
+    ]
+  },
+  {
+    "id": 1005,
+    "number": 405,
+    "title": "lost update under load (5)",
+    "state": "open",
+    "user": {
+      "login": "sam",
+      "id": 5003
+    },
+    "labels": [
+      {
+        "name": "docs"
+      },
+      {
+        "name": "performance"
+      }
+    ],
+    "assignee": {
+      "login": "nadia"
+    },
+    "comments": 23,
+    "created_at": "2026-11-16T16:22:12Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 5\\ndetail line 5\\ndetail line 5\\ndetail line 5\\ndetail line 5\\ndetail line 5\\n",
+    "files": [
+      {
+        "filename": "docs/usage.md",
+        "additions": 2,
+        "deletions": 5
+      },
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 78,
+        "deletions": 11
+      }
+    ]
+  },
+  {
+    "id": 1006,
+    "number": 406,
+    "title": "flaky retry after timeout (6)",
+    "state": "open",
+    "user": {
+      "login": "dana",
+      "id": 5034
+    },
+    "labels": [
+      {
+        "name": "regression"
+      },
+      {
+        "name": "performance"
+      }
+    ],
+    "assignee": null,
+    "comments": 14,
+    "created_at": "2026-09-22T11:31:54Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 6\\ndetail line 6\\ndetail line 6\\ndetail line 6\\ndetail line 6\\ndetail line 6\\n",
+    "files": [
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 29,
+        "deletions": 32
+      }
+    ]
+  },
+  {
+    "id": 1007,
+    "number": 407,
+    "title": "slow query on large table (7)",
+    "state": "open",
+    "user": {
+      "login": "ravi",
+      "id": 5072
+    },
+    "labels": [
+      {
+        "name": "performance"
+      },
+      {
+        "name": "docs"
+      },
+      {
+        "name": "bug"
+      }
+    ],
+    "assignee": null,
+    "comments": 2,
+    "created_at": "2026-12-27T10:22:24Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 7\\ndetail line 7\\ndetail line 7\\ndetail line 7\\ndetail line 7\\ndetail line 7\\n",
+    "files": [
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 50,
+        "deletions": 32
+      },
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 57,
+        "deletions": 12
+      }
+    ]
+  },
+  {
+    "id": 1008,
+    "number": 408,
+    "title": "memory grows on reload (8)",
+    "state": "open",
+    "user": {
+      "login": "sam",
+      "id": 5021
+    },
+    "labels": [
+      {
+        "name": "needs-repro"
+      }
+    ],
+    "assignee": null,
+    "comments": 29,
+    "created_at": "2026-10-06T05:04:05Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 8\\ndetail line 8\\ndetail line 8\\ndetail line 8\\ndetail line 8\\ndetail line 8\\n",
+    "files": [
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 73,
+        "deletions": 28
+      }
+    ]
+  },
+  {
+    "id": 1009,
+    "number": 409,
+    "title": "slow query on large table (9)",
+    "state": "open",
+    "user": {
+      "login": "priya",
+      "id": 5058
+    },
+    "labels": [
+      {
+        "name": "bug"
+      },
+      {
+        "name": "needs-repro"
+      }
+    ],
+    "assignee": null,
+    "comments": 11,
+    "created_at": "2026-09-25T21:14:20Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 9\\ndetail line 9\\ndetail line 9\\ndetail line 9\\ndetail line 9\\ndetail line 9\\n",
+    "files": [
+      {
+        "filename": "docs/usage.md",
+        "additions": 59,
+        "deletions": 35
+      }
+    ]
+  },
+  {
+    "id": 1010,
+    "number": 410,
+    "title": "memory grows on reload (10)",
+    "state": "open",
+    "user": {
+      "login": "nadia",
+      "id": 5075
+    },
+    "labels": [
+      {
+        "name": "regression"
+      },
+      {
+        "name": "needs-repro"
+      }
+    ],
+    "assignee": null,
+    "comments": 21,
+    "created_at": "2026-11-21T20:09:53Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 10\\ndetail line 10\\ndetail line 10\\ndetail line 10\\ndetail line 10\\ndetail line 10\\n",
+    "files": [
+      {
+        "filename": "docs/usage.md",
+        "additions": 13,
+        "deletions": 8
+      }
+    ]
+  },
+  {
+    "id": 1011,
+    "number": 411,
+    "title": "typo in help text (11)",
+    "state": "closed",
+    "user": {
+      "login": "nadia",
+      "id": 5030
+    },
+    "labels": [
+      {
+        "name": "bug"
+      }
+    ],
+    "assignee": {
+      "login": "omar"
+    },
+    "comments": 25,
+    "created_at": "2026-06-13T04:59:04Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 11\\ndetail line 11\\ndetail line 11\\ndetail line 11\\ndetail line 11\\ndetail line 11\\n",
+    "files": [
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 76,
+        "deletions": 39
+      },
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 13,
+        "deletions": 34
+      }
+    ]
+  },
+  {
+    "id": 1012,
+    "number": 412,
+    "title": "lost update under load (12)",
+    "state": "open",
+    "user": {
+      "login": "mei",
+      "id": 5035
+    },
+    "labels": [
+      {
+        "name": "needs-repro"
+      }
+    ],
+    "assignee": {
+      "login": "ravi"
+    },
+    "comments": 25,
+    "created_at": "2026-11-18T22:55:59Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 12\\ndetail line 12\\ndetail line 12\\ndetail line 12\\ndetail line 12\\ndetail line 12\\n",
+    "files": [
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 55,
+        "deletions": 3
+      },
+      {
+        "filename": "src/app/models.py",
+        "additions": 31,
+        "deletions": 12
+      },
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 60,
+        "deletions": 30
+      }
+    ]
+  },
+  {
+    "id": 1013,
+    "number": 413,
+    "title": "flaky retry after timeout (13)",
+    "state": "open",
+    "user": {
+      "login": "priya",
+      "id": 5018
+    },
+    "labels": [
+      {
+        "name": "performance"
+      },
+      {
+        "name": "performance"
+      },
+      {
+        "name": "needs-repro"
+      }
+    ],
+    "assignee": {
+      "login": "omar"
+    },
+    "comments": 29,
+    "created_at": "2026-03-21T00:20:07Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 13\\ndetail line 13\\ndetail line 13\\ndetail line 13\\ndetail line 13\\ndetail line 13\\n",
+    "files": [
+      {
+        "filename": "src/app/models.py",
+        "additions": 27,
+        "deletions": 12
+      }
+    ]
+  },
+  {
+    "id": 1014,
+    "number": 414,
+    "title": "unicode mangled in export (14)",
+    "state": "open",
+    "user": {
+      "login": "sam",
+      "id": 5069
+    },
+    "labels": [
+      {
+        "name": "bug"
+      },
+      {
+        "name": "performance"
+      }
+    ],
+    "assignee": {
+      "login": "priya"
+    },
+    "comments": 28,
+    "created_at": "2026-01-08T08:28:52Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 14\\ndetail line 14\\ndetail line 14\\ndetail line 14\\ndetail line 14\\ndetail line 14\\n",
+    "files": [
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 78,
+        "deletions": 19
+      },
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 48,
+        "deletions": 17
+      }
+    ]
+  },
+  {
+    "id": 1015,
+    "number": 415,
+    "title": "crash on empty input (15)",
+    "state": "open",
+    "user": {
+      "login": "dana",
+      "id": 5077
+    },
+    "labels": [
+      {
+        "name": "needs-repro"
+      },
+      {
+        "name": "needs-repro"
+      }
+    ],
+    "assignee": null,
+    "comments": 1,
+    "created_at": "2026-03-17T03:26:21Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 15\\ndetail line 15\\ndetail line 15\\ndetail line 15\\ndetail line 15\\ndetail line 15\\n",
+    "files": [
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 67,
+        "deletions": 1
+      }
+    ]
+  },
+  {
+    "id": 1016,
+    "number": 416,
+    "title": "memory grows on reload (16)",
+    "state": "closed",
+    "user": {
+      "login": "mei",
+      "id": 5059
+    },
+    "labels": [
+      {
+        "name": "bug"
+      },
+      {
+        "name": "docs"
+      }
+    ],
+    "assignee": {
+      "login": "priya"
+    },
+    "comments": 12,
+    "created_at": "2026-06-24T19:15:56Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 16\\ndetail line 16\\ndetail line 16\\ndetail line 16\\ndetail line 16\\ndetail line 16\\n",
+    "files": [
+      {
+        "filename": "docs/usage.md",
+        "additions": 48,
+        "deletions": 22
+      },
+      {
+        "filename": "src/app/models.py",
+        "additions": 17,
+        "deletions": 27
+      },
+      {
+        "filename": "docs/usage.md",
+        "additions": 85,
+        "deletions": 37
+      }
+    ]
+  },
+  {
+    "id": 1017,
+    "number": 417,
+    "title": "memory grows on reload (17)",
+    "state": "open",
+    "user": {
+      "login": "dana",
+      "id": 5079
+    },
+    "labels": [
+      {
+        "name": "performance"
+      },
+      {
+        "name": "regression"
+      }
+    ],
+    "assignee": null,
+    "comments": 24,
+    "created_at": "2026-09-10T13:05:50Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 17\\ndetail line 17\\ndetail line 17\\ndetail line 17\\ndetail line 17\\ndetail line 17\\n",
+    "files": [
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 60,
+        "deletions": 19
+      },
+      {
+        "filename": "src/app/models.py",
+        "additions": 7,
+        "deletions": 4
+      }
+    ]
+  },
+  {
+    "id": 1018,
+    "number": 418,
+    "title": "slow query on large table (18)",
+    "state": "closed",
+    "user": {
+      "login": "ravi",
+      "id": 5024
+    },
+    "labels": [
+      {
+        "name": "regression"
+      }
+    ],
+    "assignee": null,
+    "comments": 2,
+    "created_at": "2026-01-22T14:26:57Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 18\\ndetail line 18\\ndetail line 18\\ndetail line 18\\ndetail line 18\\ndetail line 18\\n",
+    "files": [
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 8,
+        "deletions": 39
+      },
+      {
+        "filename": "src/app/models.py",
+        "additions": 64,
+        "deletions": 16
+      },
+      {
+        "filename": "docs/usage.md",
+        "additions": 70,
+        "deletions": 26
+      }
+    ]
+  },
+  {
+    "id": 1019,
+    "number": 419,
+    "title": "memory grows on reload (19)",
+    "state": "open",
+    "user": {
+      "login": "mei",
+      "id": 5048
+    },
+    "labels": [
+      {
+        "name": "regression"
+      },
+      {
+        "name": "needs-repro"
+      }
+    ],
+    "assignee": null,
+    "comments": 5,
+    "created_at": "2026-06-24T02:03:44Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 19\\ndetail line 19\\ndetail line 19\\ndetail line 19\\ndetail line 19\\ndetail line 19\\n",
+    "files": [
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 72,
+        "deletions": 29
+      },
+      {
+        "filename": "src/app/models.py",
+        "additions": 51,
+        "deletions": 24
+      }
+    ]
+  },
+  {
+    "id": 1020,
+    "number": 420,
+    "title": "crash on empty input (20)",
+    "state": "open",
+    "user": {
+      "login": "sam",
+      "id": 5044
+    },
+    "labels": [
+      {
+        "name": "needs-repro"
+      },
+      {
+        "name": "bug"
+      },
+      {
+        "name": "needs-repro"
+      }
+    ],
+    "assignee": {
+      "login": "tomas"
+    },
+    "comments": 22,
+    "created_at": "2026-07-02T19:17:17Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 20\\ndetail line 20\\ndetail line 20\\ndetail line 20\\ndetail line 20\\ndetail line 20\\n",
+    "files": [
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 67,
+        "deletions": 26
+      }
+    ]
+  },
+  {
+    "id": 1021,
+    "number": 421,
+    "title": "slow query on large table (21)",
+    "state": "closed",
+    "user": {
+      "login": "mei",
+      "id": 5032
+    },
+    "labels": [
+      {
+        "name": "performance"
+      },
+      {
+        "name": "bug"
+      }
+    ],
+    "assignee": {
+      "login": "omar"
+    },
+    "comments": 27,
+    "created_at": "2026-06-24T13:50:24Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 21\\ndetail line 21\\ndetail line 21\\ndetail line 21\\ndetail line 21\\ndetail line 21\\n",
+    "files": [
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 89,
+        "deletions": 13
+      },
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 5,
+        "deletions": 8
+      }
+    ]
+  },
+  {
+    "id": 1022,
+    "number": 422,
+    "title": "slow query on large table (22)",
+    "state": "closed",
+    "user": {
+      "login": "nadia",
+      "id": 5030
+    },
+    "labels": [
+      {
+        "name": "bug"
+      },
+      {
+        "name": "regression"
+      },
+      {
+        "name": "performance"
+      }
+    ],
+    "assignee": {
+      "login": "ravi"
+    },
+    "comments": 3,
+    "created_at": "2026-03-20T02:08:52Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 22\\ndetail line 22\\ndetail line 22\\ndetail line 22\\ndetail line 22\\ndetail line 22\\n",
+    "files": [
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 78,
+        "deletions": 28
+      },
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 70,
+        "deletions": 11
+      }
+    ]
+  },
+  {
+    "id": 1023,
+    "number": 423,
+    "title": "crash on empty input (23)",
+    "state": "open",
+    "user": {
+      "login": "dana",
+      "id": 5078
+    },
+    "labels": [
+      {
+        "name": "needs-repro"
+      },
+      {
+        "name": "bug"
+      },
+      {
+        "name": "needs-repro"
+      }
+    ],
+    "assignee": null,
+    "comments": 9,
+    "created_at": "2026-01-18T07:21:20Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 23\\ndetail line 23\\ndetail line 23\\ndetail line 23\\ndetail line 23\\ndetail line 23\\n",
+    "files": [
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 70,
+        "deletions": 17
+      }
+    ]
+  },
+  {
+    "id": 1024,
+    "number": 424,
+    "title": "typo in help text (24)",
+    "state": "closed",
+    "user": {
+      "login": "nadia",
+      "id": 5012
+    },
+    "labels": [
+      {
+        "name": "bug"
+      },
+      {
+        "name": "performance"
+      },
+      {
+        "name": "performance"
+      }
+    ],
+    "assignee": {
+      "login": "sam"
+    },
+    "comments": 28,
+    "created_at": "2026-07-18T01:40:15Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 24\\ndetail line 24\\ndetail line 24\\ndetail line 24\\ndetail line 24\\ndetail line 24\\n",
+    "files": [
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 58,
+        "deletions": 7
+      },
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 66,
+        "deletions": 22
+      }
+    ]
+  },
+  {
+    "id": 1025,
+    "number": 425,
+    "title": "wrong total in report (25)",
+    "state": "open",
+    "user": {
+      "login": "priya",
+      "id": 5085
+    },
+    "labels": [
+      {
+        "name": "regression"
+      },
+      {
+        "name": "performance"
+      }
+    ],
+    "assignee": {
+      "login": "sam"
+    },
+    "comments": 11,
+    "created_at": "2026-03-09T23:41:53Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 25\\ndetail line 25\\ndetail line 25\\ndetail line 25\\ndetail line 25\\ndetail line 25\\n",
+    "files": [
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 32,
+        "deletions": 2
+      },
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 43,
+        "deletions": 24
+      },
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 6,
+        "deletions": 16
+      }
+    ]
+  },
+  {
+    "id": 1026,
+    "number": 426,
+    "title": "lost update under load (26)",
+    "state": "open",
+    "user": {
+      "login": "nadia",
+      "id": 5074
+    },
+    "labels": [
+      {
+        "name": "regression"
+      },
+      {
+        "name": "regression"
+      },
+      {
+        "name": "docs"
+      }
+    ],
+    "assignee": null,
+    "comments": 23,
+    "created_at": "2026-06-14T21:13:16Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 26\\ndetail line 26\\ndetail line 26\\ndetail line 26\\ndetail line 26\\ndetail line 26\\n",
+    "files": [
+      {
+        "filename": "docs/usage.md",
+        "additions": 10,
+        "deletions": 11
+      },
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 20,
+        "deletions": 23
+      },
+      {
+        "filename": "docs/usage.md",
+        "additions": 28,
+        "deletions": 4
+      }
+    ]
+  },
+  {
+    "id": 1027,
+    "number": 427,
+    "title": "slow query on large table (27)",
+    "state": "closed",
+    "user": {
+      "login": "tomas",
+      "id": 5026
+    },
+    "labels": [
+      {
+        "name": "docs"
+      },
+      {
+        "name": "performance"
+      }
+    ],
+    "assignee": {
+      "login": "mei"
+    },
+    "comments": 5,
+    "created_at": "2026-03-23T13:25:49Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 27\\ndetail line 27\\ndetail line 27\\ndetail line 27\\ndetail line 27\\ndetail line 27\\n",
+    "files": [
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 16,
+        "deletions": 17
+      }
+    ]
+  },
+  {
+    "id": 1028,
+    "number": 428,
+    "title": "memory grows on reload (28)",
+    "state": "closed",
+    "user": {
+      "login": "nadia",
+      "id": 5032
+    },
+    "labels": [
+      {
+        "name": "performance"
+      }
+    ],
+    "assignee": {
+      "login": "priya"
+    },
+    "comments": 24,
+    "created_at": "2026-05-11T12:25:59Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 28\\ndetail line 28\\ndetail line 28\\ndetail line 28\\ndetail line 28\\ndetail line 28\\n",
+    "files": [
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 76,
+        "deletions": 24
+      },
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 74,
+        "deletions": 26
+      },
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 28,
+        "deletions": 27
+      }
+    ]
+  },
+  {
+    "id": 1029,
+    "number": 429,
+    "title": "lost update under load (29)",
+    "state": "closed",
+    "user": {
+      "login": "dana",
+      "id": 5073
+    },
+    "labels": [
+      {
+        "name": "bug"
+      }
+    ],
+    "assignee": {
+      "login": "mei"
+    },
+    "comments": 12,
+    "created_at": "2026-07-02T04:19:22Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 29\\ndetail line 29\\ndetail line 29\\ndetail line 29\\ndetail line 29\\ndetail line 29\\n",
+    "files": [
+      {
+        "filename": "docs/usage.md",
+        "additions": 54,
+        "deletions": 12
+      },
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 80,
+        "deletions": 0
+      },
+      {
+        "filename": "docs/usage.md",
+        "additions": 45,
+        "deletions": 34
+      }
+    ]
+  },
+  {
+    "id": 1030,
+    "number": 430,
+    "title": "slow query on large table (30)",
+    "state": "closed",
+    "user": {
+      "login": "dana",
+      "id": 5033
+    },
+    "labels": [
+      {
+        "name": "bug"
+      }
+    ],
+    "assignee": {
+      "login": "mei"
+    },
+    "comments": 23,
+    "created_at": "2026-11-03T12:52:36Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 30\\ndetail line 30\\ndetail line 30\\ndetail line 30\\ndetail line 30\\ndetail line 30\\n",
+    "files": [
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 76,
+        "deletions": 28
+      },
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 43,
+        "deletions": 20
+      }
+    ]
+  },
+  {
+    "id": 1031,
+    "number": 431,
+    "title": "wrong total in report (31)",
+    "state": "closed",
+    "user": {
+      "login": "tomas",
+      "id": 5071
+    },
+    "labels": [
+      {
+        "name": "needs-repro"
+      },
+      {
+        "name": "docs"
+      }
+    ],
+    "assignee": {
+      "login": "omar"
+    },
+    "comments": 2,
+    "created_at": "2026-07-03T09:00:59Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 31\\ndetail line 31\\ndetail line 31\\ndetail line 31\\ndetail line 31\\ndetail line 31\\n",
+    "files": [
+      {
+        "filename": "docs/usage.md",
+        "additions": 40,
+        "deletions": 21
+      },
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 14,
+        "deletions": 33
+      },
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 23,
+        "deletions": 31
+      }
+    ]
+  },
+  {
+    "id": 1032,
+    "number": 432,
+    "title": "flaky retry after timeout (32)",
+    "state": "closed",
+    "user": {
+      "login": "ravi",
+      "id": 5096
+    },
+    "labels": [
+      {
+        "name": "bug"
+      },
+      {
+        "name": "docs"
+      },
+      {
+        "name": "docs"
+      }
+    ],
+    "assignee": null,
+    "comments": 22,
+    "created_at": "2026-11-10T15:14:39Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 32\\ndetail line 32\\ndetail line 32\\ndetail line 32\\ndetail line 32\\ndetail line 32\\n",
+    "files": [
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 53,
+        "deletions": 15
+      },
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 14,
+        "deletions": 28
+      }
+    ]
+  },
+  {
+    "id": 1033,
+    "number": 433,
+    "title": "wrong total in report (33)",
+    "state": "open",
+    "user": {
+      "login": "sam",
+      "id": 5038
+    },
+    "labels": [
+      {
+        "name": "needs-repro"
+      },
+      {
+        "name": "needs-repro"
+      }
+    ],
+    "assignee": null,
+    "comments": 4,
+    "created_at": "2026-02-26T21:07:54Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 33\\ndetail line 33\\ndetail line 33\\ndetail line 33\\ndetail line 33\\ndetail line 33\\n",
+    "files": [
+      {
+        "filename": "src/app/models.py",
+        "additions": 82,
+        "deletions": 11
+      },
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 76,
+        "deletions": 24
+      },
+      {
+        "filename": "src/app/models.py",
+        "additions": 7,
+        "deletions": 26
+      }
+    ]
+  },
+  {
+    "id": 1034,
+    "number": 434,
+    "title": "lost update under load (34)",
+    "state": "open",
+    "user": {
+      "login": "mei",
+      "id": 5072
+    },
+    "labels": [
+      {
+        "name": "needs-repro"
+      },
+      {
+        "name": "regression"
+      }
+    ],
+    "assignee": null,
+    "comments": 8,
+    "created_at": "2026-07-05T05:24:22Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 34\\ndetail line 34\\ndetail line 34\\ndetail line 34\\ndetail line 34\\ndetail line 34\\n",
+    "files": [
+      {
+        "filename": "docs/usage.md",
+        "additions": 63,
+        "deletions": 0
+      }
+    ]
+  },
+  {
+    "id": 1035,
+    "number": 435,
+    "title": "lost update under load (35)",
+    "state": "open",
+    "user": {
+      "login": "mei",
+      "id": 5086
+    },
+    "labels": [
+      {
+        "name": "performance"
+      },
+      {
+        "name": "performance"
+      },
+      {
+        "name": "performance"
+      }
+    ],
+    "assignee": {
+      "login": "sam"
+    },
+    "comments": 23,
+    "created_at": "2026-04-12T00:41:27Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 35\\ndetail line 35\\ndetail line 35\\ndetail line 35\\ndetail line 35\\ndetail line 35\\n",
+    "files": [
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 74,
+        "deletions": 36
+      }
+    ]
+  },
+  {
+    "id": 1036,
+    "number": 436,
+    "title": "lost update under load (36)",
+    "state": "open",
+    "user": {
+      "login": "sam",
+      "id": 5005
+    },
+    "labels": [
+      {
+        "name": "docs"
+      },
+      {
+        "name": "regression"
+      },
+      {
+        "name": "needs-repro"
+      }
+    ],
+    "assignee": null,
+    "comments": 10,
+    "created_at": "2026-11-20T23:33:11Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 36\\ndetail line 36\\ndetail line 36\\ndetail line 36\\ndetail line 36\\ndetail line 36\\n",
+    "files": [
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 63,
+        "deletions": 7
+      },
+      {
+        "filename": "src/app/models.py",
+        "additions": 20,
+        "deletions": 28
+      },
+      {
+        "filename": "src/app/models.py",
+        "additions": 26,
+        "deletions": 4
+      }
+    ]
+  },
+  {
+    "id": 1037,
+    "number": 437,
+    "title": "memory grows on reload (37)",
+    "state": "open",
+    "user": {
+      "login": "priya",
+      "id": 5037
+    },
+    "labels": [
+      {
+        "name": "regression"
+      }
+    ],
+    "assignee": {
+      "login": "ravi"
+    },
+    "comments": 0,
+    "created_at": "2026-06-10T09:22:13Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 37\\ndetail line 37\\ndetail line 37\\ndetail line 37\\ndetail line 37\\ndetail line 37\\n",
+    "files": [
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 48,
+        "deletions": 4
+      },
+      {
+        "filename": "docs/usage.md",
+        "additions": 79,
+        "deletions": 26
+      },
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 38,
+        "deletions": 0
+      }
+    ]
+  },
+  {
+    "id": 1038,
+    "number": 438,
+    "title": "crash on empty input (38)",
+    "state": "closed",
+    "user": {
+      "login": "dana",
+      "id": 5083
+    },
+    "labels": [
+      {
+        "name": "bug"
+      }
+    ],
+    "assignee": {
+      "login": "mei"
+    },
+    "comments": 25,
+    "created_at": "2026-09-15T00:09:11Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 38\\ndetail line 38\\ndetail line 38\\ndetail line 38\\ndetail line 38\\ndetail line 38\\n",
+    "files": [
+      {
+        "filename": "docs/usage.md",
+        "additions": 31,
+        "deletions": 24
+      }
+    ]
+  },
+  {
+    "id": 1039,
+    "number": 439,
+    "title": "memory grows on reload (39)",
+    "state": "closed",
+    "user": {
+      "login": "omar",
+      "id": 5087
+    },
+    "labels": [
+      {
+        "name": "docs"
+      }
+    ],
+    "assignee": {
+      "login": "sam"
+    },
+    "comments": 5,
+    "created_at": "2026-07-17T16:43:21Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 39\\ndetail line 39\\ndetail line 39\\ndetail line 39\\ndetail line 39\\ndetail line 39\\n",
+    "files": [
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 57,
+        "deletions": 3
+      }
+    ]
+  },
+  {
+    "id": 1040,
+    "number": 440,
+    "title": "unicode mangled in export (40)",
+    "state": "closed",
+    "user": {
+      "login": "omar",
+      "id": 5079
+    },
+    "labels": [
+      {
+        "name": "bug"
+      }
+    ],
+    "assignee": {
+      "login": "tomas"
+    },
+    "comments": 12,
+    "created_at": "2026-09-17T23:52:31Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 40\\ndetail line 40\\ndetail line 40\\ndetail line 40\\ndetail line 40\\ndetail line 40\\n",
+    "files": [
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 88,
+        "deletions": 29
+      }
+    ]
+  },
+  {
+    "id": 1041,
+    "number": 441,
+    "title": "crash on empty input (41)",
+    "state": "open",
+    "user": {
+      "login": "priya",
+      "id": 5006
+    },
+    "labels": [
+      {
+        "name": "regression"
+      }
+    ],
+    "assignee": {
+      "login": "dana"
+    },
+    "comments": 15,
+    "created_at": "2026-11-10T19:46:02Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 41\\ndetail line 41\\ndetail line 41\\ndetail line 41\\ndetail line 41\\ndetail line 41\\n",
+    "files": [
+      {
+        "filename": "docs/usage.md",
+        "additions": 7,
+        "deletions": 23
+      },
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 42,
+        "deletions": 17
+      }
+    ]
+  },
+  {
+    "id": 1042,
+    "number": 442,
+    "title": "crash on empty input (42)",
+    "state": "open",
+    "user": {
+      "login": "tomas",
+      "id": 5016
+    },
+    "labels": [
+      {
+        "name": "performance"
+      },
+      {
+        "name": "performance"
+      },
+      {
+        "name": "docs"
+      }
+    ],
+    "assignee": {
+      "login": "priya"
+    },
+    "comments": 3,
+    "created_at": "2026-06-25T23:23:04Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 42\\ndetail line 42\\ndetail line 42\\ndetail line 42\\ndetail line 42\\ndetail line 42\\n",
+    "files": [
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 37,
+        "deletions": 14
+      },
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 57,
+        "deletions": 24
+      },
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 10,
+        "deletions": 30
+      }
+    ]
+  },
+  {
+    "id": 1043,
+    "number": 443,
+    "title": "typo in help text (43)",
+    "state": "open",
+    "user": {
+      "login": "sam",
+      "id": 5044
+    },
+    "labels": [
+      {
+        "name": "needs-repro"
+      },
+      {
+        "name": "docs"
+      }
+    ],
+    "assignee": {
+      "login": "ravi"
+    },
+    "comments": 22,
+    "created_at": "2026-07-11T01:23:00Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 43\\ndetail line 43\\ndetail line 43\\ndetail line 43\\ndetail line 43\\ndetail line 43\\n",
+    "files": [
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 65,
+        "deletions": 19
+      },
+      {
+        "filename": "src/app/models.py",
+        "additions": 19,
+        "deletions": 34
+      },
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 87,
+        "deletions": 24
+      }
+    ]
+  },
+  {
+    "id": 1044,
+    "number": 444,
+    "title": "wrong total in report (44)",
+    "state": "open",
+    "user": {
+      "login": "nadia",
+      "id": 5084
+    },
+    "labels": [
+      {
+        "name": "bug"
+      },
+      {
+        "name": "needs-repro"
+      }
+    ],
+    "assignee": {
+      "login": "omar"
+    },
+    "comments": 25,
+    "created_at": "2026-06-06T14:33:17Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 44\\ndetail line 44\\ndetail line 44\\ndetail line 44\\ndetail line 44\\ndetail line 44\\n",
+    "files": [
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 65,
+        "deletions": 21
+      }
+    ]
+  },
+  {
+    "id": 1045,
+    "number": 445,
+    "title": "wrong total in report (45)",
+    "state": "closed",
+    "user": {
+      "login": "mei",
+      "id": 5023
+    },
+    "labels": [
+      {
+        "name": "docs"
+      }
+    ],
+    "assignee": null,
+    "comments": 0,
+    "created_at": "2026-11-21T08:18:25Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 45\\ndetail line 45\\ndetail line 45\\ndetail line 45\\ndetail line 45\\ndetail line 45\\n",
+    "files": [
+      {
+        "filename": "src/app/models.py",
+        "additions": 78,
+        "deletions": 0
+      }
+    ]
+  },
+  {
+    "id": 1046,
+    "number": 446,
+    "title": "lost update under load (46)",
+    "state": "open",
+    "user": {
+      "login": "dana",
+      "id": 5080
+    },
+    "labels": [
+      {
+        "name": "docs"
+      },
+      {
+        "name": "needs-repro"
+      }
+    ],
+    "assignee": null,
+    "comments": 13,
+    "created_at": "2026-12-14T14:38:51Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 46\\ndetail line 46\\ndetail line 46\\ndetail line 46\\ndetail line 46\\ndetail line 46\\n",
+    "files": [
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 19,
+        "deletions": 10
+      },
+      {
+        "filename": "src/app/models.py",
+        "additions": 63,
+        "deletions": 8
+      },
+      {
+        "filename": "src/app/models.py",
+        "additions": 85,
+        "deletions": 38
+      }
+    ]
+  },
+  {
+    "id": 1047,
+    "number": 447,
+    "title": "lost update under load (47)",
+    "state": "closed",
+    "user": {
+      "login": "dana",
+      "id": 5040
+    },
+    "labels": [
+      {
+        "name": "docs"
+      },
+      {
+        "name": "performance"
+      }
+    ],
+    "assignee": {
+      "login": "priya"
+    },
+    "comments": 14,
+    "created_at": "2026-12-16T16:14:36Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 47\\ndetail line 47\\ndetail line 47\\ndetail line 47\\ndetail line 47\\ndetail line 47\\n",
+    "files": [
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 28,
+        "deletions": 12
+      }
+    ]
+  },
+  {
+    "id": 1048,
+    "number": 448,
+    "title": "flaky retry after timeout (48)",
+    "state": "closed",
+    "user": {
+      "login": "omar",
+      "id": 5047
+    },
+    "labels": [
+      {
+        "name": "bug"
+      }
+    ],
+    "assignee": {
+      "login": "sam"
+    },
+    "comments": 14,
+    "created_at": "2026-10-14T20:06:46Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 48\\ndetail line 48\\ndetail line 48\\ndetail line 48\\ndetail line 48\\ndetail line 48\\n",
+    "files": [
+      {
+        "filename": "src/app/models.py",
+        "additions": 49,
+        "deletions": 10
+      }
+    ]
+  },
+  {
+    "id": 1049,
+    "number": 449,
+    "title": "unicode mangled in export (49)",
+    "state": "closed",
+    "user": {
+      "login": "ravi",
+      "id": 5092
+    },
+    "labels": [
+      {
+        "name": "bug"
+      }
+    ],
+    "assignee": {
+      "login": "ravi"
+    },
+    "comments": 29,
+    "created_at": "2026-05-21T03:41:27Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 49\\ndetail line 49\\ndetail line 49\\ndetail line 49\\ndetail line 49\\ndetail line 49\\n",
+    "files": [
+      {
+        "filename": "src/app/models.py",
+        "additions": 40,
+        "deletions": 5
+      },
+      {
+        "filename": "src/app/models.py",
+        "additions": 34,
+        "deletions": 1
+      },
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 5,
+        "deletions": 24
+      }
+    ]
+  },
+  {
+    "id": 1050,
+    "number": 450,
+    "title": "slow query on large table (50)",
+    "state": "closed",
+    "user": {
+      "login": "tomas",
+      "id": 5083
+    },
+    "labels": [
+      {
+        "name": "needs-repro"
+      },
+      {
+        "name": "bug"
+      }
+    ],
+    "assignee": {
+      "login": "tomas"
+    },
+    "comments": 6,
+    "created_at": "2026-04-01T21:34:57Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 50\\ndetail line 50\\ndetail line 50\\ndetail line 50\\ndetail line 50\\ndetail line 50\\n",
+    "files": [
+      {
+        "filename": "src/app/models.py",
+        "additions": 40,
+        "deletions": 25
+      },
+      {
+        "filename": "docs/usage.md",
+        "additions": 71,
+        "deletions": 10
+      },
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 18,
+        "deletions": 7
+      }
+    ]
+  },
+  {
+    "id": 1051,
+    "number": 451,
+    "title": "crash on empty input (51)",
+    "state": "closed",
+    "user": {
+      "login": "dana",
+      "id": 5006
+    },
+    "labels": [
+      {
+        "name": "docs"
+      },
+      {
+        "name": "needs-repro"
+      }
+    ],
+    "assignee": null,
+    "comments": 20,
+    "created_at": "2026-07-19T23:20:43Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 51\\ndetail line 51\\ndetail line 51\\ndetail line 51\\ndetail line 51\\ndetail line 51\\n",
+    "files": [
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 50,
+        "deletions": 38
+      },
+      {
+        "filename": "src/app/models.py",
+        "additions": 1,
+        "deletions": 37
+      }
+    ]
+  },
+  {
+    "id": 1052,
+    "number": 452,
+    "title": "typo in help text (52)",
+    "state": "open",
+    "user": {
+      "login": "nadia",
+      "id": 5045
+    },
+    "labels": [
+      {
+        "name": "bug"
+      },
+      {
+        "name": "docs"
+      },
+      {
+        "name": "bug"
+      }
+    ],
+    "assignee": null,
+    "comments": 4,
+    "created_at": "2026-09-22T13:28:18Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 52\\ndetail line 52\\ndetail line 52\\ndetail line 52\\ndetail line 52\\ndetail line 52\\n",
+    "files": [
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 21,
+        "deletions": 28
+      },
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 5,
+        "deletions": 24
+      },
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 28,
+        "deletions": 10
+      }
+    ]
+  },
+  {
+    "id": 1053,
+    "number": 453,
+    "title": "typo in help text (53)",
+    "state": "closed",
+    "user": {
+      "login": "omar",
+      "id": 5020
+    },
+    "labels": [
+      {
+        "name": "bug"
+      },
+      {
+        "name": "bug"
+      },
+      {
+        "name": "docs"
+      }
+    ],
+    "assignee": {
+      "login": "dana"
+    },
+    "comments": 9,
+    "created_at": "2026-07-07T12:57:18Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 53\\ndetail line 53\\ndetail line 53\\ndetail line 53\\ndetail line 53\\ndetail line 53\\n",
+    "files": [
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 46,
+        "deletions": 14
+      }
+    ]
+  },
+  {
+    "id": 1054,
+    "number": 454,
+    "title": "unicode mangled in export (54)",
+    "state": "open",
+    "user": {
+      "login": "tomas",
+      "id": 5022
+    },
+    "labels": [
+      {
+        "name": "bug"
+      },
+      {
+        "name": "needs-repro"
+      }
+    ],
+    "assignee": {
+      "login": "dana"
+    },
+    "comments": 16,
+    "created_at": "2026-11-21T05:50:31Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 54\\ndetail line 54\\ndetail line 54\\ndetail line 54\\ndetail line 54\\ndetail line 54\\n",
+    "files": [
+      {
+        "filename": "src/app/models.py",
+        "additions": 7,
+        "deletions": 29
+      },
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 31,
+        "deletions": 7
+      },
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 37,
+        "deletions": 20
+      }
+    ]
+  },
+  {
+    "id": 1055,
+    "number": 455,
+    "title": "typo in help text (55)",
+    "state": "open",
+    "user": {
+      "login": "dana",
+      "id": 5036
+    },
+    "labels": [
+      {
+        "name": "needs-repro"
+      }
+    ],
+    "assignee": null,
+    "comments": 0,
+    "created_at": "2026-01-23T11:32:21Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 55\\ndetail line 55\\ndetail line 55\\ndetail line 55\\ndetail line 55\\ndetail line 55\\n",
+    "files": [
+      {
+        "filename": "docs/usage.md",
+        "additions": 19,
+        "deletions": 4
+      },
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 71,
+        "deletions": 25
+      },
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 62,
+        "deletions": 2
+      }
+    ]
+  },
+  {
+    "id": 1056,
+    "number": 456,
+    "title": "unicode mangled in export (56)",
+    "state": "closed",
+    "user": {
+      "login": "mei",
+      "id": 5060
+    },
+    "labels": [
+      {
+        "name": "regression"
+      }
+    ],
+    "assignee": null,
+    "comments": 10,
+    "created_at": "2026-05-19T18:30:56Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 56\\ndetail line 56\\ndetail line 56\\ndetail line 56\\ndetail line 56\\ndetail line 56\\n",
+    "files": [
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 67,
+        "deletions": 10
+      },
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 80,
+        "deletions": 12
+      },
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 56,
+        "deletions": 21
+      }
+    ]
+  },
+  {
+    "id": 1057,
+    "number": 457,
+    "title": "crash on empty input (57)",
+    "state": "open",
+    "user": {
+      "login": "omar",
+      "id": 5058
+    },
+    "labels": [
+      {
+        "name": "bug"
+      },
+      {
+        "name": "performance"
+      },
+      {
+        "name": "needs-repro"
+      }
+    ],
+    "assignee": {
+      "login": "omar"
+    },
+    "comments": 7,
+    "created_at": "2026-03-10T17:51:57Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 57\\ndetail line 57\\ndetail line 57\\ndetail line 57\\ndetail line 57\\ndetail line 57\\n",
+    "files": [
+      {
+        "filename": "src/app/models.py",
+        "additions": 14,
+        "deletions": 0
+      },
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 71,
+        "deletions": 14
+      },
+      {
+        "filename": "docs/usage.md",
+        "additions": 81,
+        "deletions": 15
+      }
+    ]
+  },
+  {
+    "id": 1058,
+    "number": 458,
+    "title": "wrong total in report (58)",
+    "state": "open",
+    "user": {
+      "login": "tomas",
+      "id": 5004
+    },
+    "labels": [
+      {
+        "name": "performance"
+      },
+      {
+        "name": "needs-repro"
+      },
+      {
+        "name": "needs-repro"
+      }
+    ],
+    "assignee": {
+      "login": "mei"
+    },
+    "comments": 29,
+    "created_at": "2026-12-03T05:51:22Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 58\\ndetail line 58\\ndetail line 58\\ndetail line 58\\ndetail line 58\\ndetail line 58\\n",
+    "files": [
+      {
+        "filename": "docs/usage.md",
+        "additions": 34,
+        "deletions": 25
+      },
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 20,
+        "deletions": 20
+      },
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 79,
+        "deletions": 14
+      }
+    ]
+  },
+  {
+    "id": 1059,
+    "number": 459,
+    "title": "wrong total in report (59)",
+    "state": "closed",
+    "user": {
+      "login": "ravi",
+      "id": 5031
+    },
+    "labels": [
+      {
+        "name": "performance"
+      }
+    ],
+    "assignee": {
+      "login": "priya"
+    },
+    "comments": 18,
+    "created_at": "2026-08-22T20:37:47Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 59\\ndetail line 59\\ndetail line 59\\ndetail line 59\\ndetail line 59\\ndetail line 59\\n",
+    "files": [
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 5,
+        "deletions": 1
+      },
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 51,
+        "deletions": 8
+      },
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 64,
+        "deletions": 13
+      }
+    ]
+  },
+  {
+    "id": 1060,
+    "number": 460,
+    "title": "unicode mangled in export (60)",
+    "state": "closed",
+    "user": {
+      "login": "mei",
+      "id": 5093
+    },
+    "labels": [
+      {
+        "name": "needs-repro"
+      },
+      {
+        "name": "performance"
+      }
+    ],
+    "assignee": {
+      "login": "omar"
+    },
+    "comments": 26,
+    "created_at": "2026-05-08T13:53:25Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 60\\ndetail line 60\\ndetail line 60\\ndetail line 60\\ndetail line 60\\ndetail line 60\\n",
+    "files": [
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 8,
+        "deletions": 26
+      },
+      {
+        "filename": "docs/usage.md",
+        "additions": 80,
+        "deletions": 7
+      },
+      {
+        "filename": "docs/usage.md",
+        "additions": 88,
+        "deletions": 20
+      }
+    ]
+  },
+  {
+    "id": 1061,
+    "number": 461,
+    "title": "slow query on large table (61)",
+    "state": "open",
+    "user": {
+      "login": "nadia",
+      "id": 5033
+    },
+    "labels": [
+      {
+        "name": "bug"
+      },
+      {
+        "name": "regression"
+      }
+    ],
+    "assignee": null,
+    "comments": 23,
+    "created_at": "2026-03-21T11:11:59Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 61\\ndetail line 61\\ndetail line 61\\ndetail line 61\\ndetail line 61\\ndetail line 61\\n",
+    "files": [
+      {
+        "filename": "docs/usage.md",
+        "additions": 84,
+        "deletions": 7
+      }
+    ]
+  },
+  {
+    "id": 1062,
+    "number": 462,
+    "title": "flaky retry after timeout (62)",
+    "state": "closed",
+    "user": {
+      "login": "ravi",
+      "id": 5032
+    },
+    "labels": [
+      {
+        "name": "bug"
+      },
+      {
+        "name": "performance"
+      },
+      {
+        "name": "docs"
+      }
+    ],
+    "assignee": null,
+    "comments": 19,
+    "created_at": "2026-08-10T11:29:30Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 62\\ndetail line 62\\ndetail line 62\\ndetail line 62\\ndetail line 62\\ndetail line 62\\n",
+    "files": [
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 68,
+        "deletions": 5
+      },
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 16,
+        "deletions": 31
+      }
+    ]
+  },
+  {
+    "id": 1063,
+    "number": 463,
+    "title": "wrong total in report (63)",
+    "state": "open",
+    "user": {
+      "login": "dana",
+      "id": 5059
+    },
+    "labels": [
+      {
+        "name": "regression"
+      }
+    ],
+    "assignee": {
+      "login": "priya"
+    },
+    "comments": 5,
+    "created_at": "2026-08-06T03:27:07Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 63\\ndetail line 63\\ndetail line 63\\ndetail line 63\\ndetail line 63\\ndetail line 63\\n",
+    "files": [
+      {
+        "filename": "src/app/models.py",
+        "additions": 21,
+        "deletions": 9
+      },
+      {
+        "filename": "docs/usage.md",
+        "additions": 84,
+        "deletions": 15
+      },
+      {
+        "filename": "src/app/models.py",
+        "additions": 20,
+        "deletions": 30
+      }
+    ]
+  },
+  {
+    "id": 1064,
+    "number": 464,
+    "title": "memory grows on reload (64)",
+    "state": "open",
+    "user": {
+      "login": "omar",
+      "id": 5086
+    },
+    "labels": [
+      {
+        "name": "bug"
+      },
+      {
+        "name": "docs"
+      }
+    ],
+    "assignee": {
+      "login": "sam"
+    },
+    "comments": 2,
+    "created_at": "2026-04-07T03:39:27Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 64\\ndetail line 64\\ndetail line 64\\ndetail line 64\\ndetail line 64\\ndetail line 64\\n",
+    "files": [
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 89,
+        "deletions": 1
+      },
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 13,
+        "deletions": 27
+      },
+      {
+        "filename": "docs/usage.md",
+        "additions": 29,
+        "deletions": 25
+      }
+    ]
+  },
+  {
+    "id": 1065,
+    "number": 465,
+    "title": "memory grows on reload (65)",
+    "state": "closed",
+    "user": {
+      "login": "sam",
+      "id": 5069
+    },
+    "labels": [
+      {
+        "name": "docs"
+      },
+      {
+        "name": "needs-repro"
+      }
+    ],
+    "assignee": {
+      "login": "priya"
+    },
+    "comments": 22,
+    "created_at": "2026-12-24T01:01:10Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 65\\ndetail line 65\\ndetail line 65\\ndetail line 65\\ndetail line 65\\ndetail line 65\\n",
+    "files": [
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 19,
+        "deletions": 38
+      },
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 32,
+        "deletions": 11
+      }
+    ]
+  },
+  {
+    "id": 1066,
+    "number": 466,
+    "title": "slow query on large table (66)",
+    "state": "open",
+    "user": {
+      "login": "nadia",
+      "id": 5036
+    },
+    "labels": [
+      {
+        "name": "bug"
+      },
+      {
+        "name": "regression"
+      },
+      {
+        "name": "docs"
+      }
+    ],
+    "assignee": {
+      "login": "mei"
+    },
+    "comments": 19,
+    "created_at": "2026-10-03T06:57:05Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 66\\ndetail line 66\\ndetail line 66\\ndetail line 66\\ndetail line 66\\ndetail line 66\\n",
+    "files": [
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 28,
+        "deletions": 14
+      }
+    ]
+  },
+  {
+    "id": 1067,
+    "number": 467,
+    "title": "lost update under load (67)",
+    "state": "closed",
+    "user": {
+      "login": "priya",
+      "id": 5015
+    },
+    "labels": [
+      {
+        "name": "regression"
+      },
+      {
+        "name": "bug"
+      },
+      {
+        "name": "regression"
+      }
+    ],
+    "assignee": {
+      "login": "dana"
+    },
+    "comments": 28,
+    "created_at": "2026-12-23T22:45:33Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 67\\ndetail line 67\\ndetail line 67\\ndetail line 67\\ndetail line 67\\ndetail line 67\\n",
+    "files": [
+      {
+        "filename": "src/app/models.py",
+        "additions": 85,
+        "deletions": 13
+      }
+    ]
+  },
+  {
+    "id": 1068,
+    "number": 468,
+    "title": "wrong total in report (68)",
+    "state": "closed",
+    "user": {
+      "login": "dana",
+      "id": 5096
+    },
+    "labels": [
+      {
+        "name": "docs"
+      },
+      {
+        "name": "bug"
+      }
+    ],
+    "assignee": null,
+    "comments": 8,
+    "created_at": "2026-12-16T15:15:34Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 68\\ndetail line 68\\ndetail line 68\\ndetail line 68\\ndetail line 68\\ndetail line 68\\n",
+    "files": [
+      {
+        "filename": "docs/usage.md",
+        "additions": 33,
+        "deletions": 4
+      }
+    ]
+  },
+  {
+    "id": 1069,
+    "number": 469,
+    "title": "slow query on large table (69)",
+    "state": "closed",
+    "user": {
+      "login": "tomas",
+      "id": 5010
+    },
+    "labels": [
+      {
+        "name": "performance"
+      },
+      {
+        "name": "docs"
+      },
+      {
+        "name": "docs"
+      }
+    ],
+    "assignee": {
+      "login": "nadia"
+    },
+    "comments": 7,
+    "created_at": "2026-09-21T12:55:40Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 69\\ndetail line 69\\ndetail line 69\\ndetail line 69\\ndetail line 69\\ndetail line 69\\n",
+    "files": [
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 2,
+        "deletions": 36
+      }
+    ]
+  },
+  {
+    "id": 1070,
+    "number": 470,
+    "title": "memory grows on reload (70)",
+    "state": "open",
+    "user": {
+      "login": "priya",
+      "id": 5036
+    },
+    "labels": [
+      {
+        "name": "bug"
+      },
+      {
+        "name": "needs-repro"
+      },
+      {
+        "name": "performance"
+      }
+    ],
+    "assignee": {
+      "login": "nadia"
+    },
+    "comments": 13,
+    "created_at": "2026-06-17T02:25:02Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 70\\ndetail line 70\\ndetail line 70\\ndetail line 70\\ndetail line 70\\ndetail line 70\\n",
+    "files": [
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 25,
+        "deletions": 2
+      },
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 74,
+        "deletions": 17
+      }
+    ]
+  },
+  {
+    "id": 1071,
+    "number": 471,
+    "title": "crash on empty input (71)",
+    "state": "open",
+    "user": {
+      "login": "ravi",
+      "id": 5007
+    },
+    "labels": [
+      {
+        "name": "needs-repro"
+      },
+      {
+        "name": "needs-repro"
+      }
+    ],
+    "assignee": {
+      "login": "priya"
+    },
+    "comments": 15,
+    "created_at": "2026-10-03T13:20:15Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 71\\ndetail line 71\\ndetail line 71\\ndetail line 71\\ndetail line 71\\ndetail line 71\\n",
+    "files": [
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 61,
+        "deletions": 6
+      },
+      {
+        "filename": "src/app/models.py",
+        "additions": 16,
+        "deletions": 26
+      },
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 77,
+        "deletions": 26
+      }
+    ]
+  },
+  {
+    "id": 1072,
+    "number": 472,
+    "title": "memory grows on reload (72)",
+    "state": "open",
+    "user": {
+      "login": "ravi",
+      "id": 5078
+    },
+    "labels": [
+      {
+        "name": "regression"
+      },
+      {
+        "name": "docs"
+      },
+      {
+        "name": "docs"
+      }
+    ],
+    "assignee": {
+      "login": "priya"
+    },
+    "comments": 0,
+    "created_at": "2026-12-26T00:41:15Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 72\\ndetail line 72\\ndetail line 72\\ndetail line 72\\ndetail line 72\\ndetail line 72\\n",
+    "files": [
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 12,
+        "deletions": 21
+      }
+    ]
+  },
+  {
+    "id": 1073,
+    "number": 473,
+    "title": "flaky retry after timeout (73)",
+    "state": "closed",
+    "user": {
+      "login": "mei",
+      "id": 5004
+    },
+    "labels": [
+      {
+        "name": "regression"
+      },
+      {
+        "name": "bug"
+      },
+      {
+        "name": "needs-repro"
+      }
+    ],
+    "assignee": {
+      "login": "ravi"
+    },
+    "comments": 26,
+    "created_at": "2026-03-18T18:14:19Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 73\\ndetail line 73\\ndetail line 73\\ndetail line 73\\ndetail line 73\\ndetail line 73\\n",
+    "files": [
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 20,
+        "deletions": 6
+      },
+      {
+        "filename": "docs/usage.md",
+        "additions": 12,
+        "deletions": 2
+      },
+      {
+        "filename": "docs/usage.md",
+        "additions": 3,
+        "deletions": 4
+      }
+    ]
+  },
+  {
+    "id": 1074,
+    "number": 474,
+    "title": "crash on empty input (74)",
+    "state": "open",
+    "user": {
+      "login": "priya",
+      "id": 5044
+    },
+    "labels": [
+      {
+        "name": "needs-repro"
+      },
+      {
+        "name": "performance"
+      },
+      {
+        "name": "performance"
+      }
+    ],
+    "assignee": {
+      "login": "omar"
+    },
+    "comments": 25,
+    "created_at": "2026-11-03T01:44:05Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 74\\ndetail line 74\\ndetail line 74\\ndetail line 74\\ndetail line 74\\ndetail line 74\\n",
+    "files": [
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 36,
+        "deletions": 32
+      },
+      {
+        "filename": "docs/usage.md",
+        "additions": 22,
+        "deletions": 11
+      }
+    ]
+  },
+  {
+    "id": 1075,
+    "number": 475,
+    "title": "crash on empty input (75)",
+    "state": "open",
+    "user": {
+      "login": "ravi",
+      "id": 5037
+    },
+    "labels": [
+      {
+        "name": "performance"
+      }
+    ],
+    "assignee": {
+      "login": "priya"
+    },
+    "comments": 20,
+    "created_at": "2026-07-16T22:25:56Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 75\\ndetail line 75\\ndetail line 75\\ndetail line 75\\ndetail line 75\\ndetail line 75\\n",
+    "files": [
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 39,
+        "deletions": 16
+      }
+    ]
+  },
+  {
+    "id": 1076,
+    "number": 476,
+    "title": "wrong total in report (76)",
+    "state": "closed",
+    "user": {
+      "login": "dana",
+      "id": 5011
+    },
+    "labels": [
+      {
+        "name": "regression"
+      }
+    ],
+    "assignee": null,
+    "comments": 9,
+    "created_at": "2026-12-02T00:47:37Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 76\\ndetail line 76\\ndetail line 76\\ndetail line 76\\ndetail line 76\\ndetail line 76\\n",
+    "files": [
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 63,
+        "deletions": 25
+      },
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 33,
+        "deletions": 10
+      }
+    ]
+  },
+  {
+    "id": 1077,
+    "number": 477,
+    "title": "typo in help text (77)",
+    "state": "open",
+    "user": {
+      "login": "dana",
+      "id": 5058
+    },
+    "labels": [
+      {
+        "name": "docs"
+      },
+      {
+        "name": "bug"
+      },
+      {
+        "name": "needs-repro"
+      }
+    ],
+    "assignee": {
+      "login": "nadia"
+    },
+    "comments": 21,
+    "created_at": "2026-08-10T07:57:03Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 77\\ndetail line 77\\ndetail line 77\\ndetail line 77\\ndetail line 77\\ndetail line 77\\n",
+    "files": [
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 59,
+        "deletions": 27
+      },
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 5,
+        "deletions": 29
+      }
+    ]
+  },
+  {
+    "id": 1078,
+    "number": 478,
+    "title": "memory grows on reload (78)",
+    "state": "closed",
+    "user": {
+      "login": "dana",
+      "id": 5076
+    },
+    "labels": [
+      {
+        "name": "needs-repro"
+      },
+      {
+        "name": "regression"
+      },
+      {
+        "name": "bug"
+      }
+    ],
+    "assignee": {
+      "login": "sam"
+    },
+    "comments": 25,
+    "created_at": "2026-12-25T17:21:31Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 78\\ndetail line 78\\ndetail line 78\\ndetail line 78\\ndetail line 78\\ndetail line 78\\n",
+    "files": [
+      {
+        "filename": "docs/usage.md",
+        "additions": 54,
+        "deletions": 27
+      }
+    ]
+  },
+  {
+    "id": 1079,
+    "number": 479,
+    "title": "wrong total in report (79)",
+    "state": "open",
+    "user": {
+      "login": "sam",
+      "id": 5040
+    },
+    "labels": [
+      {
+        "name": "performance"
+      }
+    ],
+    "assignee": null,
+    "comments": 1,
+    "created_at": "2026-11-05T17:20:03Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 79\\ndetail line 79\\ndetail line 79\\ndetail line 79\\ndetail line 79\\ndetail line 79\\n",
+    "files": [
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 58,
+        "deletions": 36
+      },
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 11,
+        "deletions": 33
+      },
+      {
+        "filename": "src/app/models.py",
+        "additions": 39,
+        "deletions": 6
+      }
+    ]
+  },
+  {
+    "id": 1080,
+    "number": 480,
+    "title": "wrong total in report (80)",
+    "state": "closed",
+    "user": {
+      "login": "dana",
+      "id": 5041
+    },
+    "labels": [
+      {
+        "name": "performance"
+      },
+      {
+        "name": "needs-repro"
+      }
+    ],
+    "assignee": null,
+    "comments": 28,
+    "created_at": "2026-05-22T01:11:54Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 80\\ndetail line 80\\ndetail line 80\\ndetail line 80\\ndetail line 80\\ndetail line 80\\n",
+    "files": [
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 23,
+        "deletions": 29
+      },
+      {
+        "filename": "src/app/models.py",
+        "additions": 70,
+        "deletions": 31
+      }
+    ]
+  },
+  {
+    "id": 1081,
+    "number": 481,
+    "title": "lost update under load (81)",
+    "state": "open",
+    "user": {
+      "login": "nadia",
+      "id": 5074
+    },
+    "labels": [
+      {
+        "name": "performance"
+      }
+    ],
+    "assignee": {
+      "login": "dana"
+    },
+    "comments": 24,
+    "created_at": "2026-01-26T18:57:17Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 81\\ndetail line 81\\ndetail line 81\\ndetail line 81\\ndetail line 81\\ndetail line 81\\n",
+    "files": [
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 84,
+        "deletions": 20
+      }
+    ]
+  },
+  {
+    "id": 1082,
+    "number": 482,
+    "title": "unicode mangled in export (82)",
+    "state": "open",
+    "user": {
+      "login": "omar",
+      "id": 5015
+    },
+    "labels": [
+      {
+        "name": "needs-repro"
+      }
+    ],
+    "assignee": {
+      "login": "nadia"
+    },
+    "comments": 16,
+    "created_at": "2026-11-08T19:19:44Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 82\\ndetail line 82\\ndetail line 82\\ndetail line 82\\ndetail line 82\\ndetail line 82\\n",
+    "files": [
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 42,
+        "deletions": 23
+      }
+    ]
+  },
+  {
+    "id": 1083,
+    "number": 483,
+    "title": "typo in help text (83)",
+    "state": "open",
+    "user": {
+      "login": "mei",
+      "id": 5043
+    },
+    "labels": [
+      {
+        "name": "regression"
+      },
+      {
+        "name": "needs-repro"
+      },
+      {
+        "name": "docs"
+      }
+    ],
+    "assignee": null,
+    "comments": 28,
+    "created_at": "2026-06-15T14:44:13Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 83\\ndetail line 83\\ndetail line 83\\ndetail line 83\\ndetail line 83\\ndetail line 83\\n",
+    "files": [
+      {
+        "filename": "src/app/models.py",
+        "additions": 88,
+        "deletions": 20
+      },
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 11,
+        "deletions": 31
+      },
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 66,
+        "deletions": 24
+      }
+    ]
+  },
+  {
+    "id": 1084,
+    "number": 484,
+    "title": "typo in help text (84)",
+    "state": "closed",
+    "user": {
+      "login": "nadia",
+      "id": 5078
+    },
+    "labels": [
+      {
+        "name": "docs"
+      },
+      {
+        "name": "regression"
+      },
+      {
+        "name": "performance"
+      }
+    ],
+    "assignee": null,
+    "comments": 15,
+    "created_at": "2026-07-23T03:32:16Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 84\\ndetail line 84\\ndetail line 84\\ndetail line 84\\ndetail line 84\\ndetail line 84\\n",
+    "files": [
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 44,
+        "deletions": 21
+      },
+      {
+        "filename": "docs/usage.md",
+        "additions": 33,
+        "deletions": 9
+      }
+    ]
+  },
+  {
+    "id": 1085,
+    "number": 485,
+    "title": "unicode mangled in export (85)",
+    "state": "closed",
+    "user": {
+      "login": "ravi",
+      "id": 5038
+    },
+    "labels": [
+      {
+        "name": "needs-repro"
+      },
+      {
+        "name": "docs"
+      },
+      {
+        "name": "regression"
+      }
+    ],
+    "assignee": {
+      "login": "omar"
+    },
+    "comments": 3,
+    "created_at": "2026-07-25T14:57:27Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 85\\ndetail line 85\\ndetail line 85\\ndetail line 85\\ndetail line 85\\ndetail line 85\\n",
+    "files": [
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 36,
+        "deletions": 4
+      },
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 39,
+        "deletions": 3
+      }
+    ]
+  },
+  {
+    "id": 1086,
+    "number": 486,
+    "title": "wrong total in report (86)",
+    "state": "open",
+    "user": {
+      "login": "ravi",
+      "id": 5032
+    },
+    "labels": [
+      {
+        "name": "regression"
+      }
+    ],
+    "assignee": null,
+    "comments": 19,
+    "created_at": "2026-08-09T05:24:49Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 86\\ndetail line 86\\ndetail line 86\\ndetail line 86\\ndetail line 86\\ndetail line 86\\n",
+    "files": [
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 4,
+        "deletions": 22
+      },
+      {
+        "filename": "docs/usage.md",
+        "additions": 15,
+        "deletions": 9
+      },
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 16,
+        "deletions": 17
+      }
+    ]
+  },
+  {
+    "id": 1087,
+    "number": 487,
+    "title": "unicode mangled in export (87)",
+    "state": "closed",
+    "user": {
+      "login": "mei",
+      "id": 5005
+    },
+    "labels": [
+      {
+        "name": "bug"
+      },
+      {
+        "name": "performance"
+      }
+    ],
+    "assignee": {
+      "login": "dana"
+    },
+    "comments": 21,
+    "created_at": "2026-03-04T15:56:25Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 87\\ndetail line 87\\ndetail line 87\\ndetail line 87\\ndetail line 87\\ndetail line 87\\n",
+    "files": [
+      {
+        "filename": "src/app/models.py",
+        "additions": 74,
+        "deletions": 17
+      },
+      {
+        "filename": "src/app/models.py",
+        "additions": 1,
+        "deletions": 11
+      }
+    ]
+  },
+  {
+    "id": 1088,
+    "number": 488,
+    "title": "unicode mangled in export (88)",
+    "state": "open",
+    "user": {
+      "login": "dana",
+      "id": 5082
+    },
+    "labels": [
+      {
+        "name": "bug"
+      }
+    ],
+    "assignee": null,
+    "comments": 10,
+    "created_at": "2026-11-22T09:22:49Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 88\\ndetail line 88\\ndetail line 88\\ndetail line 88\\ndetail line 88\\ndetail line 88\\n",
+    "files": [
+      {
+        "filename": "src/app/models.py",
+        "additions": 3,
+        "deletions": 27
+      },
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 33,
+        "deletions": 32
+      },
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 17,
+        "deletions": 9
+      }
+    ]
+  },
+  {
+    "id": 1089,
+    "number": 489,
+    "title": "slow query on large table (89)",
+    "state": "closed",
+    "user": {
+      "login": "ravi",
+      "id": 5053
+    },
+    "labels": [
+      {
+        "name": "needs-repro"
+      },
+      {
+        "name": "bug"
+      },
+      {
+        "name": "performance"
+      }
+    ],
+    "assignee": {
+      "login": "mei"
+    },
+    "comments": 25,
+    "created_at": "2026-07-09T17:33:19Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 89\\ndetail line 89\\ndetail line 89\\ndetail line 89\\ndetail line 89\\ndetail line 89\\n",
+    "files": [
+      {
+        "filename": "docs/usage.md",
+        "additions": 78,
+        "deletions": 26
+      }
+    ]
+  },
+  {
+    "id": 1090,
+    "number": 490,
+    "title": "wrong total in report (90)",
+    "state": "open",
+    "user": {
+      "login": "omar",
+      "id": 5031
+    },
+    "labels": [
+      {
+        "name": "docs"
+      }
+    ],
+    "assignee": null,
+    "comments": 27,
+    "created_at": "2026-01-26T00:03:23Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 90\\ndetail line 90\\ndetail line 90\\ndetail line 90\\ndetail line 90\\ndetail line 90\\n",
+    "files": [
+      {
+        "filename": "docs/usage.md",
+        "additions": 17,
+        "deletions": 14
+      }
+    ]
+  },
+  {
+    "id": 1091,
+    "number": 491,
+    "title": "lost update under load (91)",
+    "state": "open",
+    "user": {
+      "login": "nadia",
+      "id": 5093
+    },
+    "labels": [
+      {
+        "name": "regression"
+      }
+    ],
+    "assignee": {
+      "login": "nadia"
+    },
+    "comments": 0,
+    "created_at": "2026-04-14T19:49:12Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 91\\ndetail line 91\\ndetail line 91\\ndetail line 91\\ndetail line 91\\ndetail line 91\\n",
+    "files": [
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 69,
+        "deletions": 39
+      },
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 71,
+        "deletions": 6
+      }
+    ]
+  },
+  {
+    "id": 1092,
+    "number": 492,
+    "title": "memory grows on reload (92)",
+    "state": "open",
+    "user": {
+      "login": "dana",
+      "id": 5042
+    },
+    "labels": [
+      {
+        "name": "performance"
+      },
+      {
+        "name": "bug"
+      },
+      {
+        "name": "performance"
+      }
+    ],
+    "assignee": null,
+    "comments": 7,
+    "created_at": "2026-10-17T04:03:07Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 92\\ndetail line 92\\ndetail line 92\\ndetail line 92\\ndetail line 92\\ndetail line 92\\n",
+    "files": [
+      {
+        "filename": "docs/usage.md",
+        "additions": 67,
+        "deletions": 39
+      },
+      {
+        "filename": "src/app/models.py",
+        "additions": 2,
+        "deletions": 22
+      }
+    ]
+  },
+  {
+    "id": 1093,
+    "number": 493,
+    "title": "lost update under load (93)",
+    "state": "closed",
+    "user": {
+      "login": "dana",
+      "id": 5092
+    },
+    "labels": [
+      {
+        "name": "performance"
+      },
+      {
+        "name": "performance"
+      },
+      {
+        "name": "regression"
+      }
+    ],
+    "assignee": {
+      "login": "omar"
+    },
+    "comments": 6,
+    "created_at": "2026-08-14T16:02:47Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 93\\ndetail line 93\\ndetail line 93\\ndetail line 93\\ndetail line 93\\ndetail line 93\\n",
+    "files": [
+      {
+        "filename": "docs/usage.md",
+        "additions": 29,
+        "deletions": 13
+      }
+    ]
+  },
+  {
+    "id": 1094,
+    "number": 494,
+    "title": "unicode mangled in export (94)",
+    "state": "closed",
+    "user": {
+      "login": "priya",
+      "id": 5026
+    },
+    "labels": [
+      {
+        "name": "bug"
+      },
+      {
+        "name": "bug"
+      },
+      {
+        "name": "bug"
+      }
+    ],
+    "assignee": {
+      "login": "dana"
+    },
+    "comments": 16,
+    "created_at": "2026-08-14T13:54:21Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 94\\ndetail line 94\\ndetail line 94\\ndetail line 94\\ndetail line 94\\ndetail line 94\\n",
+    "files": [
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 39,
+        "deletions": 21
+      },
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 49,
+        "deletions": 25
+      }
+    ]
+  },
+  {
+    "id": 1095,
+    "number": 495,
+    "title": "unicode mangled in export (95)",
+    "state": "open",
+    "user": {
+      "login": "priya",
+      "id": 5035
+    },
+    "labels": [
+      {
+        "name": "regression"
+      }
+    ],
+    "assignee": {
+      "login": "sam"
+    },
+    "comments": 22,
+    "created_at": "2026-05-21T20:08:18Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 95\\ndetail line 95\\ndetail line 95\\ndetail line 95\\ndetail line 95\\ndetail line 95\\n",
+    "files": [
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 18,
+        "deletions": 20
+      },
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 46,
+        "deletions": 15
+      },
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 85,
+        "deletions": 36
+      }
+    ]
+  },
+  {
+    "id": 1096,
+    "number": 496,
+    "title": "wrong total in report (96)",
+    "state": "closed",
+    "user": {
+      "login": "tomas",
+      "id": 5017
+    },
+    "labels": [
+      {
+        "name": "needs-repro"
+      }
+    ],
+    "assignee": {
+      "login": "omar"
+    },
+    "comments": 21,
+    "created_at": "2026-07-18T15:07:31Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 96\\ndetail line 96\\ndetail line 96\\ndetail line 96\\ndetail line 96\\ndetail line 96\\n",
+    "files": [
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 14,
+        "deletions": 3
+      },
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 52,
+        "deletions": 11
+      },
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 12,
+        "deletions": 32
+      }
+    ]
+  },
+  {
+    "id": 1097,
+    "number": 497,
+    "title": "lost update under load (97)",
+    "state": "closed",
+    "user": {
+      "login": "mei",
+      "id": 5036
+    },
+    "labels": [
+      {
+        "name": "docs"
+      },
+      {
+        "name": "docs"
+      }
+    ],
+    "assignee": {
+      "login": "ravi"
+    },
+    "comments": 21,
+    "created_at": "2026-08-12T23:22:04Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 97\\ndetail line 97\\ndetail line 97\\ndetail line 97\\ndetail line 97\\ndetail line 97\\n",
+    "files": [
+      {
+        "filename": "src/app/models.py",
+        "additions": 3,
+        "deletions": 37
+      },
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 10,
+        "deletions": 24
+      },
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 37,
+        "deletions": 4
+      }
+    ]
+  },
+  {
+    "id": 1098,
+    "number": 498,
+    "title": "typo in help text (98)",
+    "state": "open",
+    "user": {
+      "login": "tomas",
+      "id": 5092
+    },
+    "labels": [
+      {
+        "name": "regression"
+      }
+    ],
+    "assignee": {
+      "login": "ravi"
+    },
+    "comments": 29,
+    "created_at": "2026-06-14T11:29:40Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 98\\ndetail line 98\\ndetail line 98\\ndetail line 98\\ndetail line 98\\ndetail line 98\\n",
+    "files": [
+      {
+        "filename": "src/app/models.py",
+        "additions": 2,
+        "deletions": 18
+      },
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 45,
+        "deletions": 33
+      },
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 33,
+        "deletions": 32
+      }
+    ]
+  },
+  {
+    "id": 1099,
+    "number": 499,
+    "title": "typo in help text (99)",
+    "state": "open",
+    "user": {
+      "login": "priya",
+      "id": 5019
+    },
+    "labels": [
+      {
+        "name": "docs"
+      }
+    ],
+    "assignee": null,
+    "comments": 23,
+    "created_at": "2026-02-27T19:04:21Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 99\\ndetail line 99\\ndetail line 99\\ndetail line 99\\ndetail line 99\\ndetail line 99\\n",
+    "files": [
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 33,
+        "deletions": 17
+      },
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 73,
+        "deletions": 31
+      }
+    ]
+  },
+  {
+    "id": 1100,
+    "number": 500,
+    "title": "wrong total in report (100)",
+    "state": "open",
+    "user": {
+      "login": "omar",
+      "id": 5053
+    },
+    "labels": [
+      {
+        "name": "regression"
+      },
+      {
+        "name": "docs"
+      }
+    ],
+    "assignee": null,
+    "comments": 22,
+    "created_at": "2026-01-11T04:27:11Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 100\\ndetail line 100\\ndetail line 100\\ndetail line 100\\ndetail line 100\\ndetail line 100\\n",
+    "files": [
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 35,
+        "deletions": 24
+      },
+      {
+        "filename": "src/app/models.py",
+        "additions": 19,
+        "deletions": 8
+      },
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 14,
+        "deletions": 36
+      }
+    ]
+  },
+  {
+    "id": 1101,
+    "number": 501,
+    "title": "lost update under load (101)",
+    "state": "closed",
+    "user": {
+      "login": "ravi",
+      "id": 5005
+    },
+    "labels": [
+      {
+        "name": "performance"
+      },
+      {
+        "name": "performance"
+      }
+    ],
+    "assignee": {
+      "login": "priya"
+    },
+    "comments": 3,
+    "created_at": "2026-08-23T03:25:41Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 101\\ndetail line 101\\ndetail line 101\\ndetail line 101\\ndetail line 101\\ndetail line 101\\n",
+    "files": [
+      {
+        "filename": "src/app/models.py",
+        "additions": 30,
+        "deletions": 38
+      },
+      {
+        "filename": "docs/usage.md",
+        "additions": 72,
+        "deletions": 20
+      },
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 8,
+        "deletions": 30
+      }
+    ]
+  },
+  {
+    "id": 1102,
+    "number": 502,
+    "title": "unicode mangled in export (102)",
+    "state": "open",
+    "user": {
+      "login": "ravi",
+      "id": 5069
+    },
+    "labels": [
+      {
+        "name": "needs-repro"
+      },
+      {
+        "name": "regression"
+      },
+      {
+        "name": "bug"
+      }
+    ],
+    "assignee": {
+      "login": "dana"
+    },
+    "comments": 22,
+    "created_at": "2026-04-24T22:52:40Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 102\\ndetail line 102\\ndetail line 102\\ndetail line 102\\ndetail line 102\\ndetail line 102\\n",
+    "files": [
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 72,
+        "deletions": 4
+      }
+    ]
+  },
+  {
+    "id": 1103,
+    "number": 503,
+    "title": "flaky retry after timeout (103)",
+    "state": "closed",
+    "user": {
+      "login": "sam",
+      "id": 5046
+    },
+    "labels": [
+      {
+        "name": "performance"
+      },
+      {
+        "name": "bug"
+      },
+      {
+        "name": "bug"
+      }
+    ],
+    "assignee": {
+      "login": "nadia"
+    },
+    "comments": 9,
+    "created_at": "2026-11-23T00:17:07Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 103\\ndetail line 103\\ndetail line 103\\ndetail line 103\\ndetail line 103\\ndetail line 103\\n",
+    "files": [
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 38,
+        "deletions": 24
+      },
+      {
+        "filename": "src/app/models.py",
+        "additions": 47,
+        "deletions": 13
+      }
+    ]
+  },
+  {
+    "id": 1104,
+    "number": 504,
+    "title": "crash on empty input (104)",
+    "state": "open",
+    "user": {
+      "login": "omar",
+      "id": 5072
+    },
+    "labels": [
+      {
+        "name": "performance"
+      },
+      {
+        "name": "needs-repro"
+      }
+    ],
+    "assignee": {
+      "login": "nadia"
+    },
+    "comments": 2,
+    "created_at": "2026-02-23T11:19:10Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 104\\ndetail line 104\\ndetail line 104\\ndetail line 104\\ndetail line 104\\ndetail line 104\\n",
+    "files": [
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 40,
+        "deletions": 1
+      },
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 71,
+        "deletions": 12
+      }
+    ]
+  },
+  {
+    "id": 1105,
+    "number": 505,
+    "title": "lost update under load (105)",
+    "state": "open",
+    "user": {
+      "login": "sam",
+      "id": 5064
+    },
+    "labels": [
+      {
+        "name": "needs-repro"
+      },
+      {
+        "name": "regression"
+      },
+      {
+        "name": "performance"
+      }
+    ],
+    "assignee": null,
+    "comments": 28,
+    "created_at": "2026-06-03T00:42:58Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 105\\ndetail line 105\\ndetail line 105\\ndetail line 105\\ndetail line 105\\ndetail line 105\\n",
+    "files": [
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 23,
+        "deletions": 21
+      },
+      {
+        "filename": "docs/usage.md",
+        "additions": 31,
+        "deletions": 16
+      },
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 13,
+        "deletions": 36
+      }
+    ]
+  },
+  {
+    "id": 1106,
+    "number": 506,
+    "title": "lost update under load (106)",
+    "state": "open",
+    "user": {
+      "login": "omar",
+      "id": 5093
+    },
+    "labels": [
+      {
+        "name": "needs-repro"
+      },
+      {
+        "name": "performance"
+      }
+    ],
+    "assignee": null,
+    "comments": 25,
+    "created_at": "2026-05-26T04:43:27Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 106\\ndetail line 106\\ndetail line 106\\ndetail line 106\\ndetail line 106\\ndetail line 106\\n",
+    "files": [
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 69,
+        "deletions": 5
+      },
+      {
+        "filename": "src/app/models.py",
+        "additions": 9,
+        "deletions": 7
+      }
+    ]
+  },
+  {
+    "id": 1107,
+    "number": 507,
+    "title": "memory grows on reload (107)",
+    "state": "open",
+    "user": {
+      "login": "priya",
+      "id": 5076
+    },
+    "labels": [
+      {
+        "name": "regression"
+      }
+    ],
+    "assignee": null,
+    "comments": 8,
+    "created_at": "2026-02-08T18:34:00Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 107\\ndetail line 107\\ndetail line 107\\ndetail line 107\\ndetail line 107\\ndetail line 107\\n",
+    "files": [
+      {
+        "filename": "docs/usage.md",
+        "additions": 82,
+        "deletions": 31
+      }
+    ]
+  },
+  {
+    "id": 1108,
+    "number": 508,
+    "title": "wrong total in report (108)",
+    "state": "closed",
+    "user": {
+      "login": "mei",
+      "id": 5056
+    },
+    "labels": [
+      {
+        "name": "needs-repro"
+      },
+      {
+        "name": "regression"
+      },
+      {
+        "name": "docs"
+      }
+    ],
+    "assignee": {
+      "login": "tomas"
+    },
+    "comments": 18,
+    "created_at": "2026-07-22T10:40:59Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 108\\ndetail line 108\\ndetail line 108\\ndetail line 108\\ndetail line 108\\ndetail line 108\\n",
+    "files": [
+      {
+        "filename": "docs/usage.md",
+        "additions": 45,
+        "deletions": 25
+      },
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 78,
+        "deletions": 5
+      }
+    ]
+  },
+  {
+    "id": 1109,
+    "number": 509,
+    "title": "memory grows on reload (109)",
+    "state": "open",
+    "user": {
+      "login": "ravi",
+      "id": 5034
+    },
+    "labels": [
+      {
+        "name": "regression"
+      },
+      {
+        "name": "performance"
+      }
+    ],
+    "assignee": {
+      "login": "mei"
+    },
+    "comments": 26,
+    "created_at": "2026-12-14T23:44:37Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 109\\ndetail line 109\\ndetail line 109\\ndetail line 109\\ndetail line 109\\ndetail line 109\\n",
+    "files": [
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 79,
+        "deletions": 1
+      }
+    ]
+  },
+  {
+    "id": 1110,
+    "number": 510,
+    "title": "flaky retry after timeout (110)",
+    "state": "closed",
+    "user": {
+      "login": "priya",
+      "id": 5083
+    },
+    "labels": [
+      {
+        "name": "regression"
+      },
+      {
+        "name": "docs"
+      },
+      {
+        "name": "docs"
+      }
+    ],
+    "assignee": {
+      "login": "nadia"
+    },
+    "comments": 13,
+    "created_at": "2026-03-15T07:18:53Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 110\\ndetail line 110\\ndetail line 110\\ndetail line 110\\ndetail line 110\\ndetail line 110\\n",
+    "files": [
+      {
+        "filename": "src/app/models.py",
+        "additions": 36,
+        "deletions": 0
+      },
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 27,
+        "deletions": 1
+      },
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 45,
+        "deletions": 9
+      }
+    ]
+  },
+  {
+    "id": 1111,
+    "number": 511,
+    "title": "crash on empty input (111)",
+    "state": "open",
+    "user": {
+      "login": "dana",
+      "id": 5014
+    },
+    "labels": [
+      {
+        "name": "bug"
+      }
+    ],
+    "assignee": null,
+    "comments": 20,
+    "created_at": "2026-10-22T02:22:22Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 111\\ndetail line 111\\ndetail line 111\\ndetail line 111\\ndetail line 111\\ndetail line 111\\n",
+    "files": [
+      {
+        "filename": "src/app/models.py",
+        "additions": 41,
+        "deletions": 33
+      }
+    ]
+  },
+  {
+    "id": 1112,
+    "number": 512,
+    "title": "wrong total in report (112)",
+    "state": "closed",
+    "user": {
+      "login": "mei",
+      "id": 5095
+    },
+    "labels": [
+      {
+        "name": "docs"
+      },
+      {
+        "name": "regression"
+      }
+    ],
+    "assignee": {
+      "login": "sam"
+    },
+    "comments": 6,
+    "created_at": "2026-08-19T22:51:20Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 112\\ndetail line 112\\ndetail line 112\\ndetail line 112\\ndetail line 112\\ndetail line 112\\n",
+    "files": [
+      {
+        "filename": "docs/usage.md",
+        "additions": 40,
+        "deletions": 18
+      },
+      {
+        "filename": "docs/usage.md",
+        "additions": 7,
+        "deletions": 34
+      }
+    ]
+  },
+  {
+    "id": 1113,
+    "number": 513,
+    "title": "wrong total in report (113)",
+    "state": "closed",
+    "user": {
+      "login": "sam",
+      "id": 5057
+    },
+    "labels": [
+      {
+        "name": "needs-repro"
+      },
+      {
+        "name": "needs-repro"
+      },
+      {
+        "name": "docs"
+      }
+    ],
+    "assignee": {
+      "login": "omar"
+    },
+    "comments": 13,
+    "created_at": "2026-01-25T10:39:21Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 113\\ndetail line 113\\ndetail line 113\\ndetail line 113\\ndetail line 113\\ndetail line 113\\n",
+    "files": [
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 75,
+        "deletions": 33
+      }
+    ]
+  },
+  {
+    "id": 1114,
+    "number": 514,
+    "title": "slow query on large table (114)",
+    "state": "open",
+    "user": {
+      "login": "tomas",
+      "id": 5093
+    },
+    "labels": [
+      {
+        "name": "bug"
+      },
+      {
+        "name": "bug"
+      }
+    ],
+    "assignee": null,
+    "comments": 9,
+    "created_at": "2026-05-18T00:29:07Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 114\\ndetail line 114\\ndetail line 114\\ndetail line 114\\ndetail line 114\\ndetail line 114\\n",
+    "files": [
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 30,
+        "deletions": 0
+      }
+    ]
+  },
+  {
+    "id": 1115,
+    "number": 515,
+    "title": "wrong total in report (115)",
+    "state": "closed",
+    "user": {
+      "login": "mei",
+      "id": 5073
+    },
+    "labels": [
+      {
+        "name": "docs"
+      }
+    ],
+    "assignee": null,
+    "comments": 8,
+    "created_at": "2026-03-04T17:15:12Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 115\\ndetail line 115\\ndetail line 115\\ndetail line 115\\ndetail line 115\\ndetail line 115\\n",
+    "files": [
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 30,
+        "deletions": 11
+      },
+      {
+        "filename": "docs/usage.md",
+        "additions": 88,
+        "deletions": 9
+      },
+      {
+        "filename": "src/app/models.py",
+        "additions": 78,
+        "deletions": 38
+      }
+    ]
+  },
+  {
+    "id": 1116,
+    "number": 516,
+    "title": "flaky retry after timeout (116)",
+    "state": "closed",
+    "user": {
+      "login": "mei",
+      "id": 5024
+    },
+    "labels": [
+      {
+        "name": "docs"
+      },
+      {
+        "name": "regression"
+      }
+    ],
+    "assignee": null,
+    "comments": 11,
+    "created_at": "2026-10-05T04:14:13Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 116\\ndetail line 116\\ndetail line 116\\ndetail line 116\\ndetail line 116\\ndetail line 116\\n",
+    "files": [
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 76,
+        "deletions": 13
+      }
+    ]
+  },
+  {
+    "id": 1117,
+    "number": 517,
+    "title": "flaky retry after timeout (117)",
+    "state": "closed",
+    "user": {
+      "login": "mei",
+      "id": 5002
+    },
+    "labels": [
+      {
+        "name": "needs-repro"
+      }
+    ],
+    "assignee": null,
+    "comments": 3,
+    "created_at": "2026-01-04T12:38:48Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 117\\ndetail line 117\\ndetail line 117\\ndetail line 117\\ndetail line 117\\ndetail line 117\\n",
+    "files": [
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 36,
+        "deletions": 34
+      },
+      {
+        "filename": "src/app/models.py",
+        "additions": 3,
+        "deletions": 6
+      },
+      {
+        "filename": "src/app/handlers.py",
+        "additions": 71,
+        "deletions": 23
+      }
+    ]
+  },
+  {
+    "id": 1118,
+    "number": 518,
+    "title": "crash on empty input (118)",
+    "state": "closed",
+    "user": {
+      "login": "ravi",
+      "id": 5029
+    },
+    "labels": [
+      {
+        "name": "regression"
+      },
+      {
+        "name": "regression"
+      }
+    ],
+    "assignee": {
+      "login": "sam"
+    },
+    "comments": 9,
+    "created_at": "2026-07-27T10:16:28Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 118\\ndetail line 118\\ndetail line 118\\ndetail line 118\\ndetail line 118\\ndetail line 118\\n",
+    "files": [
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 69,
+        "deletions": 29
+      },
+      {
+        "filename": "src/lib/retry.py",
+        "additions": 80,
+        "deletions": 38
+      }
+    ]
+  },
+  {
+    "id": 1119,
+    "number": 519,
+    "title": "flaky retry after timeout (119)",
+    "state": "open",
+    "user": {
+      "login": "sam",
+      "id": 5017
+    },
+    "labels": [
+      {
+        "name": "needs-repro"
+      },
+      {
+        "name": "bug"
+      },
+      {
+        "name": "regression"
+      }
+    ],
+    "assignee": {
+      "login": "ravi"
+    },
+    "comments": 26,
+    "created_at": "2026-04-09T01:10:10Z",
+    "body": "Steps to reproduce:\\n1. run the tool\\n2. observe the failure\\n\\nExpected: no failure. Actual: see traceback.\\ndetail line 119\\ndetail line 119\\ndetail line 119\\ndetail line 119\\ndetail line 119\\ndetail line 119\\n",
+    "files": [
+      {
+        "filename": "src/app/models.py",
+        "additions": 2,
+        "deletions": 5
+      },
+      {
+        "filename": "src/app/models.py",
+        "additions": 28,
+        "deletions": 37
+      },
+      {
+        "filename": "tests/test_handlers.py",
+        "additions": 2,
+        "deletions": 37
+      }
+    ]
+  }
+]

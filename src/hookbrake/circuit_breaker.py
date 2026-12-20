@@ -232,7 +232,11 @@ def evaluate_pre_tool_loop(
             consec_same += 1
             # A call counts as a proven success when the wrapper saw exit 0, or when the post phase saw the tool's
             # result and it reported no error (the hook path). A call whose post phase never ran stays unproven.
-            proven_success = rec.outcome == "success" or (bool(rec.post_git_hash) and not rec.is_error)
+            # Only a host-reported success counts. The old second clause treated "a post result was recorded and it
+            # was not flagged as an error" as a success, so a call whose outcome was never observed was credited and
+            # the repeat went uncounted (finding B4). Unknown stays unproven, which is the conservative direction the
+            # outcome tests already pin: repeats still count against the limit.
+            proven_success = rec.outcome == "success"
             if run_open and not proven_success:
                 unproven_run += 1
                 failing_outputs.append(rec.output_hash or "")
@@ -317,9 +321,21 @@ def evaluate_pre_tool_loop(
     return LoopDecision(allowed=True, target_key=target_key), args_hash, resolved_git, target_key
 
 
+_RETRIEVAL_RX = re.compile(r"artifacts/|hookbrake retrieve")
+
+
 def check_loop_breaker(event: HookEvent, store: StateStore, config: HookBrakeConfig) -> LoopDecision:
     """Check loop state and record allowed calls in the StateStore."""
     decision, args_hash, git_hash, target_key = evaluate_pre_tool_loop(event, store, config)
+    # An artifact retrieval is the tool call a compaction caused. Counted on every path, blocked or not, so the
+    # retrieval frequency the net-benefit controller measures has an unbiased denominator.
+    try:
+        command = str(event.tool_input.get("command") or event.tool_input.get("CommandLine") or "")
+        if command and _RETRIEVAL_RX.search(command):
+            store.record_metric(session_id=event.session_id, event_type="artifact_retrieval",
+                                decision="allowed" if decision.allowed else "blocked", reason=command[:200])
+    except Exception:
+        pass
     if decision.allowed:
         call_id = store.record_call(
             session_id=event.session_id,

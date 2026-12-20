@@ -99,8 +99,14 @@ class MatrixBase(unittest.TestCase):
         r = self.hook(_post("pytest tests/test_x.py", log, session=tag))
         text = r[1] + r[2]
         self.assertLess(len(text), len(log), f"{label}: large test log was not digested")
-        self.assertIn("test_7", text, f"{label}: digest dropped a failing test")
-        self.assertIn("hookbrake: compacted", text, f"{label}: no digest note")
+        self.assertIn("test_7", text, f"{label}: the compacted view dropped a failing test")
+        # The note's wording depends on which verified candidate won: the digest writes "hookbrake: compacted ...",
+        # the fact-verified renderer writes "this view is a summary ...". Either way the model must be told the view is
+        # partial and given a way back to the original, so the contract is asserted rather than one marker's spelling.
+        self.assertTrue("hookbrake: compacted" in text or "this view is a summary" in text,
+                        f"{label}: no compaction note")
+        self.assertTrue("hookbrake retrieve hb-" in text or "recover: hookbrake artifact" in text,
+                        f"{label}: no recovery route in the emitted payload")
 
     def test_baseline_with_no_feature_on(self):
         self.check_core_path("baseline")

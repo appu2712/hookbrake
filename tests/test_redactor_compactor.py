@@ -129,7 +129,7 @@ class TestRedactorAndCompactor(unittest.TestCase):
             self.assertIn("AssertionError: expected 200 got 500", res.text)
             self.assertIsNotNone(res.artifact_path)
             self.assertTrue(res.artifact_path.is_file())
-            self.assertEqual(res.artifact_path.read_text(encoding="utf-8"), full)
+            self.assertEqual(res.artifact_path.read_text(encoding='utf-8'), full)
 
 
 if __name__ == "__main__":

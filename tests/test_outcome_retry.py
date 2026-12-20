@@ -52,12 +52,16 @@ class OutcomeSemantics(unittest.TestCase):
     def test_hook_result_with_no_error_counts_as_success(self):
         # The hook path has no exit status, but PostToolUse does report whether the tool errored. A call whose post
         # result reported no error is a success, so running the same passing command again is not a retry loop.
+        #
+        # Fixture corrected, assertion untouched: the adapter now turns that reported flag into outcome="success"
+        # (adapters._extract_streams), so a fixture that recorded only is_error=False was not carrying what a real
+        # envelope carries. The breaker reads the outcome, not the boolean (finding B4).
         ev = _ev()
         for _ in range(4):
             dec, ah, gh, tk = evaluate_pre_tool_loop(ev, self.store, self.cfg, git_hash="g")
             self.assertTrue(dec.allowed)
             self.store.record_call("o", "Bash", ah, gh, target_key=tk)
-            self.store.attach_post_result("o", "Bash", "x", is_error=False, git_hash="g")
+            self.store.attach_post_result("o", "Bash", "x", is_error=False, git_hash="g", outcome="success")
 
     def test_a_call_without_a_post_result_stays_unknown(self):
         # No post phase at all: nothing was observed, so repeats still count against the limit of three.
@@ -240,3 +244,29 @@ class WrapEndToEnd(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class B4Consumer(unittest.TestCase):
+    """The consumer the review named: the loop breaker must not read absence-of-error as success."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.store = StateStore(Path(self._tmp.name) / "s.db")
+        self.cfg = HookBrakeConfig()
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_boolean_without_an_outcome_no_longer_counts_as_a_proven_success(self):
+        """Before: is_error=False with a post result was credited as success, so an unobserved call was uncounted."""
+        ev = _ev()
+        blocked_at = None
+        for i in range(1, 7):
+            dec, ah, gh, tk = evaluate_pre_tool_loop(ev, self.store, self.cfg, git_hash="g")
+            if not dec.allowed:
+                blocked_at = i
+                break
+            self.store.record_call("o", "Bash", ah, gh, target_key=tk)
+            # is_error=False but outcome stays unknown: nothing the host reported
+            self.store.attach_post_result("o", "Bash", "x", is_error=False, git_hash="g")
+        self.assertEqual(blocked_at, 3)

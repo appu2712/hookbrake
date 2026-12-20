@@ -1,0 +1,40 @@
+{
+ "native": {
+  "rc": 0,
+  "commands": [
+   "/bin/bash -lc 'bash task.sh'",
+   "/bin/bash -lc 'bash task.sh'"
+  ],
+  "output_chars": [
+   0,
+   134
+  ],
+  "output": "=== test session starts ===\ntests/test_mod.py::test_alpha FAILED\nE   AssertionError: expected 3 got 4\n= 1 failed, 9 passed in 0.20s =\n",
+  "answer": "I\u2019ll run only `bash task.sh` and check the output for that exact phrase. 1 test failed, 9 passed.\n`E   AssertionError: expected 3 got 4`",
+  "usage": {
+   "input_tokens": 24287,
+   "cached_input_tokens": 21535,
+   "output_tokens": 79,
+   "reasoning_output_tokens": 0
+  }
+ },
+ "wrapped": {
+  "rc": 0,
+  "commands": [
+   "/bin/bash -lc \"'/home/sandbox/venv-arm/bin/python' -c 'import sys;sys.path[:]=[p for p in sys.path if p];from hookbrake.cli import main;sys.exit(main())' wrap -",
+   "/bin/bash -lc \"'/home/sandbox/venv-arm/bin/python' -c 'import sys;sys.path[:]=[p for p in sys.path if p];from hookbrake.cli import main;sys.exit(main())' wrap -"
+  ],
+  "output_chars": [
+   0,
+   134
+  ],
+  "output": "=== test session starts ===\ntests/test_mod.py::test_alpha FAILED\nE   AssertionError: expected 3 got 4\n= 1 failed, 9 passed in 0.20s =\n",
+  "answer": "I\u2019ll run only `bash task.sh` and check the output for the exact phrase. `test_alpha` failed. 1 failed, 9 passed.\n`E   AssertionError: expected 3 got 4`",
+  "usage": {
+   "input_tokens": 24298,
+   "cached_input_tokens": 21543,
+   "output_tokens": 79,
+   "reasoning_output_tokens": 0
+  }
+ }
+}

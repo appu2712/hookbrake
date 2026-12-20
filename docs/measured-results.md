@@ -18,6 +18,39 @@ That is the whole claim. It is scoped to these tasks, this agent and these limit
 
 **Which build.** The runs behind these numbers came from development builds of 6-8 December 2026, before the size floor, the decisive-line keeper and the ratio guard landed on 10 December. Those three changes went into 0.5.0, which changed the digest after these runs. The figures above are measurements of that earlier digest build: they are not 0.5.x figures, and nothing here should be read as a measurement of the 0.5.0 release until the five tasks are re-run on a 0.5.x build.
 
+## The failure-log demonstration on the current build (19-20 December 2026)
+
+The five-task figures above measure an earlier digest. This is a measurement of the build that is being released,
+on one task: a test log that carries a real failure.
+
+Same task, same digest, same prompts, five independent pairs, each in its own working directory with its own ledger.
+The plain arm is the host's own agent; the wrapped arm is the same agent with HookBrake's wrapper around it. Each arm
+is decided by its own proof: the plain arm counts only if it recorded no compaction, the wrapped arm only if the
+wrapper compacted. Totals are the session usage the host recorded, and the ratio is wrapped over plain.
+
+| pair | plain total | wrapped total | ratio | plain retrievals | wrapped retrievals | both correct |
+| --- | ---: | ---: | ---: | ---: | ---: | :---: |
+| 1 | 20,164 | 15,072 | 0.747 | 0 | 0 | yes |
+| 2 | 20,392 | 14,985 | 0.735 | 0 | 0 | yes |
+| 3 | 20,459 | 15,083 | 0.737 | 0 | 0 | yes |
+| 4 | 41,874 | 15,301 | 0.365 | 0 | 0 | yes |
+| 5 | 20,538 | 15,410 | 0.750 | 0 | 0 | yes |
+
+**Median 0.737, so 26.3% smaller. Mean 0.667, so 33.3% smaller.** The mean is the weaker number: it is pulled down by
+pair 4, whose plain arm ran 41,874 against roughly 20,400 in the other four. That is a plain-arm outlier, not a
+wrapped-arm result - the five wrapped arms sit between 14,985 and 15,410, within 425 of each other. The median is the
+better single number for that reason.
+
+Every arm answered correctly, and no wrapped arm fetched the original log back. The rule these five support, together
+with the earlier pairs: the saving is real when the compacted form carries the failure the model needs - the failing
+test, the expected and actual values, and the lines that make the failure readable.
+
+**Scope.** One task family (a test log with a real failure), one host build (Antigravity 1.6.1), one model
+(`gemini-4-hydrogen-high`), five pairs, on the wrapper route. Five pairs is a demonstration with a repeat, not a
+benchmark: the task was built to carry a failure rather than sampled from real use, and nothing here is pooled with
+any other figure on this page. The local character measures are characters, not tokens; the totals above are the
+host's own session usage.
+
 ## The comparisons
 
 | Task | Build | Agent | Largest output (chars) | Token ratio | Cost ratio | n pairs | Pass hook vs bare |

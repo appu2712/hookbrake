@@ -262,6 +262,11 @@ class StateStore:
             conn.close()
 
     def _init_schema(self) -> None:
+        # Check and snapshot legacy state before initialization can modify its tables.
+        from .migration import migrate
+
+        self._run_with_retry(lambda: migrate(self.db_path))
+
         def _op() -> None:
             with self._connect() as conn:
                 conn.execute("PRAGMA journal_mode=WAL")
@@ -306,6 +311,17 @@ class StateStore:
                     )
                     """
                 )
+                # One optimization decision is five distinct numbers, not one (audit finding B1): characters the
+                # compaction removed, characters the optional additions put back, the signed net, the conservative
+                # token saving, and the provider's own usage when a surface reports it (NULL when unknown).
+                for _sql in (
+                    "ALTER TABLE metrics ADD COLUMN gross_chars INTEGER NOT NULL DEFAULT 0",
+                    "ALTER TABLE metrics ADD COLUMN overhead_chars INTEGER NOT NULL DEFAULT 0",
+                    "ALTER TABLE metrics ADD COLUMN est_tokens_saved INTEGER NOT NULL DEFAULT 0",
+                    "ALTER TABLE metrics ADD COLUMN provider_usage_tokens INTEGER",
+                    "ALTER TABLE metrics ADD COLUMN decision TEXT NOT NULL DEFAULT ''",
+                ):
+                    _add_column(conn, _sql)
 
         self._run_with_retry(_op)
 
@@ -436,15 +452,24 @@ class StateStore:
         chars_saved: int = 0,
         secrets_redacted: int = 0,
         reason: str = "",
+        gross_chars: int = 0,
+        overhead_chars: int = 0,
+        est_tokens_saved: int = 0,
+        provider_usage_tokens: int | None = None,
+        decision: str = "",
     ) -> None:
+        """Record one event. `chars_saved` is the signed net character saving (negative means the payload grew)."""
+
         def _op() -> None:
             with self._connect() as conn:
                 conn.execute(
                     """
-                    INSERT INTO metrics (ts, session_id, event_type, chars_saved, secrets_redacted, reason)
-                    VALUES (?, ?, ?, ?, ?, ?)
+                    INSERT INTO metrics (ts, session_id, event_type, chars_saved, secrets_redacted, reason,
+                                         gross_chars, overhead_chars, est_tokens_saved, provider_usage_tokens, decision)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (time.time(), session_id, event_type, chars_saved, secrets_redacted, reason),
+                    (time.time(), session_id, event_type, chars_saved, secrets_redacted, reason,
+                     gross_chars, overhead_chars, est_tokens_saved, provider_usage_tokens, decision),
                 )
 
         self._run_with_retry(_op)

@@ -1,0 +1,76 @@
+[
+ {
+  "task": "short-output",
+  "arm": "A",
+  "canary": "negative",
+  "chars": 3,
+  "output": "ok\n",
+  "tokens": 24349,
+  "wrapper_ran": true,
+  "selection": "task output selected by its own command, wrapped or not",
+  "wall_s": 11.5
+ },
+ {
+  "task": "short-output",
+  "arm": "native",
+  "canary": "negative",
+  "chars": 3,
+  "output": "ok\n",
+  "tokens": 22950,
+  "wrapper_ran": false,
+  "selection": "task output selected by its own command, wrapped or not",
+  "wall_s": 10.2
+ },
+ {
+  "task": "multi-build-log",
+  "arm": "A",
+  "tokens": 35724,
+  "cached_input_tokens": 32903,
+  "accounting": {
+   "provider_requests": null,
+   "model_turns": 2,
+   "tool_calls": 2,
+   "tool_batches": 1,
+   "polling_operations": 0,
+   "inferred_round_trips_lower_bound": 3,
+   "inferred_round_trips_upper_bound": 4,
+   "basis": "counted from host event items; provider request count is not reported by the host and is left unknown"
+  },
+  "solved": true,
+  "answer": "I\u2019ll check `build.log` for the first error and any later failures. First error in `module_743.o` \u2014 cannot find value `config_path` in this scope.\nNo other failures. The build reported 1 error and 1,199 modules compiled.",
+  "wall_s": 10.1,
+  "rc": 0,
+  "canary": "positive",
+  "hook_loaded": null
+ },
+ {
+  "task": "multi-build-log",
+  "arm": "A",
+  "tokens": 38984,
+  "cached_input_tokens": 34552,
+  "mechanism_seen": true,
+  "commands": [
+   "/bin/bash -lc \"'/home/sandbox/venv-arm/bin/python' -c 'import sys;sys.path[:]=[p for p in sys.path if p];from hookbrake.cli import main;sys.exit(main())' wrap --session 'codex-hb-s-19c6f27eae3768cb' --cmd-file '/tmp/hb-canary-multi-build-log-A-xudh2h4l/.hb-home/cmds/5c32ab4228b63b5fe56d.cmd'\"",
+   "/bin/bash -lc \"'/home/sandbox/venv-arm/bin/python' -c 'import sys;sys.path[:]=[p for p in sys.path if p];from hookbrake.cli import main;sys.exit(main())' wrap --session 'codex-hb-s-19c6f27eae3768cb' --cmd-file '/tmp/hb-canary-multi-build-log-A-xudh2h4l/.hb-home/cmds/5c32ab4228b63b5fe56d.cmd'\"",
+   "/bin/bash -lc \"'/home/sandbox/venv-arm/bin/python' -c 'import sys;sys.path[:]=[p for p in sys.path if p];from hookbrake.cli import main;sys.exit(main())' wrap --session 'codex-hb-s-19c6f27eae3768cb' --cmd-file '/tmp/hb-canary-multi-build-log-A-xudh2h4l/.hb-home/cmds/1c8a3cc440d4148f91f2.cmd'\"",
+   "/bin/bash -lc \"'/home/sandbox/venv-arm/bin/python' -c 'import sys;sys.path[:]=[p for p in sys.path if p];from hookbrake.cli import main;sys.exit(main())' wrap --session 'codex-hb-s-19c6f27eae3768cb' --cmd-file '/tmp/hb-canary-multi-build-log-A-xudh2h4l/.hb-home/cmds/1c8a3cc440d4148f91f2.cmd'\""
+  ],
+  "largest_tool_output_chars": 36239,
+  "accounting": {
+   "provider_requests": null,
+   "model_turns": 2,
+   "tool_calls": 2,
+   "tool_batches": 1,
+   "polling_operations": 0,
+   "inferred_round_trips_lower_bound": 3,
+   "inferred_round_trips_upper_bound": 4,
+   "basis": "counted from host event items; provider request count is not reported by the host and is left unknown"
+  },
+  "solved": true,
+  "answer": "I\u2019ll check the first error and scan the rest of the log for other failures. First error in `module_743.o` \u2014 cannot find value `config_path` in this scope.\nNo other failures. The build reported 1 error and 1,199 modules compiled.",
+  "wall_s": 11.7,
+  "rc": 0,
+  "canary": "positive",
+  "hook_loaded": null
+ }
+]

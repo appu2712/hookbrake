@@ -64,7 +64,13 @@ class WrapRerun(unittest.TestCase):
         first = self.run_wrap(self.d, f, None)
         self.assertNotIn("Same 2 failing", first)
         second = self.run_wrap(self.d, f, None)
-        self.assertIn("Same 2 failing test(s)", second)
+        art = self.d / "hb" / "artifacts"
+        # The note ends with the pointer, so it is only emitted when the raw log was saved. When it is missing, name the
+        # run that lost the file and what is on disk; "could not be saved" alone is not diagnosable.
+        self.assertIn("Same 2 failing test(s)", second, (
+            f"first run tail={first[-200:]!r}; second run tail={second[-200:]!r}; "
+            f"artifacts={sorted(p.name for p in art.glob('*')) if art.is_dir() else 'no artifacts dir'}"
+        ))
         self.assertIn("a.py::t1", second)
         self.assertIn("hookbrake", second)
         self.assertLess(len(second), len(first))

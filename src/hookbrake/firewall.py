@@ -981,9 +981,12 @@ def _package_result(cmd: str, config: HookBrakeConfig):
     try:
         from .packagecheck import find_missing_packages, find_unverifiable_installs, package_message, unverifiable_message
 
-        missing = find_missing_packages(cmd, config)
+        missing = find_missing_packages(cmd, config, cwd=os.getcwd())
         if not missing:
-            unverifiable = find_unverifiable_installs(cmd)
+            from .packagecheck import configured_index_sources
+
+            unverifiable = find_unverifiable_installs(cmd) + [
+                src for src in configured_index_sources(os.getcwd()) if src not in find_unverifiable_installs(cmd)]
             if unverifiable:
                 return FirewallResult(True, "warn", unverifiable_message(unverifiable), "package-unverifiable-source")
             return None

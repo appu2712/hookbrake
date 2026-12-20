@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional
 
 from .state import StateStore
 
-CHARS_PER_TOKEN = 4
+from .units import CHARS_PER_TOKEN  # one definition, in units.py
 _INFERRED_NOTE = "characters / 4, a local estimate (not a provider tokenizer, not a bill)"
 
 

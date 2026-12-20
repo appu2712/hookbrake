@@ -1,0 +1,99 @@
+=== RUN   TestBuild
+--- PASS: TestBuild (0.02s)
+# example.com/hb/pkg01
+./pkg01/util.go:7:2: unused variable x1
+# example.com/hb/pkg02
+./pkg02/util.go:14:2: unused variable x2
+# example.com/hb/pkg03
+./pkg03/util.go:21:2: unused variable x3
+# example.com/hb/pkg04
+./pkg04/util.go:28:2: unused variable x4
+# example.com/hb/pkg05
+./pkg05/util.go:35:2: unused variable x5
+# example.com/hb/pkg06
+./pkg06/util.go:42:2: unused variable x6
+# example.com/hb/pkg07
+./pkg07/util.go:49:2: unused variable x7
+# example.com/hb/pkg08
+./pkg08/util.go:56:2: unused variable x8
+# example.com/hb/pkg09
+./pkg09/util.go:63:2: unused variable x9
+# example.com/hb/pkg10
+./pkg10/util.go:70:2: unused variable x10
+# example.com/hb/pkg11
+./pkg11/util.go:77:2: unused variable x11
+# example.com/hb/pkg12
+./pkg12/util.go:84:2: unused variable x12
+# example.com/hb/pkg13
+./pkg13/util.go:91:2: unused variable x13
+# example.com/hb/pkg14
+./pkg14/util.go:98:2: unused variable x14
+# example.com/hb/pkg15
+./pkg15/util.go:105:2: unused variable x15
+# example.com/hb/pkg16
+./pkg16/util.go:112:2: unused variable x16
+# example.com/hb/pkg17
+./pkg17/util.go:119:2: unused variable x17
+# example.com/hb/pkg18
+./pkg18/util.go:126:2: unused variable x18
+# example.com/hb/pkg19
+./pkg19/util.go:133:2: unused variable x19
+# example.com/hb/pkg20
+./pkg20/util.go:140:2: unused variable x20
+# example.com/hb/pkg21
+./pkg21/util.go:147:2: unused variable x21
+# example.com/hb/pkg22
+./pkg22/util.go:154:2: unused variable x22
+# example.com/hb/pkg23
+./pkg23/util.go:161:2: unused variable x23
+# example.com/hb/pkg24
+./pkg24/util.go:168:2: unused variable x24
+# example.com/hb/pkg25
+./pkg25/util.go:175:2: unused variable x25
+# example.com/hb/pkg26
+./pkg26/util.go:182:2: unused variable x26
+# example.com/hb/pkg27
+./pkg27/util.go:189:2: unused variable x27
+# example.com/hb/pkg28
+./pkg28/util.go:196:2: unused variable x28
+# example.com/hb/pkg29
+./pkg29/util.go:203:2: unused variable x29
+# example.com/hb/pkg30
+./pkg30/util.go:210:2: unused variable x30
+# example.com/hb/pkg31
+./pkg31/util.go:217:2: unused variable x31
+# example.com/hb/pkg32
+./pkg32/util.go:224:2: unused variable x32
+# example.com/hb/pkg33
+./pkg33/util.go:231:2: unused variable x33
+# example.com/hb/pkg34
+./pkg34/util.go:238:2: unused variable x34
+# example.com/hb/pkg35
+./pkg35/util.go:245:2: unused variable x35
+# example.com/hb/pkg36
+./pkg36/util.go:252:2: unused variable x36
+# example.com/hb/pkg37
+./pkg37/util.go:259:2: unused variable x37
+# example.com/hb/pkg38
+./pkg38/util.go:266:2: unused variable x38
+# example.com/hb/pkg39
+./pkg39/util.go:273:2: unused variable x39
+# example.com/hb/pkg40
+./pkg40/util.go:280:2: unused variable x40
+# example.com/hb/pkg41
+./pkg41/util.go:287:2: unused variable x41
+# example.com/hb/pkg42
+./pkg42/util.go:294:2: unused variable x42
+# example.com/hb/pkg43
+./pkg43/util.go:301:2: unused variable x43
+# example.com/hb/pkg44
+./pkg44/util.go:308:2: unused variable x44
+# example.com/hb/pkg45
+./pkg45/util.go:315:2: unused variable x45
+--- FAIL: TestWindow (0.11s)
+    window_test.go:42: got 41, want 42
+=== RUN   TestBudget
+--- FAIL: TestBudget (0.03s)
+    budget_test.go:12: budget 3 exceeded: got 4
+FAIL	github.com/appu2712/hookbrake/internal/window	0.14s
+FAIL
