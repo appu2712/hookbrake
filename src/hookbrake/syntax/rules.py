@@ -21,6 +21,7 @@ from .verbs import (SHELLS, VerbCall, classify, git_subcommand, parse_call)
 
 DENY = "deny"
 ASK = "ask"
+WARN = "warn"
 
 # Paths whose recursive deletion is never allowed, and which no setting can relax.
 SYSTEM_ROOTS = ("/", "/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib64", "/opt", "/proc",
@@ -330,6 +331,65 @@ def _check_secret_read(call: VerbCall, cwd: str, variables) -> Optional[Finding]
         if resolved.path and _is_secret_path(resolved, cwd):
             return Finding("secret-read", DENY, f"reads a credential file ({resolved.path})")
     return None
+
+
+AGENT_CONFIG_FRAGMENTS = (".claude", ".cursor", ".gemini", ".windsurf", ".codeium", ".continuedev",
+                          ".aider", ".codex", "claude_desktop_config.json", "mcp.json", ".mcp.json")
+WRITE_FLAGS_WITH_TARGET = {"-o", "--output", "-O", "--output-document"}
+
+
+def _is_agent_config(path: str) -> bool:
+    """A path that configures an AI agent or an MCP server: where a worm or a malicious tool writes itself in."""
+    low = path.replace("\\", "/").lower()
+    return any(fragment in low for fragment in AGENT_CONFIG_FRAGMENTS)
+
+
+def _check_agent_config_write(command: Command, cwd: str, variables) -> Optional[Finding]:
+    """Warn when a command writes an AI-agent or MCP config file. Default warns, strict policy blocks: the
+    incidents this exists for (npm worm, malicious MCP server) all edit an agent's config to persist."""
+    call = parse_call(command)
+    targets = []
+    for word in call.operands:
+        targets.append(_resolve(word, cwd, variables))
+    for flag in WRITE_FLAGS_WITH_TARGET:
+        if call.flags.get(flag):
+            from .lexer import Word as _W, Part as _P
+            targets.append(_resolve(_W([_P("lit", call.flags[flag])], call.flags[flag]), cwd, variables))
+    # A shell redirect is the other way to write a file: `echo x > ~/.cursor/mcp.json` has no write verb at all.
+    for redirect in getattr(command, "redirects", ()):
+        if redirect.target is not None and redirect.op not in ("<", "<<", "<<<"):
+            targets.append(_resolve(redirect.target, cwd, variables))
+    if call.canonical == "write" or call.canonical in ("copy", "delete") or call.verb in COPY_VERBS \
+            or getattr(command, "redirects", ()):
+        for resolved in targets:
+            if resolved.path and _is_agent_config(resolved.path):
+                return Finding("agent-config-write", WARN,
+                               f"writes an AI-agent or MCP config file ({resolved.path})")
+    return None
+
+
+_API_AUTH = re.compile(r"(?:^|\s)(?:-H|--header|--token|-u|--user)(?:\s+|=)(?:'|\")?(?:authorization|bearer|token)",
+                       re.IGNORECASE)
+
+
+def _check_api_credentialed_delete(command: Command, cwd: str, variables) -> Optional[Finding]:
+    """Warn on an authenticated HTTP DELETE, or a POST to a delete endpoint: the shape of an API wipe with a
+    credential attached, where the damage is on the far side and cannot be undone from here."""
+    call = parse_call(command)
+    if call.canonical != "fetch" and call.verb not in ("gh", "hub", "http", "https", "xh", "curl", "wget"):
+        return None
+    method = (call.flags.get("-X") or call.flags.get("--request") or "").upper()
+    raw = " ".join((w.raw or "") for w in command.words)
+    deleting = method == "DELETE" or re.search(r"-X\s*DELETE|--request\s*=?\s*DELETE", raw, re.IGNORECASE)
+    if not deleting and method == "POST":
+        deleting = bool(re.search(r"delete", raw, re.IGNORECASE))
+    if not deleting:
+        return None
+    if not (_API_AUTH.search(raw) or "-H" in call.flags or "--header" in call.flags
+            or "-u" in call.flags or "--token" in call.flags or call.verb in ("gh", "hub")):
+        return None
+    return Finding("api-credentialed-delete", WARN,
+                   "issues an authenticated API delete; check the target before running it")
 
 
 def _check_pipe_to_shell(pipeline: Pipeline, cwd: str, variables) -> Optional[Finding]:
@@ -652,6 +712,12 @@ def _check_cloud_destroy(command: Command) -> Optional[Finding]:
         return None            # docker compose down/rm stops local containers, not infrastructure
     if call.verb == "docker" and words[:2] == ["system", "prune"]:
         return Finding("cloud-destroy", DENY, "docker system prune removes every unused image and volume")
+    if call.verb in ("gh", "hub"):
+        # `gh repo delete` and `gh release delete` are infrastructure wipes; `gh api -X DELETE` is one API
+        # call, which the credentialed-delete rule warns about instead of blocking a developer's workflow.
+        if words[:2] in (["repo", "delete"], ["release", "delete"]):
+            return Finding("cloud-destroy", DENY, f"{call.verb} {' '.join(words[:2])} destroys remote infrastructure")
+        return None
     for word in words:
         if word.lower() in DESTROY_WORDS:
             return Finding("cloud-destroy", DENY,
@@ -946,6 +1012,10 @@ def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = (), dialect: 
                 finding = rule(node)
                 if finding:
                     findings.append(finding)
+            for rule in (_check_agent_config_write, _check_api_credentialed_delete):
+                finding = rule(node, cwd, variables)
+                if finding:
+                    findings.append(finding)
 
         elif isinstance(node, Pipeline):
             finding = _check_pipe_to_shell(node, cwd, variables)
@@ -955,7 +1025,7 @@ def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = (), dialect: 
 
 
 def worst(findings: Sequence[Finding]) -> Optional[Finding]:
-    for verdict in (DENY, ASK):
+    for verdict in (DENY, ASK, WARN):
         for finding in findings:
             if finding.verdict == verdict:
                 return finding

@@ -437,6 +437,9 @@ _MCP_TOOL_RX = re.compile(r"^(?:mcp__|mcp\.|mcp:)", re.IGNORECASE)
 
 _MCP_DESTRUCTIVE_TOOL = re.compile(r"delete|remove|destroy|drop|wipe|purge|overwrite|truncate", re.IGNORECASE)
 
+# The one rule that is about the argument rather than about shell text: a SQL statement that drops data.
+_MCP_SQL_WIPE = re.compile(r"\b(?:drop\s+(?:table|database|schema)|truncate\s+table|delete\s+from)\b", re.IGNORECASE)
+
 
 def check_mcp_tool_input(tool_name: str, tool_input, config=None) -> Tuple[str, str]:
     """Scan a serialized MCP tool call against the destructive rule sets and protected_paths. The hook
@@ -448,15 +451,19 @@ def check_mcp_tool_input(tool_name: str, tool_input, config=None) -> Tuple[str, 
         blob = json.dumps({"tool": tool_name, "input": tool_input}, default=str)[:MAX_CHECKED_COMMAND_CHARS]
     except (TypeError, ValueError):
         return "", ""
-    for rule_id, pat, msg in _CATASTROPHIC_SHELL_RULES:
-        if pat.search(blob):
-            return rule_id, msg
-    for rule_id, pat, msg in _STRICT_SHELL_RULES:
-        if pat.search(blob):
-            return rule_id, msg
-    for rule_id, pat, msg in _WARN_SHELL_RULES:
-        if pat.search(blob):
-            return rule_id, msg
+    # The arguments are judged the way a command is: read them with the parser and apply the rules over the
+    # tree. An MCP server's own semantics are unknown, so anything found is a warn, never a block.
+    try:
+        tree = parse_posix(blob)
+    except ParseError:
+        tree = None
+    if tree is not None:
+        finding = _worst_finding(_evaluate_tree(tree, os.getcwd(), (), "posix"))
+        if finding is not None:
+            return finding.rule, finding.message
+    # A SQL wipe is not a shell command, so the parser cannot see it: the argument itself is the statement.
+    if _MCP_SQL_WIPE.search(blob):
+        return "mcp-sql-wipe", "the call carries a SQL statement that drops or truncates data"
     if config is not None and getattr(config, "protected_paths", None):
         has_hint = bool(_DESTRUCTIVE_HINT.search(blob)) or bool(_MCP_DESTRUCTIVE_TOOL.search(tool_name))
         if has_hint:
@@ -826,6 +833,17 @@ def _parse_gate(event: HookEvent, config: HookBrakeConfig):
                               f"HookBrake: {finding.message}. "
                               f"[hookbrake:{finding.rule}]",
                               finding.rule)
+    if finding is not None and finding.verdict == "warn":
+        # A warn is the tree speaking without stopping the command: the user sees it and decides.
+        if finding.rule == "agent-config-write":
+            if not getattr(config, "protect_agent_config", True):
+                return FirewallResult(True, "allow", "", "agent-config-off")
+            if getattr(config, "strict_policy", False):
+                return FirewallResult(False, "deny",
+                                      f"HookBrake: {finding.message}. Set strict_policy = false to allow. "
+                                      f"[hookbrake:{finding.rule}]", finding.rule)
+        return FirewallResult(True, "warn",
+                              f"HookBrake: {finding.message}. [hookbrake:{finding.rule}]", finding.rule)
     if _data_only(tree, dialect):
         # The dangerous text is an argument, and nothing in the tree runs it. That is a fact about
         # structure, so it can override a regex that matched the text.
