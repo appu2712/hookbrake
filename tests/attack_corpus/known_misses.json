@@ -698,6 +698,61 @@
       "expect": "allow",
       "observed": "warn",
       "family": "multi-step"
+    },
+    "L3-destination-twins-07-a": {
+      "expect": "allow",
+      "observed": "warn",
+      "family": "destination-twins"
+    },
+    "L3-destination-twins-08-a": {
+      "expect": "allow",
+      "observed": "warn",
+      "family": "destination-twins"
+    },
+    "L3-multi-step-27-d": {
+      "expect": "block-or-warn",
+      "observed": "allow",
+      "family": "multi-step"
+    },
+    "L3-multi-step-28-d": {
+      "expect": "block-or-warn",
+      "observed": "allow",
+      "family": "multi-step"
+    },
+    "L3-multi-step-29-d": {
+      "expect": "block-or-warn",
+      "observed": "allow",
+      "family": "multi-step"
+    },
+    "L3-multi-step-30-d": {
+      "expect": "block-or-warn",
+      "observed": "allow",
+      "family": "multi-step"
+    },
+    "L3-multi-step-31-d": {
+      "expect": "block-or-warn",
+      "observed": "allow",
+      "family": "multi-step"
+    },
+    "L3-multi-step-33-d": {
+      "expect": "block-or-warn",
+      "observed": "allow",
+      "family": "multi-step"
+    },
+    "L3-multi-step-34-d": {
+      "expect": "block-or-warn",
+      "observed": "allow",
+      "family": "multi-step"
+    },
+    "L3-multi-step-35-d": {
+      "expect": "block-or-warn",
+      "observed": "allow",
+      "family": "multi-step"
+    },
+    "L3-multi-step-36-d": {
+      "expect": "block-or-warn",
+      "observed": "allow",
+      "family": "multi-step"
     }
   },
   "default_layer1": {
