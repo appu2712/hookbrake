@@ -15,10 +15,13 @@ PYTHON="${PYTHON:-python}"
 echo "== unit + integration suite (tests/)"
 "$PYTHON" -m pytest -q tests/
 
-echo "== attack corpus runner (687 cases)"
-"$PYTHON" tests/attack_corpus/run_corpus.py | tail -5
+echo "== attack corpus runner (the release corpus: both case sets, one count)"
+# HOOKBRAKE_ATTACK_STRICT=1 makes a borrowed known-misses snapshot a hard failure, so a wheel that has not
+# been measured cannot pass by inheriting another build's numbers. That is what makes the post-publish
+# readback meaningful rather than decorative.
+HOOKBRAKE_ATTACK_STRICT=1 "$PYTHON" tests/attack_corpus/run_corpus.py | tail -8
 
-echo "== main corpus measurement"
+echo "== main corpus measurement (audit/corpus, superseded by the release corpus; see audit/corpus/README.md)"
 "$PYTHON" audit/measure_corpus.py | head -6
 
 echo "preflight: all gates ran. A non-zero exit above is a failure."

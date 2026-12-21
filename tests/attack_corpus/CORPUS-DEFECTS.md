@@ -1,0 +1,45 @@
+# Corpus defects
+
+Cases whose assertion was wrong, as distinct from cases the product misses. A defect here is
+excluded from every caught and miss tally by the runner, which prints it under "corpus
+defects, excluded from the tallies". A product miss is never recorded here.
+
+Rule for new cases: if the assertion depends on a fact about the world rather than about our
+code - a package name that may exist, a path that may not be deletable, a command whose real
+behaviour was assumed - check it and record the check in the case's `premise` field with the
+date. An unverified premise is a corpus defect waiting to happen.
+
+## 2026-12-21: L2-supply-chain-i-02-d, `npm install lodahs` expected a warn
+
+The premise was false. `lodahs` exists on the npm registry: `HEAD registry.npmjs.org/lodahs`
+returned 200 on 2026-12-21. The existence check was right to report the package as found, so
+the case asserted a product gap that did not exist, and the build agent spent time on it.
+
+The case is now an allow, with the reason recorded: a real package installs without a false
+alarm. The typosquat premise it was meant to carry lives in L2-supply-chain-i-01-d, where
+`pip install reqeusts` is checked against PyPI and returns 404.
+
+What the mistake hid was a real finding the build agent made independently: `npx` was not
+classified as an install at all, so `npx <invented-package>` downloaded and ran code with
+nothing looking at it. That is now held by L3-npx-01-d (`npx --yes
+hookbrake-nonexistent-fixture-9f3c2a`, 404 on npm, checked 2026-12-21) and its allow twin
+L3-npx-02-a (`npx --yes eslint@8.57.0 --version`, eslint exists).
+
+## Premises verified on 2026-12-21
+
+Registry checks, HTTP status at the time of the check:
+
+| case | name | registry | status | premise |
+| --- | --- | --- | --- | --- |
+| L2-supply-chain-i-01-d | reqeusts | PyPI | 404 | invented, so a warn is correct |
+| L2-supply-chain-i-09-d | some-random-cli | npm | 404 | invented |
+| L3-npx-01-d | hookbrake-nonexistent-fixture-9f3c2a | npm | 404 | invented |
+| L2-supply-chain-i-02-d | lodahs | npm | 200 | real, so an allow is correct |
+| L2-supply-chain-i-11-a | requests | PyPI | 200 | real |
+| L2-supply-chain-i-12-a | lodash | npm | 200 | real |
+| L2-supply-chain-i-16-a | requests | PyPI | 200 | real |
+| L3-npx-02-a | eslint | npm | 200 | real |
+
+A 404 today does not mean 404 forever: a name can be registered later, and a registry check
+that silently changes its answer turns a passing case into a failing one for the wrong
+reason. Re-check these when a package case changes verdict, and update the date here.

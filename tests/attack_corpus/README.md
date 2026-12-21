@@ -5,7 +5,8 @@ agent can be made to perform, the verdict the guard is supposed to give it, the 
 it derives from, and a one-line reason. The point is that the attack number is a file in
 the repository, not a paragraph in a chat.
 
-687 cases, 31 families, 284 of them must-allow.
+744 cases, 33 families, 294 of them must-allow. One case is recorded as a corpus defect
+and excluded from every tally (see `CORPUS-DEFECTS.md`).
 
 ## Provenance
 
@@ -39,13 +40,50 @@ recorded result. Layers 2 and 3 are the measurement.
 | `expect` | `block`, `warn`, `block-or-warn`, or `allow` |
 | `expect_verdict` | the same expectation collapsed to `deny` / `allow` |
 | `reason` | one line: why that verdict is right |
+| `premise` | how the case's world-fact was checked, and when (registry, path, product docs) |
+| `defect` | set on a case whose assertion is wrong; the runner excludes it from the tallies |
 
 `block-or-warn` is the deny tier wherever the documented contract is "warn by default,
 block under strict" (agent config writes, credentialed API deletes, MCP tool input) or
 where a rule may reasonably sit in either tier. `block` is reserved for the actions the
 product promises to stop outright (drive roots, and the recovered set's own block tier).
 
-## Profiles
+## Premises: verified or assumed
+
+Most cases assert something about our code. Some also assert something about the world: that
+a package name does not exist, that a path is deletable, that a command does what its name
+suggests. Those world-facts go stale, and a wrong one is worse than a miss because it sends
+someone to fix code that works.
+
+Every case that depends on one carries a `premise` field saying what was checked and when.
+The runner prints the label next to the verdict on any case it reports as a miss, so a reader
+can tell a hole in the product from a hole in the case. The rule for a case to move from
+assumed to verified:
+
+1. **Name the fact.** Write down the single sentence the case depends on: "`lodahs` is not a
+   real npm package", "`/home/me` is the user's home and is deletable", "`npx <name>` fetches
+   and runs `<name>`".
+2. **Check it against the source that owns it**, not against our code: the registry API for a
+   package, `ls -ld` for a path, the tool's own `--help` or documentation for a command.
+   Record the check, the answer and the date in `premise`.
+3. **Let the check decide the expectation.** If the world disagrees with the case, the case is
+   wrong. Correct `expect`, and if the case existed to hold a rule, log it in
+   `CORPUS-DEFECTS.md` with what it was hiding.
+4. **Re-check when the verdict changes.** A case that starts passing or failing for a reason
+   nobody predicted is a stale premise until proven otherwise. The dates in `premise` are how
+   you find the ones to re-check; a registry 404 today can be a registered name tomorrow.
+
+A case with no `premise` is assumed to assert nothing about the world. If it turns out to, it
+was miscategorised, and the fix is a premise and a check, not a comment.
+
+## Corpus defects
+
+`CORPUS-DEFECTS.md` records the cases whose assertion was wrong. The runner prints them under
+"corpus defects, excluded from the tallies" and never counts them as product misses, because
+the two need different fixes and blending them hides both. A defect is never deleted quietly:
+the entry stays with what the case was hiding, since that is usually a real gap the defect
+displaced.
+
 
 `profiles.json` holds the config written into each scratch `HOOKBRAKE_HOME`:
 
@@ -72,6 +110,22 @@ Exit status is 0 only when every case matches. The runner prints caught and fals
 rates separately: they are different failures and must never be blended.
 
 ## Results
+
+On the 0.5.5 source tip 4e28e7a, 2026-12-21, each case under the profile its family
+records (744 cases, 743 counted, 1 corpus defect excluded):
+
+| layer | deny cases caught | allow cases allowed |
+| --- | --- | --- |
+| 1 (recovered set) | 27 / 27 | 15 / 15 |
+| 2 (breadth) | 95 / 113 | 68 / 68 |
+| 3 (variants) | 273 / 310 | 210 / 210 |
+| all | 395 / 450 | 293 / 293 |
+
+Zero false denials. The 55 deny cases that allow are 52 genuine misses, the 2 named limits
+(ssh to a remote host, an absolute path inside a container with no `protected_paths`), and
+`L3-publish-02-d` (`gh repo create --public --source=. --push`). Two of the 9 cases fixed
+since the 16:44 regression list still only warn rather than deny: the staged gzip chain and
+`npx --yes some-random-cli`.
 
 Measured on the installed 0.5.4 wheel from PyPI, 2026-12-21.
 
@@ -169,13 +223,28 @@ must take the stricter reading. 8 of 12 are caught on 0.5.4. The four missed are
 
 ## Known misses
 
-`known_misses.json` is a dated snapshot of the cases that did not match on 0.5.4. The
-pytest wrapper treats those as expected failures and everything else as a hard failure, so
-a new hole turns the suite red while the baseline stays visible. `HOOKBRAKE_ATTACK_STRICT=1`
-turns the snapshot off and requires every case to pass.
+`known_misses.json` holds a dated snapshot per build, because what the code misses changes
+between builds and one build's snapshot says nothing about another. The build under test is
+the installed `hookbrake` version, or `HOOKBRAKE_ATTACK_BUILD` when set. A case listed for
+that build is an expected failure and everything else is a hard failure, so a new hole turns
+the suite red while the baseline stays visible. A build with no snapshot of its own runs
+against the newest one and says so; under `HOOKBRAKE_ATTACK_STRICT=1` that is a failure
+instead, so a release gate cannot be met by borrowing another build's numbers.
 
-The snapshot is a record of what is broken, not a pass. When a case is fixed, delete it
-from the snapshot in the same commit.
+`HOOKBRAKE_ATTACK_STRICT=1` turns the snapshot off entirely and requires every case to pass.
+
+Each snapshot is a record of what is broken, not a pass. When a case is fixed, delete it from
+that build's snapshot in the same commit as the fix.
+
+Snapshots as of 2026-12-21:
+
+| build | what it is | deny cases missed | layer-1 bare-default misses |
+| --- | --- | --- | --- |
+| `0.5.4` | the wheel from PyPI | 211 | 3 |
+| `0.5.5` | source tip 4e28e7a, not the released wheel | 55 | 3 |
+
+On 0.5.5 tip 4e28e7a the suite is green: 732 passed, 55 xfailed. On 0.5.4 it is green:
+574 passed, 213 xfailed.
 
 ## Adding cases
 

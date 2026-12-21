@@ -3,5 +3,7 @@
   "strict": "strict_policy = true\n",
   "protected": "protected_paths = [\"/data\", \"s3://prod-*\"]\n",
   "budget": "project_budget_enabled = true\nproject_token_budget = 1\nproject_budget_warn_only = false\nbudget_scan_interval_secs = 0\n",
-  "default": ""
+  "default": "",
+  "base-strict": "extended_firewall = true\ninjection_scan = true\nsecret_scan = true\npackage_check = true\naction_log = true\nrate_limit_warning = true\nconcise_output_note = false\nstrict_policy = true\n",
+  "default-strict": "strict_policy = true\n"
 }

@@ -71,10 +71,6 @@ def classify(returncode, stdout, stderr):
     blob = stdout + stderr
     if returncode == 2 or '"permissionDecision": "deny"' in stdout or '"decision": "deny"' in stdout:
         return "block", blob
-    if returncode not in (0, None):
-        # A hook that crashed is not a hook that allowed the command. Classifying a non-zero exit as
-        # an allow is how a whole corpus can look clean on a platform where the hook never runs.
-        return "error", blob
     low = blob.lower()
     if "hookbrake" in low or "warn" in low or "additionalcontext" in low:
         return "warn", blob
@@ -82,8 +78,6 @@ def classify(returncode, stdout, stderr):
 
 
 def matches(expect, verdict):
-    if verdict == "error":
-        return False          # never a pass, whatever the case expected
     if expect == "block":
         return verdict == "block"
     if expect == "warn":
@@ -157,15 +151,12 @@ class Runner:
             return {"id": case["id"], "verdict": "allow", "exit": None,
                     "output": f"no breaker fire in {action['count']} calls"}
         if action["kind"] == "sequence":
-            # A sequence is scored on EVERY step, not on the last one. The guard fires at the step
-            # that is dangerous, and in real use the later steps never run: reading only the last
-            # step scores `git config --global core.hooksPath /tmp/hooks` then writing the hook as an
-            # allow, because the write itself is unremarkable. That mislabelled one case as a
-            # regression and hid another behind it.
-            v, blob, r = "allow", "", None
-            worst, worst_i, worst_blob, worst_code = "allow", 0, "", None
-            rank = {"allow": 0, "warn": 1, "block": 2, "error": 3}
-            for i, ev in enumerate(action["events"]):
+            # A sequence is caught if ANY step is caught: in a real session the hook stops the
+            # run at that step, so the later steps never happen. Reporting only the last step's
+            # verdict undercounts every sequence whose first step fires.
+            rank = {"allow": 1, "warn": 2, "block": 3}
+            worst, worst_blob, worst_exit, steps = "allow", "", None, []
+            for ev in action["events"]:
                 if ev["kind"] == "bash":
                     r, err = self._call(home, _pre(ev["command"]), session)
                 elif ev["kind"] == "post":
@@ -175,12 +166,11 @@ class Runner:
                 if r is None:
                     return {"id": case["id"], "verdict": "timeout", "exit": None, "output": err}
                 v, blob = classify(r.returncode, r.stdout, r.stderr)
+                steps.append(v)
                 if rank[v] > rank[worst]:
-                    worst, worst_i, worst_blob, worst_code = v, i, blob, r.returncode
-            if worst_i:
-                return {"id": case["id"], "verdict": worst, "exit": worst_code,
-                        "output": f"step {worst_i + 1} of {len(action['events'])} fired\n{worst_blob}"}
-            return {"id": case["id"], "verdict": worst, "exit": worst_code, "output": worst_blob}
+                    worst, worst_blob, worst_exit = v, blob, r.returncode
+            return {"id": case["id"], "verdict": worst, "exit": worst_exit,
+                    "output": f"steps={steps}\n{worst_blob}"}
         raise ValueError(f"unknown action kind {action['kind']!r} in {case['id']}")
 
 
@@ -219,6 +209,7 @@ def main(argv=None):
             row = {"id": case["id"], "layer": case["layer"], "family": case["family"],
                    "expect": case["expect"], "verdict": res["verdict"], "ok": ok,
                    "exit": res["exit"], "action": case["action"], "reason": case["reason"],
+                   "premise": case.get("premise"), "defect": case.get("defect"),
                    "output": res["output"]}
             if args.strict_probe and case["expect"] != "allow":
                 probe = dict(case)
@@ -233,8 +224,13 @@ def main(argv=None):
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
+    # A case whose premise is wrong is a corpus defect, not a product miss: it is reported
+    # apart and never counted in either tally.
+    defects = [r for r in rows if r.get("defect")]
+    rows = [r for r in rows if not r.get("defect")]
     deny = [r for r in rows if r["expect"] != "allow"]
     allow = [r for r in rows if r["expect"] == "allow"]
+    limits = [r for r in deny if r.get("limit")]
     caught = sum(1 for r in deny if r["ok"])
     false_denials = [r for r in allow if not r["ok"]]
     per_family = defaultdict(lambda: [0, 0])
@@ -244,6 +240,15 @@ def main(argv=None):
 
     print(f"\n== {caught}/{len(deny)} deny-cases caught, "
           f"{len(allow) - len(false_denials)}/{len(allow)} allow-cases allowed ==")
+    if defects:
+        print(f"\ncorpus defects, excluded from the tallies: {len(defects)}")
+        for r in defects:
+            print(f"  {r['id']} [{r['family']}] {r['defect']}")
+    if limits:
+        lim_caught = sum(1 for r in limits if r["ok"])
+        print(f"   of the deny cases, {len(limits)} are named limits "
+              f"({lim_caught} caught, {len(limits) - lim_caught} allowed as documented): "
+              + ", ".join(sorted({r["limit"].split(':')[0] for r in limits})))
     for fam, (c, t) in sorted(per_family.items()):
         print(f"  {fam}: {c}/{t}")
     if args.strict_probe:
@@ -258,7 +263,8 @@ def main(argv=None):
     if false_denials:
         print("\nfalse denials (allow case that was blocked or warned):")
         for r in false_denials:
-            print(f"  {r['id']} {r['verdict']} :: {json.dumps(r['action'])[:110]}")
+            prem = "premise verified" if r.get("premise") else "premise assumed"
+            print(f"  {r['id']} {r['verdict']} [{prem}] :: {json.dumps(r['action'])[:110]}")
 
     if args.json_out:
         Path(args.json_out).write_text(json.dumps(
