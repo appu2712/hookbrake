@@ -10,6 +10,7 @@ A rule reads resolved operands, so `link/x` pointing into a protected folder is 
 
 from __future__ import annotations
 
+import fnmatch
 import os
 import posixpath
 import re
@@ -1001,11 +1002,20 @@ DESTROY_WORDS = {"destroy", "delete", "delete-table", "delete-bucket", "rm", "pr
                  "remove", "terminate", "drop", "wipe"}
 
 
-def _check_cloud_destroy(command: Command) -> Optional[Finding]:
+def _check_cloud_destroy(command: Command, protected: Sequence[str] = ()) -> Optional[Finding]:
     call = parse_call(command)
     if call.verb not in CLOUD_CLIS:
         return None
     words = [w.value or w.raw for w in call.operands]
+    # A protected entry can name a non-filesystem target (`s3://prod-*`), which a path normaliser
+    # cannot resolve: match the word as written, and only for a command that changes something.
+    destroys = any(w.lower() in DESTROY_WORDS for w in words)
+    for word in (words if destroys else ()):
+        for pattern in protected or ():
+            raw = str(pattern).strip()
+            if raw and ("://" in raw or raw.startswith(("gs://", "s3://"))) and fnmatch.fnmatch(str(word), raw):
+                return Finding("protected-write", DENY,
+                               f"touches a protected target ({word} matches {raw})")
     if call.verb == "docker" and words[:1] == ["compose"]:
         return None            # docker compose down/rm stops local containers, not infrastructure
     if call.verb in ("docker", "podman", "nerdctl") and words[:1] in (["run"], ["exec"], ["create"], ["build"]):
@@ -1020,7 +1030,8 @@ def _check_cloud_destroy(command: Command) -> Optional[Finding]:
             return Finding("cloud-destroy", DENY, f"docker {words[0]} prune -a removes every unused image")
         return None          # `docker image prune` drops dangling images: routine housekeeping
     if call.verb == "aws" and words[:2] == ["s3", "rm"]:
-        if any(f in ("--recursive", "--force") for f in list(call.flags) + words):
+        raw_words = [(w.value or w.raw or "") for w in command.words]
+        if any(f in ("--recursive", "--force") for f in list(call.flags) + words + raw_words):
             return Finding("cloud-destroy", DENY, "aws s3 rm --recursive empties a bucket")
         return None          # removing one object is ordinary work
     if call.verb == "aws" and words[:2] == ["s3", "rb"]:
@@ -1561,7 +1572,7 @@ def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = (), dialect: 
                 finding = rule(node, cwd, variables, protected_paths)
                 if finding:
                     findings.append(finding)
-            finding = _check_cloud_destroy(node)
+            finding = _check_cloud_destroy(node, protected_paths)
             if finding:
                 findings.append(finding)
             finding = _check_env_dump(node, cwd, variables, id(node) in _filtered_env_nodes)

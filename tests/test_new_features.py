@@ -665,7 +665,10 @@ class ExtendedFirewallTests(Base):
         self.assertTrue(self._fw("redis-cli FLUSHALL").allowed)
         # 0.5.5's baseline is stricter than 0.5.4's: deleting every pod is denied by the parser itself,
         # not only by the extended rules, because the default rule set is the safe baseline.
-        self.assertFalse(self._fw("kubectl delete pods --all -A").allowed)
+        # `kubectl delete pods --all -A` is in the middle band: routine for someone who owns the
+        # cluster, catastrophic when it is not intended. Warn by default, deny under strict_policy.
+        self.assertTrue(self._fw("kubectl delete pods --all -A").allowed)
+        self.assertFalse(self._fw("kubectl delete pods --all -A", strict_policy=True).allowed)
 
     def test_blocks_gaps_when_on(self):
         for c in EXT_BLOCK:
@@ -696,7 +699,10 @@ class ExtendedFirewallTests(Base):
         self.assertIn("firewall-ext", e.getvalue())
 
     def test_hook_end_to_end_with_all_features(self):
-        self.write_cfg("session_caps_enabled = true\nextended_firewall = true\naction_log = true\nsession_max_steps = 20\npackage_check = true\n")
+        # `kubectl delete pods --all` is middle-band: it denies with strict_policy on, which is the
+        # profile where a bulk cluster delete is a refusal rather than a warning.
+        self.write_cfg("session_caps_enabled = true\nextended_firewall = true\naction_log = true\n"
+                       "session_max_steps = 20\npackage_check = true\nstrict_policy = true\n")
         r = _run_hook(self.home, _pre("kubectl delete pods --all -A", cwd=str(self.cwd)))
         self.assertTrue(_is_denied(*r))
         # the parser's own rule fires first and names itself; the extended rule would have caught it too
