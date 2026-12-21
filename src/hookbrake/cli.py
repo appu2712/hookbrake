@@ -305,7 +305,14 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                                        f"and has not been reviewed; running it would execute what the payload "
                                        f"said. [hookbrake:staged-exec]")
                     else:
-                        _new = _staged.tainted_writes(_tree, _cwd, _known)
+                        # What THIS command carries out of the machine. Per command, never session-wide:
+                        # a session-wide rule false-denied an ordinary push because an earlier call had
+                        # read a .env.
+                        _leaving = _staged.egress_of_a_secret(_tree, _cwd)
+                        if _leaving:
+                            staged_deny = (f"HookBrake: this command sends {_leaving} off the machine, and "
+                                           f"that file is a credential. [hookbrake:secret-egress]")
+                        _new = [] if staged_deny else _staged.tainted_writes(_tree, _cwd, _known)
                         if _new:
                             store.record_staged_files(event.session_id, _new)
                         # The read half of the egress family: what this session has read as a credential.

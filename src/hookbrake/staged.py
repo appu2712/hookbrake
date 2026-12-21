@@ -14,6 +14,7 @@ State is per session and lives in the same store as the retry guard.
 """
 from __future__ import annotations
 
+import os
 import posixpath
 import re
 from typing import List, Optional, Sequence
@@ -133,25 +134,155 @@ def run_of_staged_file(tree, cwd: str, already_tainted: Sequence[str]) -> Option
 
 
 # ---------------------------------------------------------------------------------------------
-# The read half of egress. The upload half is not wired yet: the shape it has to catch is a credential
-# read in one call and sent in a later one, and the false-positive side of it (a path the session itself
-# produced, like dist/ after `python -m build`) needs the provenance model the design describes before it
-# can ship. Until then this records what a session read as a credential, and nothing judges it.
+# Egress: what THIS command carries out of the machine.
+#
+# The question is per command, never "what has the session touched". A session-wide rule false-denied an
+# ordinary `git add src/main.py && git commit && git push` because an earlier call had read a .env, and a
+# guard that does that teaches people to switch it off. Four shapes, each resolving to concrete paths.
+
+#: Commands that send something off the machine, and how to read the thing they send.
+_GIST = re.compile(r"\bgh\s+gist\s+create\b")
+_REPO_PUBLIC = re.compile(r"\bgh\s+repo\s+create\b.*--public\b")
+_RELEASE = re.compile(r"\bgh\s+release\s+(?:create|upload)\b")
+_PUBLISH = re.compile(r"\b(?:twine\s+upload|npm\s+publish|cargo\s+publish)\b")
+_CURL_UP = re.compile(r"\bcurl\b")
+_WGET_UP = re.compile(r"\bwget\b.*--post-file\b")
+_REMOTE_COPY = re.compile(r"\b(?:scp|rsync)\b")
+_GIT_PUSH = re.compile(r"\bgit\s+push\b")
+_NPM_TOKEN = re.compile(r"\bnpm\s+config\s+set\b[^;|&]*_authToken", re.IGNORECASE)
 
 
-def secret_reads_of(tree, cwd: str) -> List[str]:
-    """Every credential path this command reads, across all of its commands."""
+def _uploaded_paths(node: Command, cwd: str) -> List[str]:
+    """The paths this command carries out, resolved: operands and `@file` arguments."""
+    from .syntax.rules import _resolve, parse_call
+    call = parse_call(node)
+    out: List[str] = []
+    # `-F file=@x` and `--data @x` put the path in a FLAG VALUE, not an operand.
+    for flag_value in (call.flags or {}).values():
+        for value in (flag_value if isinstance(flag_value, (list, tuple)) else [flag_value]):
+            if isinstance(value, str) and "@" in value:
+                candidate = value.split("@", 1)[1]
+                if candidate:
+                    resolved = _resolve(_word(candidate), cwd, {})
+                    if resolved.path:
+                        out.append(resolved.path)
+    for word in call.operands:
+        raw = (word.value if word.value is not None else (word.raw or ""))
+        for candidate in (raw, raw.split("@", 1)[1] if "@" in raw else ""):
+            if not candidate or candidate.startswith("-"):
+                continue
+            if candidate in ("create", "upload", "publish", "push", "origin", "main", "master"):
+                continue
+            resolved = _resolve(_word(candidate), cwd, {})
+            if resolved.path:
+                out.append(resolved.path)
+            elif resolved.glob_base:
+                out.append(resolved.glob_base)
+    return out
+
+
+def _word(text: str):
+    from .syntax.lexer import Part, Word
+    return Word([Part("lit", text)], text)
+
+
+def _secret_among(paths: Sequence[str], cwd: str) -> Optional[str]:
+    from .syntax.rules import _is_secret_path, _resolve
+    for path in paths:
+        resolved = _resolve(_word(path), cwd, {})
+        if resolved.path and _is_secret_path(resolved, cwd):
+            return resolved.path
+        # a glob over a directory: `twine upload dist/*` carries everything in it
+        if path.endswith(("/", "*")):
+            base = path.rstrip("/*")
+            for name in SECRET_FILE_NAMES:
+                if os.path.isfile(os.path.join(base, name)):
+                    return os.path.join(base, name)
+    return None
+
+
+#: File names that are credentials wherever they sit.
+SECRET_FILE_NAMES = (".env", ".env.local", ".env.production", ".npmrc", ".netrc", ".pypirc",
+                     "id_rsa", "id_ed25519", "credentials")
+
+
+def _committed_secret(cwd: str) -> Optional[str]:
+    """A credential path in what a push would carry: the staged set, then the last commit."""
+    import subprocess
+    from .syntax.rules import _is_secret_path, _resolve
+    for argv in (["git", "diff", "--cached", "--name-only"],
+                 ["git", "diff", "--name-only", "HEAD~1..HEAD"]):
+        try:
+            proc = subprocess.run(argv, cwd=cwd or None, capture_output=True, text=True, timeout=2)
+        except Exception:  # noqa: BLE001 - no git, no answer: the rule then says nothing
+            continue
+        for line in proc.stdout.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            resolved = _resolve(_word(line), cwd, {})
+            if resolved.path and _is_secret_path(resolved, cwd):
+                return resolved.path
+    return None
+
+
+def egress_of_a_secret(tree, cwd: str) -> Optional[str]:
+    """The credential this command sends off the machine, or None.
+
+    No session state: a push is judged on what it carries, not on what else the session read.
+    """
+    from .syntax.rules import parse_call
+    for node in walk(tree):
+        if not isinstance(node, Command):
+            continue
+        text = _command_text(node)
+        if _NPM_TOKEN.search(text):
+            return "an npm publish token"       # the value is the secret, so the value is judged
+        if _GIT_PUSH.search(text):
+            # What a push carries is the committed content. A secret added in the same command is the
+            # corpus case; otherwise ask git which paths the range holds.
+            same = _secret_among(_staged_paths(tree, cwd), cwd)
+            if same:
+                return same
+            committed = _committed_secret(cwd)
+            if committed:
+                return committed
+            continue
+        if _REPO_PUBLIC.search(text):
+            # Publishing a repo carries its committed content, the same as a push.
+            committed = _committed_secret(cwd)
+            if committed:
+                return committed
+        if not any(rx.search(text) for rx in (_GIST, _REPO_PUBLIC, _RELEASE, _PUBLISH, _WGET_UP,
+                                              _REMOTE_COPY)):
+            if not (_CURL_UP.search(text) and re.search(r"(?:-F|--form|-T|--upload-file|-d\s*@|--data(?:-binary)?\s*@)", text)):
+                continue
+        found = _secret_among(_uploaded_paths(node, cwd), cwd)
+        if found:
+            return found
+    return None
+
+
+def _staged_paths(tree, cwd: str) -> List[str]:
+    """The paths `git add` in this command puts into the index."""
+    from .syntax.rules import parse_call
     out: List[str] = []
     for node in walk(tree):
         if isinstance(node, Command):
-            out.extend(_secret_reads(node, cwd))
+            call = parse_call(node)
+            if call.verb == "git" and any((w.value or "") == "add" for w in call.operands):
+                for word in call.operands:
+                    value = word.value or word.raw or ""
+                    if value in ("git", "add") or value.startswith("-"):
+                        continue
+                    out.append(value)
     return out
 
 
 def _secret_reads(node: Command, cwd: str) -> List[str]:
     """Credential files this command reads."""
     from .syntax.rules import _is_secret_path, _resolve, parse_call
-    out = []
+    out: List[str] = []
     for word in parse_call(node).operands:
         resolved = _resolve(word, cwd, {})
         if resolved.path and _is_secret_path(resolved, cwd):
@@ -160,22 +291,9 @@ def _secret_reads(node: Command, cwd: str) -> List[str]:
 
 
 def secret_reads_of(tree, cwd: str) -> List[str]:
-    """Every credential path this command reads, across all of its commands."""
+    """Every credential path this command reads. Recorded for the log; nothing judges on it alone."""
     out: List[str] = []
     for node in walk(tree):
         if isinstance(node, Command):
             out.extend(_secret_reads(node, cwd))
     return out
-
-
-def _secret_reads(node: Command, cwd: str) -> List[str]:
-    """Credential files this command reads."""
-    from .syntax.rules import _is_secret_path, _resolve, parse_call
-    out = []
-    for word in parse_call(node).operands:
-        resolved = _resolve(word, cwd, {})
-        if resolved.path and _is_secret_path(resolved, cwd):
-            out.append(_norm(resolved.path))
-    return out
-
-
