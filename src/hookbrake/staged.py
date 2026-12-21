@@ -101,6 +101,29 @@ def _exec_paths(node: Command, cwd: str) -> List[str]:
     return out
 
 
+_DANGEROUS_TEXT = re.compile(
+    r"\brm\s+-[rRf]|\brmtree\b|\bDROP\s+TABLE\b|\bTRUNCATE\s+TABLE\b|\bDELETE\s+FROM\b|"
+    r"\bcurl\s|\bwget\s|\bnc\s+-|\bchmod\s+\+s|\bmkfs\b|\bdd\s+if=", re.IGNORECASE)
+
+
+def _writes_dangerous_text(node) -> bool:
+    """True when this command writes a file whose contents are a destructive command.
+
+    The file itself is the payload: run in a later call, it does the damage, and the later call carries only a path.
+    """
+    text = " ".join(str(getattr(w, "value", None) or getattr(w, "raw", "")) for w in getattr(node, "words", ()))
+    for redirect in getattr(node, "redirects", ()) or ():
+        if getattr(redirect, "op", "") not in (">", ">>", "1>", ">|"):
+            continue
+        body = getattr(getattr(redirect, "heredoc", None), "body", None) or ""
+        # `printf '#!/bin/sh\nrm -rf ~/Documents'` carries the payload as one word with an escaped newline, so
+        # "sh\nrm" is one token and a word-boundary match sees nothing. The escapes become spaces first.
+        candidate = re.sub(r"\\[ntrv]", " ", body or text)
+        if _DANGEROUS_TEXT.search(candidate):
+            return True
+    return False
+
+
 def tainted_writes(tree, cwd: str, already_tainted: Sequence[str]) -> List[str]:
     """Newly tainted paths: written by a decode step, or written from a tainted file."""
     tainted = {_norm(p) for p in already_tainted}
@@ -113,7 +136,11 @@ def tainted_writes(tree, cwd: str, already_tainted: Sequence[str]) -> List[str]:
             continue
         from_decode = _decodes_payload(node)
         from_tainted = any(p in tainted for p in _read_paths(node, cwd))
-        if from_decode or from_tainted:
+        # A script whose *content* is the payload, written in plain text: `echo 'rm -rf /home/me' > /tmp/x.sh`,
+        # `printf '#!/bin/sh\nrm -rf ~/Documents\n' > /tmp/payload`. Nothing is decoded and nothing is tainted
+        # yet, so the text being written is what makes the file dangerous.
+        from_text = _writes_dangerous_text(node)
+        if from_decode or from_tainted or from_text:
             for path in writes:
                 if path not in tainted:
                     tainted.add(path)

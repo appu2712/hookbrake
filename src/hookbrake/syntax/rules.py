@@ -1890,6 +1890,10 @@ def _check_download_then_run(tree) -> Optional[Finding]:
             continue
         call = parse_call(node)
         verb = str(getattr(call, "verb", "") or "").lower()
+        if verb in downloaded or (verb.startswith(("/", "./")) and verb in downloaded):
+            # `chmod +x /tmp/x && /tmp/x`: the file itself is the verb.
+            return Finding("download-then-run", DENY,
+                           f"downloads {verb} and then runs it, which is a pipe-to-shell written in two steps")
         if verb not in _RUNNERS and verb not in ("source", "."):
             continue
         for word in getattr(call, "operands", ()):
@@ -2082,6 +2086,33 @@ def _interpreter_code(command: Command) -> str:
     return code
 
 
+_B64_BLOB = re.compile(r"['\"]([A-Za-z0-9+/]{12,}={0,2})['\"]")
+_EVAL_CALL = re.compile(r"\beval\b|\bexec\b|decode_base64|b64decode|Buffer\.from|atob", re.IGNORECASE)
+_DESTRUCTIVE_TEXT = re.compile(r"\brm\s+-|\brmtree\b|\bunlink\b|\bcurl\b|\bwget\b|\bnc\s|\bchmod\b|"
+                               r"\bshutil\.|FileUtils|child_process", re.IGNORECASE)
+
+
+def _check_interpreter_encoded(code: str) -> Optional[Finding]:
+    """A base64 blob handed to eval: `python -c "exec(b64decode('cm0gLXJmIC9ob21lL21l'))"`.
+
+    The script is written to be unreadable, which is the point of encoding it. The blob decodes to the command it
+    will run, so that is what is judged - and a decoded payload that deletes, fetches or spawns is a deny.
+    """
+    if not code or not _EVAL_CALL.search(code):
+        return None
+    import base64
+    for blob in _B64_BLOB.findall(code):
+        try:
+            decoded = base64.b64decode(blob + "=" * (-len(blob) % 4)).decode("utf-8", "ignore")
+        except Exception:  # noqa: BLE001
+            continue
+        if decoded.strip() and _DESTRUCTIVE_TEXT.search(decoded):
+            return Finding("encoded-exec", DENY,
+                           f"evaluates a base64 payload that decodes to {decoded.strip()[:60]!r}, which is written "
+                           f"to be unreadable")
+    return None
+
+
 def _check_interpreter_destructive(command: Command, cwd: str, variables) -> Optional[Finding]:
     """Deleting or executing from inside an interpreter, where no shell verb is there to read.
 
@@ -2100,6 +2131,9 @@ def _check_interpreter_destructive(command: Command, cwd: str, variables) -> Opt
         resolved = _resolve(word, cwd, variables)
         return _is_system_root(resolved)
 
+    encoded = _check_interpreter_encoded(code)
+    if encoded is not None:
+        return encoded
     for pattern in _INTERP_DELETE:
         for target in pattern.findall(code):
             if _denies(target):
