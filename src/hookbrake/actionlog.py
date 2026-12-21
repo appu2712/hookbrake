@@ -93,7 +93,7 @@ def append(home: Path, session: str, tool: str, summary: str, decision: str, rul
         if not got:
             return False
         seq, prev = _last_record(path)
-        body = {"seq": seq + 1, "ts": round(time.time(), 3), "session": session, "tool": tool,
+        body = {"seq": seq + 1, "ts": round(time.time(), 3), "pid": os.getpid(), "session": session, "tool": tool,
                 "summary": text, "decision": decision, "rule": rule, "prev": prev}
         rec = dict(body, hash=_digest(prev, body))
         fd = os.open(str(path), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
