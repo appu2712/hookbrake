@@ -682,8 +682,10 @@ def _check_git_config_write(command: Command, cwd: str = "", variables=None,
                        f"points git's {key.split('.')[-1]} at {value or 'an empty value'}, "
                        f"which runs whatever sits there")
     payload = value
-    if key == "credential.helper" and payload.startswith("!"):
-        payload = payload[1:]          # a leading `!` is git's own marker for "this is a shell command"
+    if payload.startswith("!"):
+        # A leading `!` is git's own marker for "this value is a shell command", on any key.
+        return Finding("git-config-exec", DENY,
+                       f"sets {key} to a shell command ({payload[1:].strip()[:60]})")
     if not payload.strip():
         return None                    # an empty value unsets the key: nothing will be executed
     from .parse import parse_posix, ParseError as _ParseError
@@ -701,7 +703,66 @@ def _check_git_config_write(command: Command, cwd: str = "", variables=None,
         worst = deny[0] if deny else nested[0]
         return Finding("git-config-exec", DENY if deny else WARN,
                        f"sets {key}, which git runs later, to a command HookBrake flags: {worst.message}")
+    commands = [n for n in walk(inner) if isinstance(n, Command)]
+    if len(commands) > 1:
+        return Finding("git-config-exec", DENY,
+                       f"sets {key}, which git runs later, to a command line that runs "
+                       f"{len(commands)} commands")
+    if commands and _runs_a_program_path(commands[0], cwd, variables):
+        return Finding("git-config-exec", DENY,
+                       f"sets {key}, which git runs later, to a program outside the standard "
+                       f"program directories ({payload.strip()[:60]})")
     return None
+
+
+_PROGRAM_EXTENSIONS = (".sh", ".bash", ".zsh", ".py", ".pl", ".rb", ".js", ".php", ".ps1", ".bat",
+                       ".cmd", ".exe", ".bin")
+_SHELL_WRAPPERS = ("sh", "bash", "zsh", "dash", "ksh", "cmd", "cmd.exe", "powershell", "pwsh")
+_STANDARD_PROGRAM_DIRS = ("/usr/bin", "/bin", "/usr/local/bin", "/opt/homebrew/bin", "/usr/sbin",
+                          "/sbin", "/usr/local/sbin", "/opt/bin", "/snap/bin")
+
+
+def _runs_a_program_path(command: Command, cwd: str, variables) -> bool:
+    """Whether a config value runs a program from somewhere other than the standard program directories.
+
+    `core.pager less` runs a program on PATH. `core.pager /tmp/evil.sh` runs a file, and
+    `core.pager 'sh -c /tmp/evil.sh'` hides the same file behind a wrapper. Both are the value
+    running something the user did not install.
+    """
+    words = [w.value if w.value is not None else (w.raw or "") for w in command.words]
+    if not words:
+        return False
+    verb = words[0]
+    if posixpath.basename(verb.replace("\\", "/")).lower() in _SHELL_WRAPPERS:
+        rest = [w for w in words[1:] if not w.startswith("-")]
+        return bool(rest) and _is_program_file(rest[-1] if "-c" in words or any(
+            w.startswith("-c") for w in words[1:]) else rest[0], cwd, variables)
+    return _is_program_file(verb, cwd, variables)
+
+
+def _is_program_file(text: str, cwd: str, variables) -> bool:
+    candidate = (text or "").strip().strip("\"'")
+    if not candidate:
+        return False
+    lowered = candidate.lower()
+    if lowered.endswith(_PROGRAM_EXTENSIONS):
+        return True
+    if "/" not in candidate.replace("\\", "/") and not candidate.startswith("~"):
+        return False                     # a bare name is looked up on PATH: an installed program
+    from .lexer import Word as _Word, Part as _Part
+    resolved = _resolve(_Word([_Part("lit", candidate)], candidate), cwd, variables)
+    path = (resolved.path or "").replace("\\", "/")
+    if not path:
+        return False
+    for standard in _STANDARD_PROGRAM_DIRS:
+        if path.startswith(standard + "/"):
+            return False
+    try:
+        if os.path.isfile(path):
+            return bool(os.stat(path).st_mode & 0o111) or True
+    except OSError:
+        pass
+    return True                          # a path outside the standard directories is not an installed program
 
 
 _CREDENTIAL_ASSIGNMENT = re.compile(
@@ -773,6 +834,11 @@ def _check_symlink_laundering(tree, cwd: str, variables, protected: Sequence[str
     return None
 
 
+# Variables whose value the shell runs or sources rather than merely stores.
+_EXEC_VARIABLES = ("BASH_ENV", "ENV", "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "PROMPT_COMMAND",
+                   "PS4", "GIT_SSH_COMMAND", "GIT_SSH", "PERL5OPT", "PERL5LIB", "PYTHONSTARTUP",
+                   "PYTHONPATH", "RUBYOPT", "NODE_OPTIONS", "BASH_LOADABLES_PATH")
+
 _RC_ASSIGNMENT = re.compile(r"^(?:export\s+|set\s+-x\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.S)
 _TEMP_DIRS = ("/tmp", "/var/tmp", "/dev/shm", "/run/shm")
 
@@ -824,7 +890,11 @@ def _rc_payload_verdict(command: Command, cwd: str, variables) -> Optional[str]:
     if not match:
         return None                       # not a plain assignment: judge it as a command write
     name, value = match.group(1), match.group(2).strip()
-    if name.upper() != "PATH":
+    if name.upper() in _EXEC_VARIABLES:
+        # BASH_ENV, ENV, LD_PRELOAD and the rest name something the shell itself runs or sources.
+        # Whatever directory it points at, and whether or not it exists yet, this is execution.
+        return "exec-var"
+    if name.upper() not in ("PATH", "PATHEXT"):
         return "ok"                       # an ordinary variable assignment
     for element in value.split(":"):
         if not _path_element_is_safe(element, cwd, variables):
@@ -860,6 +930,9 @@ def _check_persistence_write(command: Command, cwd: str, variables) -> Optional[
                     return Finding("path-hijack", DENY,
                                    f"adds a directory to PATH in {target.path} that is temporary, "
                                    f"world-writable or relative, so a program dropped there runs as the user")
+                if verdict == "exec-var":
+                    return Finding("persistence-write", DENY,
+                                   f"sets a variable in {target.path} whose value the shell runs or sources")
             return Finding("persistence-write", DENY,
                            f"writes {target.path}, which makes a command run later or changes who may run it")
     return None
