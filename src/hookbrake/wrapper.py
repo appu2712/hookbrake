@@ -839,7 +839,11 @@ def run_wrapped_command(
     # The command line the firewall reads must be the one the shell would run: joining the argv with spaces
     # drops the quoting, so `python -c 'open(x).write(y)'` reached the parser as bare parentheses and was
     # refused as unreadable. shlex.join puts the quoting back.
-    cmd_str = subprocess.list2cmdline(cmd) if os.name == "nt" else shlex.join(cmd)
+    # The command line the firewall reads must be the one the shell would run, and it is read by the
+    # POSIX reader on every platform because the wrapper passes argv directly (no shell). Joining on
+    # Windows with list2cmdline left `print('hello')` bare - it quotes only when a space is present -
+    # and the parentheses then reached the parser unquoted and refused the command.
+    cmd_str = shlex.join(cmd)
     event = HookEvent(
         harness=HarnessType.GENERIC,
         phase="pre_tool",
