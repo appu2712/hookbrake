@@ -4,6 +4,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from hookbrake.adapters import HarnessType, HookEvent
@@ -209,15 +210,8 @@ class RepoCannotSetPolls(unittest.TestCase):
         from hookbrake.config import load_config
         with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as repo:
             (Path(repo) / "hookbrake.toml").write_text('readonly_poll_commands = ["rm -rf"]\n')
-            old = os.environ.get("HOOKBRAKE_HOME")
-            os.environ["HOOKBRAKE_HOME"] = home
-            try:
+            with mock.patch.dict(os.environ, {"HOOKBRAKE_HOME": home}):
                 cfg = load_config(repo)
-            finally:
-                if old is None:
-                    os.environ.pop("HOOKBRAKE_HOME")
-                else:
-                    os.environ["HOOKBRAKE_HOME"] = old
             self.assertEqual(cfg.readonly_poll_commands, [])
 
 

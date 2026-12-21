@@ -29,6 +29,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import pytest
 from pathlib import Path
@@ -236,15 +237,8 @@ class TestRepoTrustForPointerMode(unittest.TestCase):
             g += "allow_repo_policy_overrides = true\n"
         (home / "config.toml").write_text(g, encoding="utf-8")
         (repo / "hookbrake.toml").write_text(f'recovery_pointer = "{repo_mode}"\n', encoding="utf-8")
-        old = os.environ.get("HOOKBRAKE_HOME")
-        os.environ["HOOKBRAKE_HOME"] = str(home)
-        try:
+        with mock.patch.dict(os.environ, {"HOOKBRAKE_HOME": str(home)}):
             return load_config(cwd=repo)
-        finally:
-            if old is None:
-                del os.environ["HOOKBRAKE_HOME"]
-            else:
-                os.environ["HOOKBRAKE_HOME"] = old
 
     def test_repo_may_tighten_to_handle(self):
         with tempfile.TemporaryDirectory() as d:
@@ -271,17 +265,10 @@ class TestRepoTrustForPointerMode(unittest.TestCase):
             home.mkdir(); repo.mkdir()
             (home / "config.toml").write_text('recovery_pointer = "path"\n')
             (repo / "hookbrake.toml").write_text('recovery_pointer = "bogus"\n')
-            old = os.environ.get("HOOKBRAKE_HOME")
-            os.environ["HOOKBRAKE_HOME"] = str(home)
-            try:
+            with mock.patch.dict(os.environ, {"HOOKBRAKE_HOME": str(home)}):
                 from hookbrake.config import load_config, ConfigError
                 with self.assertRaises(ConfigError):
                     load_config(cwd=repo)
-            finally:
-                if old is None:
-                    del os.environ["HOOKBRAKE_HOME"]
-                else:
-                    os.environ["HOOKBRAKE_HOME"] = old
 
     def test_allow_repo_policy_overrides_behaves_like_other_fields(self):
         # with the user's global opt-in, a repo may set any valid value (same as bool/int fields)

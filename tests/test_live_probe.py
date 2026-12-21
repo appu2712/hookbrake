@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+from unittest import mock
 import sys
 from pathlib import Path
 
@@ -342,12 +343,9 @@ def test_a_repo_local_file_cannot_switch_on_the_host_contract_flags():
         assert name not in config._BOOL_FIELDS, f"{name} became repo-settable"
     with tempfile.TemporaryDirectory() as d:
         Path(d, "hookbrake.toml").write_text("".join(f"{name} = true\n" for name in flags), encoding="utf-8")
-        saved = os.environ.pop("HOOKBRAKE_HOST_CONTRACT", None)
-        try:
+        with mock.patch.dict(os.environ):
+            os.environ.pop("HOOKBRAKE_HOST_CONTRACT", None)
             loaded = config.load_config(d)
-        finally:
-            if saved is not None:
-                os.environ["HOOKBRAKE_HOST_CONTRACT"] = saved
         assert [name for name in flags if getattr(loaded, name)] == []
 
 
@@ -360,8 +358,7 @@ def test_the_override_is_the_only_way_in_and_it_only_raises():
     flags = ("host_reference_support", "host_recovery_verified", "host_truncation_tolerant", "host_retains_delivered")
     with tempfile.TemporaryDirectory() as d:
         Path(d, "hookbrake.toml").write_text("host_reference_support = true\n", encoding="utf-8")
-        saved = os.environ.get("HOOKBRAKE_HOST_CONTRACT")
-        try:
+        with mock.patch.dict(os.environ):
             os.environ["HOOKBRAKE_HOST_CONTRACT"] = ",".join(flags)
             loaded = config.load_config(d)
             assert all(getattr(loaded, name) for name in flags)
@@ -369,11 +366,6 @@ def test_the_override_is_the_only_way_in_and_it_only_raises():
             os.environ["HOOKBRAKE_HOST_CONTRACT"] = "host_reference_support,not_a_flag"
             partial = config.load_config(d)
             assert partial.host_reference_support is True and partial.host_retains_delivered is False
-        finally:
-            if saved is None:
-                os.environ.pop("HOOKBRAKE_HOST_CONTRACT", None)
-            else:
-                os.environ["HOOKBRAKE_HOST_CONTRACT"] = saved
 
 
 def test_the_preflight_refuses_when_a_flag_does_not_load():

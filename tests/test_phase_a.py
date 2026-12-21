@@ -149,14 +149,14 @@ def test_phase_a_package_check_never_queries_public_registry_for_a_private_index
 
 # ------------------------------------------------------------------ mcp probe authorization
 
-def test_phase_a_mcp_probe_requires_explicit_trust(tmp_path):
+def test_phase_a_mcp_probe_requires_explicit_trust(tmp_path, monkeypatch):
     """--probe must not start a configured program unless the user asked for it with --trust-config."""
     from hookbrake import cli
     marker = tmp_path / "ran.marker"
     cfg = tmp_path / "mcp.json"
     cfg.write_text(json.dumps({"mcpServers": {"srv": {"command": sys.executable, "args": [
         "-c", f"open({str(marker)!r}, 'w').write('x')"]}}}), encoding="utf-8")
-    os.environ["HOOKBRAKE_HOME"] = str(tmp_path / "hbhome")
+    monkeypatch.setenv("HOOKBRAKE_HOME", str(tmp_path / "hbhome"))
     try:
         rc = cli.main(["mcp-cost", "--config", str(cfg), "--probe", "--timeout", "1", "--json"])
         assert rc != 0

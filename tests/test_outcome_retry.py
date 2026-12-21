@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from hookbrake.adapters import HarnessType, HookEvent
@@ -223,14 +224,13 @@ class WrapEndToEnd(unittest.TestCase):
             repo.mkdir()
             subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True, capture_output=True)
             cfg = HookBrakeConfig(home_dir=Path(t) / "home")
-            old_db = os.environ.pop("HOOKBRAKE_DB", None)
-            try:
+            # A dict with no HOOKBRAKE_DB in it removes the variable for the block and puts the old value back on the
+            # way out; popping and restoring by hand left the variable unset if the body raised before the finally.
+            with mock.patch.dict(os.environ, {}):
+                os.environ.pop("HOOKBRAKE_DB", None)
                 for _ in range(n):
                     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                         codes.append(run_wrapped_command(argv, session_id=session, cwd=str(repo), config=cfg))
-            finally:
-                if old_db is not None:
-                    os.environ["HOOKBRAKE_DB"] = old_db
         return codes
 
     def test_passing_command_repeated_is_not_blocked_at_three(self):

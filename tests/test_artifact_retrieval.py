@@ -269,19 +269,12 @@ class TestArtifactRetrieval(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             home = Path(d) / "home"; home.mkdir()
             _plant(home, "f" * 12, b"contents\n")
-            old = os.environ.get("HOOKBRAKE_HOME")
-            os.environ["HOOKBRAKE_HOME"] = str(home)
-            try:
+            with mock.patch.dict(os.environ, {"HOOKBRAKE_HOME": str(home)}):
                 args = argparse.Namespace(id="f" * 12, full=True, lines=None)
                 err = io.StringIO()
                 with mock.patch("hookbrake.cli.os.geteuid", return_value=os.geteuid() + 1):
                     with contextlib.redirect_stderr(err):
                         rc = _handle_artifact(args)
-            finally:
-                if old is None:
-                    del os.environ["HOOKBRAKE_HOME"]
-                else:
-                    os.environ["HOOKBRAKE_HOME"] = old
             self.assertEqual(rc, 2)
             self.assertEqual(err.getvalue(), GENERIC_ERROR)
 

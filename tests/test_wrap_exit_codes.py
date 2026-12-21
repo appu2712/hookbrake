@@ -40,15 +40,11 @@ class TestWrapLaunchClassification(unittest.TestCase):
         err = __import__("io").StringIO()
         with tempfile.TemporaryDirectory() as tmp:
             cfg = HookBrakeConfig(home_dir=Path(tmp) / "hb")
-            old = os.environ.get("PATH")
-            if path is not None:
-                os.environ["PATH"] = path
-            try:
+            # mock.patch.dict restores the environment on the way out whatever happens, including an interrupt;
+            # the previous save-and-restore only put PATH back when it had been set to begin with.
+            with mock.patch.dict(os.environ, {"PATH": path} if path is not None else {}):
                 with mock.patch.object(sys, "stderr", err), mock.patch.object(sys, "stdout"):
                     rc = run_wrapped_command(cmd, cwd=cwd, config=cfg)
-            finally:
-                if old is not None:
-                    os.environ["PATH"] = old
         return rc, err.getvalue()
 
     def test_relative_path_resolves_against_child_cwd(self):

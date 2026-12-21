@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from hookbrake import mcp_server
@@ -263,8 +264,7 @@ class McpRetrieveTests(Base):
 
     def test_retrieve_tool_returns_text_and_pages(self):
         res = compact_output(LOG, threshold_chars=2000, artifacts_dir=self.artifacts)
-        os.environ["HOOKBRAKE_HOME"] = str(self.home)
-        try:
+        with mock.patch.dict(os.environ, {"HOOKBRAKE_HOME": str(self.home)}):
             out = self._call("tools/call", {"_meta": {mcp_server.META_VERSION: mcp_server.MODERN},
                                             "name": "hookbrake_retrieve", "arguments": {"handle": res.handle, "limit": 50}})
             payload = out["result"]["structuredContent"]
@@ -274,18 +274,13 @@ class McpRetrieveTests(Base):
             full = self._call("tools/call", {"_meta": {mcp_server.META_VERSION: mcp_server.MODERN},
                                              "name": "hookbrake_retrieve", "arguments": {"handle": res.handle}})
             self.assertEqual(full["result"]["structuredContent"]["text"], LOG)
-        finally:
-            os.environ.pop("HOOKBRAKE_HOME", None)
 
     def test_unknown_handle_is_an_error_payload(self):
-        os.environ["HOOKBRAKE_HOME"] = str(self.home)
-        try:
+        with mock.patch.dict(os.environ, {"HOOKBRAKE_HOME": str(self.home)}):
             out = self._call("tools/call", {"_meta": {mcp_server.META_VERSION: mcp_server.MODERN},
                                             "name": "hookbrake_retrieve", "arguments": {"handle": "hb-0123456789ab"}})
             self.assertTrue(out["result"]["isError"])
             self.assertEqual(out["result"]["structuredContent"]["error"], "not_found")
-        finally:
-            os.environ.pop("HOOKBRAKE_HOME", None)
 
 
 class LedgerTests(Base):
