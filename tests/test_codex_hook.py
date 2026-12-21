@@ -43,6 +43,9 @@ def test_install_codex_idempotent_and_keeps_other_hooks(tmp_path):
 
 def test_codex_hook_rewrites_bash_through_wrap(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("HOME", str(tmp_path)); monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    # The launcher form, not the installed `hbw <token>` short form: this test is about the rewrite
+    # happening at all, and the short form has its own test below.
+    monkeypatch.setenv("HOOKBRAKE_NO_SHIM", "1")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("sys.stdin", __import__("io").StringIO(_pre("echo hi", str(tmp_path))))
     assert main(["hook", "--harness", "codex"]) == 0

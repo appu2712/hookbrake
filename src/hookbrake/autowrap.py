@@ -27,7 +27,12 @@ def _quote(text: str) -> str:
 
 def already_wrapped(command: str) -> bool:
     low = command.lower()
-    return "hookbrake" in low and ("wrap" in low or " hook " in low)
+    if "hookbrake" in low and ("wrap" in low or " hook " in low):
+        return True
+    # The short form is `hbw <token>`: the shim's own name is the marker, and a rewrite of a rewrite
+    # would double-wrap every guarded call.
+    first = command.strip().strip("&").strip().split(" ", 1)[0].strip("'\"")
+    return os.path.basename(first).lower() in ("hbw", "hbw.exe")
 
 
 def shim_on_path() -> Optional[str]:

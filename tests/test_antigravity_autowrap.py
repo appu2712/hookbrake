@@ -62,7 +62,10 @@ def test_decision_formats():
     assert code == 0 and json.loads(out) == {"decision": "allow", "overwrite": {"CommandLine": "x"}}
 
 
-def test_rewrite_writes_exact_bytes_and_quotes(tmp_path):
+def test_rewrite_writes_exact_bytes_and_quotes(tmp_path, monkeypatch):
+    # Pin the launcher form: when `hbw` is installed the rewrite is the short `hbw <token>` instead,
+    # and this test is about the bytes of the command file and the quoting of the long form.
+    monkeypatch.setenv("HOOKBRAKE_NO_SHIM", "1")
     cmd = "echo 'a b' | findstr \"a\"\nSelect-String -Path *.py -Pattern x"
     ow = rewrite_run_command({"CommandLine": cmd}, session_id="agy-s", cmds_dir=tmp_path, python="/usr/bin/python3")
     new = ow["CommandLine"]
