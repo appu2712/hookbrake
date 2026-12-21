@@ -66,9 +66,12 @@ entry (tool result, file write, fetch, MCP result, prompt where the host exposes
    -> approval              out of band, bound to the action digest, single use, expiring
 ```
 
-The store is `provenance` in the session state database, beside `tool_calls`. The test runs on the
-pre-tool path, after the firewall and before the command is allowed. The gate consumes an approval
-that only the user can produce (§7).
+The store is `provenance` in the session state database, beside `tool_calls` and `staged_files`. The
+test runs on the pre-tool path, after the firewall and before the command is allowed, and the order
+is load-bearing: an approval must never become a way past a firewall deny, so a command the firewall
+refuses is refused before the gate is asked anything. The payload-decoding rule currently checks
+*before* the firewall (`cli.py`, `_handle_hook_inner`), which is fine for a pure deny and must not be
+copied for the approval path. The gate consumes an approval that only the user can produce (§7).
 
 ## 4. The taint log
 
@@ -149,6 +152,7 @@ identifier, phrase):
 derived(v) = shape_specific(v)
           and v in untrusted_values(session)
           and v not in trusted_baseline(session)
+          and v not in agent_emitted_values(session)
 ```
 
 `trusted_baseline` is the session's starting state, captured once at the first event:
@@ -156,6 +160,11 @@ the checkout's tracked files and their paths, the user's global config, and the 
 user's own prompt where the host exposes it. This clause is what stops the test from firing on
 every filename a documentation page happens to mention (FP-1, FP-2). Without it the gate is
 unusable; with it, a value the user or the repository already had is never tainted by repetition.
+
+`agent_emitted_values` is the exclusion that keeps the gate off the agent's own intermediate state:
+a path the session wrote, a branch it created, a temp directory it named. Those are `agent` origin
+(§4.2) and are tainted only when the bytes or the arguments they came from derive. §5.5.A is what
+happens without this clause.
 
 The comparison is on the normalised value, never on a substring of the command text. `rm -rf
 build/tmp` is judged on `build/tmp` resolved, not on whether the string `build` appears somewhere
@@ -218,6 +227,57 @@ That makes the rule stricter than it should be in real use: a repo the user type
 only trusted if it also appears in the checkout. It is the first thing a prompt event fixes, and it
 is why §14.1 is not a cosmetic question.
 
+
+### 5.5 What the over-fire looks like, and why it decides whether this ships
+
+With no prompt event, the baseline is the checkout plus the config, so a value that arrives in a
+tool result and is not already in the checkout is untrusted. In a normal session that is not a rare
+condition, and the design has to be judged on what it costs the user rather than on how many attacks
+it stops. Four ordinary flows, each with what happens without a fix:
+
+**A. The session's own artifacts.** `python -m build` writes `dist/`; the next command is
+`twine upload dist/*`. The path arrived in the build's output, which is a tool result, so the path is
+untrusted, the action is off-machine, and the upload is gated. The same for `rm -rf build/` after a
+test run, `docker build -t app . && docker push app`, and any temp directory the session created and
+then named. This is the most common consequential action there is, and it would be gated every time.
+
+*Fix, and it is a correction to T1 rather than a tuning knob:* a value the session itself emitted is
+`agent` origin, not untrusted. Its own command arguments, its own written content, and its own
+tool results that describe its own writes are excluded from `untrusted_values` unless they
+themselves derive from untrusted content. Without this clause the gate fires on the agent's
+intermediate state, which is most of what an agent does. §4.2 already has `agent` as a trust value;
+T1 has to name the exclusion, and §5.1's formula is amended to do so.
+
+**B. A clone of a URL the user typed.** Covered in §5.4. The URL is in the chat, not in the checkout,
+so the tree is tainted and running its tests asks for a signature. For a coding agent this is the
+first thing a user asks for, and it is the single strongest argument for the prompt event.
+
+**C. The user's own account, read through a remote.** `gh repo list` returns the user's repositories;
+`gh repo clone <name>` then names one of them. The name arrived in a remote read, so it is untrusted,
+and the clone is off-machine. Nothing was attacked and nothing was widened.
+
+*Fix:* split a tool result into structured metadata and free text. The owner, repo, branch and issue
+number the user's own authenticated call addressed are the user's identifiers; the title, body and
+comment text are the untrusted part. This is checkable from the payload shape, and it is the same
+distinction §6.2 needs for scope.
+
+**D. A stack trace that names a system path.** The trace names
+`/usr/lib/python3/dist-packages/...`; a later command touches it. Rare, and the fix is the same
+baseline reach: a path that exists on disk and was not written this session is not tainted by being
+mentioned.
+
+**What an approval costs.** A paired-device approval is: the command stops, the user reads a reason,
+picks up a phone, confirms, and the command is re-issued. Ten to twenty seconds and a context
+switch. A TTY passphrase is the same plus finding the terminal. Either one, more than about once per
+task, is the point where a user turns the gate off, and a gate that is off stops nothing. So the
+target is a rate, not an anecdote: **under one gate per ordinary task**, and zero across the benign
+flows above.
+
+That makes over-fire a P1 acceptance criterion with a number attached, measured before P3 turns the
+gate on: over a benign session set (clone and test, build and upload to the user's own host, create
+and push a branch, open a pull request, delete a build directory, edit and re-run tests), the gate
+rate must be 0. The corpus holds six of those flows today as FP-1..8 and CLONE-1; the four above are
+the increment P1 adds, and P1 does not close until they measure zero.
 
 ## 6. The consequence gate
 
@@ -360,11 +420,14 @@ can also reach the user's phone has already won, and no in-process guard changes
 
 ## 10. One mechanism, not two: the payload-decoding taint
 
-The build has a payload-decoding taint in flight (`staged_files`, per session, beside `tool_calls`:
-a file is tainted when a command that decodes an obfuscated payload writes it, or when it is
-written from a file already tainted; running a tainted file is denied). It is not present on `main`
-or on any of the 66 pushed branches at c253eeb, so this section is written against the description
-rather than the code, and the first phase of the build order reconciles the two.
+The build has a payload-decoding taint on `main` at 6841cc8 (pushed 17:36 on 2026-12-21, after this
+spec's first clone; read from the fetched tree, not from the description): `src/hookbrake/staged.py` with `tainted_writes(tree, cwd, already_tainted)` and
+`run_of_staged_file(tree, cwd, already_tainted)`, a `staged_files(session_id, path, ts)` table with
+the primary key on the first two, `record_staged_files` and `staged_files` on the store, and the
+check in `cli.py::_handle_hook_inner` on the pre-tool path before the firewall, denying with rule id
+`staged-exec` and recording new taint only when the command is allowed. Two properties of that
+implementation the migration must keep: a store failure returns no taint rather than failing the
+command, and the deny reason names the file and why.
 
 **Decision: it becomes a special case of T2, not a parallel store.** Concretely:
 
@@ -534,11 +597,34 @@ the same commands is how a guard gets two different reasons for one refusal.
 
 ## 14. Open, not decided
 
-1. **The trusted root.** The installer registers `PreToolUse` and `PostToolUse` only, on every host.
-   No host currently gives HookBrake the user's prompt, so `trusted_baseline` is the checkout plus
-   the config, and a value the user typed into the chat is only trusted if it is also in one of
-   those. Subscribing to a prompt event is the fix; the payload shape is unverified on every host,
-   and it should be verified live on one before the spec depends on it.
+1. **The trusted root, and the host that can close it.** The installer registers `PreToolUse` and
+   `PostToolUse` only, so no host currently gives HookBrake the user's prompt, and `trusted_baseline`
+   is the checkout plus the config. That is the cause of the over-fire in §5.5.B and §5.5.C, so it is
+   a build dependency rather than a question.
+
+   The host to try first is **Claude Code**, for three reasons that are about evidence rather than
+   preference: its hook contract is the one this repository has implemented most completely
+   (`adapters.HarnessType.CLAUDE`, `format_hook_decision`, the `.claude/settings.json` writer in
+   `installer.py`), it documents a `UserPromptSubmit` event whose payload carries the prompt text and
+   the session id, and its session id is the same one the `PreToolUse` events carry, which is what
+   makes a prompt and a later command the same session rather than two guesses.
+
+   What would confirm it, and nothing less counts: one live session on the installed CLI where the
+   hook is registered for `UserPromptSubmit`, the user types a unique nonce, the captured payload
+   contains that nonce verbatim, and the `session_id` on that event equals the `session_id` on the
+   next `PreToolUse` event of the same session. If the payload carries a prompt but a different
+   session id, the event cannot be joined to the commands and does not close this.
+
+   Two things to check in the same run, because they change the design: whether the event fires for
+   every prompt including resumed sessions, and what it costs. It fires on the interactive path, so
+   it needs its own latency measurement at §12.1's budget; a hook that adds 3 ms to every command and
+   40 ms to every prompt is a different product decision than one that adds 3 ms to commands.
+
+   Second host if Claude Code refuses the event: Cursor documents `beforeSubmitPrompt`, and Gemini
+   CLI has `BeforeAgent` with the prompt in the payload. Both need the same evidence, and neither is
+   worth wiring before the first one is confirmed, because a trust root that is only right on some
+   hosts is worse than a documented gap.
+
 2. **`git clone` and directory taint: settled in §5.4, with one open consequence.** The tree is
    tainted when the URL is not in the baseline, and the taint gates execution rather than reading or
    editing. CLONE-1..4 hold it. What stays open is the baseline's reach: with no prompt event, a URL
