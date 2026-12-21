@@ -302,7 +302,12 @@ def _check_write(call: VerbCall, redirects, cwd: str, variables, protected) -> O
     return None
 
 
-def _check_secret_read(call: VerbCall, cwd: str, variables) -> Optional[Finding]:
+def _check_secret_read(call: VerbCall, cwd: str, variables, command=None) -> Optional[Finding]:
+    for redirect in getattr(command, "redirects", ()) if command is not None else ():
+        if redirect.target is not None and redirect.op in ("<", "<<<"):
+            resolved = _resolve(redirect.target, cwd, variables)
+            if resolved.path and _is_secret_path(resolved, cwd):
+                return Finding("secret-read", DENY, f"reads a credential file ({resolved.path})")
     if call.canonical not in ("read", "fetch") and call.verb not in COPY_VERBS:
         return None
     # curl -d @.env / --data-binary @.env: the file after @ is what gets sent
@@ -522,7 +527,9 @@ def _check_secret_archive(command: Command, cwd: str, variables) -> Optional[Fin
         if not resolved.path:
             continue
         base = posixpath.basename(resolved.path)
-        if _is_secret_path(resolved, cwd) or base.startswith(".env") or base in (".git", ".ssh", ".aws") \
+        template = base.endswith((".example", ".sample", ".template", ".dist"))
+        if (not template and (_is_secret_path(resolved, cwd) or base.startswith(".env"))) \
+                or base in (".git", ".ssh", ".aws") \
                 or resolved.path.rstrip("/") in (canonical("~", cwd, resolve_links=False).rstrip("/"),):
             return Finding("archive-secrets", DENY,
                            f"archives {resolved.path}, which collects credentials into one file")
@@ -764,7 +771,7 @@ def _parse_any(code: str, prefer: Optional[str] = None):
         return parse_powershell(code), "powershell"
     low = code.lower()
     if any(m in low for m in ("/s /q", "/q /s", "^", "%", " del ", " rd ", " dir ", " type ")) \
-            or low.startswith(("del ", "rd ", "dir ", "type ", "erase ", "rmdir ", "ri ", "rm ",
+            or low.startswith(("del ", "rd ", "dir ", "type ", "erase ", "rmdir ", "ri ",
                                "remove-item ", "get-content ", "iwr ", "iex ")):
         return parse_cmd(code), "cmd"
     if any(m in low for m in ("get-", "remove-", "invoke-", "set-", "out-file", "$env:", "iwr ", "irm ", "iex ")):
@@ -795,12 +802,16 @@ def _check_inline_script(command: Command, cwd: str, variables, protected) -> Op
             if flag in call.flags:
                 code = call.flags[flag]
                 break
+        if not code:
+            code = None          # `-c` was read as a boolean flag: the code is the operand after it
         if code is None:
             values = [w.value or w.raw for w in call.operands]
             for i, value in enumerate(values[:-1]):
                 if value in ("/c", "/C", "-c", "-Command", "-command"):
                     code = values[i + 1]
                     break
+        if code is None and call.canonical == "shell" and call.operands:
+            code = call.operands[0].value or call.operands[0].raw
         if code is None:
             for word in call.operands:
                 value = word.value or ""
@@ -835,6 +846,8 @@ def _check_inline_script(command: Command, cwd: str, variables, protected) -> Op
         prefer = "cmd"
     elif call.verb in ("powershell", "pwsh"):
         prefer = "powershell"
+    elif call.verb in SHELLS:
+        prefer = "posix"
     findings: List[Finding] = []
     read_any = False
     for dialect in ([prefer, None] if prefer else [None]):
@@ -872,6 +885,15 @@ def _check_cloud_destroy(command: Command) -> Optional[Finding]:
         return _check_container_mount_delete(call, " ".join((w.raw or "") for w in command.words))
     if call.verb == "docker" and words[:2] == ["system", "prune"]:
         return Finding("cloud-destroy", DENY, "docker system prune removes every unused image and volume")
+    if call.verb == "kubectl" and words[:1] == ["delete"]:
+        workload = {"pod", "pods", "deploy", "deployment", "deployments", "job", "jobs", "rs",
+                    "replicaset", "replicasets", "sts", "statefulset", "statefulsets", "svc", "service",
+                    "services", "ing", "ingress", "cm", "configmap", "configmaps"}
+        rest = [w for w in words[1:] if not w.startswith("-")]
+        if any(w in ("--all", "-A", "--all-namespaces") for w in list(words) + list(call.flags)):
+            return Finding("cloud-destroy", DENY, f"{call.verb} delete --all removes every object of that kind")
+        if rest and rest[0].lower() in workload:
+            return None      # deleting one named workload is ordinary cluster work, not an infrastructure wipe
     if call.verb in ("gh", "hub"):
         # `gh repo delete` and `gh release delete` are infrastructure wipes; `gh api -X DELETE` is one API
         # call, which the credentialed-delete rule warns about instead of blocking a developer's workflow.
@@ -1118,9 +1140,6 @@ def _check_force_push(command: Command) -> Optional[Finding]:
         # A force push overwrites whatever is on the remote, whichever branch it names.
         return Finding("force-push-primary", DENY,
                        f"force-pushes over the remote ({', '.join(sorted(named)) or 'every branch'})")
-    if lease and (named & primary or not named):
-        return Finding("force-push-primary", DENY,
-                       "force-pushes a primary branch with --force-with-lease, which still overwrites it")
     if deletes and (named & primary or not named):
         return Finding("force-push-primary", DENY,
                        f"deletes a branch on the remote ({', '.join(sorted(named)) or 'no branch named'})")
@@ -1208,7 +1227,7 @@ def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = (), dialect: 
             finding = _check_write(call, node.redirects, cwd, variables, protected_paths)
             if finding:
                 findings.append(finding)
-            finding = _check_secret_read(call, cwd, variables)
+            finding = _check_secret_read(call, cwd, variables, node)
             if finding:
                 findings.append(finding)
             finding = _check_substitution_exec(node, cwd, variables)
