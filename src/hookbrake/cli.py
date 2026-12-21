@@ -433,8 +433,15 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                         # What THIS command carries out of the machine. Per command, never session-wide:
                         # a session-wide rule false-denied an ordinary push because an earlier call had
                         # read a .env.
-                        _leaving = _staged.egress_of_a_secret(_tree, _cwd)
-                        if _leaving:
+                        _leaving = _staged.egress_of_a_secret(_tree, _cwd, getattr(config, "push_history_depth", None))
+                        if _leaving == _staged.HISTORY_TOO_DEEP:
+                            # The range is deeper than the bound, so the answer is not knowable in the time a hook
+                            # has. Deny and name the setting, rather than guess at a branch's whole history.
+                            staged_deny = ("HookBrake: this push carries more history than HookBrake will read "
+                                           "before deciding, so it is blocked rather than guessed at. Push a "
+                                           "shorter range, or raise the limit with `hookbrake config set "
+                                           "push_history_depth 10000`. [hookbrake:push-history-too-deep]")
+                        elif _leaving:
                             staged_deny = (f"HookBrake: this command sends {_leaving} off the machine, and "
                                            f"that file is a credential. [hookbrake:secret-egress]")
                         _new = [] if staged_deny else _staged.tainted_writes(_tree, _cwd, _known)

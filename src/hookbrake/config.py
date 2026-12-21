@@ -493,6 +493,9 @@ class HookBrakeConfig:
     # from a fail-closed guard that cannot read a payload, and it is deliberately a file the user edits through a
     # command they run themselves, never an environment variable a model can set for itself.
     disabled_hosts: List[str] = field(default_factory=list)
+    # How many commits a push may carry before the credential check refuses to guess. A branch deeper than this is
+    # denied with the setting named, because reading it would outlast the hook's time budget.
+    push_history_depth: int = 3000
     # Package-existence check for install commands (network lookup, off by default). See packagecheck.py.
     package_check: bool = False
     package_check_block: bool = False
@@ -564,6 +567,7 @@ _BOOL_FIELDS = (
     "controller_enabled",
 )
 _INT_FIELDS = (
+    "push_history_depth",
     "max_checked_command_chars",
     "max_identical_retries",
     "max_unchanged_rereads",

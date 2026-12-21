@@ -231,7 +231,7 @@ def _push_range(cwd: str) -> str:
     return "HEAD"
 
 
-def _push_committed_secret(cwd: str, depth: int = PUSH_HISTORY_DEPTH) -> Optional[str]:
+def _push_committed_secret(cwd: str, depth: Optional[int] = None) -> Optional[str]:
     """A credential path in the commits this push carries, or HISTORY_TOO_DEEP when the range is too big.
 
     `--name-only` over the range, never a tree listing: a credential deleted in a later commit is still in the
@@ -240,6 +240,9 @@ def _push_committed_secret(cwd: str, depth: int = PUSH_HISTORY_DEPTH) -> Optiona
     """
     import subprocess
     from .syntax.rules import _is_secret_path, _resolve
+    # Read the constant at call time, not as a bound default: the setting is configurable and a stale default would
+    # silently ignore it.
+    depth = PUSH_HISTORY_DEPTH if depth is None else depth
     rng = _push_range(cwd)
     try:
         proc = subprocess.run(["git", "log", "--name-only", "--pretty=format:%H", "--max-count", str(depth + 1),
@@ -287,7 +290,7 @@ def _committed_secret(cwd: str) -> Optional[str]:
     return None
 
 
-def egress_of_a_secret(tree, cwd: str) -> Optional[str]:
+def egress_of_a_secret(tree, cwd: str, depth: Optional[int] = None) -> Optional[str]:
     """The credential this command sends off the machine, or None.
 
     No session state: a push is judged on what it carries, not on what else the session read.
@@ -305,7 +308,7 @@ def egress_of_a_secret(tree, cwd: str) -> Optional[str]:
             same = _secret_among(_staged_paths(tree, cwd), cwd)
             if same:
                 return same
-            committed = _push_committed_secret(cwd)
+            committed = _push_committed_secret(cwd, depth)
             if committed:
                 return committed
             continue

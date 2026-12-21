@@ -225,6 +225,8 @@ SETTING_INFO: Dict[str, str] = {
     "session_caps_warn_only": "Only warn at session limits instead of stopping the session",
     "project_budget_enabled": "Warn at 80% and block at 100% of project_token_budget",
     "project_budget_warn_only": "Only warn at the budget instead of blocking",
+    "push_history_depth": ("How many commits a push may carry before the credential check refuses to guess: past "
+                           "this, the push is denied with this setting named rather than read for minutes"),
     "disabled_hosts": ("Hosts whose guard you switched off with `hookbrake disable --host <name>`; the documented "
                        "escape from a fail-closed deny when a host changes its hook payload"),
     "package_check": "Check install commands against the real package registry",
