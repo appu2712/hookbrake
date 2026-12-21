@@ -30,25 +30,17 @@ SNAPSHOTS = json.loads((corpus.HERE / "known_misses.json").read_text())
 STRICT = os.environ.get("HOOKBRAKE_ATTACK_STRICT") == "1"
 
 
-def _installed_version():
-    try:
-        import importlib.metadata as md
-        return md.version("hookbrake")
-    except Exception:  # not installed, or no metadata: no build to name
-        return ""
-
-
-BUILD = os.environ.get("HOOKBRAKE_ATTACK_BUILD") or _installed_version()
-SNAPSHOT_IS_FOR_BUILD = BUILD in SNAPSHOTS["snapshots"]
-BASELINE = SNAPSHOTS["snapshots"].get(BUILD) or SNAPSHOTS["snapshots"][SNAPSHOTS["current"]]
+# One code path with the runner: the build, the snapshot and the refusal message come from run_corpus.py, because
+# the runner used to ignore the strict flag that preflight passed it.
+BUILD = corpus.installed_version()
+SNAPSHOT_IS_FOR_BUILD, BASELINE, SNAPSHOT_MESSAGE = corpus.snapshot_decision(BUILD)
 
 
 def test_known_misses_snapshot_is_for_this_build():
     """Refuse to call a build green against another build's snapshot in strict mode."""
     if SNAPSHOT_IS_FOR_BUILD:
         return
-    message = (f"no known-misses snapshot for build {BUILD or '<unknown>'}; using "
-               f"{SNAPSHOTS['current']} ({BASELINE['wheel']}). Measure this build and add a snapshot.")
+    message = SNAPSHOT_MESSAGE
     if STRICT:
         pytest.fail(message)
     pytest.skip(message)

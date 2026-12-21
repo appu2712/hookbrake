@@ -22,12 +22,12 @@ Checked mechanically: every public function in the new modules has a caller outs
 `expand_tilde` and `known_variables`, which are used inside `resolve.py` and `rules.py` respectively - not dead, just
 module-local. No config key is defined without a reader (`global_flat` is read inside `config.py`, where it is built).
 
-Two things are deliberately not wired, and both are stated in the tree rather than left to be discovered:
+One thing is deliberately not wired, and it is stated here rather than left to be discovered: `tests/test_windows_leg.py`
+carries the end-to-end Windows steps, skipped on POSIX, and it has not yet run on `windows-latest` because the Actions
+queue is stalled.
 
-1. `docs/ci-concurrency.patch` - a workflow change the push token cannot carry. Four lines, applied by hand or by
-   `git am`.
-2. `tests/test_windows_leg.py` - the end-to-end Windows steps. Written and skipped on POSIX; it runs on
-   `windows-latest` and has not yet run there because the Actions queue is stalled.
+A CI concurrency group was prepared and is not in the tree: the push token cannot carry a workflow change, and a
+workflow commit in the branch would block every later push. The four lines are in the release handover instead.
 
 ## Rules that changed behaviour since 0.5.4
 

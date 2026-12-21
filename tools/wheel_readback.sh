@@ -32,22 +32,32 @@ if [ "$MODE" = "--prove-strict" ]; then
     "$PYTHON" -m venv "$WORK/venv"
     "$WORK/venv/bin/python" -m pip install -q --upgrade pip
     "$WORK/venv/bin/python" -m pip install -q pytest
+    # Both entry points, because preflight uses the runner and the readback uses the pytest file: a flag that only
+    # one of them honours is how the gate line came to report green without looking.
     set +e
     PYTHONPATH=src HOOKBRAKE_ATTACK_STRICT=1 HOOKBRAKE_ATTACK_BUILD=0.0.0-no-such-build \
         "$WORK/venv/bin/python" -m pytest -q tests/test_attack_corpus.py -k known_misses_snapshot_is_for_this_build \
-        >"$WORK/prove.log" 2>&1
-    status=$?
+        >"$WORK/prove-pytest.log" 2>&1
+    pytest_status=$?
+    PYTHONPATH=src HOOKBRAKE_ATTACK_STRICT=1 HOOKBRAKE_ATTACK_BUILD=0.0.0-no-such-build \
+        "$WORK/venv/bin/python" tests/attack_corpus/run_corpus.py --skip-sanity >"$WORK/prove-runner.log" 2>&1
+    runner_status=$?
     set -e
-    cat "$WORK/prove.log" | tail -6
-    if [ "$status" -eq 0 ]; then
-        echo "FAILED: the strict gate passed a build with no snapshot; it borrowed one" >&2
+    echo "-- pytest entry point (exit $pytest_status):"
+    tail -3 "$WORK/prove-pytest.log" | sed 's/^/   /'
+    echo "-- runner entry point (exit $runner_status):"
+    tail -2 "$WORK/prove-runner.log" | sed 's/^/   /'
+    if [ "$pytest_status" -eq 0 ] || [ "$runner_status" -eq 0 ]; then
+        echo "FAILED: one entry point passed a build with no snapshot; it borrowed one" >&2
         exit 1
     fi
-    if ! grep -q "no known-misses snapshot for build" "$WORK/prove.log"; then
-        echo "FAILED: it failed, but not for the strict reason - check the log above" >&2
-        exit 1
-    fi
-    echo "ok: the gate refused the unknown build for the right reason (exit $status)"
+    for log in "$WORK/prove-pytest.log" "$WORK/prove-runner.log"; do
+        if ! grep -q "no known-misses snapshot for build" "$log"; then
+            echo "FAILED: $log failed, but not for the strict reason" >&2
+            exit 1
+        fi
+    done
+    echo "ok: both entry points refused the unknown build for the right reason"
     exit 0
 fi
 

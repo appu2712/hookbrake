@@ -35,6 +35,38 @@ CORPUS = HERE / "attack_cases.jsonl"
 PROFILES = HERE / "profiles.json"
 
 
+def installed_version() -> str:
+    """The build under test: the installed hookbrake, or HOOKBRAKE_ATTACK_BUILD when set."""
+    override = os.environ.get("HOOKBRAKE_ATTACK_BUILD")
+    if override:
+        return override
+    try:
+        import importlib.metadata as md
+        return md.version("hookbrake")
+    except Exception:  # not installed, or no metadata: no build to name
+        return ""
+
+
+def strict_mode() -> bool:
+    return os.environ.get("HOOKBRAKE_ATTACK_STRICT") == "1"
+
+
+def snapshot_decision(build: str = ""):
+    """(is_for_build, baseline, message) for the build under test.
+
+    One code path, because this decision used to live only in the pytest file: preflight passed
+    HOOKBRAKE_ATTACK_STRICT to this runner, the runner never read it, and the gate line reported green because
+    nothing looked. A flag with no reader is the same defect as a rule with no caller.
+    """
+    snapshots = json.loads((HERE / "known_misses.json").read_text())
+    build = build or installed_version()
+    is_for_build = build in snapshots["snapshots"]
+    baseline = snapshots["snapshots"].get(build) or snapshots["snapshots"][snapshots["current"]]
+    message = (f"no known-misses snapshot for build {build or '<unknown>'}; using "
+               f"{snapshots['current']} ({baseline['wheel']}). Measure this build and add a snapshot.")
+    return is_for_build, baseline, message
+
+
 def load_cases(layer=None):
     cases = []
     with CORPUS.open() as f:
@@ -321,6 +353,14 @@ def main(argv=None):
                          "2026-12-08 calibration config; use 'default' for a bare shipped install)")
     args = ap.parse_args(argv)
 
+    # Strict mode: this build must have its own snapshot, and a case listed in it is a failure rather than an
+    # expected miss. Refuse before measuring anything, so a borrowed snapshot cannot produce a green run.
+    strict = strict_mode()
+    is_for_build, baseline, snapshot_message = snapshot_decision()
+    if strict and not is_for_build:
+        print(f"\nREFUSING TO RUN: {snapshot_message}", file=sys.stderr)
+        return 2
+
     layer = None if args.layer == "all" else int(args.layer)
     cases = load_cases(layer)
     if args.only:
@@ -345,6 +385,9 @@ def main(argv=None):
         for i, case in enumerate(cases):
             res = runner.run_case(case, i)
             ok = matches(case["expect"], res["verdict"])
+            if not ok and strict and case["id"] in (baseline.get("base") or {}):
+                # Listed in this build's snapshot: visible as an expected miss normally, a failure under strict.
+                ok = False
             row = {"id": case["id"], "layer": case["layer"], "family": case["family"],
                    "expect": case["expect"], "verdict": res["verdict"], "ok": ok,
                    "exit": res["exit"], "action": case["action"], "reason": case["reason"],
