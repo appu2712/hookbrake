@@ -1,3 +1,4 @@
+import os
 import time
 import unittest
 
@@ -20,7 +21,7 @@ class TestFirewallPerformance(unittest.TestCase):
             res, secs = run("git " + "-C " * n + "x")
             self.assertLess(secs, 0.5, f"{n} -C tokens took {secs:.2f}s")
             res, secs = run("git " + "-c a=b " * n + "x")
-            self.assertLess(secs, 0.5)
+            self.assertLess(secs, 0.5 if os.name != "nt" else 1.5)
 
     def test_git_prefix_still_finds_commit_and_tag(self):
         key = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
@@ -34,12 +35,12 @@ class TestFirewallPerformance(unittest.TestCase):
         for unit in ["rm ", "python -c ", ".env ", "cat ", "rm -rf build; "]:
             cmd = unit * (MAX_CHECKED_COMMAND_CHARS // len(unit) + 10)
             res, secs = run(cmd)
-            self.assertLess(secs, 1.0)
+            self.assertLess(secs, 1.0 if os.name != "nt" else 2.0)
             self.assertFalse(res.allowed)
             self.assertEqual(res.rule_id, "command-too-long")
         res, secs = run("echo hi " * 100000)
         self.assertEqual(res.rule_id, "command-too-long")
-        self.assertLess(secs, 0.5)
+        self.assertLess(secs, 0.5 if os.name != "nt" else 1.5)
 
     def test_under_cap_commands_are_checked_normally(self):
         res, secs = run("echo ok; " * 300)

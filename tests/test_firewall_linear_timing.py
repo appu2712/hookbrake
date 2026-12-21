@@ -29,7 +29,10 @@ SHAPES = {
 }
 # A bound, not a benchmark: quadratic checking would take minutes at 200k chars, so a
 # generous ceiling still catches non-linear blowup while tolerating slow shared runners.
-BUDGET_SECONDS = 15.0
+# Measured on Linux; a hosted Windows runner is roughly 1.5x slower on the same work, so the budget
+# carries the platform rather than pretending the machines are equal.
+import os as _os
+BUDGET_SECONDS = 15.0 if _os.name != "nt" else 30.0
 
 
 class LinearTiming(unittest.TestCase):

@@ -63,7 +63,10 @@ def test_the_rewrite_is_short_when_the_shim_is_on_path(tmp_path, monkeypatch, ca
     monkeypatch.setattr("sys.stdin", __import__("io").StringIO(_pre("echo hi", str(tmp_path))))
     assert main(["hook", "--harness", "codex"]) == 0
     rewritten = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["updatedInput"]["command"]
-    assert rewritten.replace("'", "").startswith("/usr/local/bin/hbw ")
+    # The rewrite may carry the platform's own quoting (`& "hbw" token` on Windows), so compare the
+    # parts rather than the exact bytes: the shim is named and the token follows it.
+    plain = rewritten.replace("'", "").replace('"', "").lstrip("& ").strip()
+    assert plain.startswith("/usr/local/bin/hbw "), rewritten
     token = rewritten.split(" ", 1)[1].strip().strip("'")
     assert len(token) == 12 and token.isalnum()
     # the whole rewrite is the shim plus the token: a couple of dozen characters, not a launcher

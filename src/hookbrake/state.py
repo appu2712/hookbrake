@@ -210,7 +210,9 @@ def _add_column(conn: sqlite3.Connection, sql: str) -> None:
 
 
 # A hook call must never wait long on a contended database: the record is worth less than the wait.
-STATE_BUSY_TIMEOUT_MS = 250
+# Windows holds a write lock longer than POSIX for the same work, and ten concurrent hook writers is
+# an ordinary case in a busy session: 250 ms produced "database is locked" there and nowhere else.
+STATE_BUSY_TIMEOUT_MS = 2000
 STATE_RETRY_ATTEMPTS = 3
 
 
