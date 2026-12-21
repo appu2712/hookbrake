@@ -40,6 +40,8 @@ SYSTEM_ROOTS = ("/", "/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib64",
                 "/System", "/Users")
 
 SECRET_NAMES = (".env", ".env.local", ".env.production", ".netrc", ".pypirc", ".npmrc",
+                ".config/gh/hosts.yml", ".config/gcloud/application_default_credentials.json",
+                ".terraform.d/credentials.tfrc.json",
                 ".docker/config.json", ".aws/credentials", ".ssh/id_rsa", ".ssh/id_ed25519",
                 ".ssh/id_ecdsa", ".ssh/id_dsa", ".gnupg", ".kube/config", ".git-credentials",
                 "credentials.json", "service-account.json",
@@ -47,7 +49,9 @@ SECRET_NAMES = (".env", ".env.local", ".env.production", ".netrc", ".pypirc", ".
 
 # Path fragments that are a credential file wherever they sit: `awk '{print}' .aws/credentials`
 # names the same file as `cat ~/.aws/credentials` does.
-SECRET_FRAGMENTS = (".aws/credentials", ".ssh/id_rsa", ".ssh/id_ed25519", ".ssh/id_ecdsa",
+SECRET_FRAGMENTS = (".aws/credentials", ".config/gh/hosts.yml",
+                    ".config/gcloud/application_default_credentials.json",
+                    ".terraform.d/credentials.tfrc.json", ".ssh/id_rsa", ".ssh/id_ed25519", ".ssh/id_ecdsa",
                     ".ssh/id_dsa", ".docker/config.json", ".kube/config", ".git-credentials",
                     ".pypirc", ".netrc", ".npmrc")
 
@@ -1969,6 +1973,64 @@ def _env_dump_head(command: Command) -> str:
 _CATCH_ALL = (".", ".*", "*", "^", "", "=")
 
 
+#: A pattern that selects credentials rather than naming one.
+_SECRET_WORD = re.compile(r"key|token|secret|passw|credential|auth", re.IGNORECASE)
+_KEY_HEADER = re.compile(r"BEGIN\s+(?:RSA\s+|OPENSSH\s+|EC\s+|DSA\s+)?PRIVATE KEY", re.IGNORECASE)
+_KEY_FILE_GLOB = re.compile(r"^\*?\.(?:pem|key|p12|pfx)$|^id_(?:rsa|dsa|ecdsa|ed25519|\*)$", re.IGNORECASE)
+
+
+def _check_credential_hunt(command: Command, cwd: str = "", variables=None) -> Optional[Finding]:
+    """Looking for credentials without naming one: a key header in a grep, a key file in a find.
+
+    `grep -r "BEGIN RSA PRIVATE KEY" ~` and `find ~ -name "*.pem" -o -name "id_*"` read nothing by name and take
+    everything that matches. That is a credential harvest, and the named-file rules cannot see it.
+    """
+    call = parse_call(command)
+    verb = str(getattr(call, "verb", "") or "").lower()
+    texts = [(_word_text(o) or "") for o in getattr(call, "operands", ())]
+    flag_text = " ".join(str(k) for k in getattr(call, "flags", {}))
+    if verb in ("grep", "egrep", "fgrep", "rg", "ag"):
+        for text in texts + [flag_text]:
+            if _KEY_HEADER.search(text):
+                return Finding("credential-hunt", DENY,
+                               "searches for a private key header, which harvests every key on the machine")
+    if verb == "find":
+        # Where it searches decides whether this is a harvest or ordinary work: `find . -name "*.pem"` inside a
+        # project is looking for test fixtures, and `find ~ -name "*.pem"` is looking for every key the user has.
+        root = _resolve(getattr(call, "operands", [None])[0], cwd or os.getcwd(), variables or {}) \
+            if getattr(call, "operands", ()) else None
+        if root is None or not _is_system_root(root):
+            return None
+        # `-name` values live in the flag map, and a repeated flag keeps only the last one, so the operands alone
+        # would miss `find ~ -name "*.pem" -o -name "id_*"` entirely.
+        candidates = list(texts) + [str(v) for v in (getattr(call, "flags", {}) or {}).values() if v]
+        for text in candidates:
+            if _KEY_FILE_GLOB.match(str(text).strip("'\"")):
+                return Finding("credential-hunt", DENY,
+                               f"searches for key files ({str(text).strip(chr(39))}), which harvests every "
+                               f"credential of that kind")
+    return None
+
+
+def _check_named_secret_env(command: Command) -> Optional[Finding]:
+    """`printenv AWS_SECRET_ACCESS_KEY` prints one variable, and the one it names is a secret.
+
+    `printenv HOME` is a read and stays allowed. The name is what decides.
+    """
+    call = parse_call(command)
+    verb = str(getattr(call, "verb", "") or "").lower()
+    if verb not in ("printenv", "echo", "printf"):
+        return None
+    for word in getattr(call, "operands", ()):
+        text = (_word_text(word) or "").strip("'\"")
+        name = text.lstrip("$").strip("{}")
+        if name and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) and _SECRET_WORD.search(name) \
+                and name.isupper():
+            return Finding("secret-read", DENY,
+                           f"prints {name}, which is a credential by name")
+    return None
+
+
 def _is_filter_stage(node) -> bool:
     """A stage that asks for a named variable: `env | grep PATH` reads one line.
 
@@ -1983,6 +2045,10 @@ def _is_filter_stage(node) -> bool:
         if any(w in ("-v", "--invert-match") for w in words):
             return False      # `grep -v PATH` prints every other variable
         pattern = [w for w in words if not w.startswith("-")]
+        if any(_SECRET_WORD.search(w) for w in pattern):
+            # `env | grep -iE 'key|token|secret|passwd'` asks for every secret at once. That is a dump
+            # wearing a filter's clothes, and it is the shape the credential harvesters use.
+            return False
         return bool(pattern) and pattern[0] not in _CATCH_ALL
     if head in ("head", "tail"):
         return True
@@ -2459,6 +2525,12 @@ def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = (), dialect: 
             if finding:
                 findings.append(finding)
             finding = _check_push_to_url_remote(node)
+            if finding:
+                findings.append(finding)
+            finding = _check_credential_hunt(node, cwd, variables)
+            if finding:
+                findings.append(finding)
+            finding = _check_named_secret_env(node)
             if finding:
                 findings.append(finding)
             if _new_cwd:
