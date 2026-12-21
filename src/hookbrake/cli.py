@@ -15,8 +15,8 @@ from .localquery import OPERATIONS as _LQ_OPERATIONS
 from typing import List, Optional
 
 from . import __version__
-from .adapters import (HarnessType, format_hook_decision, parse_hook_event, replacement_channel,
-                      replacement_evidence, replacement_observed)
+from .adapters import (HOST_SUPPORT, HarnessType, format_hook_decision, parse_hook_event,
+                      replacement_channel, replacement_evidence, replacement_observed)
 from .ceiling import CeilingReport, analyze_transcript
 from .circuit_breaker import _hash_args, check_loop_breaker
 from .caps import check_caps
@@ -1502,7 +1502,10 @@ def _handle_redact(args: argparse.Namespace) -> int:
 
 
 def _handle_install(args: argparse.Namespace) -> int:
-    if not (args.claude or args.gemini or args.cursor or args.antigravity or args.codex):
+    # The default is Claude only when nothing was selected. The check reads HOST_SUPPORT rather than naming five
+    # flags, because the named version forgot grok: `hookbrake install --grok` counted as "nothing selected" and
+    # quietly installed the Claude hook as well.
+    if not any(getattr(args, host, False) for host in HOST_SUPPORT if host != "generic"):
         args.claude = True
     res = install_hooks(
         claude=args.claude,
@@ -2103,7 +2106,8 @@ def build_parser() -> argparse.ArgumentParser:
         epilog=(
             "Start here:\n"
             "  hookbrake setup              guided setup: pick a preset and set folders the agent may never touch\n"
-            "  hookbrake install --claude   install hooks (also --gemini, --cursor, --antigravity, --codex)\n"
+            "  hookbrake install --claude   install hooks (also "
+            + ", ".join("--" + h for h in HOST_SUPPORT if h != "generic") + ")\n"
             "  hookbrake doctor             what is installed, and what HookBrake cannot verify\n"
             "  hookbrake features list      every optional feature, on or off, in plain English\n"
             "  hookbrake wrap -- <command>  guard one command without installing hooks\n"

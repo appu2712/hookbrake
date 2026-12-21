@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.5.6 (21 December 2026)
+
+A host-shape release. 0.5.5 could not read Antigravity's Agent Plugins payload and denied every tool call on that
+path; this fixes that, fixes two more hosts with the same defect, and adds the test that makes the class fail loudly
+next time instead of shipping.
+
+### Antigravity was blocked on every call
+The Antigravity adapter replaced the tool input with an empty dict whenever the payload had no `toolCall`. The Agent
+Plugins 1.1.0 envelope has no `toolCall` - it carries `hook_event_name`, `tool_name` and `tool_input` - so the command
+was blanked, the event became unjudgeable, and an unjudgeable event is denied. Every Antigravity tool call was
+blocked. 0.5.4 had the same blank and failed open, which is why nobody saw it until 0.5.5 started failing closed.
+The legacy `toolCall` path was never affected.
+
+### Two more hosts with the same defect
+Grok Build and the generic runner send the command at the top level with no `tool_name`, and only the Cursor branch
+lifted it. With `--harness grok` or `--harness generic`, every call was unjudgeable and therefore denied. One lift now
+serves Cursor, Grok and generic.
+
+### A payload we cannot read: three cases, three answers
+Malformed input (unparseable, or JSON that is not an object) denies: it is rare, it is not a host's normal shape, and
+a truncated payload can hide a command. A well-formed payload whose shape is not one we map warns and allows: it is
+systematic - every call from that host - and a blanket deny is an outage that ends with the guard uninstalled. The
+warning appears in the hook output, once per session in the action log, and as an `installed but not judging` row in
+`hookbrake doctor`. A payload that names a shell tool and carries no command still denies: that is a shell call with
+nothing to run, not a shape we failed to recognise.
+
+### The host list is one list
+`HOST_SUPPORT` is now the single list of hosts, and the installer, the CLI, the README table and
+`docs/support-matrix.md` are checked against it by tests. `hookbrake disable --host grok` works (it was rejected
+before), and `hookbrake install --grok` no longer installs the Claude hook as well. `generic` is no longer presented
+as a supported host: it has no installer flag, and a payload it cannot read runs unguarded with the warning above.
+
+### Tests that measure what they meant
+The repeated-token timing test and the strict-profile timing test compared wall-clock time against a fixed budget,
+which measured how busy the machine was: both passed alone and failed under a parallel runner. They now compare each
+long command against its own short form - wall clock for one, CPU time for the other - so a loaded machine cannot
+fail a correct implementation, while exponential matching still takes seconds.
+
 ## 0.5.5 (21 December 2026)
 
 The firewall now reads commands as commands. A tokeniser and syntax tree for POSIX shells, PowerShell and cmd replaces

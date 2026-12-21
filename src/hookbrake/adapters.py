@@ -30,6 +30,25 @@ class HarnessType(str, Enum):
 # mapped for a while, which is why grok and generic denied every call once an unjudgeable payload started denying.
 _TOP_LEVEL_COMMAND_HOSTS = (HarnessType.CURSOR, HarnessType.GROK, HarnessType.GENERIC)
 
+# The host list, in one place. The installer, the CLI, the README table and docs/support-matrix.md are all checked
+# against this by tests/test_host_support_docs.py, because a host list that disagrees with itself is how a supported
+# host ended up denying every call: the adapter knew grok, the installer wired grok, and `hookbrake disable --host
+# grok` was rejected by the argument parser.
+# status:
+#   supported      - the installer wires it and its payload shape is mapped and tested.
+#   prepared       - the installer can wire it, but its payload shape is unverified, so it is off by default.
+#   warn-and-allow - not a host. A bucket for third-party runners: no installer flag, and a payload it cannot map
+#                    warns once per session and runs unguarded rather than pretending to guard.
+HOST_SUPPORT = {
+    "claude": {"label": "Claude Code", "status": "supported"},
+    "gemini": {"label": "Gemini CLI", "status": "supported"},
+    "cursor": {"label": "Cursor", "status": "supported"},
+    "codex": {"label": "Codex CLI", "status": "supported"},
+    "antigravity": {"label": "Antigravity CLI", "status": "supported"},
+    "grok": {"label": "Grok Build", "status": "prepared"},
+    "generic": {"label": "Generic / other hosts", "status": "warn-and-allow"},
+}
+
 
 @dataclass
 class HookEvent:

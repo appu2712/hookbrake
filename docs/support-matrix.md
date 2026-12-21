@@ -10,6 +10,8 @@ the same words the front page used to carry, so nothing is claimed beyond what w
 | Cursor | Only `wrap` and MCP, in one toy CLI test; native hooks not confirmed |
 | Codex CLI | Only `wrap` and MCP, in one toy Codex session (wrap, MCP and retry-block checks passed; the MCP non-execution was constrained by the prompt, so it is advisory, not enforcement proof). The project-level hook file is covered by tests, not a live session |
 | Antigravity CLI | `wrap` and the advisory MCP server, in live 1.6.0 sessions; native hooks not confirmed live. MCP: registration accepted, tools not surfaced in print mode (see STAGE1-PROBE.md) |
+| Grok Build | No. Adapter prepared from Cursor's shell-hook format, off by default, payload shape unverified |
+| Generic / other hosts | Not a host and not supported: no installer flag, and an unreadable payload warns once per session and runs unguarded |
 
 "Live-tested: No" means the adapters follow each tool's documented hook format but have not been run in live
 sessions by the maintainers. The Cursor row records the one live toy test that was run; it is not evidence for
