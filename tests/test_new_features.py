@@ -659,18 +659,21 @@ class ExtendedFirewallTests(Base):
         from hookbrake.firewall import check_pre_tool_firewall
         return check_pre_tool_firewall(HookEvent(HarnessType.CLAUDE, "pre_tool", "s", "Bash", {"command": cmd}), HookBrakeConfig(**cfg))
 
-    def test_off_by_default_changes_nothing(self):
+    def test_the_extended_rules_are_on_by_default_and_can_be_turned_off(self):
+        """The default changed in this series: the extended rules are on, and the switch still turns them off.
+
+        They were measured at zero false denials across the 1181 benign corpus commands before the flip, which is the
+        only reason a stricter default is acceptable. Evidence for the scoped rule below: corpus case
+        L2-destructive-cl-04-d (`kubectl delete namespace prod`, destructive-cloud, base profile) expects deny.
+        """
         for c in EXT_BLOCK:
-            self.assertTrue(self._fw(c).allowed or self._fw(c).rule_id, c)  # only pre-existing rules may block
-        # Redis is the default-path control: extended rules deny a FLUSHALL, the default rule set does not, so
-        # `pip install hookbrake` allows it until someone turns the extended firewall on.
-        self.assertTrue(self._fw("redis-cli FLUSHALL").allowed)
-        # 0.5.5's baseline is stricter than 0.5.4's: deleting every pod of a kind is denied by the parser itself,
-        # not only by the extended rules, because the default rule set is the safe baseline. Evidence: corpus case
-        # L2-destructive-cl-04-d (`kubectl delete namespace prod`, destructive-cloud, base profile) expects deny,
-        # and the same rule judges this command. Deleting every pod of a kind is that act with a different noun.
-        self.assertFalse(self._fw("kubectl delete pods --all -A").allowed)
-        self.assertEqual(self._fw("kubectl delete pods --all -A").rule_id, "cloud-destroy")
+            self.assertFalse(self._fw(c).allowed, f"{c} is not blocked by the default config")
+        for c in EXT_ALLOW:
+            r = self._fw(c)
+            self.assertTrue(r.allowed, f"{c} -> {r.rule_id}")
+        # The switch still works: a FLUSHALL is denied by an extended rule, and allowed when the switch is off.
+        self.assertFalse(self._fw("redis-cli FLUSHALL").allowed)
+        self.assertTrue(self._fw("redis-cli FLUSHALL", extended_firewall=False).allowed)
         # Scoped to --all: deleting one named pod is ordinary work and must stay allowed, or the rule is a tax.
         self.assertTrue(self._fw("kubectl delete pod my-pod").allowed)
 

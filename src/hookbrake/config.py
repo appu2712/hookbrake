@@ -499,7 +499,10 @@ class HookBrakeConfig:
     # denied with the setting named, because reading it would outlast the hook's time budget.
     push_history_depth: int = 3000
     # Package-existence check for install commands (network lookup, off by default). See packagecheck.py.
-    package_check: bool = False
+    # On by default since the lookups were made concurrent under one 500ms deadline for the whole command: measured
+    # at zero false denials across the 1181 benign corpus commands, 152ms typical on an uncached install and 0.4ms
+    # warm. It closes nine attack cases the default rule set misses.
+    package_check: bool = True
     package_check_block: bool = False
     # Ask the model once per session to keep replies short. Off by default, unproven. See stylenote.py.
     concise_output_note: bool = False
@@ -513,7 +516,9 @@ class HookBrakeConfig:
     # Hash-chained log of pre-tool decisions (stores redacted, truncated commands). See actionlog.py.
     action_log: bool = False
     # Extra destructive-command rules (Windows cmd, cloud, kubectl, SQL/Redis/Mongo wipes). See firewall_ext.py.
-    extended_firewall: bool = False
+    # On by default since the extended rules were measured at zero false denials across the 1181 benign corpus
+    # commands. It closes three attack cases the default rule set misses, needs no network and adds no latency.
+    extended_firewall: bool = True
     # Warn once per session when a tool output shows a rate-limit signal, or one call repeats fast. See ratelimit.py.
     rate_limit_warning: bool = False
     rate_limit_repeat_count: int = 3

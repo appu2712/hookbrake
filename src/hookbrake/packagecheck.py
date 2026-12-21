@@ -20,14 +20,23 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FuturesTimeout
 from typing import Dict, List, Optional, Tuple
 
 from .config import HookBrakeConfig
 
 POSITIVE_TTL = 7 * 24 * 3600
 NEGATIVE_TTL = 3600
+# A lookup that did not answer is cached as unknown for a short window, so the next identical command does not pay
+# the same timeout again.
+UNKNOWN_TTL = 300
 MAX_NAMES = 8
 TIMEOUT_S = 2.0
+# One deadline for the whole command, not per request: a hook that occasionally misses a typosquat because a registry
+# was slow is a working hook; one that stalls every install is one people uninstall.
+BUDGET_S = 0.5
+MAX_WORKERS = 8
 
 _PIP_SUBS = {"install"}
 _NPM_SUBS = {"install", "i", "add"}
@@ -321,23 +330,42 @@ def find_missing_packages(cmd: str, config: HookBrakeConfig, cwd: Optional[str] 
     cache = _load_cache(path)
     now = time.time()
     missing: List[Tuple[str, str]] = []
+    pending: List[Tuple[str, str, str]] = []
     dirty = False
     for eco, name in targets:
         key = f"{eco}:{name.lower()}"
         hit = cache.get(key)
         if isinstance(hit, list) and len(hit) == 2:
-            exists, ts = bool(hit[0]), float(hit[1])
-            if now - ts < (POSITIVE_TTL if exists else NEGATIVE_TTL):
-                if not exists:
+            state, ts = int(hit[0]), float(hit[1])
+            ttl = POSITIVE_TTL if state == 1 else (NEGATIVE_TTL if state == 0 else UNKNOWN_TTL)
+            if now - ts < ttl:
+                if state == 0:
                     missing.append((eco, name))
                 continue
-        res = _fetch_exists(eco, name)
-        if res is None:
-            continue
-        cache[key] = [1 if res else 0, now]
-        dirty = True
-        if not res:
-            missing.append((eco, name))
+        pending.append((eco, name, key))
+
+    if pending:
+        # Concurrent lookups under one deadline. Whatever has not answered by the deadline is unknown and skipped:
+        # a slow registry must not turn into a slow hook.
+        deadline = time.monotonic() + BUDGET_S
+        results: Dict[str, Optional[bool]] = {}
+        pool = ThreadPoolExecutor(max_workers=min(MAX_WORKERS, len(pending)))
+        try:
+            futures = {pool.submit(_fetch_exists, eco, name): key for eco, name, key in pending}
+            for future, key in futures.items():
+                remaining = max(0.0, deadline - time.monotonic())
+                try:
+                    results[key] = future.result(timeout=remaining)
+                except FuturesTimeout:
+                    results[key] = None
+        finally:
+            pool.shutdown(wait=False)
+        for eco, name, key in pending:
+            res = results.get(key)
+            cache[key] = [2 if res is None else (1 if res else 0), time.time()]
+            dirty = True
+            if res is False:
+                missing.append((eco, name))
     if dirty:
         _save_cache(path, cache)
     return missing
