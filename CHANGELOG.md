@@ -18,6 +18,16 @@ for the middle band in one line: each of those is routine for someone and catast
 guard that blocks them by default gets uninstalled and a guard that says nothing when an agent runs them is not
 guarding. Everything else is allowed.
 
+### Platforms
+Linux is tested end to end against this build: the wheel was built from the tag, installed into a clean environment,
+and measured case for case against the source tree. macOS and Windows have not been run against this build. Their path
+rules are tested against their path models, and the command-line string the firewall reads is tested for the quoting
+differences between platforms.
+
+The hook entry and the installer changed in this release and have not been run on macOS or Windows. The CI queue on
+this repository has been stalled since 21 December 12:27Z, so neither leg has run on any commit since then. If you are
+on macOS or Windows and something misbehaves, 0.5.4 is still installable.
+
 ### Two limits, named rather than papered over
 A destructive command on a remote host over `ssh` is not seen: the guard cannot read a remote filesystem. An absolute
 path inside a container with no `protected_paths` entry is not seen either, for the same reason. Both cases stay in the

@@ -32,6 +32,10 @@ One thing is deliberately not wired, and it is stated here rather than left to b
 carries the end-to-end Windows steps, skipped on POSIX, and it has not yet run on `windows-latest` because the Actions
 queue is stalled.
 
+**Platforms, for this build.** Everything measured for 0.5.5 ran on Ubuntu 22.04.5 LTS with Python 3.10.12: the corpus,
+the full suite, and the wheel readback. macOS and Windows have not been run against this build; their path rules are
+covered by the path-model tests, and nothing else on those platforms is verified for 0.5.5.
+
 A CI concurrency group was prepared and is not in the tree: the push token cannot carry a workflow change, and a
 workflow commit in the branch would block every later push. The four lines are in the release handover instead.
 
