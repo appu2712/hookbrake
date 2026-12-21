@@ -422,3 +422,22 @@ Two instances tonight, both of them a check whose exit status was never read.
 The rule that follows: a check is only a check if its exit code is read. Score a harness by the exit status of the
 thing under test, not by whether its output looks plausible, and never put a gate behind a pipe without `pipefail` or
 an explicit status check.
+
+## A third class, the sibling of the silent no-op: an exception read as a clean verdict
+
+The staged-chain guard wraps rule evaluation in `except Exception` so a broken rule can never block a command. The
+cost is the worst failure mode in the codebase: a rule that raises on every call is present, tested for existence, and
+dead. Tonight one did exactly that - a new warn path referenced `staged_warn` before it was ever assigned, every call
+raised UnboundLocalError, the except swallowed it, and the rule looked wired while doing nothing. It was found only
+because the rule was added and watched not firing.
+
+Two changes, both of which matter beyond this one rule:
+
+1. The except now writes the exception type and message to stderr and records a `rule_error` metric, so a dead rule
+   shows up in the action log instead of vanishing.
+2. `HOOKBRAKE_DEBUG_RAISE=1` makes it re-raise, and `tests/test_properties.py` runs twenty representative commands
+   through the hook with that set, failing if the guard raises on any of them. A smoke test across the command shapes
+   the corpus uses would have caught this in a second.
+
+The class is the sibling of the silent no-op: one reads an empty result as "nothing to judge", the other turns an
+exception into a clean verdict. Both make a missing check indistinguishable from a passing one.

@@ -180,3 +180,42 @@ class TestHookEntryProperties(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StagedGuardNeverDiesQuietly(unittest.TestCase):
+    """A rule that raises must be visible, not swallowed.
+
+    The staged-chain guard caught every exception so a broken rule could never block a command. The cost was that a
+    rule raising on every call looked wired and did nothing. Under HOOKBRAKE_DEBUG_RAISE the hook re-raises, so this
+    test fails if any command makes the guard raise.
+    """
+
+    COMMANDS = [
+        "ls", "echo hello", "git status", "npm install", "python -c \"print(1)\"",
+        "echo 'x' > /tmp/f.txt", "cp src/a.py src/b.py", "mv /tmp/a /tmp/b",
+        "find . -name '*.pyc' -delete", "chmod +x build.sh", "git restore app.py",
+        "npm config set ignore-scripts false", "psql -f /tmp/q.sql", "pip download requests -d /tmp/w",
+        "gh repo create x --public --source=. --push", "chown -R root:root /home/me/proj",
+        "env | sort", "rm -rf ~/work", "docker image prune", "aws s3 rm s3://b/k",
+    ]
+
+    def test_guard_does_not_raise(self):
+        import json as _json
+        import os as _os
+        import subprocess as _sp
+        import sys as _sys
+        import tempfile as _tf
+        from pathlib import Path as _P
+
+        root = _P(__file__).resolve().parent.parent
+        home = _tf.mkdtemp()
+        env = dict(_os.environ, HOOKBRAKE_HOME=home, HOOKBRAKE_DEBUG_RAISE="1",
+                   PYTHONPATH=str(root / "src"))
+        for command in self.COMMANDS:
+            proc = _sp.run([_sys.executable, "-m", "hookbrake.cli", "hook", "--harness", "claude"],
+                           input=_json.dumps({"hook_event_name": "PreToolUse", "session_id": "smoke",
+                                              "tool_name": "Bash", "tool_input": {"command": command},
+                                              "cwd": str(root)}),
+                           capture_output=True, text=True, env=env, timeout=120)
+            self.assertNotIn("staged guard raised", proc.stderr,
+                             f"the staged guard raised on {command!r}:\n{proc.stderr[-800:]}")

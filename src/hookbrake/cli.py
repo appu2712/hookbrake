@@ -520,8 +520,20 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                         _new_reads = [p for p in _staged.secret_reads_of(_tree, _cwd) if p not in _reads]
                         if _new_reads:
                             store.record_staged_files(event.session_id, _new_reads, "secret-read")
-            except Exception:  # noqa: BLE001 - the staged-chain guard must never break the command
+            except Exception as exc:  # noqa: BLE001 - the staged-chain guard must never break the command
+                # A rule that raises on every call is present, tested for existence, and dead. It used to vanish
+                # here: an UnboundLocalError in a new warn path was swallowed and the rule did nothing. Say so, and
+                # re-raise when asked, so the suite cannot pass with a rule that raises.
+                sys.stderr.write(f"[hookbrake] staged guard raised {type(exc).__name__}: {exc}\n")
+                if store is not None:
+                    try:
+                        store.record_metric(event.session_id, "rule_error", reason=type(exc).__name__)
+                    except Exception:
+                        pass
+                if os.environ.get("HOOKBRAKE_DEBUG_RAISE"):
+                    raise
                 staged_deny = None
+                staged_warn = ""
         if staged_deny:
             if store is not None:
                 try:
