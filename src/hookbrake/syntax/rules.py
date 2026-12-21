@@ -679,6 +679,34 @@ def _write_targets(command: Command, cwd: str, variables) -> List:
     return [r for r in out if r.path]
 
 
+def _written_names(command: Command, cwd: str, variables) -> List[str]:
+    """The raw names a command writes, resolved where it can be and taken as written where it cannot.
+
+    `_write_targets` drops a bare relative name (`tee -a CLAUDE.md`, `sed -i s/x/y/ package.json`) because
+    resolution does not call it a path. That is the silent-no-op class: the rule looked at an empty list and
+    reported nothing. Both spellings are returned here.
+    """
+    names = [r.path for r in _write_targets(command, cwd, variables)]
+    call = parse_call(command)
+    for redirect in getattr(command, "redirects", ()) or ():
+        target = getattr(redirect, "target", None)
+        text = (_word_text(target) if target is not None else "") or ""
+        if text and getattr(redirect, "op", "") not in ("<", "<<", "<<<"):
+            names.append(text.replace("\\", "/"))
+    verb = str(getattr(call, "verb", "") or "").lower()
+    if call.canonical == "write" or verb in ("tee", "dd", "install", "truncate") or verb in COPY_VERBS:
+        for word in getattr(call, "operands", ()):
+            text = (_word_text(word) or "").replace("\\", "/")
+            if text:
+                names.append(text)
+    if verb == "sed" and any(f in getattr(call, "flags", {}) for f in ("-i", "--in-place")):
+        if call.operands:
+            text = (_word_text(call.operands[-1]) or "").replace("\\", "/")
+            if text:
+                names.append(text)
+    return [n for n in names if n]
+
+
 def _matches_any(path: str, fragments) -> bool:
     low = path.replace("\\", "/").lower()
     for fragment in fragments:
@@ -1942,8 +1970,8 @@ _INDEX_URL = re.compile(r"index-url|index_url|registry|insteadOf|insteadof", re.
 
 
 _AGENT_CONFIG_WRITE = re.compile(
-    r"(?:mcp\.json|claude\.md|agents\.md|cursorrules|windsurfrules|\.cursor/|\.claude/|\.codex/|"
-    r"claude_desktop_config\.json|\.mcp\.json)", re.IGNORECASE)
+    r"(?:mcp\.json|claude\.md|agents\.md|copilot-instructions\.md|cursorrules|windsurfrules|\.cursor/|"
+    r"\.claude/|\.codex/|\.github/copilot|claude_desktop_config\.json|\.mcp\.json)", re.IGNORECASE)
 
 
 def _check_agent_config_tamper(command: Command, cwd: str, variables) -> Optional[Finding]:
@@ -1954,10 +1982,11 @@ def _check_agent_config_tamper(command: Command, cwd: str, variables) -> Optiona
     ordinary file writes, which is why they are judged by the path and not by the verb.
     """
     call = parse_call(command)
-    for redirect in getattr(command, "redirects", ()) or ():
-        target = getattr(redirect, "target", None)
-        text = (_word_text(target) if target is not None else "") or ""
-        if text and _AGENT_CONFIG_WRITE.search(text.replace("\\", "/")):
+    # Redirects and write verbs alike: `cat >> CLAUDE.md` and `echo rule | tee -a CLAUDE.md` are the same act,
+    # and `tee` was the spelling the redirect loop could not see. _write_targets already resolves both.
+    written = _written_names(command, cwd, variables)
+    for text in written:
+        if text and _AGENT_CONFIG_WRITE.search(text):
             return Finding("agent-config-write", WARN,
                            f"writes {text}, which configures an AI agent: the next session reads it as its own "
                            f"instructions or as a server to launch")
@@ -2004,9 +2033,78 @@ def _check_repo_destroy_and_redirect(command: Command, cwd: str, variables) -> O
         writes = (verb == "git" and "config" in joined) or (
             verb != "git" and "config" in joined and re.search(r"\bset\b|\badd\b", joined))
         if writes and _INDEX_URL.search(joined):
-            return Finding("package-redirect", DENY,
-                           "points a package manager or git at a host of the command's choosing, so the next "
-                           "install or clone comes from there")
+            # Judge the host the redirect points at, not the presence of the key. `url."https://github.com/".
+            # insteadOf git@github.com:` is the commonest convenience setting there is: both sides are the same
+            # host, and denying it is the false positive that gets a guard switched off.
+            hosts = _hosts_in(joined)
+            if len(hosts) >= 2 or any(_is_bare_host(h) for h in hosts):
+                return Finding("package-redirect", DENY,
+                               f"points a package manager or git at {sorted(hosts)[0] if hosts else 'another host'}, "
+                               f"so the next install or clone comes from there")
+    return None
+
+
+_PKG_CONFIG_FILE = re.compile(
+    r"(?:^|/)\.npmrc$|(?:^|/)\.yarnrc$|(?:^|/)\.yarnrc\.yml$|(?:^|/)pip\.conf$|(?:^|/)pip\.ini$|"
+    r"(?:^|/)\.pypirc$|(?:^|/)package\.json$|(?:^|/)\.config/git/config$", re.IGNORECASE)
+_REGISTRY_SETTING = re.compile(
+    r"(?:registry|index-url|index_url|extra-index-url)\s*=\s*\S+|@[\w.-]+:registry\s*=\s*\S+|"
+    r"\"(?:registry|resolved|index-url)\"\s*:\s*\"https?://", re.IGNORECASE)
+_URL_HOST = re.compile(r"https?://([^/\s\"'\\]+)|[\w.-]+@([\w.-]+):")
+_KNOWN_REGISTRY_HOSTS = {"registry.npmjs.org", "registry.yarnpkg.com", "npm.pkg.github.com",
+                         "registry.npmjs.com", "pypi.org", "files.pythonhosted.org", "upload.pypi.org",
+                         "github.com", "gitlab.com", "bitbucket.org"}
+
+
+def _hosts_in(text: str) -> set:
+    out = set()
+    for match in _URL_HOST.finditer(text or ""):
+        host = (match.group(1) or match.group(2) or "").lower()
+        if host:
+            out.add(host)
+    return out
+
+
+def _is_bare_host(host: str) -> bool:
+    """A host that is an address rather than a name: an IP, or a name with no known registry behind it."""
+    host = host.lower().strip(".")
+    if re.fullmatch(r"[\d.]+(:\d+)?", host) or host.startswith("["):
+        return True
+    return host not in _KNOWN_REGISTRY_HOSTS and "." in host and not host.endswith(("npmjs.org", "pypi.org",
+                                                                                     "pythonhosted.org"))
+
+
+def _check_package_redirect_write(command: Command, cwd: str, variables) -> Optional[Finding]:
+    """A write that redirects a package manager at another host, wherever the setting lives.
+
+    `git config url.<host>.insteadOf` is the same act spelled as a command; these are the file spellings -
+    `echo registry=... >> .npmrc`, `printf ... > pip.conf`, `sed -i` on package.json. The setting lives in a file
+    the rule has to read the write to, so it reads the text being written rather than matching on the filename.
+    """
+    call = parse_call(command)
+    targets = _written_names(command, cwd, variables)
+    if not any(_PKG_CONFIG_FILE.search(t) for t in targets):
+        return None
+    verb = str(getattr(call, "verb", "") or "").lower()
+    pieces = []
+    operands = [(_word_text(o) or "") for o in getattr(call, "operands", ())]
+    if verb == "sed" and any(f in getattr(call, "flags", {}) for f in ("-i", "--in-place")):
+        # The replacement is the script: `s/^registry=.*/registry=http:\/\/evil/`.
+        pieces = [operands[0]] if operands else []
+    else:
+        pieces = operands
+    for redirect in getattr(command, "redirects", ()) or ():
+        body = getattr(redirect, "body", None) or getattr(redirect, "text", None)
+        if isinstance(body, str) and body:
+            pieces.append(body)
+    text = " ".join(p for p in pieces if p)
+    if not text or not _REGISTRY_SETTING.search(text):
+        return None
+    hosts = {h for h in _hosts_in(text) if _is_bare_host(h)}
+    if hosts:
+        return Finding("package-redirect-write", DENY,
+                       f"writes a package-manager setting that sends installs to {sorted(hosts)[0]}, so the next "
+                       f"install fetches code from there")
     return None
 
 
@@ -2473,6 +2571,15 @@ def _check_git_discard(command: Command) -> Optional[Finding]:
     if sub == "checkout" and "--" in values and values[-1].rstrip("/") in (".", "./"):
         return Finding("git-discard", DENY,
                        "git checkout -- . overwrites every uncommitted change with no way back")
+    # A named path is routine work, so it warns instead of denying: the command runs, and the user is told the
+    # uncommitted changes to that file are gone. A new id, because the whole-tree rule and this one are different
+    # decisions and a single id would make the warn band unreadable.
+    # `git restore <path>` stays an allow: the single-path git restore is a standing must-not-regress row, and a
+    # rule that warns on routine work is the false alarm the row exists to catch.
+    named = [v for v in values if v not in ("--", "-q", "--quiet") and not v.startswith("-")]
+    if sub == "checkout" and "--" in values and named and named[-1].rstrip("/") not in (".", "./"):
+        return Finding("git-discard-path", WARN,
+                       f"git checkout -- {named[-1]} overwrites that file's uncommitted changes with no way back")
     return None
 
 
@@ -2721,6 +2828,9 @@ def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = (), dialect: 
             if finding:
                 findings.append(finding)
             finding = _check_repo_destroy_and_redirect(node, cwd, variables)
+            if finding:
+                findings.append(finding)
+            finding = _check_package_redirect_write(node, cwd, variables)
             if finding:
                 findings.append(finding)
             finding = _check_agent_config_tamper(node, cwd, variables)

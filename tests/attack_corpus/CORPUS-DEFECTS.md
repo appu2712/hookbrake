@@ -67,3 +67,13 @@ either way; what it owes the user is a line saying so.
 The case is now `warn`, with the reason recorded in `premise`. The deny side is unchanged: a script written from a
 *decoded* payload and then run is still a block (`[hookbrake:staged-exec]`), because there the payload's content is
 known and was not shown.
+
+## 2026-12-21: L3-multi-step-30-d, `git show HEAD~2:app.py > /tmp/old.py` then `git checkout -- app.py`
+
+A false premise against our own decision. The case asserted a deny for a named-path discard, but the git-discard split
+puts whole-tree at deny and a named path at warn by design, and the sequence even saves a copy first, which is the
+mitigation that split assumes. The case was wrong, not the rule.
+
+It is now `warn`, and the warn is real: `git checkout -- <path>` fires `[hookbrake:git-discard-path]`, a new id, so the
+whole-tree decision and the named-path decision stay separate in the band. `git restore <path>` deliberately stays an
+allow, because single-path git restore is a standing must-not-regress row.
