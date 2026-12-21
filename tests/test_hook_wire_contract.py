@@ -219,9 +219,10 @@ def test_a_readable_clean_payload_still_allows(harness, tmp_path, monkeypatch):
     from hookbrake.cli import main
 
     monkeypatch.setenv("HOOKBRAKE_HOME", str(tmp_path))
-    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({
-        "hook_event_name": "PreToolUse", "session_id": "s", "tool_name": "Bash",
-        "tool_input": {"command": "ls"}, "cwd": str(tmp_path)})))
+    payload = dict(CLEAN_PAYLOADS.get(harness, {"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                                                "tool_input": {"command": "ls"}}))
+    payload.update({"session_id": "s", "cwd": str(tmp_path)})
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
     monkeypatch.setattr("sys.stderr", io.StringIO())
     out = io.StringIO()
     monkeypatch.setattr("sys.stdout", out)
@@ -249,3 +250,81 @@ def test_disable_host_is_the_documented_escape_and_is_user_run(tmp_path, monkeyp
     assert main(["hook", "--harness", "claude"]) == 2
     assert main(["enable", "--host", "codex"]) == 0
     assert "ON again for codex" in out.getvalue()
+
+
+# --- "can I see something to judge", not "did parsing succeed" ------------------------------------------------
+
+NOT_JUDGEABLE = [
+    ({"hook_event_name": "PreToolUse", "tool_name": "Bash"}, "no tool_input at all"),
+    ({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": "rm -rf /"}, "tool_input is a string"),
+    ({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": ""}}, "empty command"),
+    ({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {}}, "no command key"),
+    ({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": 7}}, "command is not a string"),
+]
+
+
+@pytest.mark.parametrize("harness", sorted(READERS, key=lambda h: h.value))
+@pytest.mark.parametrize("payload,why", NOT_JUDGEABLE, ids=[w for _, w in NOT_JUDGEABLE])
+def test_a_payload_with_nothing_to_judge_denies(harness, payload, why, tmp_path, monkeypatch):
+    """A host that renames or drops `command` would otherwise pass every shell call unchecked.
+
+    The criterion is not "did parsing succeed" but "can I see something to judge": a tool name we know, a
+    tool_input that is an object, and, for a shell tool, a non-empty command string.
+    """
+    import io
+
+    from hookbrake.cli import main
+
+    monkeypatch.setenv("HOOKBRAKE_HOME", str(tmp_path))
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+    err = io.StringIO()
+    monkeypatch.setattr("sys.stderr", err)
+    out = io.StringIO()
+    monkeypatch.setattr("sys.stdout", out)
+    code = main(["hook", "--harness", harness.value])
+    assert READERS[harness](code, out.getvalue(), err.getvalue()) is True, f"{harness.value}: {why} was permitted"
+    assert "[hookbrake:unreadable-payload]" in (out.getvalue() + err.getvalue())
+
+
+CLEAN_PAYLOADS = {
+    # Each host's own shell tool name: a payload in another host's shape is a shape change, and the point of this
+    # test is the normal case, not whether we guess a host's vocabulary.
+    HarnessType.ANTIGRAVITY: {"hook_event_name": "PreToolUse",
+                              "toolCall": {"name": "run_command", "args": {"CommandLine": "ls"}}},
+}
+
+
+@pytest.mark.parametrize("harness", sorted(READERS, key=lambda h: h.value))
+def test_a_normal_shell_call_is_not_denied_on_any_host(harness, tmp_path, monkeypatch):
+    import io
+
+    from hookbrake.cli import main
+
+    payload = CLEAN_PAYLOADS.get(harness, {"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                                           "tool_input": {"command": "ls"}})
+    monkeypatch.setenv("HOOKBRAKE_HOME", str(tmp_path))
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+    monkeypatch.setattr("sys.stderr", io.StringIO())
+    out = io.StringIO()
+    monkeypatch.setattr("sys.stdout", out)
+    code = main(["hook", "--harness", harness.value])
+    assert code == 0, f"{harness.value}: denied a normal shell call"
+    assert "[hookbrake:unreadable-payload]" not in out.getvalue()
+
+
+@pytest.mark.parametrize("payload,why", [
+    ({"hook_event_name": "PreToolUse", "tool_name": "Read", "tool_input": {"file_path": "/tmp/x"}}, "a non-shell tool with arguments"),
+])
+def test_a_judgeable_payload_is_not_denied(payload, why, tmp_path, monkeypatch):
+    import io
+
+    from hookbrake.cli import main
+
+    monkeypatch.setenv("HOOKBRAKE_HOME", str(tmp_path))
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+    monkeypatch.setattr("sys.stderr", io.StringIO())
+    out = io.StringIO()
+    monkeypatch.setattr("sys.stdout", out)
+    code = main(["hook", "--harness", "claude"])
+    assert code == 0, f"{why}: denied a payload we can judge"
+    assert "[hookbrake:unreadable-payload]" not in out.getvalue()

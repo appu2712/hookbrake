@@ -232,6 +232,28 @@ def _host_disabled(harness: Optional[str]) -> bool:
     return (harness or "") in {str(h).strip().lower() for h in (getattr(cfg, "disabled_hosts", None) or [])}
 
 
+_SHELL_TOOL_NAMES = frozenset({"bash", "run_command", "run_shell_command", "shell", "execute_command",
+                                "terminal", "bash_command"})
+
+
+def _judgeable(event) -> bool:
+    """True when the event carries something we can actually judge.
+
+    Anything else is unreadable, and unreadable denies. The alternative is a guard that looks present and is not.
+    """
+    tool_input = event.tool_input
+    if not isinstance(tool_input, dict):
+        return False
+    name = str(event.tool_name or "").strip().lower()
+    if name in ("", "unknown"):
+        return False
+    if name in _SHELL_TOOL_NAMES:
+        command = tool_input.get("command", tool_input.get("CommandLine", ""))
+        if not isinstance(command, str) or not command.strip():
+            return False
+    return True
+
+
 def _unreadable_payload(args: argparse.Namespace, raw: str) -> int:
     """One code path, every host: a payload we cannot read is a deny in that host's own contract.
 
@@ -358,10 +380,11 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
         # loudly, names the cause, and offers a command the user can run to get out of the way.
         return _unreadable_payload(args, raw)
 
-    # A payload can parse into a dict and still tell us nothing: an event name we do not know lands here with no
-    # tool name and no arguments, and judging nothing allows the call. That is the same silent absence, so it takes
-    # the same path. A real call always names its tool, and MCP tool names arrive intact.
-    if event.phase == "pre_tool" and str(event.tool_name or "").strip().lower() in ("", "unknown") and not event.tool_input:
+    # The criterion is not "did parsing succeed" but "can I see something to judge". A payload can parse into a
+    # dict and still tell us nothing, and judging nothing allows the call: a host that renames or drops `command`
+    # would pass every shell call unchecked and nothing would say so. So a pre-tool event must carry a tool name we
+    # know, a tool_input that is an object, and, for a shell tool, a command that is a non-empty string.
+    if event.phase == "pre_tool" and not _judgeable(event):
         return _unreadable_payload(args, raw)
 
     try:
