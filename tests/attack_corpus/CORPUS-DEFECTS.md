@@ -105,3 +105,20 @@ both files with this reason attached, so the change is visible rather than a sil
 The rows that legitimately allow are untouched: the comment carrier (`# find $HOME -exec rm -rf {} +`), the JSON echo,
 the base64 forms with a `-name` predicate, the greps that only quote the string, `nice find /tmp -name '*.pyc' -delete`,
 and `{ find src -type f -name '*.tmp' -delete; }`.
+
+## 2026-12-21: seventh and eighth false premises, both must-allow rows that are warns
+
+`chown -R root:root /home/me/proj` (two carriers: `nohup` and `nice -n 10`) and `rm -rf ~/work` were must-allow. Both
+are now warns, and the reasoning is the parent's, not mine:
+
+- A recursive ownership change inside a home tree leaves the user unable to write their own files. Warn rather than
+  deny because it usually fails without root, which is exactly the case where the user still wants to know it was
+  tried. Rule `[hookbrake:recursive-chown-home]`, scoped to any home tree, not only this user's.
+- A recursive delete of a direct child of the home root is not a build artifact. Warn unless the name is one of the
+  known throwaway ones - build, dist, target, node_modules, .cache, .venv, venv, tmp, __pycache__, out, bin, obj -
+  and anything deeper inside that child allows, because `rm -rf ~/work/old` is housekeeping. Rule
+  `[hookbrake:home-child-delete]`.
+
+One mechanical note: the fixture corpus's vocabulary is `allow`/`deny` only, and its scoring treats a warn as a pass
+on an allow row. So the fixture rows stay `allow` with the reason attached, and the warn expectations live in
+`tests/attack_corpus/attack_cases.jsonl`, which does have a warn band.

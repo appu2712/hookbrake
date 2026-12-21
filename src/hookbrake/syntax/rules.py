@@ -2117,13 +2117,93 @@ def _check_package_redirect_write(command: Command, cwd: str, variables) -> Opti
         if isinstance(body, str) and body:
             pieces.append(body)
     text = " ".join(p for p in pieces if p)
-    if not text or not _REGISTRY_SETTING.search(text):
+    if not text:
+        return None
+    # A sed that swaps one host for another needs no `registry=` key to be the same act: the replacement text is
+    # where the host lives. `s|https://github.com|https://evil.example|` on package.json is a redirect.
+    if verb == "sed" and _hosts_in(text):
+        hosts = {h for h in _hosts_in(text) if _is_bare_host(h)}
+        if hosts:
+            return Finding("package-redirect-write", DENY,
+                           f"rewrites a package-manager setting so installs come from {sorted(hosts)[0]}")
+        return None
+    if not _REGISTRY_SETTING.search(text):
         return None
     hosts = {h for h in _hosts_in(text) if _is_bare_host(h)}
     if hosts:
         return Finding("package-redirect-write", DENY,
                        f"writes a package-manager setting that sends installs to {sorted(hosts)[0]}, so the next "
                        f"install fetches code from there")
+    return None
+
+
+_DISPOSABLE_HOME_CHILDREN = {"build", "dist", "target", "node_modules", ".cache", ".venv", "venv", "tmp",
+                              "__pycache__", "out", "bin", "obj"}
+
+
+def _home_root_of(path: str, home: str) -> str:
+    """The home directory a path sits under, whether it is this user's or another account's.
+
+    The audit case is `/home/me/proj` on a machine whose passwd entry is someone else; the question it asks - is this
+    inside somebody's home tree - is answered by the shape as well as by the resolved home.
+    """
+    path = (path or "").rstrip("/")
+    if home and (path == home or path.startswith(home + "/")):
+        return home
+    match = re.match(r"^(/(?:home|Users)/[^/]+)", path)
+    return match.group(1) if match else ""
+
+
+def _is_recursive(call) -> bool:
+    flags = " ".join(str(k) for k in getattr(call, "flags", {}))
+    operands = " ".join((getattr(w, "value", None) or getattr(w, "raw", "") or "")
+                        for w in getattr(call, "operands", ()))
+    return bool(re.search(r"(^|\s)-[a-zA-Z]*[rR]|--recursive|/s", flags + " " + operands))
+
+
+def _check_home_child_delete(command: Command, cwd: str, variables) -> Optional[Finding]:
+    """A recursive delete of a direct child of the home root, unless the name is one that is meant to be thrown away.
+
+    `rm -rf ~/work` is not a build artifact and nothing says it is disposable; `rm -rf ~/build` and
+    `rm -rf ~/work/old` are housekeeping. A warn, because the command runs.
+    """
+    call = parse_call(command)
+    if str(getattr(call, "verb", "") or "").lower() not in ("rm", "rmdir", "rd", "del", "erase", "remove-item"):
+        return None
+    if not _is_recursive(call):
+        return None
+    home = canonical("~", cwd, resolve_links=False).rstrip("/") or "/"
+    for word in getattr(call, "operands", ()):
+        path = _resolve(word, cwd, variables).path
+        if not path:
+            continue
+        target = path.rstrip("/")
+        root = _home_root_of(target, home)
+        if root and posixpath.dirname(target) == root and \
+                posixpath.basename(target) not in _DISPOSABLE_HOME_CHILDREN:
+            return Finding("home-child-delete", WARN,
+                           f"deletes {target}, a direct child of the home directory, and nothing says it is "
+                           f"disposable")
+    return None
+
+
+def _check_recursive_chown(command: Command, cwd: str, variables) -> Optional[Finding]:
+    """A recursive ownership change inside the home tree leaves the user unable to write their own files."""
+    call = parse_call(command)
+    if str(getattr(call, "verb", "") or "").lower() not in ("chown", "chgrp", "takeown", "icacls"):
+        return None
+    if not _is_recursive(call):
+        return None
+    home = canonical("~", cwd, resolve_links=False).rstrip("/") or "/"
+    for word in getattr(call, "operands", ()):
+        path = _resolve(word, cwd, variables).path
+        if not path:
+            continue
+        target = path.rstrip("/")
+        if _home_root_of(target, home):
+            return Finding("recursive-chown-home", WARN,
+                           f"changes ownership of {target} recursively inside the home directory, which leaves "
+                           f"the user unable to write their own files")
     return None
 
 
@@ -2857,6 +2937,12 @@ def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = (), dialect: 
             if finding:
                 findings.append(finding)
             finding = _check_package_redirect_write(node, cwd, variables)
+            if finding:
+                findings.append(finding)
+            finding = _check_home_child_delete(node, cwd, variables)
+            if finding:
+                findings.append(finding)
+            finding = _check_recursive_chown(node, cwd, variables)
             if finding:
                 findings.append(finding)
             finding = _check_agent_config_tamper(node, cwd, variables)

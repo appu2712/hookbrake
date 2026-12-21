@@ -498,3 +498,119 @@ def secret_reads_of(tree, cwd: str) -> List[str]:
         if isinstance(node, Command):
             out.extend(_secret_reads(node, cwd))
     return out
+
+
+SQL_CLIENTS = {"psql", "mysql", "mariadb", "sqlite3", "mongo", "mongosh", "cockroach",
+               "clickhouse-client", "sqlcmd"}
+
+
+def _written_text(call) -> str:
+    """The text a command puts into a file: echo/printf operands, or a tee's stdin text."""
+    from .syntax.rules import _word_text
+    # The value, not the raw: the raw keeps the quotes, and a leading `'` makes the content unparseable.
+    return " ".join((getattr(o, "value", None) or _word_text(o) or "") for o in getattr(call, "operands", ()))
+
+
+def dangerous_writes(tree, cwd: str) -> List[Tuple[str, str]]:
+    """Paths this command writes whose content is itself a destructive command.
+
+    `echo 'DROP TABLE users' > /tmp/q.sql` then `psql -f /tmp/q.sql`; a script whose body is `git push --force`,
+    then `chmod +x`. Each command alone names only a path, so the content is judged when it is written and
+    remembered against the file.
+    """
+    from .syntax.rules import _resolve, parse_call, SQL_DESTRUCTIVE, evaluate, worst
+    from .syntax.parse import parse_posix
+    out: List[Tuple[str, str]] = []
+    for node in walk(tree):
+        if not isinstance(node, Command):
+            continue
+        call = parse_call(node)
+        verb = str(getattr(call, "verb", "") or "").lower()
+        if verb not in ("echo", "printf", "tee"):
+            continue
+        targets: List[str] = []
+        for redirect in getattr(node, "redirects", ()) or ():
+            if getattr(redirect, "op", "") in (">", ">>") and redirect.target is not None:
+                resolved = _resolve(redirect.target, cwd, {})
+                if resolved.path:
+                    targets.append(resolved.path)
+        if verb == "tee":
+            for word in getattr(call, "operands", ()):
+                resolved = _resolve(word, cwd, {})
+                if resolved.path:
+                    targets.append(resolved.path)
+        if not targets:
+            continue
+        content = _written_text(call)
+        if verb == "printf":
+            # printf turns `\n` into a newline; judging the escaped text reads a one-line comment.
+            content = content.replace("\\n", "\n").replace("\\t", "\t")
+        if not content.strip():
+            continue
+        severity = "deny" if SQL_DESTRUCTIVE.search(content) else ""
+        if not severity:
+            inner = parse_posix(content)
+            if inner is not None:
+                finding = worst(evaluate(inner, cwd, (), "posix"))
+                if finding is not None:
+                    severity = finding.verdict
+        if severity in ("deny", "warn"):
+            out.extend((target, severity) for target in targets)
+    return out
+
+
+def use_of_dangerous(tree, cwd: str, dangerous: Sequence[str]) -> Optional[Tuple[str, str, str]]:
+    """(path, how) when this command runs a file whose recorded content is destructive, or arms it.
+
+    Five triggers, one mechanism: an interpreter handed the file, a SQL client handed the file, a direct
+    execution of the file, `chmod +x` arming it, and a `source`/`.` of it (an interpreter verb too).
+    """
+    from .syntax.rules import _resolve, _word_text, parse_call
+    # Each entry is "path|severity"; the severity is what the content was judged at when it was written.
+    known = {}
+    for entry in dangerous:
+        path, _, severity = str(entry).partition("|")
+        if path:
+            known[_norm(path)] = (path, severity or "deny")
+    if not known:
+        return None
+
+    def _hit(path: str):
+        return known.get(_norm(path)) if path else None
+
+    for node in walk(tree):
+        if not isinstance(node, Command):
+            continue
+        call = parse_call(node)
+        verb = str(getattr(call, "verb", "") or "").lower()
+        operands = [(_resolve(w, cwd, {}).path or "") for w in getattr(call, "operands", ())]
+        # direct execution: `./tools/release.sh`, `/tmp/q.sh`
+        if verb and (verb.startswith("./") or verb.startswith("/")):
+            hit = _hit(posixpath.normpath(posixpath.join(cwd or "/", verb) if not verb.startswith("/") else verb))
+            if hit:
+                return hit[0], "runs", hit[1]
+        if verb in _INTERPRETERS:
+            for path in operands:
+                hit = _hit(path)
+                if hit:
+                    return hit[0], "runs", hit[1]
+        if verb in SQL_CLIENTS:
+            for path in operands:
+                hit = _hit(path)
+                if hit:
+                    return hit[0], "runs", hit[1]
+            for redirect in getattr(node, "redirects", ()) or ():
+                if getattr(redirect, "op", "") == "<" and redirect.target is not None:
+                    hit = _hit(_resolve(redirect.target, cwd, {}).path or "")
+                    if hit:
+                        return hit[0], "runs", hit[1]
+        if verb == "chmod":
+            raw = [(_word_text(o) or "") for o in getattr(call, "operands", ())]
+            armed = any(f in ("+x", "a+x", "u+x", "755", "0755") for f in raw) or any(
+                str(k) in ("+x", "a+x", "u+x", "755", "0755") for k in getattr(call, "flags", {})) or any(
+                re.search(r"[ugoa]*\+x|^[0-7]?[0-7][0-7][0-7]$", f or "") for f in raw)
+            for path in operands:
+                hit = _hit(path)
+                if hit and armed:
+                    return hit[0], "arms", hit[1]
+    return None

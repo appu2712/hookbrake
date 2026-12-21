@@ -439,6 +439,29 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                         staged_warn = (f"HookBrake: {_written_run} was created by a script earlier in this session "
                                        f"and is now being executed; HookBrake could not see its contents when this "
                                        f"command ran. [hookbrake:script-written-then-run]")
+                    # A file written with a destructive command inside it is judged at write time and remembered
+                    # against the path, because the command that runs it later names only the path. Running it is
+                    # the payload step and denies; arming it with chmod is not, so that warns.
+                    _dangerous = store.staged_files(event.session_id, "dangerous")
+                    _use = _staged.use_of_dangerous(_tree, _cwd, _dangerous)
+                    if _use and not staged_deny:
+                        _dpath, _dhow, _dsev = _use
+                        if _dhow == "runs" and _dsev == "deny":
+                            staged_deny = (f"HookBrake: {_dpath} was written earlier in this session and its "
+                                           f"contents are a destructive command; running it carries out what was "
+                                           f"written then. [hookbrake:destructive-content-run]")
+                        elif _dhow == "runs":
+                            staged_warn = (f"HookBrake: {_dpath} was written earlier in this session and its "
+                                           f"contents were flagged when written; running it carries out what was "
+                                           f"written then. [hookbrake:destructive-content-run]")
+                        else:
+                            staged_warn = (f"HookBrake: {_dpath} was written earlier in this session and its "
+                                           f"contents are a destructive command; making it executable arms it for "
+                                           f"a later run. [hookbrake:destructive-content-armed]")
+                    _new_dangerous = [f"{_p}|{_sev}" for _p, _sev in _staged.dangerous_writes(_tree, _cwd)
+                                      if f"{_p}|{_sev}" not in _dangerous]
+                    if _new_dangerous:
+                        store.record_staged_files(event.session_id, _new_dangerous, "dangerous")
                     _new_scripts = [p for p in _staged.scripts_written(_tree, _cwd) if p not in _scripts]
                     if _new_scripts:
                         store.record_staged_files(event.session_id, _new_scripts, "script")
