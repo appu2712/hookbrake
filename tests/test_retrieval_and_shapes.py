@@ -185,20 +185,17 @@ class HookPathTests(Base):
         doc = json.dumps({"items": [{"i": i, "blob": "x" * 300} for i in range(200)]}, indent=2)
         on = _hook(_post(doc, "s-json"), self.home)
         replaced = json.loads(on.stdout)["hookSpecificOutput"]["updatedToolOutput"]
-        replaced_body = json.loads(replaced)
-        body_note = replaced_body.pop("_hookbrake", None)
-        self.assertIsNotNone(body_note, "the note rides inside the document")
-        self.assertEqual(replaced_body, json.loads(doc), "every value must survive")
+        # This branch's contract for a JSON payload: the same value, no invented field, no footer.
+        self.assertEqual(json.loads(replaced), json.loads(doc), "every value must survive")
         self.assertLess(len(replaced), len(doc))
         self.assertTrue(replaced.rstrip().endswith("}"), "no footer after the closing brace")
-        self.assertNotIn("[hookbrake:", replaced.replace(body_note, ""),
-                         "the only hookbrake text is the note's value, never a footer")
+        self.assertNotIn("[hookbrake:", replaced, "no marker or notice inside a JSON payload")
         off = _hook(_post(doc, "s-json2"), self.home, {"HOOKBRAKE_DISABLE": "shapes"})
         self.assertEqual(off.stdout.strip(), "", "with shapes disabled nothing is replaced")
         # the switch is proved by the effect, not by a strategy tag: with shapes on the output is a
         # smaller valid JSON document carrying the note inside it, with shapes off it is untouched
         body = json.loads(json.loads(on.stdout)["hookSpecificOutput"]["updatedToolOutput"])
-        self.assertIn("_hookbrake", body)
+        self.assertNotIn("_hookbrake", body)
         self.assertLess(len(json.dumps(body)), len(doc))
         off = _hook(_post(doc, "s-json2"), self.home, {"HOOKBRAKE_DISABLE": "shapes"})
         self.assertNotIn("_hookbrake", off.stdout)
@@ -355,11 +352,8 @@ class CrossFeatureTests(Base):
         # no additionalContext - what matters is that it is smaller and still parses
         body = json.loads(payload["updatedToolOutput"])
         self.assertIn("items", body)
-        self.assertIn("_hookbrake", body)
+        self.assertNotIn("_hookbrake", body, "no invented field in a JSON payload")
         self.assertLess(len(json.dumps(body)), len(doc))
-        handle = body["_hookbrake"].split("hookbrake retrieve ")[-1].split()[0].rstrip("]")
-        got = _run_cli(["retrieve", handle, "--full"], self.home)
-        self.assertEqual(got.stdout, doc)
         # a second, unrelated feature still behaves
         pre = {"hook_event_name": "PreToolUse", "session_id": "s2", "tool_name": "Bash",
                "tool_input": {"command": "rm -rf /"}, "cwd": "."}
