@@ -1,0 +1,32 @@
+From 1a48b7913f29e76983e5c518d90aa0a498546c66 Mon Sep 17 00:00:00 2001
+From: Aprameya Acharya <114239877+appu2712@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 21:19:11 +0530
+Subject: [PATCH] ci: one run per ref, cancel in progress
+
+Fifteen pushes queued fifteen 15-job matrices tonight, and an older push's answer is
+worthless once a newer one exists. Committed here; the push token is refused on
+workflow files, so it travels with the next push that can carry it.
+---
+ .github/workflows/ci.yml | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 5d21c97..1165917 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -6,6 +6,12 @@ on:
+   pull_request:
+     branches: [ main ]
+ 
++# One run per ref: fifteen pushes in an evening should not queue fifteen 15-job matrices, and an older push's
++# answer is worthless the moment a newer one exists.
++concurrency:
++  group: ci-${{ github.ref }}
++  cancel-in-progress: true
++
+ jobs:
+   test:
+     runs-on: ${{ matrix.os }}
+-- 
+2.34.1
+
