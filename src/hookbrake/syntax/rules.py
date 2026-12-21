@@ -941,7 +941,9 @@ def _check_inline_script(command: Command, cwd: str, variables, protected) -> Op
                 if (word.value or "").lower() in ("-command", "-c"):
                     code = call.operands[i + 1].value
                     break
-    if "xargs" in getattr(call, "wrapped_by", ()) and call.canonical == "delete":
+    if "xargs" in getattr(call, "wrapped_by", ()) and call.canonical == "delete" and not call.operands:
+        # Only when the targets come purely from stdin: `printf ... | xargs rm -rf ./build` names its
+        # target, and the delete rules already judged it.
         flags = " ".join(call.flags)
         if re.search(r"[rR]", flags) and "f" in flags:
             return Finding("xargs-delete", WARN,
