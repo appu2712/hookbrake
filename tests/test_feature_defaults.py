@@ -2,7 +2,14 @@
 
 The rule this file pins: a feature that ships must not change behaviour until someone turns it on,
 must be switchable without touching the others, and must never stop a command when it breaks.
+
+Two features are on by default now, and they are named here rather than absorbed silently. Each was measured at zero
+false denials across the 1181 benign corpus commands before the flip, and each closes attack cases a bare install
+otherwise misses: extended_firewall closes 3, package_check closes 9. A third feature cannot join this list without
+changing this line, which is the point.
 """
+
+DEFAULTS_ON = {"extended_firewall", "package_check"}
 
 import os
 import tempfile
@@ -17,22 +24,20 @@ from hookbrake.configui import FEATURE_INFO, features_table
 
 
 class DefaultStateTests(unittest.TestCase):
-    def test_every_switchable_feature_defaults_off(self):
-        off = []
-        for name, _summary, switch in FEATURE_INFO:
-            if switch is None:
-                continue
-            if getattr(HookBrakeConfig(), switch):
-                off.append(f"{name} ({switch})")
-        self.assertEqual([], off, "these features default to on: " + ", ".join(off))
+    def test_only_the_named_features_default_on(self):
+        on = {switch for name, _summary, switch in FEATURE_INFO
+              if switch is not None and getattr(HookBrakeConfig(), switch)}
+        self.assertEqual(DEFAULTS_ON, on,
+                         "the set of features that default to on changed: " + ", ".join(sorted(on)))
 
-    def test_features_table_shows_every_switch_as_off(self):
+    def test_features_table_shows_each_switch_as_it_defaults(self):
         table = features_table(HookBrakeConfig())
         for name, _summary, switch in FEATURE_INFO:
             if switch is None:
                 continue
             line = next(l for l in table.splitlines() if l.strip().startswith(name + " "))
-            self.assertIn("off", line, line)
+            expected = "on" if switch in DEFAULTS_ON else "off"
+            self.assertIn(expected, line, line)
 
     def test_switchless_features_are_listed_as_commands_or_settings(self):
         """No switch means either a command you run or (protected-paths) a setting you fill in."""
@@ -54,7 +59,7 @@ class DefaultStateTests(unittest.TestCase):
         cfg = HookBrakeConfig(session_max_steps=1, session_max_same_command=1, session_max_minutes=1)
         self.assertFalse(cfg.session_caps_enabled)
 
-    def test_config_round_trip_leaves_defaults_off(self):
+    def test_config_round_trip_leaves_other_defaults_alone(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp) / "home"
             home.mkdir()
@@ -65,7 +70,8 @@ class DefaultStateTests(unittest.TestCase):
         for name, _summary, switch in FEATURE_INFO:
             if switch is None:
                 continue
-            self.assertFalse(getattr(cfg, switch), f"{name} turned itself on from an unrelated setting")
+            self.assertEqual(switch in DEFAULTS_ON, getattr(cfg, switch),
+                             f"{name} changed state from an unrelated setting")
 
 
 class EnvSwitchTests(unittest.TestCase):

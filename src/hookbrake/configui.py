@@ -25,7 +25,9 @@ from .config import (
 # One plain-English line per optional feature, plus the switch that turns it on (None = command-only).
 FEATURE_INFO: List[Tuple[str, str, Optional[str]]] = [
     ("caps", "Stop or warn when a session passes a step, time or repeat limit", "session_caps_enabled"),
-    ("package", "Warn (or block) when an install command names a package that does not exist", "package_check"),
+    ("package", "Warn (or block) when an install command names a package that does not exist. Sends the package "
+                "name and nothing else to the public registry, and is skipped when a private index is configured",
+     "package_check"),
     ("mcp-cost", "Estimate the token cost of an MCP server's tool list (command: hookbrake mcp-cost)", None),
     ("latency", "Log how long each hook call takes, read with `hookbrake latency`", "latency_log"),
     ("style", "Add a short keep-replies-brief note once per session", "concise_output_note"),

@@ -8,6 +8,7 @@ import os
 import re
 import shlex
 import sys
+import time
 from dataclasses import dataclass
 from typing import List, Tuple
 
@@ -754,6 +755,39 @@ def _extract_old_and_new_text(tool_input: dict) -> Tuple[str, str]:
     return "\n".join(old_parts), "\n".join(new_parts)
 
 
+def _record_feature_error(name: str, exc: BaseException) -> None:
+    """Record a feature crash where a person can find it, then decide whether to re-raise.
+
+    A feature that raises is skipped so it cannot break the command - that rule does not change. What changes is that
+    the crash is no longer only a line of stderr nobody keeps: the count, the last time and the exception class go to
+    <state home>/feature-errors.json, which is what `hookbrake doctor` and the next reader look at. With
+    HOOKBRAKE_FEATURE_ERRORS=raise the crash propagates instead, which is how a test proves the guard still runs.
+    """
+    try:
+        from .config import _default_home
+
+        home = _default_home()
+        path = home / "feature-errors.json"
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001 - no file yet, or unreadable: start a fresh record
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
+        entry = data.get(name) if isinstance(data.get(name), dict) else {}
+        data[name] = {"n": int(entry.get("n") or 0) + 1,
+                      "last": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                      "error": exc.__class__.__name__}
+        home.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data), encoding="utf-8")
+        tmp.replace(path)
+    except Exception:  # noqa: BLE001 - recording must never change the verdict
+        pass
+    if os.environ.get("HOOKBRAKE_FEATURE_ERRORS") == "raise":
+        raise exc
+
+
 def _extended_rule(cmd: str):
     """Optional extra rules. Any internal error means 'no opinion'."""
     try:
@@ -763,6 +797,7 @@ def _extended_rule(cmd: str):
         return (rid, msg) if rid else None
     except Exception as exc:  # noqa: BLE001
         sys.stderr.write(f"[hookbrake] feature 'firewall-ext' skipped after an internal error ({exc.__class__.__name__}: {exc}).\n")
+        _record_feature_error("firewall-ext", exc)
         return None
 
 
@@ -864,7 +899,8 @@ def _parse_gate(event: HookEvent, config: HookBrakeConfig):
             "deny",
             f"[hookbrake:command-too-long] Command is {len(raw)} characters; HookBrake checks commands up to "
             f"{limit}. Split it, write large files with the editor tool, or raise max_checked_command_chars "
-            f"in ~/.hookbrake/config.toml (default 32768, ceiling 131072).",
+            f"in {getattr(config, 'home_dir', None) or '~/.hookbrake'}/config.toml "
+            f"(default 32768, ceiling 131072).",
             "command-too-long",
         )
     # Which dialect is this? The host may say (a PowerShell CommandLine field), and the text may hint. A hint
@@ -1020,6 +1056,7 @@ def check_pre_tool_firewall(event: HookEvent, config: HookBrakeConfig) -> Firewa
             except Exception as exc:  # noqa: BLE001 - a feature that crashes must not break the command
                 sys.stderr.write(f"[hookbrake] feature 'firewall-ext' skipped after an internal error "
                                  f"({exc.__class__.__name__}: {exc}).\n")
+                _record_feature_error("firewall-ext", exc)
                 ext_id, ext_msg = "", ""
             if ext_id:
                 return FirewallResult(False, "deny", f"[hookbrake:{ext_id}] {ext_msg} Set extended_firewall = false to allow.", ext_id)

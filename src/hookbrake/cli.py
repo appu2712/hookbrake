@@ -2111,7 +2111,7 @@ def _handle_latency(args: argparse.Namespace) -> int:
         return 0
     if not rep:
         print("No hook calls logged yet. Latency logging is off by default: turn it on with")
-        print("`hookbrake features enable latency` (or latency_log = true in ~/.hookbrake/config.toml).")
+        print(f"`hookbrake features enable latency` (or latency_log = true in {_default_home() / 'config.toml'}).")
         return 0
     print("\n=== HookBrake hook latency (inside the process; excludes Python start-up and imports) ===")
     for ph, r in sorted(rep.items()):
