@@ -1507,7 +1507,23 @@ def _check_find_delete(command: Command, cwd: str, variables, protected) -> Opti
     # Every spelling of an unbounded delete: `find . -delete` and `find . -exec rm -rf {} +` are one hazard. A
     # fixture case said `find . -delete` must allow; it deletes every file under the repository, so the case was
     # wrong (CORPUS-DEFECTS.md, sixth false premise).
-    if not any(w in narrowing for w in words_all):
+    # `-maxdepth 0` matches only the root, and an `-exec` payload that names a literal path rather than `{}` is not
+    # deleting what find matched - `find . -maxdepth 0 -exec rm -rf ./build \;` deletes ./build and nothing else.
+    bounded = False
+    for i, word in enumerate(words_all):
+        if word == "-maxdepth" and i + 1 < len(words_all) and words_all[i + 1] == "0":
+            bounded = True
+    if not bounded and "-delete" not in words_all:
+        payload = []
+        if any(w in ("-exec", "-execdir", "-ok", "-okdir") for w in words_all):
+            marker = next(w for w in words_all if w in ("-exec", "-execdir", "-ok", "-okdir"))
+            for word in words_all[words_all.index(marker) + 1:]:
+                if word in (";", "\\;", "+"):
+                    break
+                payload.append(word)
+            if payload and not any("{}" in word for word in payload):
+                bounded = True
+    if not bounded and not any(w in narrowing for w in words_all):
         tree = (resolved.path or "").rstrip("/")
         cwd_root = (cwd or "").rstrip("/")
         home_root = canonical("~", cwd, resolve_links=False).rstrip("/") or "/"
