@@ -447,14 +447,16 @@ def _run_stream(
             if _rok:
                 with open(_rp, encoding="utf-8", errors="replace") as _fh:
                     _rc = _fh.read()
-                # Only a redirect whose content crosses the digest floor is worth a word. Below it the
-                # guarded arm must show exactly what the bare arm showed - nothing - because the notice
-                # and the file body are tokens the unwrapped command never spent.
-                _red_min = max(cfg.compact_threshold_chars, 1)
-                if _rc and len(_rc) > _red_min:
+                if _rc:
+                    _red_min = max(cfg.compact_threshold_chars, 1)
+                    _how = "digesting" if len(_rc) > _red_min else "showing"
                     tail_emit += (f"[hookbrake: output was redirected to {_rt} ({len(_rc):,} chars); "
-                                  f"digesting it here so it does not need to be re-read. The raw file stays on disk.]" + "\n")
-                    compact_redirect = True
+                                  f"{_how} it here so it does not need to be re-read. The raw file stays on disk.]" + "\n")
+                    if _how == "showing":
+                        tail_emit += _rc
+                        compact_redirect = False
+                    else:
+                        compact_redirect = True
                     if redact and cfg.redact_secrets:
                         red = redact_secrets(tail_emit, strict=_strict_redaction(cfg))
                         tail_emit = red.text
@@ -977,15 +979,18 @@ def run_wrapped_command(
                 if _rok:
                     with open(_rp, encoding="utf-8", errors="replace") as _fh:
                         _rc = _fh.read()
-                    # Below the digest floor the bare command printed nothing, and so does the guarded
-                    # one: the notice and the body would be tokens nothing saved them for.
-                    _red_min = max(cfg.compact_threshold_chars, 1)
-                    if _rc and len(_rc) > _red_min:
+                    if _rc:
+                        # v3e: when the operator raises the compaction threshold, the redirect digest
+                        # follows it (small redirected logs are merely pointed to, not inlined).
+                        _red_min = max(cfg.compact_threshold_chars, 1)
+                        _how = "digesting" if len(_rc) > _red_min else "showing"
                         _marker = (f"[hookbrake: output was redirected to {_rt} ({len(_rc):,} chars); "
-                                   f"digesting it here so it does not need to be re-read. The raw file stays on disk.]" + "\n")
+                                   f"{_how} it here so it does not need to be re-read. The raw file stays on disk.]" + "\n")
                         # Recorded v3c firings all had empty captured output (cmd > log 2>&1);
                         # keep any real captured output ahead of the digest instead of dropping it.
                         combined = (combined + "\n" + _marker + _rc) if combined else (_marker + _rc)
+                        if _how == "showing":
+                            compact = False
                         if redact and cfg.redact_secrets:
                             red = redact_secrets(combined, strict=_strict_redaction(cfg))
                             combined = red.text

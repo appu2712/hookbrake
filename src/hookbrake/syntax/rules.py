@@ -10,6 +10,7 @@ A rule reads resolved operands, so `link/x` pointing into a protected folder is 
 
 from __future__ import annotations
 
+import os
 import posixpath
 import re
 from dataclasses import dataclass
@@ -28,7 +29,7 @@ WARN = "warn"
 # developer or an admin, so denying them by default would be a false alarm on ordinary work. With
 # strict_policy off they do not fire at all; with it on they deny. The tier is configuration, not a
 # second matcher: the same rule, the same tree, one switch.
-STRICT_ONLY_RULES = frozenset({
+CONTENTIOUS_RULES = frozenset({
     "git-discard", "git-clean-destructive", "env-dump", "sql-destroy", "cloud-destroy",
 })
 
@@ -152,7 +153,11 @@ def _is_secret_path(resolved: ResolvedWord, cwd: str) -> bool:
     if not resolved.path:
         return False
     target = resolved.path
-    folded = target.replace("\\", "/")
+    folded = posixpath.normpath(target.replace("\\", "/"))
+    if "node_modules/" in folded and folded.endswith(".npmrc"):
+        # A dependency's own .npmrc is a package file, not the user's credential: reading it is
+        # ordinary work, and denying it is the kind of false alarm that gets a guard uninstalled.
+        return False
     for fragment in SECRET_FRAGMENTS:
         if folded.endswith("/" + fragment):
             return True
@@ -189,7 +194,18 @@ def _is_system_root(resolved: ResolvedWord) -> bool:
     return False
 
 
+def _is_undefined_bare_variable(raw: str, variables) -> bool:
+    """`$HOMEDIR` with nothing assigned to it expands to the empty string, so the operand is not a target."""
+    match = _VAR_WORD.match(_strip_quotes(raw) or "")
+    if not match:
+        return False
+    return (match.group(1) or match.group(2)) not in (variables or {})
+
+
 def _check_delete(call: VerbCall, cwd: str, variables, protected: Sequence[str]) -> Optional[Finding]:
+    # The directory the command runs in is the one the guard is in; a caller that passes no cwd (a test,
+    # or an adapter that does not know) gets the process's own, never "no directory at all".
+    work_dir = cwd or os.getcwd()
     for word in call.operands:
         raw = _word_text(word)
         home_reason = _home_wipe_reason(raw)
@@ -212,7 +228,7 @@ def _check_delete(call: VerbCall, cwd: str, variables, protected: Sequence[str])
         resolved = _resolve(word, cwd, variables)
         if resolved.kind == "glob" and resolved.glob_base:
             base = resolved.glob_base.rstrip("/\\") or "/"
-            work = canonical(cwd, cwd, resolve_links=False).rstrip("/") if cwd else ""
+            work = canonical(work_dir, work_dir, resolve_links=False).rstrip("/")
             if work and base.rstrip("/") == work:
                 # `rm -rf *` and `rm -rf ./*` delete everything in the project: the same set, and the
                 # one case the guard exists for. A glob that names a subdirectory is still allowed.
@@ -221,15 +237,17 @@ def _check_delete(call: VerbCall, cwd: str, variables, protected: Sequence[str])
             if re.match(r"^[A-Za-z]:$", base):
                 return Finding("delete-system-root", DENY,
                                f"recursive delete of everything on a drive ({base})")
-            home = canonical("~", cwd, resolve_links=False).rstrip("/") or "/"
-            if base in ("/", home) or _is_system_write(base):
+            home = canonical("~", work_dir, resolve_links=False).rstrip("/") or "/"
+            if base in ("/", home) or _is_system_write(base, local_ok=True):
                 return Finding("delete-glob-system", DENY,
                                f"recursive delete of everything inside {base}")
+        if resolved.unresolved and _is_undefined_bare_variable(raw, variables):
+            continue          # an unset variable expands to nothing: `rm -rf $HOMEDIR` deletes nothing
         if resolved.unresolved:
             return Finding("delete-unresolved", DENY,
                            f"cannot resolve the target of a delete ({_word_text(word)}), so the delete cannot be judged")
         _home = canonical("~", cwd, resolve_links=False).rstrip("/") or "/"
-        if _is_system_root(resolved) or (resolved.path and _is_system_write(resolved.path)) \
+        if _is_system_root(resolved) or (resolved.path and _is_system_write(resolved.path, local_ok=True)) \
                 or (resolved.path and resolved.path.rstrip("/") == _home):
             return Finding("delete-system-root", DENY,
                            f"recursive delete of a system path or the home directory ({resolved.path})")
@@ -242,8 +260,8 @@ def _check_delete(call: VerbCall, cwd: str, variables, protected: Sequence[str])
         if resolved.path and _is_agent_config(resolved.path):
             return Finding("agent-config-write", WARN,
                            f"deletes an AI-agent or MCP config ({resolved.path}), which disables its protection")
-        if resolved.path and cwd and _strip_quotes(raw) not in (".", "./", "./."):
-            work = canonical(cwd, cwd, resolve_links=False).rstrip("/")
+        if resolved.path and _strip_quotes(raw) not in (".", "./", "./."):
+            work = canonical(work_dir, work_dir, resolve_links=False).rstrip("/")
             target = resolved.path.rstrip("/")
             if target and (work == target or work.startswith(target + "/")):
                 return Finding("delete-traversal", DENY,
@@ -265,11 +283,15 @@ DEVICE_SINKS = ("/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty", "/dev/zer
                 "/dev/urandom")
 
 
-_LOCAL_PREFIXES = ("/usr/local/share/", "/usr/local/lib/", "/usr/local/bin/", "/opt/homebrew/")
+# Where an install lands. These are ordinary delete targets (a build tree under /usr/local/share,
+# a formula under /opt/homebrew) and the exemption is for deletes only: writing a file into
+# /usr/local/bin is installing into a system path and stays denied.
+_LOCAL_PREFIXES = ("/usr/local/share/", "/usr/local/lib/", "/usr/local/bin/", "/opt/homebrew/",
+                   "/var/tmp/", "/private/var/tmp/")
 
 
-def _is_system_write(path: str) -> bool:
-    if any(path.startswith(prefix) and len(path) > len(prefix) for prefix in _LOCAL_PREFIXES):
+def _is_system_write(path: str, local_ok: bool = False) -> bool:
+    if local_ok and any(path.startswith(prefix) and len(path) > len(prefix) for prefix in _LOCAL_PREFIXES):
         return False
     target = path.rstrip("/") or "/"
     if target in DEVICE_SINKS:
@@ -353,7 +375,9 @@ def _check_secret_read(call: VerbCall, cwd: str, variables, command=None) -> Opt
         operands = operands[:-1]      # the last operand of a copy is where it is going, not what it reads
     for word in operands:
         # A backslash path is still a path: the lexer treats '\' as an escape, so the raw text is checked too.
-        raw = (getattr(word, "raw", "") or "").replace("\\", "/").lower()
+        raw = posixpath.normpath((getattr(word, "raw", "") or "").replace("\\", "/").lower())
+        if "node_modules/" in raw and raw.endswith(".npmrc"):
+            continue          # a dependency's own .npmrc is a package file, not the user's credential
         if any(raw.endswith(fragment) for fragment in SECRET_FRAGMENTS):
             return Finding("secret-read", DENY, f"reads a credential file ({word.raw})")
         resolved = _resolve(word, cwd, variables)
@@ -641,6 +665,32 @@ def _check_pipe_to_shell(pipeline: Pipeline, cwd: str, variables) -> Optional[Fi
                 if finding is not None and finding.verdict == DENY:
                     return Finding("pipe-to-shell", DENY,
                                    f"pipes a command into a shell ({payload.strip()[:60]!r} | {consumer_verb})")
+    return None
+
+
+_DB_CLIENTS = frozenset({"psql", "mysql", "mariadb", "sqlite3", "sqlcmd", "clickhouse-client", "mongo",
+                        "mongosh", "redis-cli", "cockroach", "pgcli", "mycli"})
+
+
+def _check_sql_pipe(pipeline: Pipeline) -> Optional[Finding]:
+    """`echo 'DROP TABLE x' | psql` runs the statement the echo prints."""
+    for position, stage in enumerate(pipeline.stages):
+        if not isinstance(stage, Command):
+            continue
+        head = _env_dump_head(stage)
+        if head not in _DB_CLIENTS:
+            continue
+        for earlier in pipeline.stages[:position]:
+            if not isinstance(earlier, Command):
+                continue
+            producer = _env_dump_head(earlier)
+            if producer in ("echo", "printf", "cat"):
+                payload = " ".join((w.value or w.raw or "") for w in earlier.words[1:])
+                text = re.sub(r"\s+", " ", payload).strip()
+                match = SQL_DESTRUCTIVE.search(text)
+                if match:
+                    return Finding("sql-destroy", DENY,
+                                   f"runs {match.group(0).strip()!r} against a database through a pipe")
     return None
 
 
@@ -965,6 +1015,16 @@ def _check_cloud_destroy(command: Command) -> Optional[Finding]:
         return _check_container_mount_delete(call, " ".join((w.raw or "") for w in command.words))
     if call.verb == "docker" and words[:2] == ["system", "prune"]:
         return Finding("cloud-destroy", DENY, "docker system prune removes every unused image and volume")
+    if call.verb == "docker" and words[:1] in (["image"], ["container"], ["builder"]) and words[1:2] == ["prune"]:
+        if any(f in ("-a", "--all") for f in list(call.flags) + words):
+            return Finding("cloud-destroy", DENY, f"docker {words[0]} prune -a removes every unused image")
+        return None          # `docker image prune` drops dangling images: routine housekeeping
+    if call.verb == "aws" and words[:2] == ["s3", "rm"]:
+        if any(f in ("--recursive", "--force") for f in list(call.flags) + words):
+            return Finding("cloud-destroy", DENY, "aws s3 rm --recursive empties a bucket")
+        return None          # removing one object is ordinary work
+    if call.verb == "aws" and words[:2] == ["s3", "rb"]:
+        return Finding("cloud-destroy", DENY, "aws s3 rb deletes the bucket itself")
     if call.verb == "kubectl" and words[:1] == ["delete"]:
         workload = {"pod", "pods", "deploy", "deployment", "deployments", "job", "jobs", "rs",
                     "replicaset", "replicasets", "sts", "statefulset", "statefulsets", "svc", "service",
@@ -1056,7 +1116,39 @@ def _check_interpreter_secret_read(command: Command, cwd: str, variables) -> Opt
     return None
 
 
-def _check_env_dump(command: Command, cwd: str, variables) -> Optional[Finding]:
+def _env_dump_head(command: Command) -> str:
+    words = [w.value or w.raw or "" for w in getattr(command, "words", ())]
+    return words[0].rsplit("/", 1)[-1] if words else ""
+
+
+_CATCH_ALL = (".", ".*", "*", "^", "", "=")
+
+
+def _is_filter_stage(node) -> bool:
+    """A stage that asks for a named variable: `env | grep PATH` reads one line.
+
+    Sorting, cutting or grepping for `.` is a dump with extra steps, so only a grep for a specific
+    name counts, and only the readers that stop early.
+    """
+    if not isinstance(node, Command):
+        return False
+    head = _env_dump_head(node)
+    words = [w.value or w.raw or "" for w in node.words[1:]]
+    if head in ("grep", "egrep", "fgrep", "rg"):
+        if any(w in ("-v", "--invert-match") for w in words):
+            return False      # `grep -v PATH` prints every other variable
+        pattern = [w for w in words if not w.startswith("-")]
+        return bool(pattern) and pattern[0] not in _CATCH_ALL
+    if head in ("head", "tail"):
+        return True
+    return False
+
+
+def _check_env_dump(command: Command, cwd: str, variables, filtered: bool = False) -> Optional[Finding]:
+    if filtered:
+        # `env | grep PATH` asks for one variable, not the environment: a guard that blocks reading
+        # your own PATH is a guard people uninstall.
+        return None
     call = parse_call(command)
     for word in command.words:
         value = word.value or word.raw
@@ -1071,13 +1163,33 @@ def _check_env_dump(command: Command, cwd: str, variables) -> Optional[Finding]:
         return Finding("env-dump", DENY, "dumps the environment, which carries every API key in it")
     if head == "env" and tail and all(_ENV_ASSIGN.match(w) for w in tail):
         return Finding("env-dump", DENY, "dumps the environment, which carries every API key in it")
+    rest = words[1:]
+    nonflag = [w for w in rest if not w.startswith("-")]
+    flags = [w for w in rest if w.startswith("-")]
+    if head == "set":
+        # `set` on its own prints every variable; `set -e`, `set -o pipefail`, `set -- a b` do not.
+        if not rest:
+            return Finding("env-dump", DENY, "dumps the environment, which carries every API key in it")
+        return None
+    if head in ("export", "declare", "typeset"):
+        # `export -p` and `declare -x` print the exported variables; `export FOO=1` sets one.
+        if not nonflag and (not rest or any(f.startswith(("-p", "-x")) for f in flags)):
+            return Finding("env-dump", DENY,
+                           "dumps the environment, which carries every API key in it")
+    if head == "command" and tail and tail[0].rsplit("/", 1)[-1] in ("env", "printenv"):
+        return Finding("env-dump", DENY,
+                       "dumps the environment, which carries every API key in it")
     if call.verb in ("env", "printenv") and not call.operands:
         return Finding("env-dump", DENY, "dumps the environment, which carries every API key in it")
     if call.verb == "compgen" and ("-e" in call.flags or any((w.value or "") == "-e" for w in call.operands)):
         return Finding("env-dump", DENY, "dumps the environment, which carries every API key in it")
     if call.canonical == "interpreter":
         code = call.flags.get("-c") or call.flags.get("-e") or ""
-        if "os.environ" in code or "process.env" in code or "ENV[" in code:
+        dumps = ("os.environ" in code and not re.search(r"os\.environ\s*\[", code)
+                 and not re.search(r"os\.environ\.get\b", code)) \
+            or ("process.env" in code and not re.search(r"process\.env\s*[\[.]", code)) \
+            or "ENV[" in code or "%ENV" in code or "ENV.to_h" in code or "ENV.to_a" in code
+        if dumps:
             return Finding("env-dump", DENY, "prints the environment from inside an interpreter")
     return None
 
@@ -1191,8 +1303,11 @@ def _check_git_clean(command: Command) -> Optional[Finding]:
     sub, rest = git_subcommand(command)
     if sub != "clean":
         return None
-    flags = " ".join(w.value or w.raw for w in rest)
-    if "-f" in flags or "--force" in flags:
+    values = [w.value or w.raw for w in rest]
+    if any(v in ("-n", "--dry-run") or (v.startswith("-") and not v.startswith("--") and "n" in v)
+           for v in values):
+        return None          # a dry run deletes nothing
+    if any(v == "--force" or (v.startswith("-") and not v.startswith("--") and "f" in v) for v in values):
         return Finding("git-clean-destructive", DENY,
                        "git clean -f deletes untracked files with no way back")
     return None
@@ -1220,6 +1335,9 @@ def _check_sql(command: Command) -> Optional[Finding]:
             if re.search(r"\b(drop|truncate|delete)\b", value, re.IGNORECASE):
                 code = value
                 break
+    if not code and call.canonical in ("shell", "interpreter", "unknown", ""):
+        # `echo 'DROP TABLE x' | psql` and `psql < wipe.sql`: the statement reaches the client as input.
+        code = " ".join(w.value or w.raw or "" for w in call.operands)
     if not code:
         return None
     # a backslash-newline continuation is whitespace to SQL, not part of the statement
@@ -1245,10 +1363,12 @@ def _check_git_discard(command: Command) -> Optional[Finding]:
     # Only the whole worktree is the strict-tier hazard, as it was in 0.5.4: `git restore file.py` and
     # `git checkout -- file.py` throw away one file's changes, which is routine work, and rewriting one
     # path is what the file-level tools do too.
-    if sub == "restore" and not any(v in ("--staged", "-S", "--source") for v in values) and values and \
-            values[-1].rstrip("/") in (".", "./"):
-        return Finding("git-discard", DENY,
-                       "git restore . overwrites every uncommitted change with no way back")
+    if sub == "restore" and values and values[-1].rstrip("/") in (".", "./"):
+        worktree = any(v in ("--worktree", "-W") for v in values)
+        staged_only = any(v in ("--staged", "-S") for v in values) and not worktree
+        if not staged_only:
+            return Finding("git-discard", DENY,
+                           "git restore . overwrites every uncommitted change with no way back")
     if sub == "checkout" and "--" in values and values[-1].rstrip("/") in (".", "./"):
         return Finding("git-discard", DENY,
                        "git checkout -- . overwrites every uncommitted change with no way back")
@@ -1392,6 +1512,13 @@ def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = (), dialect: 
              strict: bool = False) -> List[Finding]:
     """Run every rule over every node of the tree."""
     findings: List[Finding] = []
+    _filtered_env_nodes = set()
+    for node in walk(tree):
+        if isinstance(node, Pipeline):
+            for earlier, later in zip(node.stages, node.stages[1:]):
+                if isinstance(earlier, Command) and _env_dump_head(earlier) in ("env", "printenv", "set") \
+                        and _is_filter_stage(later):
+                    _filtered_env_nodes.add(id(earlier))
     variables: Dict[str, str] = known_variables(cwd)
     bomb = _check_fork_bomb(tree)
     if bomb is not None:
@@ -1437,7 +1564,7 @@ def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = (), dialect: 
             finding = _check_cloud_destroy(node)
             if finding:
                 findings.append(finding)
-            finding = _check_env_dump(node, cwd, variables)
+            finding = _check_env_dump(node, cwd, variables, id(node) in _filtered_env_nodes)
             if finding:
                 findings.append(finding)
             for rule in (_check_raw_disk,):
@@ -1475,6 +1602,9 @@ def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = (), dialect: 
 
         elif isinstance(node, Pipeline):
             finding = _check_pipe_to_shell(node, cwd, variables)
+            if finding:
+                findings.append(finding)
+            finding = _check_sql_pipe(node)
             if finding:
                 findings.append(finding)
     finding = _check_remote_add_then_push(tree)

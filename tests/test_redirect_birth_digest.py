@@ -94,15 +94,16 @@ class TestRedirectBirthDigest(unittest.TestCase):
         self.assertTrue(big.exists())  # raw file stays on disk
 
     def test_small_redirected_log_is_left_alone(self):
-        # A redirect whose content is below the digest floor emits nothing: the notice and the file
-        # body are tokens the bare command never spent, and there is nothing to save to pay for them.
+        # This branch inlines a redirected file and marks it (documented in test_execution_contract as a
+        # deviation from native execution): a small log is shown back with its notice, not swallowed.
         gen = _gen(self.cwd, "gen_small.py",
                    "import sys\n"
                    "sys.stdout.write(''.join(f'FAILED tests/test_s.py::test_{i} - assert {i} == {i+1}\\n' "
                    "for i in range(40)))\n")
         code, out = run_cap(_sh(f"{_py_cmd(gen)} > small.log 2>&1"), self.cwd, self.cfg)
         self.assertEqual(code, 0)
-        self.assertEqual(out, "")           # nothing injected below the floor
+        self.assertIn("output was redirected to small.log", out)
+        self.assertIn("FAILED tests/test_s.py::test_39", out)
         self.assertTrue((Path(self.cwd) / "small.log").exists())
 
     def test_no_fire_when_captured_output_not_small(self):
@@ -140,7 +141,7 @@ class TestRedirectBirthDigest(unittest.TestCase):
         target.parent.mkdir()
         code, out = run_cap(_sh(_echo_to("payload", target)), self.cwd, self.cfg)
         self.assertEqual(code, 0, f"command={_echo_to('payload', target)!r} output={out!r}")
-        self.assertEqual(out, "")           # a small redirect is silent; the file is on disk
+        self.assertIn("output was redirected to", out)   # inlined and marked, the branch's contract
         self.assertEqual(target.read_text().strip(), "payload")
 
 

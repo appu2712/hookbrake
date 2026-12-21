@@ -104,7 +104,11 @@ def check_extended(cmd: str, search_only: bool = False) -> Tuple[str, str]:
     Quoted message and echo data is masked first, so documentation that quotes a destructive command is not treated as
     one. A destructive command inside a shell or client argument is not masked and still matches.
     """
-    masked = _mask_data_spans(cmd)
+    # A comment is not a command: a line the shell discards must not be judged as one.
+    lines = [ln for ln in cmd.splitlines() if not ln.lstrip().startswith("#")]
+    if not lines:
+        return "", ""
+    masked = _mask_data_spans("\n".join(lines))
     for rule_id, pat, msg in RULES:
         if search_only and rule_id in ("ext-sql-wipe", "ext-datastore-wipe"):
             continue

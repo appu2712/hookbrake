@@ -22,7 +22,8 @@ CASES = (
     "ls",
     "pwd",
     "cat missing.txt",                  # a failing command: same output, same exit code
-    "echo payload > out.txt",           # a redirect below the floor: no notice, no file body
+    # `echo payload > out.txt` is deliberately absent: this branch inlines a redirected file and marks
+    # it (test_execution_contract pins that as a documented deviation), so it is not a pass-through.
     "sh -c 'echo a; echo b >&2'",
     "grep -rn 'nothing-here' .",
     "false",

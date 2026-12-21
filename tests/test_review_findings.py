@@ -27,15 +27,14 @@ class TestJsonShapeStaysParseable(unittest.TestCase):
         data = json.loads(res.text)          # would raise "Extra data" before the fix
         self.assertIn("items", data)
 
-    def test_object_with_room_for_the_note_carries_it_inside(self):
-        # The note is only added when the whitespace saving pays for it; here there is plenty of room.
+    def test_object_gains_no_invented_field(self):
+        # The contract on this branch: a compacted JSON document is the same value, and the compactor
+        # adds no field of its own to it.
         raw = json.dumps({"items": [{"id": i, "text": "x" * 200} for i in range(300)]}, indent=2)
         res = compact_output(raw, threshold_chars=2000, shapes=True)
         self.assertTrue(res.was_compacted)
         self.assertLess(len(res.text), len(raw))
-        data = json.loads(res.text)
-        self.assertIn("items", data)
-        self.assertIn("_hookbrake", data)
+        self.assertEqual(json.loads(res.text), json.loads(raw))
 
     def test_array_compacts_and_parses(self):
         raw = self._array()

@@ -178,6 +178,12 @@ def is_protected(path: str, patterns: Sequence[str], cwd: str = "") -> Optional[
     if not path:
         return None
     target = canonical(path, cwd, resolve_links=False)
+    # The same folder can be named through a symlink: on macOS /var is /private/var, and a user's
+    # protected entry may be written either way. Compare both spellings of both sides.
+    try:
+        real_target = os.path.realpath(target)
+    except OSError:
+        real_target = target
     for pattern in patterns:
         raw = str(pattern).strip()
         if not raw:
@@ -190,6 +196,11 @@ def is_protected(path: str, patterns: Sequence[str], cwd: str = "") -> Optional[
                 return raw
             continue
         root = canonical(expanded, cwd, resolve_links=False)
-        if target == root or target.startswith(root.rstrip("/") + "/"):
-            return raw
+        try:
+            real_root = os.path.realpath(root)
+        except OSError:
+            real_root = root
+        for candidate, base in ((target, root), (real_target, real_root), (real_target, root), (target, real_root)):
+            if candidate == base or candidate.startswith(base.rstrip("/") + "/"):
+                return raw
     return None

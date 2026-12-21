@@ -84,12 +84,13 @@ class TestWrapCmdFileEndToEnd(unittest.TestCase):
             finally:
                 os.chdir(cwd0)
             self.assertEqual(rc, direct.returncode)
-            # A redirect below the digest floor emits nothing: the guarded arm shows exactly what
-            # the direct shell showed, so byte-identity holds for the whole output.
+            # This branch inlines a redirected file and marks it, so the guarded arm carries the
+            # child's bytes followed by the notice and the file body. Byte-identity holds up to that
+            # documented addition, and the child's own bytes come through unchanged.
             direct_out = direct.stdout.decode("utf-8", "replace")
             got = buf.getvalue()
-            self.assertEqual(got, direct_out)
-            self.assertNotIn("output was redirected to", got)
+            self.assertTrue(got.startswith(direct_out), got)
+            self.assertIn("output was redirected to", got)
 
     def test_exit_code_propagates(self):
         with tempfile.TemporaryDirectory() as d:

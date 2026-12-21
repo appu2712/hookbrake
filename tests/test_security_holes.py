@@ -118,7 +118,7 @@ class SystemRedirect(Base):
             with self.subTest(cmd=cmd):
                 code, out, err = _run(self.home, _pre(cmd, str(self.cwd)))
                 self.assertTrue(_denied(code, out), f"{cmd} was allowed")
-                self.assertIn("destructive-redirect", out)
+                self.assertIn("hookbrake:write-system-path", out)
 
     def test_ordinary_redirects_are_allowed(self):
         for cmd in ("echo x > /tmp/out.txt", "pytest -q 2>/dev/null", "make > build.log",
@@ -163,7 +163,8 @@ class SymlinkedProtectedPath(Base):
                 # Windows can deny a recursive delete under a temp path by its own drive-root rule before
                 # the protected-path rule is reached; either way it is denied, which is what this pins.
                 self.assertTrue(any(tag in out for tag in ("delete-protected", "write-protected",
-                                                           "protected-path", "delete-system-root")),
+                                                           "protected-write", "protected-path",
+                                                           "delete-system-root")),
                                 out)
 
     def test_a_pattern_behind_a_symlink_still_matches(self):

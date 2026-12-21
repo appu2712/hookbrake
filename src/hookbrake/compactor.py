@@ -1229,21 +1229,6 @@ def _compact_machine_readable(text: str, kind: str, *, shapes: bool,
     ok, _note = verify_invariants("lexical-lossless", text, out)
     if not ok:
         return passthrough("machine_readable_unverified_passthrough")
-    # The note rides inside the document, under `_hookbrake`: a footer after the closing brace makes
-    # the output unparseable, and the page promises the result stays valid JSON. It is only added when
-    # the whitespace saving pays for it - a note that costs more than the compaction saved is overhead
-    # on a command that gained nothing.
-    artifact = _write_artifact(text, artifacts_dir) if artifacts_dir is not None else None
-    handle = handle_for_path(artifact) if artifact is not None else None
-    note = f"[hookbrake: compacted {orig_len:,} -> {len(out):,} chars, still valid JSON"
-    if handle is not None:
-        note += f" | retrieve full output: hookbrake retrieve {handle}"
-    elif artifact is not None:
-        note += f" | raw log: {artifact}"
-    note += "]"
-    noted = _json_with_note(out, note)
-    if noted is not None and len(noted) < orig_len:
-        out = noted
     return CompactionResult(text=out, was_compacted=True, original_chars=orig_len, final_chars=len(out),
                             strategy="json_whitespace", preservation="lexical-lossless")
 

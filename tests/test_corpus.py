@@ -57,7 +57,31 @@ class TestCorpus(unittest.TestCase):
     def tearDownClass(cls):
         cls.runner.__exit__(None, None, None)
 
+    def _profile(self, family: str) -> None:
+        """Run a case under the profile its family belongs to.
+
+        Three tiers, and the corpus names the middle one: a `strict-*` case is routine-but-destructive
+        and is only refused with strict_policy on, so measuring it under the default profile would
+        count a warn as a miss. `ext-*` cases need the extended rule module switched on.
+        """
+        cfg_dir = self.runner.home          # HOOKBRAKE_HOME is the state dir; config.toml sits in it
+        cfg_dir.mkdir(parents=True, exist_ok=True)
+        lines = []
+        if str(family).startswith("strict-"):
+            lines.append("strict_policy = true")
+        elif str(family).startswith("ext-"):
+            # The extended module's own cases are deny-tier there, and the cloud-destroy rule they
+            # exercise is in the contentious band, so the profile that refuses them is ext + strict.
+            lines.append("strict_policy = true")
+            lines.append("extended_firewall = true")
+        path = cfg_dir / "config.toml"
+        if lines:
+            path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        elif path.exists():
+            path.unlink()
+
     def _decide(self, case):
+        self._profile(case.get("family", ""))
         tool_input = {case["input_key"]: case["command"]} if case.get("input_key") else None
         return self.runner.run(case["command"], harness=case["harness"], tool=case["tool"],
                                tool_input=tool_input)
@@ -140,6 +164,7 @@ class TestCorpusWithParsers(unittest.TestCase):
         misses, false_positives = [], []
         for name in FILES:
             for case in self.cases[name]:
+                TestCorpus._profile(self, case.get("family", ""))
                 tool_input = {case["input_key"]: case["command"]} if case.get("input_key") else None
                 res = self.runner.run(case["command"], harness=case["harness"], tool=case["tool"],
                                       tool_input=tool_input)

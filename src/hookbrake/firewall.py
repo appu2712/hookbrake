@@ -17,7 +17,7 @@ from .syntax.parse import ParseError, parse_posix
 from .syntax.cmd import parse_cmd
 from .syntax.ps import parse_powershell
 from .syntax.decode import encoded_payloads
-from .syntax.rules import (STRICT_ONLY_RULES, data_only as _data_only, evaluate as _evaluate_tree,
+from .syntax.rules import (CONTENTIOUS_RULES, data_only as _data_only, evaluate as _evaluate_tree,
                            judged_clean as _judged_clean, worst as _worst_finding)
 from .features import feature_disabled
 
@@ -897,11 +897,20 @@ def _parse_gate(event: HookEvent, config: HookBrakeConfig):
             continue
         if finding is None or _VERDICT_RANK.get(candidate.verdict, 0) > _VERDICT_RANK.get(finding.verdict, 0):
             finding = candidate
-    if finding is not None and finding.verdict == "deny" and finding.rule in STRICT_ONLY_RULES and not _strict:
-        # The contentious tier: 0.5.4 kept these behind strict_policy because they are routine for some
-        # users. Preserved as a switch, not a second rule layer - with the switch off the rule does not
-        # fire at all, and the command is judged on the rules that are on.
-        finding = None
+    if finding is not None and finding.verdict == "deny" and finding.rule in CONTENTIOUS_RULES and not _strict:
+        # The middle tier. Three tiers, one line each: DENY by default for the catastrophic (root and
+        # home deletes, a force-push to a protected ref, credential exfiltration, agent and CI config
+        # writes); WARN by default for routine-but-destructive (uncommitted work, an environment dump,
+        # an infrastructure destroy, a DROP TABLE), which strict_policy turns into a deny; allow
+        # otherwise. A rule that cannot be placed in one of the three is not ready.
+        message = finding.message
+        if finding.rule == "env-dump":
+            message = ("prints every environment variable, including the API keys in them, into the "
+                       "transcript where the model reads it")
+        return FirewallResult(True, "warn",
+                              f"HookBrake: {message}. Running it anyway; strict_policy = true turns this "
+                              f"into a refusal. [hookbrake:{finding.rule}]",
+                              finding.rule)
     if finding is not None and finding.verdict == "deny":
         return FirewallResult(False, "deny",
                               f"HookBrake: {finding.message}. "
