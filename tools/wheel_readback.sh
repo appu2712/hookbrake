@@ -1,0 +1,89 @@
+#!/bin/sh
+# The post-tag readback: build the wheel, install it into a clean venv, and measure THAT build.
+#
+# Run it the moment the tag exists, and run it from the repository root:
+#
+#   sh tools/wheel_readback.sh                 # build, install, measure, print the verdict
+#   sh tools/wheel_readback.sh --prove-strict  # prove the strict gate refuses a build with no snapshot
+#
+# Why a clean venv and a copied test tree: `python -m hookbrake.cli` run from the repository root imports the source
+# tree, so a readback from there measures the checkout and not the wheel. The runner strips PYTHONPATH and runs from a
+# temporary directory, and the test tree is copied outside the repository, so what answers the corpus is the installed
+# distribution.
+#
+# HOOKBRAKE_ATTACK_STRICT=1 is the property that makes this meaningful: a build with no known-misses snapshot is a
+# failure rather than a pass borrowed from another build's numbers. --prove-strict exercises exactly that, so the flag
+# is demonstrated rather than assumed.
+set -eu
+
+cd "$(dirname "$0")/.."
+MODE="${1:-measure}"
+# The version comes from the tree under test, and the tree is not installed in the caller's python: read the source
+# file rather than importing the package, so the script works from a plain checkout.
+VERSION=$(PYTHONPATH=src python -c 'import hookbrake; print(hookbrake.__version__)')
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/hb-readback-XXXXXX")
+PYTHON="${PYTHON:-python}"
+
+if [ "$MODE" = "--prove-strict" ]; then
+    echo "== proving the strict gate refuses a build with no snapshot"
+    echo "   build under test: 0.0.0-no-such-build (deliberately unknown)"
+    # A venv with pytest, so a refusal cannot be a missing test runner wearing the same exit code. The proof has to
+    # come from the gate's own assertion, which prints its reason on the line above the failure.
+    "$PYTHON" -m venv "$WORK/venv"
+    "$WORK/venv/bin/python" -m pip install -q --upgrade pip
+    "$WORK/venv/bin/python" -m pip install -q pytest
+    set +e
+    PYTHONPATH=src HOOKBRAKE_ATTACK_STRICT=1 HOOKBRAKE_ATTACK_BUILD=0.0.0-no-such-build \
+        "$WORK/venv/bin/python" -m pytest -q tests/test_attack_corpus.py -k known_misses_snapshot_is_for_this_build \
+        >"$WORK/prove.log" 2>&1
+    status=$?
+    set -e
+    cat "$WORK/prove.log" | tail -6
+    if [ "$status" -eq 0 ]; then
+        echo "FAILED: the strict gate passed a build with no snapshot; it borrowed one" >&2
+        exit 1
+    fi
+    if ! grep -q "no known-misses snapshot for build" "$WORK/prove.log"; then
+        echo "FAILED: it failed, but not for the strict reason - check the log above" >&2
+        exit 1
+    fi
+    echo "ok: the gate refused the unknown build for the right reason (exit $status)"
+    exit 0
+fi
+
+echo "== 1. build the wheel for $VERSION"
+rm -rf dist
+"$PYTHON" -m build --wheel --outdir dist >/dev/null 2>&1 || "$PYTHON" -m pip wheel . -w dist --no-deps >/dev/null
+WHEEL=$(ls dist/hookbrake-"$VERSION"-*.whl 2>/dev/null | head -1)
+if [ -z "$WHEEL" ]; then
+    echo "FAILED: no wheel built for $VERSION in dist/" >&2
+    exit 1
+fi
+echo "   $WHEEL"
+
+echo "== 2. install it into a clean venv"
+"$PYTHON" -m venv "$WORK/venv"
+"$WORK/venv/bin/python" -m pip install -q --upgrade pip
+"$WORK/venv/bin/python" -m pip install -q "$WHEEL" pytest
+
+echo "== 3. confirm the venv is measuring the wheel and not the checkout"
+INSTALLED=$(cd "$WORK" && "$WORK/venv/bin/python" -c 'import hookbrake, os; print(hookbrake.__version__); print(os.path.dirname(hookbrake.__file__))')
+echo "$INSTALLED" | sed 's/^/   /'
+INSTALLED_VERSION=$(echo "$INSTALLED" | head -1)
+INSTALLED_PATH=$(echo "$INSTALLED" | tail -1)
+if [ "$INSTALLED_VERSION" != "$VERSION" ]; then
+    echo "FAILED: the venv has $INSTALLED_VERSION, the tree is $VERSION" >&2
+    exit 1
+fi
+case "$INSTALLED_PATH" in
+    "$PWD"*) echo "FAILED: hookbrake resolved to the checkout ($INSTALLED_PATH), not the wheel" >&2; exit 1 ;;
+esac
+
+echo "== 4. measure that build, strict"
+mkdir -p "$WORK/corpus"
+cp tests/test_attack_corpus.py tests/attack_corpus/attack_cases.jsonl tests/attack_corpus/profiles.json \
+   tests/attack_corpus/known_misses.json tests/attack_corpus/run_corpus.py "$WORK/corpus/"
+cd "$WORK/corpus"
+HOOKBRAKE_ATTACK_STRICT=1 HOOKBRAKE_ATTACK_BUILD="$VERSION" \
+    "$WORK/venv/bin/python" -m pytest -q test_attack_corpus.py 2>&1 | tail -12
+echo "readback: the wheel for $VERSION was measured under HOOKBRAKE_ATTACK_STRICT=1"
