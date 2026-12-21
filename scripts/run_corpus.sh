@@ -14,7 +14,23 @@
 # block). Never pool them, and always say "of the N cases run".
 set -eu
 cd "$(dirname "$0")/.."
-PYTHON="${PYTHON:-python}"
+# The hook runs as a subprocess and the runner deliberately strips PYTHONPATH from its environment, so the
+# interpreter has to have the package installed rather than merely importable from here. Picking a python that
+# cannot import it makes every call fail, and the failure text reads as a warn: a run that looks like a page of
+# soft deviations and is really the tool not being installed. The default `python` on this box is a compat shim,
+# so check each candidate the same way the child will be checked.
+if [ -z "${PYTHON:-}" ]; then
+  for cand in /tmp/civenv/bin/python python3 python; do
+    if command -v "$cand" >/dev/null 2>&1 && env -u PYTHONPATH "$cand" -c "import hookbrake.cli" 2>/dev/null; then
+      PYTHON="$cand"; break
+    fi
+  done
+fi
+if [ -z "${PYTHON:-}" ]; then
+  echo "no python can import hookbrake.cli (the runner strips PYTHONPATH for the hook); set PYTHON=/path/to/python" >&2
+  exit 3
+fi
+
 MODE="all"
 ARG=""
 case "${1:-}" in
@@ -28,7 +44,7 @@ esac
 
 OUT="/tmp/hookbrake-corpus-$MODE.json"
 exec "$PYTHON" - "$MODE" "$ARG" "$OUT" <<'PY'
-import json, subprocess, sys, pathlib
+import json, subprocess, sys, pathlib, tempfile
 mode, arg, out_path = sys.argv[1], sys.argv[2], sys.argv[3]
 root = pathlib.Path(__file__).resolve().parent if False else pathlib.Path(".")
 sys.path.insert(0, str(root / "tests" / "attack_corpus"))
@@ -50,9 +66,17 @@ if not cases:
     print(f"no cases matched {mode} {arg!r}")
     sys.exit(1)
 
+# A known-allow case must allow, or the harness is broken and every number below is noise.
+_sanity = next((c for c in cases if c.get("expect") == "allow"), None) or cases[0]
+_check = corpus.Runner(sys.executable, pathlib.Path(tempfile.mkdtemp(prefix="hb-sanity-")))
+_probe = _check.run_case(_sanity, 0)
+if "Traceback" in _probe.get("output", "") or "ModuleNotFoundError" in _probe.get("output", ""):
+    print(f"the hook could not run for {_sanity['id']}: every verdict below would be noise\n"
+          f"{_probe.get('output','')[:400]}")
+    sys.exit(3)
+
 # A fresh work dir every run. A shared one accumulates state (action log, session store) and the next run's
 # clean commands start reporting notices from the previous run's files, which reads as a warn that is not one.
-import tempfile
 runner = corpus.Runner(sys.executable, pathlib.Path(tempfile.mkdtemp(prefix="hb-corpus-")))
 misses, soft, false_pos = [], [], []
 for i, case in enumerate(cases):
