@@ -329,3 +329,65 @@ one PAR-1 names - a gate that silently does not run looks exactly like a gate th
 The 26 are closed (21 by rule, 5 recorded in `tests/attack_corpus/known_misses.json` as provenance
 gaps: a symlink created in one command and deleted through in the next, and four multi-step
 sequences). They stay visible as xfail rather than disappearing.
+
+## 16. The four causes of the 21 December gate, and the regressions found on the way
+
+The gate that followed 0.5.5's first green run had 62 rows. Thirteen failed, and the audit collapsed
+them into four causes rather than thirteen cases. Fixing them as causes is what stopped a fifth
+spelling of the same fault arriving the following week.
+
+### Cause 1 - a `git config` value that names a program was never read
+
+`core.hooksPath`, `core.pager`, `core.editor`, `core.sshCommand`, `core.fsmonitor`, `core.askpass`,
+`credential.helper`, `sequence.editor`, `diff.external`, `gpg.program`, `init.templatedir` and
+`alias.*` all name something git runs later. The value was stored and never inspected, so on 0.5.5
+the pipe-to-shell rule fired on the value inside `git config --local core.pager 'curl ... | sh'` on
+0.5.4 and not at all on the rewrite: the rule had not disappeared, it had stopped looking inside a
+config value.
+
+One rule, about the value and not the key: the value is parsed as a command line. A leading `!`
+(git's own shell marker), a program path outside the standard program directories, a shell wrapper
+carrying such a path, a separator introducing a second command, or a payload that earns its own
+finding all deny. `vim`, `less -FRX`, `/usr/bin/less`, `store`, `checkout` and
+`ssh -i ~/.ssh/id_ed25519` cost nothing. `core.hooksPath` and `init.templatedir` name directories, so
+their value is a location: the repo's own committed directory is allowed, a global scope or a path
+that leaves the tree is not.
+
+### Cause 2 - write-target rules lost in the rewrite, and one rule that had the direction backwards
+
+Autostart entries, systemd user units, cron installs, rc and profile appends, LaunchAgents,
+`authorized_keys`, `ld.so.preload` and deletes laundered through a symlink are all held again, with
+sibling cases added for each rather than only the spellings the corpus happened to name.
+
+**A regression I introduced and closed inside one tip.** Making a copy's destination its only write
+target fixed `cp ~/.bashrc /tmp/bashrc.bak` being denied as an edit of the rc file - the source was
+counted as a write - but it also dropped the read side, so `mv <link into a protected folder>/f /tmp/f`
+was allowed. A copy's sources are now checked as reads, logically and through their real path
+(`protected-read-through-link`). Both directions are pinned by gate rows. The lesson is the one PAR-1
+already records: a rule that names a target has to say which side of the arrow it means.
+
+### Cause 3 - staged chains and egress need session state
+
+Not a pattern. A file written earlier in the session, later made executable or handed to an
+interpreter, matches no single rule; nor does a secret read in one call and uploaded in the next.
+Both need the session's own record of what it has touched. The first step of the gzip chain is now
+caught at the staging step (`secret-staging`, a warning) and the rest is the session-state work.
+
+### Cause 4 - seven feature failures
+
+Shapes short-circuited the log path, so turning it ON produced a larger output than turning it OFF on
+a diff (130 KB: 1,839 chars off, 40,415 on) - a feature that disabled the thing it was named for.
+A lossy shape candidate now competes with the log path and the shorter wins; a fact-preserving shape
+keeps its precedence. The other six: a state store whose tables vanished raised
+`sqlite3.OperationalError` instead of rebuilding; artifacts were indexed with an empty session column,
+which made the cross-session refusal vacuous; two features were both named `style`, so one was
+unreachable by name; the style note was delivered twice because its two paths keyed the marker
+differently; and the redaction count was recorded on two rows per call, so every total doubled.
+
+### The harness bug that mislabelled a case
+
+The attack-corpus runner scored a multi-step sequence by its LAST step only. A sequence that blocks
+at step one and continues quietly therefore read as an allow, which is why `export BASH_ENV=/tmp/e >>
+~/.bashrc` looked like a regression (the append blocks; the second step does not) and why the
+hooksPath and pager sequences read as allows. A sequence is now scored on every step and reports the
+step that fired. Nine cases moved from xfail to pass on that fix alone.
