@@ -1,5 +1,11 @@
 # What is in the branch that is not in 0.5.4
 
+**Published.** 0.5.5 is tagged `v0.5.5` (annotated) and released on GitHub at commit `a0dab60`, which carries the same
+`src/` and the same corpus as `4656745`, the commit whose wheel was measured for the readback. The PyPI upload is
+triggered by the release event and has not run: the repository's Actions queue has been stalled since 21 December
+12:27Z, so `Publish to PyPI` for this commit sits queued. Until it completes, 0.5.5 is on GitHub and not on PyPI.
+
+
 For the tag decision: the shape of the change, the new modules, and anything sitting in the tree that is not wired.
 
 ## Size
