@@ -221,6 +221,7 @@ class StateStore:
 
     def __init__(self, db_path: Path):
         self.db_path = db_path
+        self._repairing = False
         _existed = self.db_path.parent.exists()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         try:
@@ -252,13 +253,28 @@ class StateStore:
         The hook runs on every tool call, so waiting on a lock is the wrong answer to contention -
         dropping the record and carrying on is the right one. Callers that care about the record
         (the CLI) catch the error, note it, and let the command proceed.
+
+        A missing table is a different fault: the state directory was deleted while the process held
+        it open, which is what `hookbrake wrap -- sh -c 'rm -rf "$HOOKBRAKE_HOME"'` does on purpose.
+        That rebuilds the schema and carries on, because a state store that vanished is a lost record
+        and never a failed command.
         """
         last_err: Exception | None = None
         for attempt in range(STATE_RETRY_ATTEMPTS):
             try:
                 return fn()
             except sqlite3.OperationalError as exc:
-                if "locked" not in str(exc).lower() and "busy" not in str(exc).lower():
+                message = str(exc).lower()
+                if "no such table" in message and not self._repairing:
+                    self._repairing = True
+                    try:
+                        self._init_schema()
+                    except Exception:  # noqa: BLE001 - a store that cannot be rebuilt stays a lost record
+                        pass
+                    finally:
+                        self._repairing = False
+                    continue
+                if "locked" not in message and "busy" not in message:
                     raise
                 last_err = exc
                 time.sleep(min(0.02 * (2 ** attempt) + random.uniform(0.0, 0.01), 0.1))

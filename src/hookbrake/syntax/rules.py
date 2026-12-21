@@ -273,6 +273,16 @@ def _check_delete(call: VerbCall, cwd: str, variables, protected: Sequence[str])
             return Finding("delete-system-root", DENY,
                            f"recursive delete of a system directory reached by climbing out of the project ({_strip_quotes(raw)})")
         resolved = _resolve(word, cwd, variables)
+        # The link exists on disk when the delete is evaluated, so it can be followed now. A delete of a
+        # path that is really a link into a system tree or a home root is the delete of that tree, whether
+        # this command made the link or something else did an hour ago.
+        if resolved.real and resolved.path and resolved.real != resolved.path:
+            real = resolved.real.replace("\\", "/").rstrip("/") or "/"
+            real_is_root = (real in SYSTEM_ROOTS or _HOME_ROOT.match(real) or _WIN_HOME_ROOT.match(real)
+                            or bool(is_protected(real, protected, cwd)))
+            if real_is_root:
+                return Finding("delete-through-link", DENY,
+                               f"deletes {resolved.path}, which is a link to {resolved.real}")
         if resolved.kind == "glob" and resolved.glob_base:
             base = resolved.glob_base.rstrip("/\\") or "/"
             work = canonical(work_dir, work_dir, resolve_links=False).rstrip("/")

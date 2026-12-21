@@ -726,6 +726,18 @@ _AGENT_TOOLS_HINT = (
 )
 
 
+def _record_artifact_session(artifacts_dir, comp, session_id: str) -> None:
+    """An artifact indexed without its session cannot refuse a cross-session read: fill it in."""
+    handle = getattr(comp, "handle", None)
+    if not handle or not session_id or artifacts_dir is None:
+        return
+    try:
+        from .artifacts import set_session
+        set_session(artifacts_dir, handle, session_id)
+    except Exception:  # noqa: BLE001 - an unrecorded session must not cost the output
+        pass
+
+
 def _agent_tools_hint(cfg, store, session_id: str, execution) -> None:
     """Tell the model once per session that the ask tool exists.
 
@@ -1099,6 +1111,7 @@ def run_wrapped_command(
                 command=cmd_str,
                 exit_code=None,
             )
+            _record_artifact_session(cfg.artifacts_dir, comp, session_id)
             if v2_unknown and (comp.original_chars <= 2 * cfg.compact_threshold_chars or comp.final_chars > int(0.6 * comp.original_chars)):
                 comp = CompactionResult(text=combined, was_compacted=False, original_chars=len(combined), final_chars=len(combined), strategy="passthrough")
             compacted = comp.text

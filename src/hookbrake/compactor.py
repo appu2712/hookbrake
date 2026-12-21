@@ -1392,24 +1392,31 @@ def _compact_output_impl(
     # below cannot separate the two documents. That is a fact about the estimate, not a reason to decline the
     # candidate: the controller decides profitability on the complete payload (`candidate.admission_basis`).
     lexical_shaped = False
+    # The shape candidate does not short-circuit the log path: it competes with it. A diff shape elides unchanged
+    # context runs and can leave 40 KB where the log path leaves 2 KB, and taking the shape first meant turning the
+    # feature ON produced a LARGER output than turning it OFF - the shape was gating the thing it was named for.
+    shape_candidate: Optional[str] = None
+    shape_name = ""
     if shapes and len(candidate) > threshold_chars:
         shape_result = compact_shape(candidate, command=command, exit_code=exit_code)
         if shape_result is not None:
-            candidate, shape_name = shape_result
-            strategy = shape_name if strategy == "none" else f"{strategy}+{shape_name}"
-            shaped = True
+            shape_candidate, shape_name = shape_result
             _pres = shape_preservation(shape_name)
-            if _pres == "lexical-lossless":
-                from .tokens import _TOKENISH
-                lexical_shaped = _TOKENISH.findall(candidate) == _TOKENISH.findall(text)
-            elif _pres == "diagnostic-facts":
-                # The diagnostics shape is verified by re-extracting every identity and expected/actual pair from the
-                # original, so the compactor is not the place to veto it on a heuristic count: the controller decides
-                # on the complete payload, as section 1 requires.
-                from .diagnostics import facts_preserved
-                lexical_shaped = facts_preserved(text, candidate)[0]
+            if _pres in ("lexical-lossless", "diagnostic-facts"):
+                # A shape that provably keeps the facts takes precedence: it is not a size decision. The rest are
+                # lossy candidates and have to earn their place against the log path below.
+                candidate, strategy = shape_candidate, (shape_name if strategy == "none"
+                                                         else f"{strategy}+{shape_name}")
+                shaped = True
+                shape_candidate = None
+                if _pres == "lexical-lossless":
+                    from .tokens import _TOKENISH
+                    lexical_shaped = _TOKENISH.findall(candidate) == _TOKENISH.findall(text)
+                else:
+                    from .diagnostics import facts_preserved
+                    lexical_shaped = facts_preserved(text, candidate)[0]
 
-    if not shaped:
+    if True:
         test_compacted = _compact_test_output(candidate)
         if test_compacted is not None:
             candidate = test_compacted
@@ -1483,6 +1490,23 @@ def _compact_output_impl(
                 )
             candidate = candidate + "\n" + _block
             strategy += "+decisive"
+
+    if shape_candidate is not None and len(shape_candidate) < len(candidate):
+        # Whichever candidate is shorter wins; on a tie the log path keeps it, because its output carries the
+        # failure-preserving guarantees.
+        candidate = shape_candidate
+        strategy = shape_name if strategy == "none" else f"{strategy}+{shape_name}"
+        shaped = True
+        _pres = shape_preservation(shape_name)
+        if _pres == "lexical-lossless":
+            from .tokens import _TOKENISH
+            lexical_shaped = _TOKENISH.findall(candidate) == _TOKENISH.findall(text)
+        elif _pres == "diagnostic-facts":
+            # The diagnostics shape is verified by re-extracting every identity and expected/actual pair from the
+            # original, so the compactor is not the place to veto it on a heuristic count: the controller decides
+            # on the complete payload, as section 1 requires.
+            from .diagnostics import facts_preserved
+            lexical_shaped = facts_preserved(text, candidate)[0]
 
     if len(candidate) >= orig_len:
         return CompactionResult(

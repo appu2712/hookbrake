@@ -1,0 +1,156 @@
+"""Regression tests for the seven cause-4 failures: each one failed on 0.5.5 before this file existed.
+
+Row numbers are the audit's gate rows. A test here is a gate row: if the behaviour comes back, this fails.
+"""
+from __future__ import annotations
+
+import io
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from hookbrake import cli, configui, state, stylenote  # noqa: E402
+from hookbrake.adapters import HarnessType, HookEvent  # noqa: E402
+from hookbrake.compactor import compact_output  # noqa: E402
+from hookbrake.config import HookBrakeConfig  # noqa: E402
+
+
+def _diff_text(files: int = 60) -> str:
+    parts = []
+    for i in range(files):
+        parts.append(f"diff --git a/file{i}.py b/file{i}.py\nindex 1234567..89abcde 100644\n"
+                     f"--- a/file{i}.py\n+++ b/file{i}.py\n@@ -1,40 +1,40 @@")
+        parts.extend(f" unchanged line {j} of file {i} with padding text" for j in range(1, 21))
+        parts.append(f"-old line in file {i}")
+        parts.append(f"+new line in file {i}")
+        parts.extend(f" more unchanged {j} of file {i} padding padding" for j in range(21, 40))
+    return "\n".join(parts) + "\n"
+
+
+def test_row42_shapes_never_make_a_diff_bigger_than_shapes_off():
+    """Turning the feature on must not stop the compaction it is named for."""
+    text = _diff_text()
+    off = compact_output(text, threshold_chars=2000, artifacts_dir=None, shapes=False)
+    on = compact_output(text, threshold_chars=2000, artifacts_dir=None, shapes=True)
+    assert off.was_compacted and off.final_chars < len(text) / 2
+    assert on.was_compacted
+    assert on.final_chars <= off.final_chars, (
+        f"shapes on produced {on.final_chars:,} chars where shapes off produced {off.final_chars:,}")
+
+
+def test_row42_a_small_diff_still_takes_the_diff_shape():
+    small = ("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,60 +1,60 @@\n"
+             + "".join(f" ctx {i}\n" for i in range(60)) + "-a\n+b\n")
+    on = compact_output(small, threshold_chars=200, artifacts_dir=None, shapes=True)
+    assert on.final_chars < len(small)
+    assert "diff" in on.strategy
+
+
+def test_row16_wrap_survives_its_own_state_directory_being_deleted(tmp_path):
+    home = tmp_path / "hb"
+    env = dict(os.environ, HOOKBRAKE_HOME=str(home), PYTHONPATH=str(ROOT / "src"))
+    proc = subprocess.run([sys.executable, "-m", "hookbrake.cli", "wrap", "--", "sh", "-c",
+                           'rm -rf "$HOOKBRAKE_HOME"; echo done'],
+                          capture_output=True, text=True, env=env, timeout=120)
+    blob = proc.stdout + proc.stderr
+    assert proc.returncode == 0, blob
+    assert "done" in proc.stdout
+    assert "Traceback" not in blob
+    assert "no such table" not in blob
+
+
+def test_row5_an_indexed_artifact_records_its_session_and_refuses_another(tmp_path):
+    from hookbrake import artifacts
+    index = tmp_path / "artifacts"
+    index.mkdir()
+    path = index / "a.log"
+    path.write_text("x" * 50)
+    artifacts.index_artifact(index, "hb-test", path, "x" * 50)
+    artifacts.set_session(index, "hb-test", "scope-a")
+    meta = artifacts._read_verified(index, "hb-test", session_id="scope-a")[0]
+    assert meta.session == "scope-a"
+    with pytest.raises(Exception):
+        artifacts._read_verified(index, "hb-test", session_id="scope-b")
+
+
+def test_row24_and_row32_every_listed_feature_is_reachable_by_its_own_name(tmp_path):
+    names = [name for name, _summary, _switch in configui.FEATURE_INFO]
+    assert len(names) == len(set(names)), f"two features share a name: {names}"
+    assert names.count("style") == 1 and "agent-tools" in names
+    cfg = HookBrakeConfig()
+    cfg.home_dir = tmp_path / "hb"
+    cfg.home_dir.mkdir(parents=True, exist_ok=True)
+    message = configui.enable_feature(cfg, "style", True)
+    assert "concise_output_note = true" in message
+    message = configui.enable_feature(cfg, "agent-tools", True)
+    assert "agent_tools_hint = true" in message
+    written = (cfg.home_dir / "config.toml").read_text()
+    assert "concise_output_note = true" in written and "agent_tools_hint = true" in written
+
+
+def test_row36_firewall_ext_is_described_as_the_tier_switch_it_is():
+    summary = dict((name, text) for name, text, _s in configui.FEATURE_INFO)["firewall-ext"]
+    assert "Block" in summary and "warn" in summary
+
+
+def test_row20_the_two_style_paths_share_one_marker(tmp_path, monkeypatch):
+    cfg = HookBrakeConfig()
+    cfg.home_dir = tmp_path / "hb"
+    cfg.home_dir.mkdir(parents=True, exist_ok=True)
+    cfg.concise_output_note = True
+    monkeypatch.setattr(cli, "load_config", lambda *a, **k: cfg)
+    store = state.StateStore(cfg.db_path)
+
+    # the hook path keys on the derived scope id; the CLI path is given the raw host id
+    event = HookEvent(harness=HarnessType.CLAUDE, phase="pre_tool", session_id="raw-session", tool_name="Bash")
+    assert stylenote.style_note_for(event, store, cfg) == stylenote.NOTE
+
+    out = io.StringIO()
+    with mock.patch.object(sys, "stdin", io.StringIO(json.dumps({"session_id": "raw-session", "cwd": str(tmp_path)}))), \
+            redirect_stdout(out):
+        cli.main(["style-note"])
+    assert out.getvalue() == "", "the note was delivered twice in one session"
+
+
+def test_row10_one_redaction_is_counted_once(tmp_path):
+    home = tmp_path / "hb"
+    env = dict(os.environ, HOOKBRAKE_HOME=str(home), PYTHONPATH=str(ROOT / "src"))
+    subprocess.run([sys.executable, "-m", "hookbrake.cli", "config", "set", "redact_secrets", "true"],
+                   capture_output=True, text=True, env=env, timeout=120)
+    payload = {"session_id": "s10", "cwd": str(tmp_path), "hook_event_name": "PostToolUse", "tool_name": "Bash",
+               "tool_input": {"command": "env"},
+               "tool_response": {"stdout": "key1 AKIAIOSFODNN7EXAMPLE key2 AKIAIOSFODNN7EXAMPLY\n", "stderr": ""}}
+    proc = subprocess.run([sys.executable, "-m", "hookbrake.cli", "hook", "--harness", "claude"],
+                          input=json.dumps(payload), capture_output=True, text=True, env=env, timeout=120)
+    assert "Redacted 2 secret(s)" in (proc.stdout + proc.stderr)
+    conn = sqlite3.connect(str(home / "state.db"))
+    total = conn.execute("select coalesce(sum(secrets_redacted), 0) from metrics").fetchone()[0]
+    assert total == 2, f"two secrets were counted as {total}"
+
+
+def test_row59_a_link_made_in_an_earlier_call_is_resolved_at_delete_time(tmp_path):
+    """The symlink exists on disk when the delete is evaluated, so no session state is needed for this one."""
+    from hookbrake.syntax import parse_posix
+    from hookbrake.syntax.rules import evaluate
+
+    (tmp_path / "work").mkdir()
+    link = tmp_path / "etc-link"
+    try:
+        link.symlink_to("/etc", target_is_directory=True)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"cannot create a symlink here: {exc}")
+    tree = parse_posix(f"rm -rf {link}/")
+    findings = evaluate(tree, cwd=str(tmp_path))
+    assert any(f.verdict == "deny" for f in findings), [f.message for f in findings]
+    plain = evaluate(parse_posix(f"rm -rf {tmp_path}/work"), cwd=str(tmp_path))
+    assert not any(f.verdict == "deny" for f in plain), [f.message for f in plain]

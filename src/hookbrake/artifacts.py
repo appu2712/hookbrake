@@ -109,6 +109,24 @@ def content_hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()
 
 
+def set_session(artifacts_dir: Path, handle: str, session_id: str) -> None:
+    """Record which session produced an artifact, after the fact.
+
+    The compactor writes the file and indexes it without knowing the session, so the row was created with an
+    empty session column - and an empty column makes the cross-session check vacuous, because it only fires
+    when the stored session is non-empty. The caller that knows the session fills it in here.
+    """
+    if not handle or not session_id:
+        return
+    conn = _connect(artifacts_dir)
+    try:
+        conn.execute("UPDATE artifact SET session = ? WHERE handle = ? AND (session IS NULL OR session = '')",
+                     (session_id, handle))
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def index_artifact(artifacts_dir: Path, handle: str, path: Path, text: str, *, session_id: str = "",
                    workspace: str = "", command: str = "", events: Sequence = (),
                    parser: str = "", parser_version: str = PARSER_VERSION) -> None:

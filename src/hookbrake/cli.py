@@ -553,6 +553,8 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
             or comp.final_chars > int(0.6 * comp.original_chars)
         ):
             comp = CompactionResult(text=text, was_compacted=False, original_chars=len(text), final_chars=len(text), strategy="passthrough")
+    from .wrapper import _record_artifact_session as _rec_session
+    _rec_session(config.artifacts_dir, comp, event.session_id)
     if comp.was_compacted or comp.preservation:
         from . import candidate as _cand
 
@@ -628,7 +630,9 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                     session_id=event.session_id,
                     event_type="post_processed",
                     chars_saved=comp.chars_saved,
-                    secrets_redacted=secrets_count,
+                    # The count lives on the accounting row; see the note there. Recording it on both rows made
+                    # every total double it.
+                    secrets_redacted=0,
                     reason=comp.strategy,
                 )
             except Exception:
@@ -686,6 +690,9 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                     session_id=event.session_id,
                     event_type="hook_accounting",
                     chars_saved=len(text) - visible - model_notice,
+                    # The redaction count is recorded once per call, on this accounting row, and NOT on the
+                    # post_processed row above: carrying it on both made every total double it (two AWS keys read
+                    # as four), and a number we publish has to be the number of secrets.
                     secrets_redacted=secrets_count if modified is not None else 0,
                     reason=(f"basis={basis}; strategy={comp.strategy}; action={action}; "
                             f"channel={channel or 'none'}; delivery={replacement_evidence(event)}"
@@ -1538,10 +1545,18 @@ def _handle_style_note(args: argparse.Namespace) -> int:
         # Audit finding C11: this path used to print the note with no session marker, so a session that also ran the
         # pre-tool hook got it twice. It now shares the hook path's marker.
         session_id = ""
+        host_session = ""
         try:
             payload = json.loads(raw) if raw.strip() else {}
             if isinstance(payload, dict):
-                session_id = str(payload.get("session_id") or payload.get("sessionId") or "")
+                host_session = str(payload.get("session_id") or payload.get("sessionId") or "")
+                # The hook path keys its marker on the derived scope id (the host id namespaced by the project,
+                # the integration and the policy generation), so this path has to derive the same one or the
+                # two call sites keep two markers and the session gets the note twice.
+                from . import session_identity as _sid
+                _cwd = str(payload.get("cwd") or os.getcwd())
+                _harness = str(payload.get("harness") or "claude")
+                session_id = _sid.derive(host_session, _cwd, integration=_harness).scope_id
         except (ValueError, TypeError):
             session_id = ""
         from .state import StateStore
@@ -1552,8 +1567,15 @@ def _handle_style_note(args: argparse.Namespace) -> int:
             store = StateStore(cfg.db_path)
         except Exception:  # noqa: BLE001 - no store means no dedup, and the note still goes out
             store = None
-        if session_id and store is not None and not note_once(store, session_id):
-            return 0
+        # The marker is written under both spellings of the session: the raw host id and the derived scope id the
+        # hook path uses. Whichever path runs first, the other one finds the marker and stays quiet.
+        keys = [k for k in dict.fromkeys((session_id, host_session)) if k]
+        if keys and store is not None:
+            from .stylenote import EVENT as _EVENT
+            if any(store.has_metric(k, _EVENT) for k in keys):
+                return 0
+            for k in keys:
+                store.record_metric(k, _EVENT, reason="sent")
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": NOTE}}))
     except Exception as exc:  # noqa: BLE001
         sys.stderr.write(f"[hookbrake] feature 'style' skipped after an internal error ({exc.__class__.__name__}: {exc}).\n")
