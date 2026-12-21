@@ -421,7 +421,12 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                 from . import staged as _staged
                 _raw = str(event.tool_input.get("command") or event.tool_input.get("CommandLine") or "")
                 _cwd = str(getattr(event, "cwd", "") or "")
-                _tree = _pp(_raw) if _raw else None
+                try:
+                    _tree = _pp(_raw) if _raw else None
+                except Exception:
+                    # A PowerShell or cmd command line is not POSIX: backtick-escaped names raise here, and that is
+                    # a fact about the dialect, not a rule failing. No staged analysis for this command.
+                    _tree = None
                 if _tree is not None:
                     _known = store.staged_files(event.session_id)
                     _reads = store.staged_files(event.session_id, "secret-read")
