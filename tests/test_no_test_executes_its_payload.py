@@ -101,6 +101,25 @@ def test_no_test_module_executes_a_destructive_payload():
             # "hook" only evaluates, and the MCP check_command tool only returns a verdict.
             if any(text in ("hook", "hookbrake_check_command") for text, _line in _strings(node)):
                 continue
+            # Element by element: `main(["wrap", "--", "rm", "-rf", "/"])` hides the command in an argv
+            # list, so the list is joined and tested as well as each string on its own. A list built by
+            # concatenation or spread cannot be resolved statically, so a non-constant element is treated
+            # as a hit rather than a miss: a false hit costs a comment, a miss costs a directory.
+            for node_arg in node.args:
+                if isinstance(node_arg, (ast.List, ast.Tuple)):
+                    parts, unresolved = [], False
+                    for element in node_arg.elts:
+                        if isinstance(element, ast.Constant) and isinstance(element.value, str):
+                            parts.append(element.value)
+                        else:
+                            unresolved = True
+                    joined = " ".join(parts)
+                    if DESTRUCTIVE.search(joined) and not _opted_out(lines, node_arg.lineno):
+                        offenders.append(f"{path.name}:{node_arg.lineno}: argv {joined[:100]}")
+                    if unresolved and any(w in parts for w in ("rm", "mv", "dd", "shred", "del", "rd")) \
+                            and not _opted_out(lines, node_arg.lineno):
+                        offenders.append(f"{path.name}:{node_arg.lineno}: argv with an unresolved element "
+                                         f"after {parts[-1:]!r}")
             for text, lineno in _strings(node):
                 if DESTRUCTIVE.search(text) and not _opted_out(lines, lineno):
                     offenders.append(f"{path.name}:{lineno}: {text.strip()[:100]}")

@@ -1021,7 +1021,13 @@ def _handle_artifact(args: argparse.Namespace) -> int:
     if _want and not getattr(args, "allow_cross_session", False):
         for _dir in retrieval_dirs(cfg.artifacts_dir):
             _stored = _recorded_session(_dir, "hb-" + (args.id or ""))
-            if _stored and _stored != _want:
+            if not _stored:
+                # Fail closed: an artifact that records no session cannot be matched to the one asked for.
+                sys.stderr.write(
+                    f"hookbrake: artifact '{args.id}' has no session recorded, so it cannot be matched to "
+                    f"'{_want}'; pass --allow-cross-session to read it anyway\n")
+                return 2
+            if _stored != _want:
                 return _deny()
     candidates = [d / (args.id + ".log") for d in retrieval_dirs(cfg.artifacts_dir)]
     target = next((c for c in candidates if c.exists()), candidates[0])

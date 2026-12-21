@@ -209,9 +209,17 @@ def _read_verified(artifacts_dir: Path, handle: str, *, session_id: Optional[str
     m = meta(artifacts_dir, handle)
     if m is None:
         raise ArtifactError(f"no indexed artifact for handle '{handle}'")
-    if session_id is not None and not allow_cross_session and m.session and m.session != session_id:
-        raise ArtifactError(
-            f"artifact '{handle}' belongs to a different session; pass --allow-cross-session if that is intended")
+    if session_id is not None and not allow_cross_session:
+        if not m.session:
+            # A caller that asked for a session's artifact, against one that records no session, is exactly the
+            # case where the check matters: answering with the file would make the flag do nothing where the
+            # session is unknown. The message says what is true rather than borrowing the foreign-session one.
+            raise ArtifactError(
+                f"artifact '{handle}' has no session recorded, so it cannot be matched to '{session_id}'; "
+                f"pass --allow-cross-session to read it anyway")
+        if m.session != session_id:
+            raise ArtifactError(
+                f"artifact '{handle}' belongs to a different session; pass --allow-cross-session if that is intended")
     path = Path(m.path)
     # The stored path is data, not authority: an index row that points outside the artifact store (or at a symlink
     # leading out of it) would turn retrieval into an arbitrary file read. Resolve first, then require containment.

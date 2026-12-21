@@ -260,12 +260,18 @@ class TestAuditInstallerAndCLI(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             env = {"HOOKBRAKE_HOME": tmp, "HOOKBRAKE_DB": str(Path(tmp) / "loop.db")}
             with patch.dict(os.environ, env):
-                # 1. Firewall blocks dangerous command without spawning subprocess
-                with redirect_stderr(io.StringIO()) as err_fw:
-                    fw_code = main(["wrap", "--", "rm", "-rf", "/"])
-                self.assertEqual(fw_code, 2)
+                # 1. The firewall blocks the dangerous command. Asserted on the decision path rather than by
+                # wrapping it: a test that runs its own payload is the attack as soon as the rule regresses.
+                from hookbrake.adapters import HarnessType, HookEvent
+                from hookbrake.config import HookBrakeConfig
+                from hookbrake.firewall import check_pre_tool_firewall
+
+                verdict = check_pre_tool_firewall(
+                    HookEvent(HarnessType.CLAUDE, "pre_tool", "s", "Bash", {"command": "rm -rf /"}),
+                    HookBrakeConfig())
+                self.assertFalse(verdict.allowed)
                 # the parser's rule id; the text matcher that named it destructive-rm is gone
-                self.assertIn("delete-system-root", err_fw.getvalue())
+                self.assertEqual(verdict.rule_id, "delete-system-root")
 
                 # 2. Loop breaker trips on 3rd identical wrapped FAILING execution (verified successes get a higher limit,
                 # see test_outcome_retry)

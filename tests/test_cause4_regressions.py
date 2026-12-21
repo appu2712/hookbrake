@@ -249,3 +249,32 @@ def test_row20_both_style_paths_derive_the_same_scope_id(tmp_path):
     two = sid.derive("raw", str(tmp_path), integration=HarnessType.CLAUDE.value).scope_id
     assert one == two
     assert "HarnessType" not in one
+
+
+def test_row64_a_sessionless_artifact_refuses_an_explicit_session_and_allows_the_flag(tmp_path):
+    """The check matters most where the session is unknown: an empty column must not answer a scoped read."""
+    import hookbrake.artifacts as artifacts
+
+    index = tmp_path / "hb" / "artifacts"
+    index.mkdir(parents=True)
+    path = index / "abc123def456.log"
+    path.write_text("line one\n")
+    artifacts.index_artifact(index, "hb-abc123def456", path, path.read_text())   # no session recorded
+
+    # an explicit --session against a sessionless artifact is refused, with a message that says so
+    err = io.StringIO()
+    with mock.patch.object(cli, "load_config", lambda *a, **k: _cfg_for(tmp_path)), \
+            redirect_stderr(err), mock.patch.object(sys, "stdout", io.TextIOWrapper(io.BytesIO())):
+        code = cli.main(["artifact", "abc123def456", "--session", "scope-a"])
+    assert code == 2
+    assert "no session recorded" in err.getvalue(), err.getvalue()
+
+    # --allow-cross-session is the escape hatch, and it serves
+    with mock.patch.object(cli, "load_config", lambda *a, **k: _cfg_for(tmp_path)), \
+            mock.patch.object(sys, "stdout", io.TextIOWrapper(io.BytesIO())):
+        assert cli.main(["artifact", "abc123def456", "--allow-cross-session", "--session", "scope-a"]) == 0
+
+    # no --session at all is the ordinary case and keeps serving
+    with mock.patch.object(cli, "load_config", lambda *a, **k: _cfg_for(tmp_path)), \
+            mock.patch.object(sys, "stdout", io.TextIOWrapper(io.BytesIO())):
+        assert cli.main(["artifact", "abc123def456"]) == 0
