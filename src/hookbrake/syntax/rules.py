@@ -19,7 +19,7 @@ from typing import Dict, List, Optional, Sequence
 
 from .parse import Chain, Command, Group, Pipeline, Subshell, walk
 from ..redactor import redact_secrets
-from .resolve import ResolvedWord, canonical, is_protected, resolve_word
+from .resolve import ResolvedWord, canonical, is_protected, is_windows_path, resolve_word
 from .verbs import (SHELLS, VerbCall, classify, git_subcommand, parse_call)
 
 DENY = "deny"
@@ -354,7 +354,7 @@ def _check_delete(call: VerbCall, cwd: str, variables, protected: Sequence[str])
         if resolved.kind == "glob" and resolved.glob_base:
             base = resolved.glob_base.rstrip("/\\") or "/"
             work = canonical(work_dir, work_dir, resolve_links=False).rstrip("/")
-            if work and base.rstrip("/") == work:
+            if work and _same_path(base, work):
                 # `rm -rf *` and `rm -rf ./*` delete everything in the project: the same set, and the
                 # one case the guard exists for. A glob that names a subdirectory is still allowed.
                 return Finding("delete-cwd-glob", DENY,
@@ -708,6 +708,21 @@ def _written_names(command: Command, cwd: str, variables) -> List[str]:
             if text:
                 names.append(text)
     return [n for n in names if n]
+
+
+def _same_path(left: str, right: str) -> bool:
+    """Two paths naming the same place, with Windows separators and case folded only for a Windows path.
+
+    The glob base and the working directory are built by different routes - one from a word, one from the event's cwd -
+    so on Windows they arrive as `C:/proj` and `c:\proj`. Comparing them as strings missed `rm -rf *` in the working
+    directory, which is the case the guard exists for.
+    """
+    a, b = (left or "").rstrip("/\\"), (right or "").rstrip("/\\")
+    if not a or not b:
+        return False
+    if is_windows_path(a) or is_windows_path(b):
+        return a.replace("\\", "/").lower() == b.replace("\\", "/").lower()
+    return a == b
 
 
 def _matches_any(path: str, fragments) -> bool:

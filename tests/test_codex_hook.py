@@ -69,8 +69,11 @@ def test_the_rewrite_is_short_when_the_shim_is_on_path(tmp_path, monkeypatch, ca
     assert plain.startswith("/usr/local/bin/hbw "), rewritten
     token = rewritten.split(" ", 1)[1].strip().strip("'")
     assert len(token) == 12 and token.isalnum()
-    # the whole rewrite is the shim plus the token: a couple of dozen characters, not a launcher
-    assert len(rewritten) - len("echo hi") < 40
+    # the whole rewrite is the shim plus the token: a couple of dozen characters, not a launcher. Windows adds its
+    # own quoting (`& "hbw" token`), which is about twenty characters more, so the bound is per platform rather than
+    # one number that fails there for a reason that is not about the product.
+    overhead = 60 if os.name == "nt" else 40
+    assert len(rewritten) - len("echo hi") < overhead, rewritten
 
 
 def test_the_launcher_is_the_fallback_when_the_shim_is_missing(tmp_path, monkeypatch, capsys):

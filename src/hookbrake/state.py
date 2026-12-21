@@ -213,7 +213,31 @@ def _add_column(conn: sqlite3.Connection, sql: str) -> None:
 # Windows holds a write lock longer than POSIX for the same work, and ten concurrent hook writers is
 # an ordinary case in a busy session: 250 ms produced "database is locked" there and nowhere else.
 STATE_BUSY_TIMEOUT_MS = 1000
+# Three bounded attempts: a lock may cost a few hundred milliseconds, never a stalled hook. Windows reports a held
+# file as WinError 32 (PermissionError) rather than as a busy database; that arrives at open, where a retry costs
+# nothing, so it does not need a larger attempt count - and a larger one stalled the hook for 5.6s in the test that
+# holds the database open on purpose.
 STATE_RETRY_ATTEMPTS = 3
+
+
+def _is_lock_error(exc: BaseException) -> bool:
+    """A held database, however the platform spells it.
+
+    SQLite says "database is locked" on every platform, but Windows also reports the file as in use by another
+    process - `PermissionError: [WinError 32]` - when a second connection opens while the first is still closing.
+    That is the same contention and gets the same bounded retry; without it the record is lost and, in a test, the
+    call raises.
+    """
+    if isinstance(exc, sqlite3.OperationalError):
+        message = str(exc).lower()
+        return "locked" in message or "busy" in message
+    if isinstance(exc, PermissionError):
+        message = str(exc).lower()
+        return ("winerror 32" in message or "being used by another process" in message
+                or "cannot access the file" in message)
+    if isinstance(exc, OSError) and getattr(exc, "winerror", None) == 32:
+        return True
+    return False
 
 
 class StateStore:
@@ -263,9 +287,12 @@ class StateStore:
         for attempt in range(STATE_RETRY_ATTEMPTS):
             try:
                 return fn()
-            except sqlite3.OperationalError as exc:
-                message = str(exc).lower()
-                if "no such table" in message and not self._repairing:
+            except (sqlite3.OperationalError, PermissionError, OSError) as exc:
+                if not _is_lock_error(exc) and isinstance(exc, sqlite3.OperationalError):
+                    message = str(exc).lower()
+                else:
+                    message = str(exc).lower()
+                if isinstance(exc, sqlite3.OperationalError) and "no such table" in message and not self._repairing:
                     self._repairing = True
                     try:
                         self._init_schema()
@@ -274,7 +301,7 @@ class StateStore:
                     finally:
                         self._repairing = False
                     continue
-                if "locked" not in message and "busy" not in message:
+                if not _is_lock_error(exc):
                     raise
                 last_err = exc
                 time.sleep(min(0.02 * (2 ** attempt) + random.uniform(0.0, 0.01), 0.1))
@@ -289,7 +316,12 @@ class StateStore:
             with conn:
                 yield conn
         finally:
-            conn.close()
+            try:
+                conn.close()
+            except OSError:
+                # Windows can refuse the close while another connection is still releasing the file. The write was
+                # already committed by `with conn:`, so a close that loses the handle is not a failed command.
+                pass
 
     def _init_schema(self) -> None:
         # Check and snapshot legacy state before initialization can modify its tables.

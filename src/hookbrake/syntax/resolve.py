@@ -98,6 +98,14 @@ def canonical(path: str, cwd: str, resolve_links: bool = True) -> str:
         # A Windows path is compared as written: the hook may run anywhere, and normcase + normpath
         # is the whole identity rule on that platform.
         return os.path.normcase(os.path.normpath(text))
+    if os.name == "nt":
+        # On Windows a POSIX-style absolute path names a POSIX system path - `/etc/passwd` is not `D:\etc\passwd`.
+        # Resolving it with os.path turned it into a drive path, which then matched no system root and no protected
+        # pattern: that is how `rm -rf /usr/*` and the protected-path cases passed on Windows. Keep the POSIX shape
+        # and normalise the working directory's separators so a relative word still joins correctly.
+        base = (cwd or os.getcwd()).replace("\\", "/")
+        joined = text if text.startswith("/") else posixpath.join(base, text)
+        return posixpath.normpath(joined)
     if not os.path.isabs(text):
         text = os.path.join(cwd or os.getcwd(), text)
     text = posixpath.normpath(text)

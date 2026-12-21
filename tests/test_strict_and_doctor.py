@@ -25,14 +25,19 @@ class TestDefaultSystemPathRm(unittest.TestCase):
 
 
 class TestStrictPolicy(unittest.TestCase):
-    CASES = ["git reset --hard", "git reset --hard HEAD~1", "git clean -fd", "git checkout -- .", "git restore .", "terraform destroy -auto-approve",
-             "kubectl delete namespace prod", "psql -c 'DROP DATABASE app'", "printenv", "env", "cd x && env", "env | sort"]
+    # An infrastructure or database destroy is NOT strict-only: the decision was that both deny by default, because a
+    # wiped bucket or database is not made safer by a setting. What stays in the strict band is the local, routine work.
+    CASES = ["git reset --hard", "git reset --hard HEAD~1", "git clean -fd", "git checkout -- .", "git restore .",
+             "printenv", "env", "cd x && env", "env | sort"]
+    ALWAYS_DENIED = ["terraform destroy -auto-approve", "kubectl delete namespace prod", "psql -c 'DROP DATABASE app'"]
     FINE = ["git reset --soft HEAD~1", "git reset file.py", "git clean -n", "git restore file.py", "terraform plan", "kubectl get ns",
             "env FOO=1 pytest", "git status", "echo environment", "printenv HOME"]
 
     def test_off_by_default(self):
         for c in self.CASES:
             self.assertTrue(_ok(c), c)
+        for c in self.ALWAYS_DENIED:
+            self.assertFalse(_ok(c), f"{c} must deny even with strict_policy off")
 
     def test_on_denies_and_leaves_normal_commands(self):
         for c in self.CASES:

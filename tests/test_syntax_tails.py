@@ -106,11 +106,12 @@ class TestSql(unittest.TestCase):
 
 class TestGitDiscard(unittest.TestCase):
     def test_discarding_work_denies(self):
-        # The whole worktree is the hazard; rewriting one path is routine work and stays allowed
-        # (`git checkout -- src/app.py`), which is the 0.5.4 boundary.
+        # The whole worktree is the hazard: deny. A named path is routine work but still loses that file's
+        # uncommitted changes, so it warns under its own id - the split decided on 2026-12-21.
         for command in ("git reset --hard", "git restore --worktree .", "git checkout -- ."):
             self.assertEqual(rules(posix(command)), "git-discard", command)
-        self.assertIsNone(rules(posix("git checkout -- src/app.py")))
+        for command in ("git checkout -- src/app.py", "git restore src/app.py"):
+            self.assertEqual(rules(posix(command)), "git-discard-path", command)
 
     def test_branch_and_staged_forms_allow(self):
         for command in ("git checkout -b feature/x", "git restore --staged src/app.py",
