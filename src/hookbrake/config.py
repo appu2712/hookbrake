@@ -706,6 +706,12 @@ def load_config(cwd: str | Path | None = None) -> HookBrakeConfig:
         global_flat = _flatten_for_lookup(_read_toml_file(global_cfg, strict=True))
 
     baseline: Dict[str, Any] = {n: getattr(cfg, n) for n in _BOOL_FIELDS + _INT_FIELDS + _LIST_FIELDS + tuple(_ENUM_FIELDS)}
+    # A key the tool does not recognise is a typo or a stale name, and silence is how a user loses a setting
+    # they think they made. Warn, name the key and the file, and apply the rest of the config as normal.
+    _known_global = set(baseline) | {"allow_repo_policy_overrides", "profit_gate_min_saving_pct"}
+    for _k in global_flat:
+        if _k not in _known_global:
+            _warn(f"ignoring unknown key {_k!r} in config '{global_cfg}'")
     for name in baseline:
         if name in global_flat:
             if _valid(name, global_flat[name]):

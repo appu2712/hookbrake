@@ -86,3 +86,24 @@ class TestConfigFallback(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestUnknownConfigKey(unittest.TestCase):
+    """Row 54: valid TOML with a key the tool does not recognise warns, names the key and the file, and the
+    rest of the config still applies. Silence is how a user loses a setting they think they made."""
+
+    def test_an_unknown_key_warns_and_the_rest_still_applies(self):
+        home = tempfile.mkdtemp()
+        hb = Path(home) / "hb"
+        hb.mkdir()
+        # a real key that must still take effect, and a key that does not exist
+        (hb / "config.toml").write_text("compact_threshold_chars = 7777\nno_such_setting = true\n", encoding="utf-8")
+        out = _run(home, ["config", "list"], None)
+        combined = out.stdout + out.stderr
+        self.assertIn("no_such_setting", combined, "the warning must name the unknown key")
+        self.assertIn("config.toml", combined, "the warning must name the file")
+        self.assertIn("7777", combined, "the known key must still apply")
+        safe = _run(home, ["hook", "--harness", "claude"], _event("ls"))
+        self.assertNotEqual(_decision(safe.stdout), "deny", "an unknown key must not deny a safe command")
+        bad = _run(home, ["hook", "--harness", "claude"], _event("rm -rf /"))
+        self.assertEqual(_decision(bad.stdout), "deny", "the guard must still deny under a config with an unknown key")
