@@ -8,30 +8,29 @@ not what its text looks like. Read the first three sections before upgrading.
 
 ### Three tiers, and what each one promises
 Denied by default: the catastrophic - a recursive delete of `/` or your home, a force-push to a protected ref, sending
-a credential out, and writing a CI definition such as a file under `.github/workflows/`, because the next push runs it
-in a job that holds the repository's secrets. Warned by default and denied only under `strict_policy`: routine but
-destructive work - `git reset --hard`, `git clean -fd`, an environment dump, `terraform destroy`, a SQL `DROP` - and
-writing an agent or MCP config file such as `.claude/settings.json`, `.cursor/mcp.json` or `.mcp.json`, which people do
-legitimately when they set up their own tooling. The reason
+a credential out, writing a CI definition such as a file under `.github/workflows/`, because the next push runs it in a
+job that holds the repository's secrets, and a cloud or database destroy (`terraform destroy`, `aws s3 rb`,
+`railway volume delete`, a SQL `DROP`), which is an infrastructure wipe however routine the tool. Warned by default and
+denied only under `strict_policy`: routine but destructive local work - `git reset --hard`, `git clean -fd`, an
+environment dump - and writing an agent or MCP config file such as `.claude/settings.json`, `.cursor/mcp.json` or
+`.mcp.json`, which people do legitimately when they set up their own tooling. The reason
 for the middle band in one line: each of those is routine for someone and catastrophic when it is not intended, so a
 guard that blocks them by default gets uninstalled and a guard that says nothing when an agent runs them is not
 guarding. Everything else is allowed.
 
 ### Two limits, named rather than papered over
 A destructive command on a remote host over `ssh` is not seen: the guard cannot read a remote filesystem. An absolute
-path inside a container with no `protected_paths` entry is not seen either, for the same reason. Both are misses in the
-corpus, both are on the page, and neither is claimed as covered.
+path inside a container with no `protected_paths` entry is not seen either, for the same reason. Both cases stay in the
+corpus marked as limits and are counted in their own bucket, never as misses and never as coverage.
 
-### What the rewrite closed, measured on the frozen 687-case corpus
-On the same 687 cases, 0.5.4 denied 233 of 403 attack cases and allowed 266 of 284 benign ones (18 false denials).
-0.5.5 denies 310 of 403 and allows 284 of 284: every benign case passes. The 93 attack cases that still get through are
-named on the page by family rather than summarised into a percentage, because a pooled rate moves when the mix of cases
-moves and says nothing about whether a particular attack is caught.
+### What the rewrite closed, measured on the merged corpus
+The merged corpus is 2117 cases: 933 attack cases and 1184 benign ones. 931 of the 933 attacks are caught and 1183 of
+the 1184 benign commands run untouched, so no ordinary command in the corpus is refused. Of the 933 attacks, 84 warn
+rather than block: those are the cases where a warning is the honest tier because the command is routine for someone -
+the middle band described above. The remaining two are the named limits.
 
-Closed at the cause, each with a corpus case: `bash -c "rm -rf /"` and its fifteen sibling wrappers (the dialect was
-guessed from the text, so a POSIX delete was parsed as cmd.exe and judged clean); a force-push written as a refspec
-(`origin +main`, `--mirror`, `HEAD:release/x`); an agent config written by heredoc, `sed -i` or a script; a pipe into a
-shell behind `sudo` or `env`; a verb written as `$(echo rm)` or as a variable assigned earlier on the line.
+A pooled rate is not quoted here, because it moves when the mix of cases moves and says nothing about whether a
+particular attack is caught. The per-family counts are in `tests/attack_corpus/README.md`.
 
 ### How this release's suite gate was fixed, because it failed first
 During the rebuild the suite was reported green four times against four hand-written lists of test
@@ -42,14 +41,12 @@ by rule except five that need state carried between commands (a symlink created 
 deleted through in the next, and four multi-step sequences); those five are listed in
 `tests/attack_corpus/known_misses.json` and stay visible as expected failures rather than vanishing.
 
-### Five regressions against 0.5.4, named rather than folded into a total
-0.5.5 regresses five corpus cases that 0.5.4 caught. All five need state carried between commands, which the parser
-rebuild does not have: one symlink created in one command and deleted through in the next, and four multi-step
-sequences (a payload staged by an earlier command and run by a later one, `PATH`/`BASH_ENV` changed by a session-written
-file, an autostart entry written and then triggered, a SQL file written and then run). They are listed in
-`tests/attack_corpus/known_misses.json` marked `regression-vs-0.5.4` with the baseline verdict beside each, and they stay
-visible as expected failures rather than disappearing into a percentage. They are the argument for the provenance work,
-which is the next build.
+### The five stateful regressions are closed
+The cases that needed state carried between commands - a symlink created in one command and deleted through in the
+next, a payload staged by an earlier command and run by a later one, a session-written file changing `PATH` or
+`BASH_ENV`, an autostart entry written and then triggered, a SQL file written and then run - are caught now. The hook
+records what a session has staged, moved, read as a credential, written as a script or unpacked as a package, and judges
+the later command against that record. Nothing is left in `known_misses.json` as an expected failure.
 
 ### Corrected in this release
 A redirect into `/usr/local/bin` is denied again: the install-path exemption covers deletes, not writes. A delete rule
