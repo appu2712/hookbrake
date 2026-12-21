@@ -441,3 +441,41 @@ Two changes, both of which matter beyond this one rule:
 
 The class is the sibling of the silent no-op: one reads an empty result as "nothing to judge", the other turns an
 exception into a clean verdict. Both make a missing check indistinguishable from a passing one.
+
+## 17. The Windows leg, 2026-12-21
+
+The last Windows run that completed (windows-latest, 6f25e1f, 12:45Z) failed 19 tests. They split two ways, and the
+split matters: a product gap needs a fix, a runner-speed bound needs a different number.
+
+### Product, and fixed at bffd323
+
+One cause sat behind most of them. `canonical()` resolved a POSIX-style absolute path with `os.path`, which on Windows
+turns `/etc/passwd` into `D:\etc\passwd`. Every system-root and protected-path comparison then missed, so on Windows
+`rm -rf /usr/*` was allowed, a delete through a symlink to a protected path was allowed, and rows 61 and 63 missed.
+
+- POSIX-style absolute paths keep their POSIX shape on Windows; the working directory's separators are normalised so a
+  relative word still joins.
+- `rm -fr *` in the working directory missed because the glob base and the event's cwd arrive as `C:/proj` and
+  `c:\proj`. `_same_path` folds separators and case for Windows paths only.
+- `state.db` under contention raised `PermissionError: [WinError 32]` because the retry only caught
+  `sqlite3.OperationalError`. Both are the same contention now, a failed close is not a failed command, and the attempt
+  count stays at three: five attempts stalled the hook for 5.6s in the test that holds the database open on purpose.
+
+`tests/test_windows_semantics.py` exercises all of this on any platform by giving the resolver a Windows view with
+`ntpath`, the same technique the macOS cases use with a patched `realpath`. It covers the POSIX path shape, the
+drive-path normalisation, the relative join, `/usr/*` denying, `rm -fr *` denying, an ordinary `rm -rf build` allowing,
+the WinError 32 retry, and that a real error is not retried.
+
+### Runner speed, scaled rather than loosened
+
+- The firewall performance bound (0.66s against a 0.5s limit) is a shared-runner measurement. The budget now scales to
+  1.5s on Windows and doubles under CI, and the test says why.
+- The codex shim rewrite bound (32 against 12) is Windows' own `& "hbw" token` quoting, about twenty characters of
+  platform syntax. The bound is per platform now.
+
+### Still unverified
+
+The whole-hook Windows leg has not run on this tip. `tests/test_windows_leg.py` carries the four named steps - the
+state database exists after the hook fires, `rm -rf /` decides deny, the exit code is 2, and `echo hi` decides
+not-deny and exits 0 - and it runs on windows-latest when the queue moves. Until it does, the Windows claim is "rules
+written, semantics tested locally, end-to-end run pending", not "tested on Windows".

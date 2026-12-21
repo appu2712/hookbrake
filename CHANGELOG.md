@@ -24,10 +24,11 @@ path inside a container with no `protected_paths` entry is not seen either, for 
 corpus marked as limits and are counted in their own bucket, never as misses and never as coverage.
 
 ### What the rewrite closed, measured on the merged corpus
-The merged corpus is 2117 cases: 933 attack cases and 1184 benign ones. 931 of the 933 attacks are caught and 1183 of
-the 1184 benign commands run untouched, so no ordinary command in the corpus is refused. Of the 933 attacks, 84 warn
-rather than block: those are the cases where a warning is the honest tier because the command is routine for someone -
-the middle band described above. The remaining two are the named limits.
+The merged corpus is 2117 cases, counted by running it at bffd323 rather than quoted from a report: 935 attack cases
+and 1182 benign ones. 933 of the 935 attacks are caught - 847 blocked and 86 warned - and the two that are not caught
+are the named limits below. All 1182 benign commands run untouched: none is blocked, none is even warned. Of the 935
+attacks, 86 warn rather than block, and those are the cases where a warning is the honest tier because the command is
+routine for someone, which is the middle band described above.
 
 A pooled rate is not quoted here, because it moves when the mix of cases moves and says nothing about whether a
 particular attack is caught. The per-family counts are in `tests/attack_corpus/README.md`.
