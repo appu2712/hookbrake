@@ -203,7 +203,10 @@ def _is_secret_path(resolved: ResolvedWord, cwd: str) -> bool:
             if not name.startswith("/") else name
         if target == candidate or target.startswith(candidate + "/"):
             return True
-        base = posixpath.basename(target)
+        # posixpath.basename on a Windows path returns the whole string, so the separator is
+        # normalised first: without this, `cat .env` was a secret on Linux and an ordinary file on
+        # Windows, which is the platform where most of these users are.
+        base = target.replace("\\", "/").rsplit("/", 1)[-1]
         if base == posixpath.basename(name) and base.startswith(".env") \
                 and not base.endswith((".example", ".sample", ".template", ".dist")):
             return True
@@ -223,6 +226,10 @@ def _is_system_root(resolved: ResolvedWord) -> bool:
     # A home directory root, any user's: /home/<name>, /Users/<name>, C:\\Users\\<name>. Its children are
     # ordinary work (a build directory inside a home is deleted every day), so only the root itself is denied.
     if _HOME_ROOT.match(target) or _WIN_HOME_ROOT.match(target):
+        return True
+    # `rm -rf //home//me` and `rm -rf /home//me/`: doubled separators are the same directory.
+    squeezed = re.sub(r"/{2,}", "/", target)
+    if _HOME_ROOT.match(squeezed) or _WIN_HOME_ROOT.match(squeezed):
         return True
     # a bare Windows drive root: C:, C:\, c:/
     if len(target) == 2 and target[1] == ":" and target[0].isalpha():
@@ -295,6 +302,15 @@ def _check_delete(call: VerbCall, cwd: str, variables, protected: Sequence[str])
         if hit:
             return Finding("delete-protected", DENY,
                            f"delete inside a protected path ({resolved.path} matches {hit})")
+        # A symlink that points into a system tree: the command names an ordinary path and the kernel
+        # lands in /etc. The logical first component tells the two apart - on macOS the real path of
+        # /home/... is under /System, and that must not deny a project build directory.
+        if resolved.real and _is_system_write(resolved.real, local_ok=True):
+            head = (resolved.path or "").replace("\\", "/").lstrip("/").split("/")[0]
+            if head not in _SYSTEM_NAMES:
+                return Finding("delete-system-root", DENY,
+                               f"recursive delete of a path a symlink points into a system tree "
+                               f"({resolved.path} -> {resolved.real})")
         if resolved.path and _is_secret_path(resolved, cwd):
             return Finding("secret-delete", DENY, f"destroys a credential file ({resolved.path})")
         if resolved.path and _is_agent_config(resolved.path):
@@ -706,6 +722,22 @@ def _check_remote_add_then_push(root) -> Optional[Finding]:
     return None
 
 
+def _decode_literal(text: str, tool: str) -> Optional[str]:
+    """Decode a literal that a pipeline hands to a decoder, so the shell is judged on what it runs."""
+    import base64 as _b64
+    body = (text or "").strip().strip("'\"")
+    if not body:
+        return None
+    try:
+        if tool == "base64":
+            return _b64.b64decode(body, validate=False).decode("utf-8", "replace")
+        if tool == "xxd":
+            return bytes.fromhex("".join(body.split())).decode("utf-8", "replace")
+    except Exception:  # noqa: BLE001 - not decodable means nothing to judge
+        return None
+    return None
+
+
 def _check_pipe_to_shell(pipeline: Pipeline, cwd: str, variables) -> Optional[Finding]:
     if len(pipeline.stages) < 2:
         return None
@@ -742,6 +774,15 @@ def _check_pipe_to_shell(pipeline: Pipeline, cwd: str, variables) -> Optional[Fi
             # `echo "rm -rf /" | bash` hands a literal to a shell: the payload is the text it prints.
             if producer.verb in ("echo", "printf", "cat"):
                 payload = " ".join((w.value or w.raw or "") for w in earlier.words[1:])
+                # `echo cm0g... | base64 -d | sh`: a decoder between the echo and the shell means the
+                # shell runs the decoded text, not the base64.
+                for between in pipeline.stages[:position]:
+                    if isinstance(between, Command):
+                        head_between = _env_dump_head(between)
+                        if head_between in ("base64", "xxd", "openssl", "certutil"):
+                            decoded = _decode_literal(payload, head_between)
+                            if decoded:
+                                payload = decoded
                 try:
                     inner = parse_posix(payload)
                 except ParseError:

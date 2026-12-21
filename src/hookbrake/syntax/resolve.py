@@ -39,6 +39,7 @@ class ResolvedWord:
     is_path: bool = False
     windows: bool = False                # a drive, UNC or device path
     resolved_from: str = ""              # the value the path was built from, before resolution
+    real: Optional[str] = None           # the same path with symlinks resolved, when it differs
 
     @property
     def unresolved(self) -> bool:
@@ -124,8 +125,15 @@ def resolve_word(word: Word, cwd: str, variables: Optional[Dict[str, str]] = Non
     if not looks_like_path(value):
         return ResolvedWord(word.raw, value, "literal", is_path=False)
 
-    return ResolvedWord(word.raw, value, "literal", path=canonical(value, cwd),
-                        is_path=True, windows=is_windows_path(value), resolved_from=value)
+    # `path` stays the logical path: the rules that ask "is this a system root" mean the path the user
+    # wrote, and on macOS realpath rewrites /etc to /private/etc and /home to /System/Volumes/Data/home,
+    # which would invert both verdicts. `real` is kept for the protected-path comparison, where a
+    # symlink must not be a way around a protected folder.
+    logical = canonical(value, cwd, resolve_links=False)
+    real = canonical(value, cwd)
+    return ResolvedWord(word.raw, value, "literal", path=logical,
+                        is_path=True, windows=is_windows_path(value), resolved_from=value,
+                        real=real if real != logical else None)
 
 
 def _glob_base(value: str) -> str:
