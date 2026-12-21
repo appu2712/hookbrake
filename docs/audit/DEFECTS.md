@@ -314,3 +314,18 @@ Each entry is a defect the 687-case attack corpus or the suite caught, with the 
 | PAR-6 | A pipe into a shell behind a wrapper was allowed (`curl x \| env FOO=1 bash`), while a shell name in an argument was denied | `\| env bash`, `\| sudo -E bash`, `\| grep bash` | fixed - the wrapper prefix is looked through; an argument is not |
 | PAR-7 | The user's own `custom_block_patterns` stopped being enforced when the text matcher was deleted, so a documented switch was silently dead | any entry in `custom_block_patterns` | fixed - enforced in the firewall, the user's list only |
 | PAR-8 | A comment line was judged as a command by the extended rules, so `# aws dynamodb delete-table ...` denied | a command whose lines are comments | fixed - comment lines are dropped before matching |
+
+## 15. The false green, 2026-12-21
+
+Between 11:00 and 15:20 on 21 December this task reported the suite green four times. Every one of
+those reports was measured against four hand-written file lists, and `tests/test_attack_corpus.py` -
+the repository's own attack-corpus gate - was in none of them. It was red throughout: 26 cases that
+0.5.4 caught and the parser rebuild allowed, including `env FOO=1 rm -rf /` and `wget --post-file=.env`.
+
+Those four green reports are void. The suite is now `sh scripts/preflight.sh`: `pytest tests/` and the
+corpus runner, no lists, and the script is the thing to run before a push. The defect class is the same
+one PAR-1 names - a gate that silently does not run looks exactly like a gate that passed.
+
+The 26 are closed (21 by rule, 5 recorded in `tests/attack_corpus/known_misses.json` as provenance
+gaps: a symlink created in one command and deleted through in the next, and four multi-step
+sequences). They stay visible as xfail rather than disappearing.

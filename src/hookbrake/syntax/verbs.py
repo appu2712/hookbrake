@@ -12,6 +12,7 @@ An unknown flag on a known verb is not a wildcard: `rm --weird /etc/passwd` is s
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import re
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from .lexer import Word
@@ -114,6 +115,10 @@ class VerbCall:
         return any(f in self.flags for f in ("-f", "--force", "/q", "/f", "-Force", "-force"))
 
 
+_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_DURATION = re.compile(r"^\d+(?:\.\d+)?[smhd]?$")
+
+
 def _peel_wrappers(words: Sequence[Word]) -> Tuple[List[str], List[Word]]:
     """Strip the wrappers that only pass a command through, recording each one."""
     wrapped: List[str] = []
@@ -133,6 +138,15 @@ def _peel_wrappers(words: Sequence[Word]) -> Tuple[List[str], List[Word]]:
                 rest = rest[1:]
         if name in ("command", "exec") and rest and rest[0].value in ("-v", "-V"):
             break
+        if name == "env":
+            # `env FOO=1 rm -rf /`: the assignments are the wrapper's, and the command follows them.
+            # A prefix must never change what the command is.
+            while rest and _ASSIGNMENT.match(rest[0].value or rest[0].raw or ""):
+                rest = rest[1:]
+        elif name == "timeout":
+            # `timeout 5 rm -rf /`: the duration is timeout's own operand.
+            while rest and _DURATION.match(rest[0].value or rest[0].raw or ""):
+                rest = rest[1:]
     return wrapped, rest
 
 

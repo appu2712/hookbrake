@@ -8,8 +8,12 @@ Thanks for contributing! HookBrake intentionally stays **zero-dependency** (pure
 git clone https://github.com/appu2712/hookbrake.git
 cd hookbrake
 python -m pip install -e .
-python -m unittest discover -s tests -v
+sh scripts/preflight.sh          # the whole suite and both corpora, before every push
 ```
+
+`scripts/preflight.sh` is the gate. Run it instead of a list of test files: on 21 December a release
+was reported green four times over four hand-written file lists, and the attack-corpus gate was in
+none of them (see `docs/audit/DEFECTS.md` section 15).
 
 ## Guidelines
 1. Keep runtime dependencies empty (`dependencies = []` in `pyproject.toml`).

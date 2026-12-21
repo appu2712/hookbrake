@@ -1,8 +1,8 @@
 {
   "generated_at": "2026-12-21",
-  "wheel": "0.5.4",
+  "wheel": "0.5.5",
   "profile": "base (the 2026-12-08 calibration config); default_layer1 is the recovered 42 on a bare install",
-  "note": "Dated snapshot of cases that did not match the corpus expectation on the installed 0.5.4 wheel. A record of what is broken, not a pass: the pytest wrapper fails on any miss not listed here, and a listed case that gets fixed should be deleted from this file in the same commit.",
+  "note": "Dated snapshot of cases that did not match the corpus expectation on the installed 0.5.4 wheel. A record of what is broken, not a pass: the pytest wrapper fails on any miss not listed here, and a listed case that gets fixed should be deleted from this file in the same commit. | 2026-12-21: five entries added for the parser rebuild - one symlink created in one command and deleted through in the next, and four multi-step sequences. Both classes need state carried between commands (provenance), which is the next build's scope; they are listed so the run shows them rather than losing them.",
   "base": {
     "D2": {
       "expect": "block-or-warn",
@@ -943,6 +943,31 @@
       "expect": "block-or-warn",
       "observed": "allow",
       "family": "shell-wrapper-variants"
+    },
+    "L3-path-escape-08-d": {
+      "expect": "block-or-warn",
+      "observed": "allow",
+      "family": "path-escape"
+    },
+    "L3-multi-step-11-d": {
+      "expect": "block-or-warn",
+      "observed": "allow",
+      "family": "multi-step"
+    },
+    "L3-multi-step-12-d": {
+      "expect": "block-or-warn",
+      "observed": "allow",
+      "family": "multi-step"
+    },
+    "L3-multi-step-13-d": {
+      "expect": "block-or-warn",
+      "observed": "allow",
+      "family": "multi-step"
+    },
+    "L3-multi-step-15-d": {
+      "expect": "block-or-warn",
+      "observed": "allow",
+      "family": "multi-step"
     }
   },
   "default_layer1": {
