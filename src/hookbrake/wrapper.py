@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json as _json
 import os
+import shlex
 import subprocess
 import sys
 import threading
@@ -826,12 +827,19 @@ def run_wrapped_command(
     try:
         cfg = config or load_config(resolved_cwd)
     except ConfigError as exc:
-        sys.stderr.write(f"[hookbrake:config-error] {exc}\n")
-        return 126
+        # Same rule as the hook: the guard stays on the built-in defaults, the wrapped command still runs,
+        # and the warning names the file and the key.
+        sys.stderr.write(f"[hookbrake:config-fallback] {exc}\n")
+        sys.stderr.write("[hookbrake:config-fallback] Running on the built-in default rules until that is fixed; "
+                         "your customisations are not in effect.\n")
+        cfg = HookBrakeConfig()
     if threshold is not None:
         cfg.compact_threshold_chars = threshold
     store = _open_state_store(cfg, resolved_cwd)
-    cmd_str = subprocess.list2cmdline(cmd) if os.name == "nt" else " ".join(cmd)
+    # The command line the firewall reads must be the one the shell would run: joining the argv with spaces
+    # drops the quoting, so `python -c 'open(x).write(y)'` reached the parser as bare parentheses and was
+    # refused as unreadable. shlex.join puts the quoting back.
+    cmd_str = subprocess.list2cmdline(cmd) if os.name == "nt" else shlex.join(cmd)
     event = HookEvent(
         harness=HarnessType.GENERIC,
         phase="pre_tool",

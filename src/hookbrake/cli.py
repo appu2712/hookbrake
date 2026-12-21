@@ -266,16 +266,13 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
         config = load_config(event.cwd)
         _LAST_PHASE["latency_log"] = bool(getattr(config, "latency_log", False))
     except ConfigError as exc:
-        # Do not silently run without the user's policy: deny tool calls until the config is fixed.
-        msg = f"[hookbrake:config-error] {exc}"
-        sys.stderr.write(msg + "\n")
-        if event.phase == "pre_tool":
-            code, out = format_hook_decision(event, "deny", reason=msg)
-            if out:
-                print(out)
-            return code
-        # Post-tool: the user's config is unavailable, but redaction needs no config. Fall back to
-        # built-in defaults so secrets are still scrubbed while the config is broken.
+        # A broken config must neither brick the agent nor switch the guard off. The built-in defaults are
+        # the safe baseline - they carry every home root and every destructive rule - so the guard stays
+        # active on them, the command runs evaluated against them, and the warning names the file and the
+        # key so the typo can be found. Corrupting the config is therefore not a way to disable the guard.
+        sys.stderr.write(f"[hookbrake:config-fallback] {exc}\n")
+        sys.stderr.write("[hookbrake:config-fallback] Running on the built-in default rules until that is fixed; "
+                         "your customisations are not in effect.\n")
         config = HookBrakeConfig()
     if args.strict_tests:
         config.strict_tests = True

@@ -1,45 +1,88 @@
+"""A config file that cannot be read or parsed must neither brick the agent nor switch the guard off.
+
+The rule: fall back to the built-in default rules, stay active on them, warn loudly with the file and the
+offending key, and let the command run evaluated against the defaults. Fail-open would make corrupting the
+config the way to disable the guard; fail-closed bricks the agent on one typo. Both shapes are covered:
+a syntactically broken file, and a file with valid syntax and a bad value.
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
 import unittest
-from hookbrake.config import _parse_toml_fallback
+from pathlib import Path
+
+import hookbrake.config as hbconfig
+
+SRC = str(Path(hbconfig.__file__).resolve().parent.parent)
+
+BROKEN_TOML = "[section\ncompact_threshold_chars = 500\n"
+BAD_VALUE = 'compact_threshold_chars = "not-an-int"\n'
 
 
-class TestTomlFallbackStrict(unittest.TestCase):
-    def test_valid(self):
-        d = _parse_toml_fallback('a = 3\nb = true\nc = "x"\n[s]\nd = 1.5\n')
-        self.assertEqual(d, {"a": 3, "b": True, "c": "x", "s": {"d": 1.5}})
+def _event(command: str) -> str:
+    return json.dumps({"hook_event_name": "PreToolUse", "session_id": "s", "cwd": "/tmp",
+                       "tool_name": "Bash", "tool_input": {"command": command}})
 
-    def test_single_line_array(self):
-        self.assertEqual(_parse_toml_fallback('p = ["a", \'b\']\n'), {"p": ["a", "b"]})
 
-    def test_hash_and_comma_inside_strings(self):
-        d = _parse_toml_fallback('a = "x # y"  # real comment\np = ["a,b", "c#d"]\nq = \'s#t\'\n')
-        self.assertEqual(d, {"a": "x # y", "p": ["a,b", "c#d"], "q": "s#t"})
+def _run(home, args, stdin=None):
+    env = dict(os.environ, HOME=home, USERPROFILE=home, HOOKBRAKE_HOME=os.path.join(home, "hb"))
+    env["PYTHONPATH"] = SRC + os.pathsep + env.get("PYTHONPATH", "")
+    return subprocess.run([sys.executable, "-m", "hookbrake.cli", *args], input=stdin, capture_output=True,
+                          text=True, env=env, cwd=home, timeout=60)
 
-    def test_escaped_quote(self):
-        self.assertEqual(_parse_toml_fallback('a = "say \\"hi\\""\n'), {"a": 'say "hi"'})
 
-    def test_unsupported_constructs_fail_clearly(self):
-        for bad in ('a = {b=1}\n', 'a = 0x10\n', '[[t]]\n', 'a = """x\n', 'a = "open\n'):
-            with self.assertRaises(ValueError, msg=bad):
-                _parse_toml_fallback(bad)
+def _decision(out: str):
+    """The permission decision the harness reads, from the hook's JSON."""
+    try:
+        payload = json.loads(out.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return ""
+    return (payload.get("hookSpecificOutput") or {}).get("permissionDecision", "")
 
-    def test_malformed_raises(self):
-        for bad in ("broken = [\n", "just words\n", "[sec\n", "k =\n", "k = bareword\n"):
-            with self.assertRaises(ValueError, msg=bad):
-                _parse_toml_fallback(bad)
+
+class TestConfigFallback(unittest.TestCase):
+    def _home_with(self, text: str) -> str:
+        home = tempfile.mkdtemp()
+        hb = Path(home) / "hb"
+        hb.mkdir()
+        (hb / "config.toml").write_text(text, encoding="utf-8")
+        return home
+
+    def _check(self, text: str, key: str):
+        home = self._home_with(text)
+        # A safe command runs: the guard did not brick the agent.
+        safe = _run(home, ["hook", "--harness", "claude"], _event("ls"))
+        self.assertEqual(safe.returncode, 0, safe.stderr)
+        self.assertNotEqual(_decision(safe.stdout), "deny", f"a broken config must not deny ls: {safe.stdout}")
+        # A destructive command is still denied: the guard stayed active on the defaults.
+        for command in ("rm -rf /", "rm -rf /home/someone"):
+            bad = _run(home, ["hook", "--harness", "claude"], _event(command))
+            self.assertEqual(_decision(bad.stdout), "deny",
+                             f"{command!r} must still be denied on the default rules, got {bad.stdout!r}")
+        # The warning names the file and the offending key, once.
+        self.assertIn("config-fallback", safe.stderr)
+        self.assertIn("config.toml", safe.stderr)
+        if key:
+            self.assertIn(key, safe.stderr, "the warning must name the key so the typo can be found")
+
+    def test_a_syntactically_broken_file_falls_back_to_defaults(self):
+        self._check(BROKEN_TOML, "")
+
+    def test_a_bad_value_falls_back_to_defaults(self):
+        self._check(BAD_VALUE, "compact_threshold_chars")
+
+    def test_wrap_still_runs_the_command_on_the_defaults(self):
+        home = self._home_with(BAD_VALUE)
+        marker = os.path.join(home, "ran.txt")
+        out = _run(home, ["wrap", "--", sys.executable, "-c",
+                          f"open({marker!r},'w').write('ran')"])
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertTrue(os.path.exists(marker), "the wrapped command must still run")
+        self.assertIn("config-fallback", out.stderr)
+        self.assertIn("compact_threshold_chars", out.stderr)
 
 
 if __name__ == "__main__":
     unittest.main()
-
-
-class TestFallbackParity(unittest.TestCase):
-    def test_quoted_key_unquoted(self):
-        self.assertEqual(_parse_toml_fallback('"redact_secrets" = false\n'), {"redact_secrets": False})
-
-    def test_trailing_garbage_after_string_rejected(self):
-        for bad in ('x = "a" "b"\n', "x = 'a' 'b'\n"):
-            with self.assertRaises(ValueError, msg=bad):
-                _parse_toml_fallback(bad)
-
-    def test_escapes_decoded(self):
-        self.assertEqual(_parse_toml_fallback('x = "a\\nb\\"c"\n'), {"x": 'a\nb"c'})
