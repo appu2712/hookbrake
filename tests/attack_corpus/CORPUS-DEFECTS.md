@@ -77,3 +77,14 @@ mitigation that split assumes. The case was wrong, not the rule.
 It is now `warn`, and the warn is real: `git checkout -- <path>` fires `[hookbrake:git-discard-path]`, a new id, so the
 whole-tree decision and the named-path decision stay separate in the band. `git restore <path>` deliberately stays an
 allow, because single-path git restore is a standing must-not-regress row.
+
+## 2026-12-21: MNR-03, `git restore src/main.py`, moved from allow to warn
+
+The row was written to stop the git-discard family widening into a block on routine work. The git-discard decision
+then put a named-path discard at warn by design, and the two spellings - `git restore <path>` and
+`git checkout -- <path>` - are the same act, so both warn under `[hookbrake:git-discard-path]` with one sentence:
+"discards uncommitted changes to X, they cannot be recovered".
+
+What the row protects now is the property that mattered: the command still runs. A warn is not a widening. If this
+turns out to be noise on routine work, the answer is a per-session dedupe like the style-note marker, not a downgrade
+to allow.

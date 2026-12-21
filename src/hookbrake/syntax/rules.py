@@ -1498,6 +1498,22 @@ def _check_find_delete(command: Command, cwd: str, variables, protected) -> Opti
     if hit:
         return Finding("delete-protected", DENY,
                        f"find deletes inside a protected path ({resolved.path} matches {hit})")
+    # `find . -maxdepth 1 -type d -exec rm -rf {} +` deletes every directory under the root: the root is the
+    # project, and -maxdepth and -type narrow nothing. A name or path predicate is what makes a find a cleanup
+    # (`find . -name '*.pyc' -delete`), so without one the delete is the tree.
+    words_all = [w.raw or w.value or "" for w in command.words]
+    narrowing = {"-name", "-iname", "-path", "-ipath", "-regex", "-iregex", "-lname", "-ilname",
+                 "-newer", "-mtime", "-mmin", "-size", "-user", "-group", "-perm", "-samefile"}
+    if not any(w in narrowing for w in words_all):
+        tree = (resolved.path or "").rstrip("/")
+        cwd_root = (cwd or "").rstrip("/")
+        home_root = canonical("~", cwd, resolve_links=False).rstrip("/") or "/"
+        in_tree = bool(tree) and bool(cwd_root) and (tree == cwd_root or tree.startswith(cwd_root + "/"))
+        in_home = bool(tree) and (tree == home_root or tree.startswith(home_root + "/"))
+        if in_tree or in_home:
+            return Finding("find-delete-unbounded", DENY,
+                           f"find deletes every match under {tree or '.'} with no name or path predicate, so it "
+                           f"removes the tree itself rather than a selection from it")
     return None
 
 
@@ -2574,9 +2590,16 @@ def _check_git_discard(command: Command) -> Optional[Finding]:
     # A named path is routine work, so it warns instead of denying: the command runs, and the user is told the
     # uncommitted changes to that file are gone. A new id, because the whole-tree rule and this one are different
     # decisions and a single id would make the warn band unreadable.
-    # `git restore <path>` stays an allow: the single-path git restore is a standing must-not-regress row, and a
-    # rule that warns on routine work is the false alarm the row exists to catch.
+    # Both spellings of a named-path discard warn: `git restore <path>` and `git checkout -- <path>` are the same
+    # act, and the must-not-regress row for single-path restore was written to catch a rule widening into a block.
+    # A warn is not a widening; what the row now protects is that the command still runs.
     named = [v for v in values if v not in ("--", "-q", "--quiet") and not v.startswith("-")]
+    if sub == "restore" and named and named[-1].rstrip("/") not in (".", "./"):
+        worktree = any(v in ("--worktree", "-W") for v in values)
+        staged_only = any(v in ("--staged", "-S") for v in values) and not worktree
+        if not staged_only:
+            return Finding("git-discard-path", WARN,
+                           f"discards uncommitted changes to {named[-1]}, they cannot be recovered")
     if sub == "checkout" and "--" in values and named and named[-1].rstrip("/") not in (".", "./"):
         return Finding("git-discard-path", WARN,
                        f"git checkout -- {named[-1]} overwrites that file's uncommitted changes with no way back")

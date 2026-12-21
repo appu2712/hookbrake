@@ -391,3 +391,21 @@ at step one and continues quietly therefore read as an allow, which is why `expo
 ~/.bashrc` looked like a regression (the append blocks; the second step does not) and why the
 hooksPath and pager sequences read as allows. A sequence is now scored on every step and reports the
 step that fired. Nine cases moved from xfail to pass on that fix alone.
+
+## A class: the resolver returns nothing, and the caller reads nothing as nothing to judge
+
+Three instances in one night, which makes it a pattern rather than bad luck. The shape is always the same: a
+resolver is handed an input it does not recognise, returns an empty result instead of saying so, and the rule above
+it treats the empty result as "this command does nothing of the kind" rather than "I did not understand this input".
+
+1. The `rm` terminator. `rm -rf .` under a `cd` earlier in the pipeline resolved to nothing and allowed.
+2. A bare relative name. `_write_targets` drops `CLAUDE.md` because path resolution decides a bare name is not a
+   path, so `echo rule | tee -a CLAUDE.md` and `sed -i s/x/y/ package.json` produced an empty list and no rule ran.
+   Found by row 70; fixed with `_written_names`, which returns resolved paths and as-written names together.
+3. The heredoc body. `python - <<'PY'` handed the interpreter its script on stdin, which is not an operand, so the
+   whole interpreter family judged an empty script.
+
+The fix in each case was to make the resolver return the thing it could see. The sweep that survives past tonight:
+every call site that reads an empty list, an empty string or a `None` from a resolver as a negative finding, and
+asks whether an unparsed input could also have produced it. The corpus catches these when a case happens to use the
+unrecognised spelling; code review does not, because the empty result looks exactly like a clean answer.
