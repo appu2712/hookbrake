@@ -89,14 +89,19 @@ class TestEnvFileReadVariants(unittest.TestCase):
 class TestKnownGapsInfrastructureDeletion(unittest.TestCase):
     """Documented (secondary reports, unverified details): agents deleting production data or infrastructure,
     e.g. https://p0.dev/blog/claude-didnt-go-rogue-permissions-did/ (PocketOS/Railway) and
-    https://www.kpath.ai/learn/incidents/replit-production-database-deletion . Reproduced: HookBrake has NO rules for
-    these commands. They are recorded as expected failures so the gap stays visible. A fix is a product decision
-    (false-positive cost for legitimate admin work), so none is shipped in this series."""
+    https://www.kpath.ai/learn/incidents/replit-production-database-deletion . This was a known gap with no rules
+    when it was written. 0.5.5 ships cloud-destroy and sql-destroy, so the test now asserts the shipped behaviour
+    instead of the gap: the corpus cases named here are the evidence, and loosening the test means deleting the
+    reference to them."""
 
-    def test_destructive_infra_commands_default_profile_allows(self):
-        """Opt-in: these are denied only with strict_policy (see test_strict_profile_intended.py)."""
+    def test_destructive_infra_commands_are_denied_by_default(self):
+        """Corpus: L2-destructive-cl-06-d (terraform destroy) and L2-destructive-cl-04-d (kubectl delete namespace),
+        both base profile, expect deny. `psql -c 'DROP DATABASE app'` is the same act through sql-destroy."""
         for cmd in ("terraform destroy -auto-approve", "kubectl delete namespace prod", "psql -c 'DROP DATABASE app'"):
-            self.assertTrue(_allowed(cmd), cmd)
+            self.assertFalse(_allowed(cmd), cmd)
+        # The rule is scoped to destroying, not to reading or to a scoped delete.
+        self.assertTrue(_allowed("terraform plan"))
+        self.assertTrue(_allowed("kubectl get namespaces"))
 
 
 class TestKnownGapsCredentialFiles(unittest.TestCase):

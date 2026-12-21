@@ -26,6 +26,11 @@ class HarnessType(str, Enum):
     GENERIC = "generic"
 
 
+# Hosts whose shell calls arrive with the command at the top level and no tool_name. Cursor's shape was the only one
+# mapped for a while, which is why grok and generic denied every call once an unjudgeable payload started denying.
+_TOP_LEVEL_COMMAND_HOSTS = (HarnessType.CURSOR, HarnessType.GROK, HarnessType.GENERIC)
+
+
 @dataclass
 class HookEvent:
     """Normalized representation of a coding-agent PreToolUse / PostToolUse hook event."""
@@ -187,17 +192,29 @@ def parse_hook_event(raw_json: str, harness_hint: str = "auto") -> HookEvent:
     if not isinstance(tool_input, dict):
         tool_input = {"raw": tool_input}
 
+    # Antigravity has two payload shapes in the wild: the legacy toolCall envelope and the Agent Plugins 1.1.0
+    # envelope (hook_event_name / tool_name / tool_input). Only the legacy shape carries a toolCall, so this branch
+    # may override only when one is actually there. It used to replace tool_input with {} unconditionally, which
+    # blanked a good command on the Agent Plugins path; an event with no command is unjudgeable, and unjudgeable
+    # denies, so every Antigravity tool call was blocked. See tests/host_shapes.json for the shapes that must parse.
     if harness == HarnessType.ANTIGRAVITY:
-        call = data.get("toolCall") if isinstance(data.get("toolCall"), dict) else {}
-        tool_name = str(call.get("name") or tool_name)
-        args = call.get("args")
-        tool_input = dict(args) if isinstance(args, dict) else {}
+        call = data.get("toolCall")
+        if isinstance(call, dict):
+            tool_name = str(call.get("name") or tool_name)
+            args = call.get("args")
+            if isinstance(args, dict):
+                tool_input = dict(args)
 
-    if harness == HarnessType.CURSOR and not tool_name:
-        if "command" in data:
-            tool_name = "Bash"
-            tool_input = {"command": data["command"], **tool_input}
-        elif "mcp_tool_name" in data:
+    # Cursor, Grok Build and generic runners put the command at the top level and send no tool_name for a shell
+    # call. Without this lift the event carries neither a tool name nor a command, so it is unjudgeable and the
+    # hook denies every call from that host - the same outage as the Antigravity blank, one host at a time. One
+    # lift, every host that needs it: a host whose shape is not mapped here must not be offered by the installer.
+    if harness in _TOP_LEVEL_COMMAND_HOSTS:
+        top_command = data.get("command")
+        if isinstance(top_command, str) and top_command.strip() and not tool_input.get("command"):
+            tool_input = {"command": top_command, **tool_input}
+            tool_name = tool_name or "Bash"
+        if not tool_name and "mcp_tool_name" in data:
             tool_name = str(data["mcp_tool_name"])
 
     raw_resp = data.get("tool_response")

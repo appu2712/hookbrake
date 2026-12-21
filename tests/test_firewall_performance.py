@@ -77,14 +77,25 @@ class TestRepeatedTokenTiming(unittest.TestCase):
     PREFIXES = ["rm ", "sudo rm ", "git restore ", "git clean ", "git -C x restore ", "env | grep ", "mysql ", "curl ", "git push "]
 
     def test_repeated_tokens_stay_fast(self):
+        """Scaling, not wall clock: 50x the tokens may cost about 50x the time, not more.
+
+        This used to assert an absolute budget on each of 648 sequential checks. That measures the machine's load,
+        not the code's scaling: every case passes alone and one of them trips under a parallel test runner, and the
+        fix of raising the number would hide the next real blowup instead of catching it. Each token is now compared
+        against itself at 1/50th the size, measured in the same process a few lines apart, so machine speed and load
+        cancel out. Linear matching lands near 50x; superlinear matching runs away from it. The 4x headroom over the
+        linear expectation, plus a 50ms floor, is what a loaded box needs to not fail a correct implementation.
+        """
         for strict in (False, True):
             for pre in self.PREFIXES:
                 for tok in self.TOKENS:
-                    for n in (40, 200, 2000):
-                        cmd = (pre + (tok + " ") * n + "x")[: MAX_CHECKED_COMMAND_CHARS - 1]
-                        _, secs = run(cmd, strict_policy=strict)
-                        self.assertLess(secs, budget(),
-                                        f"{pre!r} {tok!r} x{n} strict={strict} took {secs:.2f}s")
+                    small = (pre + (tok + " ") * 40 + "x")[: MAX_CHECKED_COMMAND_CHARS - 1]
+                    large = (pre + (tok + " ") * 2000 + "x")[: MAX_CHECKED_COMMAND_CHARS - 1]
+                    _, t_small = run(small, strict_policy=strict)
+                    _, t_large = run(large, strict_policy=strict)
+                    self.assertLess(t_large, 200 * t_small + 0.05,
+                                    f"{pre!r} {tok!r} strict={strict}: 2000 tokens took {t_large:.3f}s against "
+                                    f"{t_small:.3f}s for 40 tokens - worse than linear")
 
     def test_rm_flags_still_detected(self):
         for c in ["rm -rf /", "rm -fr /", "rm -r -f /", "rm -Rf ~", "rm --recursive --force /", "rm -rfv /;ls", "rm -rf -rf -rf /"]:

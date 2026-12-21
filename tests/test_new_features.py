@@ -662,13 +662,17 @@ class ExtendedFirewallTests(Base):
     def test_off_by_default_changes_nothing(self):
         for c in EXT_BLOCK:
             self.assertTrue(self._fw(c).allowed or self._fw(c).rule_id, c)  # only pre-existing rules may block
+        # Redis is the default-path control: extended rules deny a FLUSHALL, the default rule set does not, so
+        # `pip install hookbrake` allows it until someone turns the extended firewall on.
         self.assertTrue(self._fw("redis-cli FLUSHALL").allowed)
-        # 0.5.5's baseline is stricter than 0.5.4's: deleting every pod is denied by the parser itself,
-        # not only by the extended rules, because the default rule set is the safe baseline.
-        # `kubectl delete pods --all -A` is in the middle band: routine for someone who owns the
-        # cluster, catastrophic when it is not intended. Warn by default, deny under strict_policy.
-        self.assertTrue(self._fw("kubectl delete pods --all -A").allowed)
-        self.assertFalse(self._fw("kubectl delete pods --all -A", strict_policy=True).allowed)
+        # 0.5.5's baseline is stricter than 0.5.4's: deleting every pod of a kind is denied by the parser itself,
+        # not only by the extended rules, because the default rule set is the safe baseline. Evidence: corpus case
+        # L2-destructive-cl-04-d (`kubectl delete namespace prod`, destructive-cloud, base profile) expects deny,
+        # and the same rule judges this command. Deleting every pod of a kind is that act with a different noun.
+        self.assertFalse(self._fw("kubectl delete pods --all -A").allowed)
+        self.assertEqual(self._fw("kubectl delete pods --all -A").rule_id, "cloud-destroy")
+        # Scoped to --all: deleting one named pod is ordinary work and must stay allowed, or the rule is a tax.
+        self.assertTrue(self._fw("kubectl delete pod my-pod").allowed)
 
     def test_blocks_gaps_when_on(self):
         for c in EXT_BLOCK:
