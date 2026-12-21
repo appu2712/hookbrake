@@ -75,8 +75,17 @@ class Symbol:
 
 
 def index_path(root: Path) -> Path:
-    """The index for a repository lives outside the tree, in the HookBrake home, keyed by the tree's identity."""
-    base = Path(os.environ.get("HOOKBRAKE_HOME") or (Path.home() / ".hookbrake"))
+    """The index for a repository lives outside the tree, in the HookBrake home, keyed by the tree's identity.
+
+    The base comes from the config, not from an expression of its own. It used to be
+    `HOOKBRAKE_HOME or Path.home()/".hookbrake"`, which disagreed with config._default_home() on a fresh install:
+    building an index created ~/.hookbrake, and _default_home()'s "an existing install keeps its history" test then
+    saw a directory that had not existed a moment earlier and moved the whole install into it - orphaning the config,
+    action log, state.db and artifacts, and silently reverting the user's settings.
+    """
+    from .config import _default_home
+
+    base = Path(_default_home())
     digest = hashlib.sha256(str(Path(root).resolve()).encode()).hexdigest()[:16]
     return base / f"repo-index-{digest}.sqlite3"
 

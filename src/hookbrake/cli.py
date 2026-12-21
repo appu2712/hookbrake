@@ -272,6 +272,35 @@ _UNMAPPED_REASON = (
 # One warning per session, not per call: a warning on every call is a warning nobody reads, and the call runs
 # either way. The marker lives in the config home, next to the state the rest of the hook keeps.
 _UNMAPPED_FILE = "unmapped-payloads.json"
+# The deny message tells the user to run `hookbrake doctor`. The action log is off by default, so a row that reads it
+# reports "none" on every default install - dead in the one moment it is needed. This file is always written, holds no
+# command text, and is what doctor reads.
+_BLOCKED_FILE = "blocked-unreadable.json"
+
+
+def blocked_unreadable_hosts(home) -> dict:
+    """{host: {"n": count, "last": iso}} for payloads this build could not read. Never any command content."""
+    try:
+        data = json.loads((Path(home) / _BLOCKED_FILE).read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:  # noqa: BLE001 - no record means nothing has been blocked
+        return {}
+
+
+def _record_blocked(host: str) -> None:
+    home = _default_home()
+    seen = blocked_unreadable_hosts(home)
+    entry = seen.get(host) if isinstance(seen.get(host), dict) else {}
+    seen[host] = {"n": int(entry.get("n") or 0) + 1,
+                  "last": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    try:
+        home.mkdir(parents=True, exist_ok=True)
+        tmp = home / (_BLOCKED_FILE + ".tmp")
+        tmp.write_text(json.dumps(seen), encoding="utf-8")
+        tmp.replace(home / _BLOCKED_FILE)
+    except Exception:  # noqa: BLE001 - recording must never change the verdict
+        pass
+
 _UNMAPPED_KEEP = 200
 _UNMAPPED_REISSUE_EVERY = 50
 
@@ -395,6 +424,8 @@ def _unreadable_payload(args: argparse.Namespace, raw: str) -> int:
         shape = ""
     reason = _UNREADABLE_REASON.format(host=host, shape=shape)
     _LAST_PHASE.update(decision="blocked-unreadable-payload", rule="unreadable-payload", phase="pre_tool")
+    # Always recorded, whatever the action log setting says: doctor's row and the deny message both point here.
+    _record_blocked(host)
     # Its own event, not an ordinary deny: `hookbrake log` and `hookbrake doctor` both read this decision.
     try:
         from . import actionlog

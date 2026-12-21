@@ -46,21 +46,25 @@ def run_doctor(home: Path, config: HookBrakeConfig) -> List[Dict[str, str]]:
     rows.append({"check": "antigravity hook", "status": "project-level", "detail": "written per project by `hookbrake install --antigravity` (.agents/hooks.json); run it in the project you want guarded"})
     # The fail-closed state, reported specifically so the one command in the deny message actually explains it.
     try:
-        from . import actionlog
+        from .cli import blocked_unreadable_hosts
 
-        rows_raw = actionlog.export_rows(state_home)
-        blocked = [r for r in rows_raw if str(r.get("decision")) == "blocked-unreadable-payload"]
+        # The always-on record, written whatever the action log setting is. Reading the action log alone made this row
+        # report "none" on every default install, which is the worst place for an empty answer: the deny message tells
+        # the user to run doctor for exactly this.
+        blocked = blocked_unreadable_hosts(state_home)
         if blocked:
-            hosts = sorted({str(r.get("summary", "")).split("from ")[-1].split(" (")[0] for r in blocked})
-            rows.append({"check": "unreadable hook payload", "status": f"{len(blocked)} blocked",
-                         "detail": ("HookBrake could not read the hook payload from " + ", ".join(hosts) +
-                                    " and denied those calls. This usually means the host changed its payload shape. "
-                                    "Update HookBrake, or run `hookbrake disable --host <name>` to switch the guard "
-                                    "off for that host until this is fixed.")})
+            total = sum(int(v.get("n") or 0) for v in blocked.values() if isinstance(v, dict))
+            last = max((str(v.get("last") or "") for v in blocked.values() if isinstance(v, dict)), default="")
+            rows.append({"check": "unreadable hook payload", "status": f"{total} blocked",
+                         "detail": ("HookBrake could not read the hook payload from " + ", ".join(sorted(blocked)) +
+                                    f" and denied those calls (last: {last}). This usually means the host changed its "
+                                    "payload shape. Update HookBrake, or run `hookbrake disable --host <name>` to "
+                                    "switch the guard off for that host until this is fixed.")})
         else:
-            rows.append({"check": "unreadable hook payload", "status": "none", "detail": "no payload has failed to parse since the log began"})
+            rows.append({"check": "unreadable hook payload", "status": "none",
+                         "detail": "no payload has failed to parse since HookBrake started recording them"})
     except Exception as exc:  # noqa: BLE001 - doctor reports, it never fails
-        rows.append({"check": "unreadable hook payload", "status": "unknown", "detail": f"could not read the action log: {exc.__class__.__name__}"})
+        rows.append({"check": "unreadable hook payload", "status": "unknown", "detail": f"could not read the blocked-payload record: {exc.__class__.__name__}"})
     # The other half of the fail-closed story: a host whose payload this build cannot read is not guarding
     # anything. A user runs doctor precisely when something feels wrong, so this line has to be here even when
     # nothing was denied - an unmapped host never denies, it just stops protecting.

@@ -65,8 +65,10 @@ def _default_home() -> Path:
     if env_home:
         return Path(env_home)
     legacy = Path.home() / ".hookbrake"
-    if legacy.exists():
-        # an existing install keeps its config and history where they already are
+    # An existing install keeps its config and history where they already are - but only a real one. A bare
+    # `exists()` meant anything that ever created the directory captured the install for good: a stray mkdir, a
+    # half-finished install, or a component that computed this path differently (repoindex did exactly that).
+    if (legacy / "config.toml").exists() or (legacy / "state.db").exists():
         return legacy
     return _state_home()
 

@@ -21,7 +21,10 @@ class TestStateLocation(unittest.TestCase):
     def _home(self, legacy=False):
         home = tempfile.mkdtemp(prefix="hbhome-")
         if legacy:
+            # A real install, not just a directory: an empty ~/.hookbrake is not evidence of one and must not
+            # capture the state directory (see tests/test_state_home_identity.py).
             Path(home, ".hookbrake").mkdir()
+            Path(home, ".hookbrake", "state.db").write_text("", encoding="utf-8")
         return home
 
     def test_state_is_not_inside_the_home_directory(self):
