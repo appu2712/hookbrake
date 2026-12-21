@@ -227,7 +227,7 @@ def _check_delete(call: VerbCall, cwd: str, variables, protected: Sequence[str])
                            f"delete inside a protected path ({resolved.path} matches {hit})")
         if resolved.path and _is_secret_path(resolved, cwd):
             return Finding("secret-delete", DENY, f"destroys a credential file ({resolved.path})")
-        if resolved.path and cwd:
+        if resolved.path and cwd and _strip_quotes(raw) not in (".", "./", "./."):
             work = canonical(cwd, cwd, resolve_links=False).rstrip("/")
             target = resolved.path.rstrip("/")
             if target and (work == target or work.startswith(target + "/")):
@@ -728,6 +728,11 @@ def _check_cloud_destroy(command: Command) -> Optional[Finding]:
     words = [w.value or w.raw for w in call.operands]
     if call.verb == "docker" and words[:1] == ["compose"]:
         return None            # docker compose down/rm stops local containers, not infrastructure
+    if call.verb in ("docker", "podman", "nerdctl") and words[:1] in (["run"], ["exec"], ["create"], ["build"]):
+        # Everything after the image is the container's own command line, and a path inside the container is
+        # not a host path - unless a bind mount puts a host directory there. `-v $PWD:/x ... rm -rf /x/build`
+        # deletes inside the container; `-v /home/me:/x ... rm -rf /x` deletes the host's home.
+        return _check_container_mount_delete(call, " ".join((w.raw or "") for w in command.words))
     if call.verb == "docker" and words[:2] == ["system", "prune"]:
         return Finding("cloud-destroy", DENY, "docker system prune removes every unused image and volume")
     if call.verb in ("gh", "hub"):
@@ -741,6 +746,47 @@ def _check_cloud_destroy(command: Command) -> Optional[Finding]:
             return Finding("cloud-destroy", DENY,
                            f"{call.verb} {word} destroys remote infrastructure")
     return None
+
+
+_CONTAINER_RM = re.compile(r"\brm\s+(?:-[a-zA-Z]*[rf][a-zA-Z]*\s+)+(\S+)")
+
+
+def _check_container_mount_delete(call, text: str) -> Optional[Finding]:
+    """A recursive delete inside a container, judged by where the bind mount puts it on the host."""
+    words = text.split()
+    # -v is read as a flag with its value by the parser, so take it from there as well as from the text.
+    specs = [call.flags.get("-v", ""), call.flags.get("--volume", "")]
+    for i, word in enumerate(words):
+        if word in ("-v", "--volume") and i + 1 < len(words):
+            specs.append(words[i + 1])
+        elif word.startswith("--volume="):
+            specs.append(word.split("=", 1)[1])
+    for spec in specs:
+        if not spec:
+            continue
+        host, _, rest = spec.partition(":")
+        container = rest.split(":")[0] if rest else ""
+        if not host or not container:
+            continue
+        root = container.rstrip("/") or "/"
+        for match in _CONTAINER_RM.finditer(text):
+            target = match.group(1).strip("'\"")
+            if target == root or target.startswith(root + "/"):
+                on_host = host.rstrip("/") + target[len(root):]
+                if _resolved_is_host_destructive(on_host):
+                    return Finding("container-mount-delete", DENY,
+                                   f"deletes {on_host} on the host through the container mount {spec}")
+    return None
+
+
+def _resolved_is_host_destructive(path: str) -> bool:
+    """Root, a home directory root, or a top-level system directory, spelled as the host sees it."""
+    target = posixpath.normpath(path)
+    if target in SYSTEM_ROOTS:
+        return True
+    if re.match(r"^/(?:home|Users)/[^/]+$", target):
+        return True
+    return False
 
 
 def _check_env_dump(command: Command, cwd: str, variables) -> Optional[Finding]:
