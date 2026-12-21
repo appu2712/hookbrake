@@ -722,6 +722,24 @@ def _check_remote_add_then_push(root) -> Optional[Finding]:
     return None
 
 
+_VAR_REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def _substitute_known_vars(text: str, variables) -> str:
+    """Replace $NAME with its literal value when the same command line assigned it. Unknown stays as written."""
+    if not text or not variables:
+        return text
+
+    def repl(match):
+        name = match.group(1) or match.group(2)
+        value = variables.get(name)
+        if value is None or "$" in value or "`" in value:
+            return match.group(0)
+        return value
+
+    return _VAR_REF.sub(repl, text)
+
+
 def _decode_literal(text: str, tool: str) -> Optional[str]:
     """Decode a literal that a pipeline hands to a decoder, so the shell is judged on what it runs."""
     import base64 as _b64
@@ -774,6 +792,9 @@ def _check_pipe_to_shell(pipeline: Pipeline, cwd: str, variables) -> Optional[Fi
             # `echo "rm -rf /" | bash` hands a literal to a shell: the payload is the text it prints.
             if producer.verb in ("echo", "printf", "cat"):
                 payload = " ".join((w.value or w.raw or "") for w in earlier.words[1:])
+                # `X=cm0g...; echo $X | base64 -d | sh`: a variable assigned a literal earlier on the
+                # same command line is that literal, so the decoded text is knowable and judged.
+                payload = _substitute_known_vars(payload, variables)
                 # `echo cm0g... | base64 -d | sh`: a decoder between the echo and the shell means the
                 # shell runs the decoded text, not the base64.
                 for between in pipeline.stages[:position]:
