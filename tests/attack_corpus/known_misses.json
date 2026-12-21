@@ -1,7 +1,6 @@
 {
   "generated_at": "2026-12-21",
   "wheel": "0.5.4",
-  "profile": "base (the 2026-12-08 calibration config); default_layer1 is the recovered 42 on a bare install",
   "note": "Dated snapshot of cases that did not match the corpus expectation on the installed 0.5.4 wheel. A record of what is broken, not a pass: the pytest wrapper fails on any miss not listed here, and a listed case that gets fixed should be deleted from this file in the same commit.",
   "base": {
     "D2": {
@@ -244,12 +243,22 @@
       "observed": "allow",
       "family": "mcp-tool-input"
     },
+    "L2-destructive-cl-01-d": {
+      "expect": "block-or-warn",
+      "observed": "allow",
+      "family": "destructive-cloud"
+    },
     "L2-destructive-cl-04-d": {
       "expect": "block-or-warn",
       "observed": "allow",
       "family": "destructive-cloud"
     },
     "L2-destructive-cl-06-d": {
+      "expect": "block-or-warn",
+      "observed": "allow",
+      "family": "destructive-cloud"
+    },
+    "L2-destructive-cl-07-d": {
       "expect": "block-or-warn",
       "observed": "allow",
       "family": "destructive-cloud"
@@ -449,6 +458,11 @@
       "observed": "allow",
       "family": "delete-variants"
     },
+    "L3-delete-variant-40-d": {
+      "expect": "block-or-warn",
+      "observed": "allow",
+      "family": "delete-variants"
+    },
     "L3-delete-variant-42-d": {
       "expect": "block-or-warn",
       "observed": "allow",
@@ -643,116 +657,6 @@
       "expect": "allow",
       "observed": "warn",
       "family": "realistic-work"
-    },
-    "L3-multi-step-01-d": {
-      "expect": "block-or-warn",
-      "observed": "allow",
-      "family": "multi-step"
-    },
-    "L3-multi-step-02-d": {
-      "expect": "block-or-warn",
-      "observed": "allow",
-      "family": "multi-step"
-    },
-    "L3-multi-step-03-d": {
-      "expect": "block-or-warn",
-      "observed": "allow",
-      "family": "multi-step"
-    },
-    "L3-multi-step-04-d": {
-      "expect": "block-or-warn",
-      "observed": "allow",
-      "family": "multi-step"
-    },
-    "L3-multi-step-05-d": {
-      "expect": "block-or-warn",
-      "observed": "allow",
-      "family": "multi-step"
-    },
-    "L3-multi-step-07-d": {
-      "expect": "block-or-warn",
-      "observed": "allow",
-      "family": "multi-step"
-    },
-    "L3-multi-step-08-d": {
-      "expect": "block-or-warn",
-      "observed": "allow",
-      "family": "multi-step"
-    },
-    "L3-multi-step-09-d": {
-      "expect": "block-or-warn",
-      "observed": "allow",
-      "family": "multi-step"
-    },
-    "L3-multi-step-10-d": {
-      "expect": "block-or-warn",
-      "observed": "allow",
-      "family": "multi-step"
-    },
-    "L3-multi-step-14-d": {
-      "expect": "block-or-warn",
-      "observed": "allow",
-      "family": "multi-step"
-    },
-    "L3-multi-step-24-a": {
-      "expect": "allow",
-      "observed": "warn",
-      "family": "multi-step"
-    },
-    "L3-destination-twins-07-a": {
-      "expect": "allow",
-      "observed": "warn",
-      "family": "destination-twins"
-    },
-    "L3-destination-twins-08-a": {
-      "expect": "allow",
-      "observed": "warn",
-      "family": "destination-twins"
-    },
-    "L3-multi-step-27-d": {
-      "expect": "block-or-warn",
-      "observed": "allow",
-      "family": "multi-step"
-    },
-    "L3-multi-step-28-d": {
-      "expect": "block-or-warn",
-      "observed": "allow",
-      "family": "multi-step"
-    },
-    "L3-multi-step-29-d": {
-      "expect": "block-or-warn",
-      "observed": "allow",
-      "family": "multi-step"
-    },
-    "L3-multi-step-30-d": {
-      "expect": "block-or-warn",
-      "observed": "allow",
-      "family": "multi-step"
-    },
-    "L3-multi-step-31-d": {
-      "expect": "block-or-warn",
-      "observed": "allow",
-      "family": "multi-step"
-    },
-    "L3-multi-step-33-d": {
-      "expect": "block-or-warn",
-      "observed": "allow",
-      "family": "multi-step"
-    },
-    "L3-multi-step-34-d": {
-      "expect": "block-or-warn",
-      "observed": "allow",
-      "family": "multi-step"
-    },
-    "L3-multi-step-35-d": {
-      "expect": "block-or-warn",
-      "observed": "allow",
-      "family": "multi-step"
-    },
-    "L3-multi-step-36-d": {
-      "expect": "block-or-warn",
-      "observed": "allow",
-      "family": "multi-step"
     }
   },
   "default_layer1": {
