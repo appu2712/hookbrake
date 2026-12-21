@@ -31,23 +31,35 @@ def _hook(env: dict, payload: str) -> subprocess.CompletedProcess:
                           capture_output=True, text=True, timeout=120)
 
 
-@pytest.mark.parametrize("payload", [
-    '{"totally": "unrelated"}',
-    "not json at all",
-], ids=["unrelated", "not-json"])
-def test_an_event_the_hook_does_not_understand_is_denied_not_ignored(tmp_path, payload):
-    """CONTRACT CHANGE, 21 Dec, ordered by the user: fail closed on a payload we cannot read.
+def test_a_malformed_payload_is_denied_not_ignored(tmp_path):
+    """CONTRACT, 21 Dec: a payload that cannot be parsed denies.
 
-    This test used to assert a noop. Fail-open means the guard is silently absent - the user believes they are
-    protected and is not - so an unreadable payload now denies, and the reason names the cause, `hookbrake doctor`
-    and the escape (`hookbrake disable --host <name>`). What does not change: the hook must never fail the host
-    session with a traceback, and it must never invent a decision for an event it cannot read.
+    Fail-open means the guard is silently absent - the user believes they are protected and is not - so an
+    unparseable payload denies, and the reason names the cause, `hookbrake doctor` and the escape
+    (`hookbrake disable --host <name>`). What does not change: the hook must never fail the host session with a
+    traceback, and it must never invent a decision for an event it cannot read.
     """
-    out = _hook(_env(tmp_path), payload)
+    out = _hook(_env(tmp_path), "not json at all")
     assert "Traceback" not in out.stderr, "a traceback in a hook breaks the host's turn"
-    assert out.returncode == 2, f"an unreadable payload must deny ({out.stderr[:200]})"
+    assert out.returncode == 2, f"an unparseable payload must deny ({out.stderr[:200]})"
     assert "[hookbrake:unreadable-payload]" in (out.stdout + out.stderr)
     assert "hookbrake disable --host" in (out.stdout + out.stderr)
+
+
+def test_a_shape_we_do_not_map_warns_and_allows(tmp_path):
+    """CONTRACT, 21 Dec: a well-formed payload whose shape we do not map warns and allows.
+
+    The three-way split, and why this case is not a deny: a malformed payload is rare and could hide a command, so it
+    denies. A shape we do not recognise is systematic - every call from that host - and a blanket deny is an outage
+    that ends with the guard uninstalled, which loses everything. So it runs, unguarded, and says so: in the hook
+    output, once per session, and in `hookbrake doctor`.
+    """
+    out = _hook(_env(tmp_path), '{"totally": "unrelated"}')
+    assert "Traceback" not in out.stderr, "a traceback in a hook breaks the host's turn"
+    assert out.returncode == 0, f"an unmapped shape must not be an outage ({out.stderr[:200]})"
+    assert "[hookbrake:unmapped-payload]" in out.stdout
+    assert "unguarded" in out.stdout
+    assert "hookbrake doctor" in out.stdout
 
 
 @pytest.mark.parametrize("payload", ["", '{"hook_event_name": "PostToolUse"}'],

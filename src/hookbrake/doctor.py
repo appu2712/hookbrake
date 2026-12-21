@@ -53,6 +53,24 @@ def run_doctor(home: Path, config: HookBrakeConfig) -> List[Dict[str, str]]:
             rows.append({"check": "unreadable hook payload", "status": "none", "detail": "no payload has failed to parse since the log began"})
     except Exception as exc:  # noqa: BLE001 - doctor reports, it never fails
         rows.append({"check": "unreadable hook payload", "status": "unknown", "detail": f"could not read the action log: {exc.__class__.__name__}"})
+    # The other half of the fail-closed story: a host whose payload this build cannot read is not guarding
+    # anything. A user runs doctor precisely when something feels wrong, so this line has to be here even when
+    # nothing was denied - an unmapped host never denies, it just stops protecting.
+    try:
+        from .cli import unmapped_payload_hosts
+
+        unmapped = unmapped_payload_hosts(home)
+        if unmapped:
+            rows.append({"check": "installed but not judging", "status": ", ".join(sorted(unmapped)),
+                         "detail": ("HookBrake cannot read this host's hook payload shape, so its calls run "
+                                    "unguarded and the warning is printed once per session. Update HookBrake, or run "
+                                    "`hookbrake disable --host <name>` to stop installing a guard that is not there.")})
+        else:
+            rows.append({"check": "installed but not judging", "status": "none",
+                         "detail": "every host that has sent a payload has sent one this build can read"})
+    except Exception as exc:  # noqa: BLE001 - doctor reports, it never fails
+        rows.append({"check": "installed but not judging", "status": "unknown",
+                     "detail": f"could not read the unmapped-payload record: {exc.__class__.__name__}"})
     if getattr(config, "disabled_hosts", None):
         rows.append({"check": "guard disabled for", "status": "OFF", "detail": ", ".join(config.disabled_hosts) + " (re-enable with `hookbrake enable --host <name>`)"})
     rows.append({"check": "strict_policy", "status": "on" if config.strict_policy else "off", "detail": "extra deny rules and generic secret redaction"})

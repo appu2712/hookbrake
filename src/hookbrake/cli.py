@@ -9,6 +9,7 @@ import re
 import sqlite3
 import stat
 import sys
+import time
 from pathlib import Path
 from .localquery import OPERATIONS as _LQ_OPERATIONS
 from typing import List, Optional
@@ -210,7 +211,9 @@ def _fail_closed(args: argparse.Namespace, raw: str, exc: BaseException) -> int:
     return 0
 
 
-HOST_NAMES = ("claude", "codex", "gemini", "cursor", "antigravity", "generic")
+# Every host the installer writes a --harness flag for. It must agree with HarnessType: a host missing here cannot
+# be disabled with `hookbrake disable --host`, which is the escape the deny message tells the user to run.
+HOST_NAMES = tuple(h.value for h in HarnessType)
 
 _UNREADABLE_REASON = (
     "[hookbrake:unreadable-payload] HookBrake could not read the {host} hook payload{shape}, so it blocked this "
@@ -252,6 +255,114 @@ def _judgeable(event) -> bool:
         if not isinstance(command, str) or not command.strip():
             return False
     return True
+
+
+def _names_a_shell_tool(event) -> bool:
+    """True when the payload itself says this is a shell call, whatever it put in tool_input."""
+    return str(event.tool_name or "").strip().lower() in _SHELL_TOOL_NAMES
+
+
+_UNMAPPED_REASON = (
+    "[hookbrake:unmapped-payload] HookBrake cannot read the {host} hook payload{shape}, so it is not checking this "
+    "call: the command runs unguarded. This usually means {host} changed its payload shape, and the fix is an update. "
+    "Run `hookbrake doctor` for details, or `hookbrake disable --host {host}` to stop installing a guard for this "
+    "host until it is supported."
+)
+
+# One warning per session, not per call: a warning on every call is a warning nobody reads, and the call runs
+# either way. The marker lives in the config home, next to the state the rest of the hook keeps.
+_UNMAPPED_FILE = "unmapped-payloads.json"
+_UNMAPPED_KEEP = 200
+
+
+def _unmapped_markers(home) -> dict:
+    try:
+        data = json.loads((home / _UNMAPPED_FILE).read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:  # noqa: BLE001 - a missing or corrupt marker file means "not warned yet"
+        return {}
+
+
+def unmapped_payload_hosts(home) -> set:
+    """Hosts whose payload shape this build could not read, for `hookbrake doctor` to report."""
+    return {str(k).split("|")[0] for k in _unmapped_markers(home)}
+
+
+def _warn_once(host: str, session: str) -> bool:
+    """True the first time this host's payload is unmapped in this session, False after that.
+
+    A failure to write the marker warns again rather than staying silent: the warning is the only thing standing
+    between the user and a guard they believe exists.
+    """
+    home = _default_home()
+    key = f"{host}|{session or '-'}"
+    markers = _unmapped_markers(home)
+    if key in markers:
+        return False
+    markers[key] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    while len(markers) > _UNMAPPED_KEEP:
+        markers.pop(next(iter(markers)))
+    try:
+        home.mkdir(parents=True, exist_ok=True)
+        tmp = home / (_UNMAPPED_FILE + ".tmp")
+        tmp.write_text(json.dumps(markers), encoding="utf-8")
+        tmp.replace(home / _UNMAPPED_FILE)
+    except Exception:  # noqa: BLE001 - not remembering is survivable; not warning is not
+        pass
+    return True
+
+
+def _unmapped_payload(args: argparse.Namespace, raw: str, event) -> int:
+    """A well-formed payload whose shape we do not map: warn, loudly, and let the call run.
+
+    The three-way split, and why the middle case is not a deny: a malformed payload is a deny, because it is rare,
+    it is not a host's normal shape, and a truncated payload can hide a command. A well-formed payload from a host
+    we claim to support but whose shape we do not recognise is systematic - every call from that host - and denying
+    it is an outage that ends with the user uninstalling the guard, which loses everything. So it runs, and the
+    warning says so in the three places a person actually looks: the hook output (the model can say it out loud),
+    the action log (once per session), and `hookbrake doctor`.
+    """
+    host = (getattr(args, "harness", None) or "generic")
+    shape = ""
+    try:
+        keys = sorted(json.loads(raw).keys())[:8] if raw.strip() else []
+        if keys:
+            shape = " (top-level keys: " + ", ".join(str(k) for k in keys) + ")"
+    except Exception:  # noqa: BLE001 - the shape detail is a courtesy, the verdict is not
+        shape = ""
+    reason = _UNMAPPED_REASON.format(host=host, shape=shape)
+    # The host's own session id, not the derived scope: without a host session the scope is per call (deliberately,
+    # so nothing accumulates), which would print the warning on every call - the noise this is meant to avoid.
+    host_session = ""
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, dict):
+            host_session = str(parsed.get("session_id") or parsed.get("conversation_id")
+                               or parsed.get("conversationId") or "")
+    except Exception:  # noqa: BLE001 - no session id just means one warning for this host
+        host_session = ""
+    first = _warn_once(host, host_session)
+    if first:
+        try:
+            from . import actionlog
+
+            cfg = load_config(None)
+            if getattr(cfg, "action_log", False):
+                actionlog.append(cfg.home_dir, "", "hook-payload", f"unmapped payload from {host}{shape}",
+                                 "warned-unmapped-payload", "unmapped-payload",
+                                 max_bytes=getattr(cfg, "action_log_max_bytes", 0),
+                                 keep_archives=getattr(cfg, "action_log_keep_archives", 10))
+        except Exception:  # noqa: BLE001 - logging must never change the verdict
+            pass
+    try:
+        from .adapters import format_hook_decision
+
+        _code, out = format_hook_decision(event, "allow", warning=reason if first else "")
+        if out:
+            print(out)
+    except Exception:  # noqa: BLE001 - an allow that cannot be formatted is still an allow
+        pass
+    return 0
 
 
 def _unreadable_payload(args: argparse.Namespace, raw: str) -> int:
@@ -385,7 +496,12 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
     # would pass every shell call unchecked and nothing would say so. So a pre-tool event must carry a tool name we
     # know, a tool_input that is an object, and, for a shell tool, a command that is a non-empty string.
     if event.phase == "pre_tool" and not _judgeable(event):
-        return _unreadable_payload(args, raw)
+        # A payload that names a shell tool and carries no command is a deny: that is a shell call with nothing to
+        # run, not a shape we failed to recognise. Anything else is a shape we do not map, and an unmapped shape
+        # from a host we claim to support must not be an outage - it warns and allows.
+        if _names_a_shell_tool(event):
+            return _unreadable_payload(args, raw)
+        return _unmapped_payload(args, raw, event)
 
     try:
         config = load_config(event.cwd)

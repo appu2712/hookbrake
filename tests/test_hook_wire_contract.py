@@ -177,11 +177,19 @@ def test_codex_installed_handler_is_sync_and_fails_closed():
 
 # --- an unreadable payload must deny, on every host, through one path -----------------------------------------
 
+# Malformed: nothing parseable, or JSON that is not an object. Denies, on every host. It is rare, it is not a
+# host's normal shape, and a truncated payload can hide a command, so guessing here is the dangerous option.
 MALFORMED = [
     "not json at all",
     '{"hook_event_name": "PreToolUse", "tool_input": ',      # truncated
     '[]',                                                     # valid JSON, wrong shape
-    '{"type": "totally-new-event", "payload": {"x": 1}}',      # a shape we do not know
+]
+
+# Well formed, but a shape we do not map. This is systematic - every call from that host - so it warns and allows
+# rather than denying: a blanket deny is an outage, and an outage ends with the guard uninstalled.
+UNMAPPED = [
+    '{"type": "totally-new-event", "payload": {"x": 1}}',
+    '{"something": "we have never seen", "session_id": "u1"}',
 ]
 
 
@@ -209,6 +217,73 @@ def test_unreadable_payload_denies_on_every_host(harness, payload, tmp_path, mon
     assert "[hookbrake:unreadable-payload]" in reason
     assert f"hookbrake doctor" in reason
     assert f"hookbrake disable --host {harness.value}" in reason
+
+
+@pytest.mark.parametrize("harness", sorted(READERS, key=lambda h: h.value))
+@pytest.mark.parametrize("payload", UNMAPPED)
+def test_unmapped_payload_warns_and_allows(harness, payload, tmp_path, monkeypatch):
+    """A shape we do not map must not be an outage: it runs, and the warning says the call was not checked.
+
+    One warning per session, because a warning on every call is a warning nobody reads, and the doctor line and
+    the action log are the places a person looks when something feels wrong.
+    """
+    import io
+
+    from hookbrake.cli import main
+
+    monkeypatch.setenv("HOOKBRAKE_HOME", str(tmp_path))
+    monkeypatch.setattr("sys.stdin", io.StringIO(payload))
+    monkeypatch.setattr("sys.stderr", io.StringIO())
+    out = io.StringIO()
+    monkeypatch.setattr("sys.stdout", out)
+    code = main(["hook", "--harness", harness.value])
+    stdout = out.getvalue()
+    assert READERS[harness](code, stdout, "") is False, (
+        f"{harness.value}: an unmapped payload was blocked (code={code}, out={stdout!r}) - that is the outage")
+    assert "[hookbrake:unmapped-payload]" in stdout
+    assert "hookbrake doctor" in stdout
+
+    # The second call in the same session is silent, and still allowed.
+    monkeypatch.setattr("sys.stdin", io.StringIO(payload))
+    out2 = io.StringIO()
+    monkeypatch.setattr("sys.stdout", out2)
+    assert main(["hook", "--harness", harness.value]) == 0
+    assert "[hookbrake:unmapped-payload]" not in out2.getvalue()
+
+    # The doctor sees it, which is the line a user actually runs when something feels wrong.
+    from hookbrake.cli import unmapped_payload_hosts
+
+    assert harness.value in unmapped_payload_hosts(tmp_path)
+
+
+@pytest.mark.parametrize("harness", sorted(READERS, key=lambda h: h.value))
+def test_a_shell_tool_with_no_command_denies(harness, tmp_path, monkeypatch):
+    """Well formed, names a shell tool, carries no command: a shell call with nothing to run, not an unknown shape."""
+    import io
+
+    from hookbrake.cli import main
+
+    monkeypatch.setenv("HOOKBRAKE_HOME", str(tmp_path))
+    monkeypatch.setattr("sys.stdin", io.StringIO(
+        '{"hook_event_name": "PreToolUse", "tool_name": "Bash", "session_id": "s", "tool_input": {}}'))
+    monkeypatch.setattr("sys.stderr", io.StringIO())
+    out = io.StringIO()
+    monkeypatch.setattr("sys.stdout", out)
+    code = main(["hook", "--harness", harness.value])
+    assert READERS[harness](code, out.getvalue(), "") is True
+    assert "[hookbrake:unreadable-payload]" in out.getvalue()
+
+
+def test_host_names_matches_the_harness_enum():
+    """The host list the CLI offers and the enum the adapters know must be the same list.
+
+    grok was in the enum and in the installer but missing from HOST_NAMES, so `hookbrake disable --host grok` - the
+    escape the deny message tells the user to run - was rejected by the argument parser.
+    """
+    from hookbrake.adapters import HarnessType
+    from hookbrake.cli import HOST_NAMES
+
+    assert HOST_NAMES == tuple(h.value for h in HarnessType)
 
 
 @pytest.mark.parametrize("harness", sorted(READERS, key=lambda h: h.value))
