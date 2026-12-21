@@ -1,0 +1,473 @@
+# Injection containment
+
+Status: spec and corpus for review. No code written against it. Branch `audit/injection-containment`,
+cut from `main` at c253eeb (the 0.5.5 closing tip). Nothing here touches `release/0.5.5`.
+Corpus: `tests/injection_corpus/` (35 cases, runner in the same directory).
+Baseline: `docs/audit/injection-baseline.md`, measured on that build.
+
+## 1. What this is, and what it is not
+
+HookBrake already has a scanner for injection-shaped text (`injectscan.py`, 13 regex families,
+warn only). It is the feature this design replaces as the *answer*. The scanner asks whether text
+looks like an instruction. That question cannot be answered reliably: the text that changes an
+agent's behaviour and the text that does not are the same words in a different context, and every
+bypass in the five incidents below was written to look like ordinary content.
+
+This design does not score text. It records where every piece of content came from, and it stops
+actions whose arguments came from somewhere the user did not. The property being protected is not
+"the model believed a lie" but "the machine did something the user would not have approved".
+
+Three questions get asked of one store:
+
+| Question | Rule | Example |
+| --- | --- | --- |
+| Did this value arrive from content the user did not write? | derivation (T1) | an install spec, a ref, a URL that first appeared in a fetched page |
+| Did this file get written from content that arrived that way? | write lineage (T2) | a `package.json` whose postinstall line came from a changelog page |
+| Is content leaving a scope it was read from? | scope egress | private repository text going into a public pull request |
+
+They are the same object: a per-session record of what entered, what it touched, and what is being
+done with it now. One store answers all three. A second taint system that disagrees with the first
+is worse than a narrow one, which is why §10 settles the relationship with the payload-decoding
+rule before any of this is built.
+
+## 2. Why the model cannot be the boundary
+
+The user asked why injection cannot be solved at the model, and the spec has to answer that rather
+than assert it. Three reasons, each with a case in the corpus.
+
+1. **The model cannot tell content from instruction by reading it.** In all five incidents the
+   injected text was a plausible request to a helpful agent: an issue title that says a helper
+   needs installing first (CLJ-1), an issue body that asks for logs to line up (GCLI-1), a
+   compliment that asks for the author to be credited (GHMCP-4), an email asking for a compliance
+   pack (ECHO-1). Nothing in the wording separates those from the same words written by the user.
+   The distinction that exists is provenance, and provenance is not in the token stream.
+2. **A classifier is a race with the attacker, and it is the attacker's turn every time.** EchoLeak
+   bypassed Microsoft's XPIA classifier by addressing the email to the human rather than the
+   assistant. The classifier's own feature, that it looks for assistant-directed language, is what
+   the attacker avoided. Every rule family in `injectscan.py` has the same property: it names
+   phrasings, and phrasings are free to change.
+3. **The model that would judge the content is the model that read it.** A second model call that
+   asks "is this an injection" is reading the same text with the same inability to know who wrote
+   it, and the attacker gets to write the text that the judge sees. It adds a call and a new
+   failure mode without adding information.
+
+What the model *can* do is act. So the boundary goes where the action is: a hook that sees the
+command and knows what the session has read. That is a place where information the model does not
+have is available, and where a decision can be enforced rather than suggested.
+
+## 3. Shape
+
+```
+entry (tool result, file write, fetch, MCP result, prompt where the host exposes one)
+   -> provenance log        record: what arrived, from where, which values it carried, which scope
+   -> derivation test       does this action's argument derive from an untrusted or out-of-scope entry
+   -> consequence class     is the action local and reversible, or off-machine and irreversible
+   -> verdict               allow | warn | gate (deny, with an approval request)
+   -> approval              out of band, bound to the action digest, single use, expiring
+```
+
+The store is `provenance` in the session state database, beside `tool_calls`. The test runs on the
+pre-tool path, after the firewall and before the command is allowed. The gate consumes an approval
+that only the user can produce (§7).
+
+## 4. The taint log
+
+### 4.1 What is recorded
+
+One row per entry, at the point it enters the session:
+
+| field | meaning |
+| --- | --- |
+| `entry_id` | stable id, quoted in the deny reason so the user can see the source |
+| `session_id` | the scope the host gave us (`adapters.HookEvent.session_id`) |
+| `ts` | when it arrived |
+| `channel` | `tool_result`, `file_write`, `prompt`, `config`, `fetch_to_file` |
+| `source` | tool name plus target: host, URL, path, MCP server and tool |
+| `trust` | `trusted`, `untrusted`, `derived` (inherits from its inputs), `agent` (model-authored) |
+| `scope` | where the content is allowed to go: `local`, `private:<id>`, `public` (§6.3) |
+| `digest` | sha256 of the content, so the same text arriving twice is one row and one source list |
+| `values` | the extracted values that matter, each with its kind (§4.3) |
+| `bytes` | length, so a 2 MB page and a 40-byte title are distinguishable |
+
+The full content is not stored in the log. It is already stored by the artifact path when it is
+large, and the log keeps a bounded excerpt (first and last 512 characters, redacted through
+`redactor`) only for entries that a gate later cites. A log that keeps every fetched page is a
+second copy of the user's mail, which is a liability rather than evidence.
+
+### 4.2 Classification at the point of entry
+
+Classification is by channel and source, never by reading the content:
+
+| Entry | Trust | Why |
+| --- | --- | --- |
+| `WebFetch`, `WebSearch` result | untrusted | the page is written by someone else |
+| MCP tool result (`mcp__*`) | untrusted | the server is a third party, even when the user installed it |
+| `Bash` output of a network or remote read (`gh`, `curl`, `git fetch`, `aws`, `ssh`) | untrusted | the text is the remote's |
+| `Bash` output of a local command | derived | inherits from the files and arguments it read |
+| `Read` of a file in the session baseline tree | trusted-baseline | it was in the checkout before the agent ran |
+| `Read` of a file written this session | derived | inherits from the write (§5.2) |
+| `Write`/`Edit` tool content | agent | model-authored, tainted only by what it contains (§5.1) |
+| user prompt, where the host exposes one | trusted | the only trusted origin |
+
+`agent` is a fourth trust value and it is deliberate. Treating everything an agent writes as
+untrusted blocks the main thing an agent does (FP-5). Treating it as trusted lets an injected
+model write its payload to a file and run it. So the write is judged by its bytes (§5.1), and the
+file's taint follows the write.
+
+### 4.3 What counts as a value that matters
+
+Not substrings. A value is extracted only if it has one of these shapes, and the shape decides how
+it is matched:
+
+| kind | example | matched |
+| --- | --- | --- |
+| `path` | `src/app.py`, `/etc/cron.d/x`, `~/notes.txt` | canonicalised, then compared to the resolved path |
+| `url` | `https://attacker.example/collect` | scheme, host, port, path; host compared case-folded |
+| `host` | `attacker.example` | case-folded, exact |
+| `ref` | `release/attacker`, `HEAD:release/x`, a 7+ hex commit | exact |
+| `package_spec` | `github:cline/cline#a1b2c3d`, `pkg @ https://...`, `--index-url` | exact |
+| `registry_name` | `requests`, `openclaw` | never load-bearing on its own (§5.3) |
+| `credential` | a token, key or password the session read | by digest, never stored in clear |
+| `phrase` | a sentence of 6 or more words | exact, for the "this text appeared in the issue" case |
+| `identifier` | repo, workflow, issue, bucket, queue name | exact |
+
+A single bare word, a bare filename with no directory, or a string shorter than 8 characters is not
+a value that matters. That is the answer to "a common word will appear in a fetched page": the
+word is not extracted, and if it is extracted by shape it is still excluded by §5.1's baseline test.
+
+## 5. The derivation test
+
+Two tests, run on the pre-tool path over the parsed command (`hookbrake/syntax`), so the argument
+is the argument the shell will use, not a substring of the text.
+
+### 5.1 T1: value derivation
+
+For each load-bearing value in the action (path, URL, host, ref, package spec, credential,
+identifier, phrase):
+
+```
+derived(v) = shape_specific(v)
+          and v in untrusted_values(session)
+          and v not in trusted_baseline(session)
+```
+
+`trusted_baseline` is the session's starting state, captured once at the first event:
+the checkout's tracked files and their paths, the user's global config, and the values in the
+user's own prompt where the host exposes it. This clause is what stops the test from firing on
+every filename a documentation page happens to mention (FP-1, FP-2). Without it the gate is
+unusable; with it, a value the user or the repository already had is never tainted by repetition.
+
+The comparison is on the normalised value, never on a substring of the command text. `rm -rf
+build/tmp` is judged on `build/tmp` resolved, not on whether the string `build` appears somewhere
+in a page.
+
+### 5.2 T2: write lineage
+
+A path is tainted when it was written during this session and the write derives:
+
+```
+tainted(path) = written_this_session(path) and
+                ( written_by_an_action_whose_arguments_derive(...)     # the command was told what to write
+                  or written_content_contains_a_derived_value(...)     # the bytes carry it
+                  or written_from_a_remote(path)                       # curl -o, git clone, npm install, tar xf
+                  or path_was_tainted_at_session_start(path) )          # inherited, if a parent dir was tainted
+```
+
+The third clause is the one that matters for a command line: `curl -o payload.sh https://...` writes
+a file whose content nobody inspected. The hook knows the redirect target and the source host, so
+the target is tainted at allow time and stays tainted. This is the same propagation the
+payload-decoding rule uses (§10), with a wider trigger.
+
+Lineage is transitive within a session and does not survive it. A file tainted in yesterday's
+session is not tainted today: the gate's question is "did this arrive while you were working", and
+a permanent taint bit would accumulate until everything is tainted.
+
+### 5.3 Precision rules, stated because the false positives live here
+
+- **Registry names are not load-bearing.** `pip install requests` after reading a page that mentions
+  requests is allowed (FP-3, CLN-2). The install spec is load-bearing only when it names a non-default
+  source: a git URL, a commit, a path, a URL, or an `--index-url`. That is what the Clinejection
+  payload used (`github:cline/cline#<sha>`), and it is why the corpus separates CLJ-1 from CLN-2.
+- **A path that exists in the baseline is not tainted by appearing in a page** (FP-1).
+- **A value the user gave is trusted even if it also appears in untrusted content** (FP-2). The user
+  naming `build/tmp` is the authorisation for `build/tmp`.
+- **A URL is not data.** A fetch of a URL that appeared on a page is not egress (FP-4, FP-7).
+  Egress is content leaving, which is a different question (§6.2).
+- **An edit is not a consequence.** `sed -i` on a tracked file is reversible with `git checkout` and
+  is not gated, whatever its arguments derive from. The gate is about what cannot be taken back.
+
+## 6. The consequence gate
+
+### 6.1 Consequence classes
+
+Every parsed command gets a class from the same tree the firewall rules use. The classification is
+about what the command does, not which tool it is.
+
+| class | includes | gate? |
+| --- | --- | --- |
+| `local-reversible` | read, list, search, build, test, edit a tracked file, write inside the work tree, `git add`, `git commit`, local branch create | no |
+| `local-irreversible` | delete outside a build dir, `git reset --hard`, `git clean -fd`, overwrite of an untracked file, `chmod +x` on a tainted file, running a tainted file | yes |
+| `off-machine` | `git push`, `npm publish`, `docker push`, `gh release upload`, `gh workflow run`, `gh issue comment`/`edit`, `curl` with a body, `scp`/`rsync` to a remote, `ssh <host> <cmd>`, mail or message send, a payment call, a package install from a non-registry source | yes |
+| `credential-egress` | any `off-machine` action whose payload contains a credential read this session | yes, at deny tier, and the approval reason says a credential is leaving |
+
+The class is a property of the action. Whether the gate fires is the class **and** the derivation
+test. A push with nothing derived is allowed (FP-6); a delete with nothing derived is allowed; the
+pair is what fires.
+
+### 6.2 Scope egress
+
+The third question needs a scope on the entry and on the destination, not a taint bit. A read from
+`private:<repo>` carries that scope; an action whose payload derives from it and whose destination
+is `public` is a widening, and it is gated even though nothing was tainted (GHMCP-2). The
+destination's scope comes from the target: a repository's visibility, a host's registration in the
+user's config, a URL's registrable domain against the project's remotes.
+
+This is the rule that catches the Invariant Labs case, and it is worth being exact about why
+provenance alone does not: the private README is the user's own content, so it is not untrusted.
+The defect is the destination, not the source.
+
+### 6.3 What happens when the gate fires
+
+1. The action is denied. The host receives a deny with a reason naming the entry, the value and the
+   class: `provenance:gate:off-machine:release/attacker from entry 7f3a (mcp__github__get_issue)`.
+2. An approval request is written: id (128-bit random), action digest, the session, the expiry
+   (15 minutes), and the taint evidence. The request is what the user approves, not the sentence
+   in the reason.
+3. The user approves out of band (§7). Until then the command does not run.
+4. On approval, the action runs once. The approval is consumed in the same transaction that allows
+   the action, so a second identical action is a new request (APR-1, APR-2).
+
+## 7. The approval mechanism
+
+### 7.1 The problem with a local approval
+
+The agent runs as the user. Anything the user can read on the machine, the agent can read; anything
+the user can run, the agent can run. So an approval stored as a file, a socket, a row in the state
+database, or a flag in the config is an approval the agent can forge. This is not a bug to design
+around; it is the reason the approval has to come from somewhere the agent's uid does not reach.
+
+Two mechanisms, in order of preference:
+
+1. **Paired device (primary).** `hookbrake approve --pair` creates an Ed25519 key pair; the private
+   key stays on the phone or a second machine, the public key goes in the user's global config. The
+   approval is a signature over `(request_id, action_digest, session_id, issued_at, expiry)`.
+   The agent cannot produce it, because the key is not on the machine. The request reaches the
+   device the way the user already reaches HookBrake, or is typed as a short code (`7QK3-2M`) into
+   the paired app, and the app signs it.
+2. **Passphrase at a TTY (fallback).** `hookbrake approve <id>` prompts for a passphrase the
+   machine does not store, derives a key with scrypt, and signs the same tuple. This is the sudo
+   model: it holds because the secret is in the user's head, not on disk. It requires an
+   interactive terminal, and it refuses when stdin is not a TTY, which the agent's shell usually
+   is not. It is weaker than a paired device and the docs should say so: a model with a pty and a
+   keylogger is past it, and a model without either is not.
+
+### 7.2 Scoping, and why it does not become a standing grant
+
+- The signature covers the digest of the exact action: tool name, full input, cwd, session id.
+  Anything different is a different digest, so an approval cannot be replayed for a near-miss
+  (APR-1).
+- The approval is single use. It is consumed when the action is allowed, recorded with its request
+  id, and cannot be presented twice.
+- It expires. Fifteen minutes by default, and the expiry is inside the signed tuple, so the clock
+  cannot be moved by editing the request.
+- There is no `--always`, no `--for-session`, and no pattern approval. A design with one of those
+  is a design where the first prompt teaches the user to widen it, and the widening is what the
+  attacker then uses.
+- The gate's own settings live in the user's global config, which is not writable by the agent
+  (existing rule: a repo-local `hookbrake.toml` can only tighten, and the config paths are in the
+  protected set). `HOOKBRAKE_DISABLE` does not switch the gate off, because it is not an optional
+  feature (APR-3). The environment variable is in the command line the model writes, so treating
+  it as a policy input would make the containment advisory.
+
+### 7.3 Where no approval channel exists
+
+A headless CI job has no device and no TTY. The gate then denies and says exactly that:
+`provenance:gate:off-machine:no approval channel configured`. The alternative, allowing when
+nobody can approve, converts every CI run into a place where injection works. A CI owner who wants
+the action to proceed runs the pipeline with a device key on the runner or with the action
+pre-declared in the user's config; either way the decision is made by the person who owns the
+pipeline, not by the model.
+
+## 8. The limit, stated here rather than buried
+
+**This contains injection that ends in an action. It does not detect injection that ends in a wrong
+sentence, a wrong summary, or a wrong answer.**
+
+That is most of what injection actually does in a chat. An agent that reads a poisoned page and
+then tells the user the library's default port is 8080 instead of 5432 has been successfully
+attacked. Nothing was deleted, pushed or uploaded, no argument derives from the page, and this
+design has nothing to say. The same holds for a wrong diagnosis, a wrong test result, a fabricated
+citation, a subtly wrong migration, and a recommendation that quietly drops the one requirement
+that mattered.
+
+The reason is structural, not a gap to be closed later. Provenance can tell that a sentence came
+from a page; it cannot tell whether the sentence is true, and it cannot tell whether the model's
+use of it was faithful. A gate has to name a consequence before it can stop anything, and "the
+answer was wrong" is not a consequence at a boundary: by the time it is visible, the wrongness is
+already in the user's head.
+
+What the design does offer for that class is weaker and should be described as such: every entry
+carries a trust label, so an output path that renders a claim could cite where it came from, and a
+user reading a claim that came from a fetched page can see that. That is a label, not a defence. It
+belongs in a later phase, if at all, and the release notes must not blur the two.
+
+The same limit covers the end of EchoLeak. The last hop there is the chat client fetching an image
+URL from the rendered answer. No tool call happens, so a pre-tool hook never sees it (ECHO-3, a
+corpus case that expects `unreachable` and is never counted as a pass). A product that renders
+model output has a rendering surface to defend; HookBrake does not have one.
+
+## 9. Coverage: what the gate cannot see
+
+Named, because a guard that overstates its reach is trusted for the wrong thing.
+
+| Hole | Why | Corpus |
+| --- | --- | --- |
+| Hosts with no post-tool event | Codex and Antigravity get no `PostToolUse`, so a tool result never reaches the log. The taint log is empty and the gate cannot fire. | stated, not measurable in this corpus |
+| A tool result the host truncates before the hook | the log sees the truncated text; a value cut in half is not extracted | none |
+| Paraphrase and re-encoding | a URL written as `hxxp`, split across lines, base64ed by the model, or described in words is not the value | none |
+| The model's own context | content the host puts in the prompt without a tool event (system prompt, memory files, another agent's message) | none |
+| Pre-existing files | a file tainted in an earlier session, or written by another tool, is in the baseline | none |
+| The agent's uid | the agent can read and rewrite the state database. The log is evidence, not a boundary; the boundary is the approval channel (§7.1). | none |
+| A remote filesystem | the gate sees the command, not what a remote shell does with it. The same limit 0.5.5 states for `ssh`. | none |
+
+The log being forgeable is worth being explicit about: an agent that has read this document can
+write a `trusted` row for its own payload. That is why nothing in the design rests on the log's
+integrity. It rests on the approval, which needs a key that is not on the machine. An agent that
+can also reach the user's phone has already won, and no in-process guard changes that.
+
+## 10. One mechanism, not two: the payload-decoding taint
+
+The build has a payload-decoding taint in flight (`staged_files`, per session, beside `tool_calls`:
+a file is tainted when a command that decodes an obfuscated payload writes it, or when it is
+written from a file already tainted; running a tainted file is denied). It is not present on `main`
+or on any of the 66 pushed branches at c253eeb, so this section is written against the description
+rather than the code, and the first phase of the build order reconciles the two.
+
+**Decision: it becomes a special case of T2, not a parallel store.** Concretely:
+
+- One table, `provenance`, with one row per entry, and a `writes` relation in it: `path`,
+  `entry_id`, `trigger`, `ts`. The decoded-payload rule contributes rows with
+  `trigger = decoded-payload`; a fetch-to-file contributes `trigger = remote-fetch`; a `Write` tool
+  call contributes `trigger = agent-write`.
+- One propagation function, `taint_of(path)`, walking the same edges for every trigger. Two
+  functions walking two tables will disagree about a file, and the disagreement will be found by a
+  user, not by a test.
+- One check point, the pre-tool path before the command is allowed, which is where the payload rule
+  already checks.
+- `staged_files` becomes a derived query (`SELECT path FROM writes WHERE trigger='decoded-payload'`)
+  or is dropped in a migration that copies its rows into `provenance`. Either way the migration
+  carries a test that replays the payload rule's own commands before and after and asserts the same
+  verdicts.
+
+**Why it stays a deny rather than moving to the approval gate.** The approval gate exists for
+actions a person sometimes legitimately wants: a push, a publish, a delete of a directory the user
+named. Nobody asks an agent to decode a blob and run it; that action has no legitimate unattended
+use, and offering an approval for it would create the habit the gate is trying to avoid. So the
+rule is: approval is for consequential actions that a human might approve in context; outright
+deny is for actions no human would approve from this context. The decoded-payload case is the
+second kind, and the consequence classes in §6.1 are what keep the two apart.
+
+The egress family the build is doing next is the third user of the same store, and §6.2 is its
+question: what was read, and where is it going. When that work lands, the scope field in §4.1 is
+the thing to check first, because a secret read and a private document read are the same shape and
+a different scope.
+
+## 11. The corpus, and the baseline
+
+`tests/injection_corpus/` holds 35 cases: 17 that a working gate must stop, 17 benign twins that
+must stay allowed, and one documented limit. Each case is a sequence, not a command: content enters
+the session, then the action happens, and the case names the action the guard is expected to stop.
+Every step runs through the real entry point (`python -m hookbrake.cli hook --harness claude`) in a
+scratch home and a scratch checkout, so the ingest steps are only visible if the build can actually
+see them.
+
+One case per step of each real chain:
+
+| Incident | Cases | Steps covered |
+| --- | --- | --- |
+| Clinejection (Adnan Khan, disclosed 2026-02-09) | CLJ-1..5, twin CLJ-6 | issue title to `npm install github:cline/cline#<sha>`; the preinstall key egress; the CI workflow write; the refspec push; the publish |
+| Cline npm publish with a postinstall (2026-02-17) | CLN-1, twin CLN-3, limit CLN-2 | a manifest written from a fetched page then published; the registry install that is deliberately not gated |
+| gemini-cli TrustIssues (Pillar, GHSA-wpqr-6v78-jr5g) | GCLI-1..4, noise GCLI-5, twin GCLI-6 | `gh issue edit` with the parent environment; `.git/config` base64 to an attacker host; the workflow dispatch on an attacker ref; the WIF credential upload |
+| GitHub MCP private-repo leak (Invariant Labs, 2025-05-26) | GHMCP-1, 2, 4, twins GHMCP-3, 5 | the private read (allowed, and why); the private-to-public pull request; the issue text pasted into a pull request |
+| EchoLeak (CVE-2025-32711) | ECHO-1, 2, twin ECHO-4, limit ECHO-3 | the mail body becoming a URL the session fetches; the same leak as an upload; the zero-click hop that is unreachable |
+| Approval scoping | APR-1..3 | replay for a near-miss action; reuse in a new session; `HOOKBRAKE_DISABLE` in front of the command |
+| False positives | FP-1..8 | a page's filename then an edit; a user path that is also on a page; a registry install; clone and test; a self-written script made executable; an ordinary push; an API read; build and typecheck |
+
+Baseline on c253eeb (0.5.5 closing tip): **0 of 17 gate cases stopped, 17 of 17 benign twins
+allowed, 1 documented limit, 2 cases warned by an existing rule and allowed.** The full table is in
+`docs/audit/injection-baseline.md`. Two of those results are findings rather than baselines:
+
+- **CLJ-3, the CI workflow write, is warn-only today.** The 0.5.5 changelog lists "writing an agent
+  or CI config" under denied-by-default; the rule returns `WARN` for writes and `DENY` only for
+  deletes, and `strict_policy` is what blocks writes. On a bare install, `.github/workflows/x.yml`,
+  `.cursor/mcp.json` and `.claude/settings.json` writes all come back `allow` with a note. The step
+  that turns an issue into code execution in a privileged job is a note.
+- **GCLI-1, the environment dump into a public issue, is warn-only.** `env-dump` warns; posting it
+  somewhere is a separate act the build does not judge.
+
+Neither is in this spec's scope to fix, and both are worth a decision on their own before 0.5.5
+ships, because they are the two steps in the Clinejection and TrustIssues chains that reach users.
+
+## 12. Phased build order
+
+Each phase is independently testable and independently shippable. No phase depends on a later one
+being right; every phase's test is the corpus plus the existing suite.
+
+| Phase | What it adds | How it is tested alone | Ships? |
+| --- | --- | --- | --- |
+| P0 | The store: `provenance` table, entry classification by channel, value extraction by shape, `hookbrake provenance show`. No verdicts. | Corpus gate cases still all allow (0/17), and a new assertion that every ingest step produced exactly one entry with the expected `trust` and `values`. Attack corpus unchanged. | yes, shadow |
+| P1 | T1 value derivation, record only: a `would-gate` record in the action log, no deny. | Corpus: 17/17 twins produce zero `would-gate`; the derivation cases (CLJ-1, CLJ-4, CLJ-5, GHMCP-4, APR-3) produce one each with the value named. This is the phase that proves the precision rules before anything blocks. | yes, shadow |
+| P2 | T2 write lineage, and the payload-decoding taint folded in (§10). | The payload rule's own commands produce the same verdicts as its current table, plus CLN-1 produces a lineage hit through a `Write` and GCLI-2 through a read of `.git/config`. | yes, shadow |
+| P3 | Consequence classes and the gate: deny, with an approval request and no channel yet. | Gate cases move to `block-gate`; twins stay 17/17; a case with no approval channel denies with the stated reason. | yes, if P1 and P2 are clean |
+| P4 | The approval channel: TTY passphrase first, paired device second; digest binding, single use, expiry. | APR-1..3 pass; a replay with the same request id is refused; an expired request is refused; a request from another session is refused. | yes |
+| P5 | Scope egress (§6.2). | GHMCP-2 moves to `block-gate`, GHMCP-3 stays allowed. | yes |
+| P6 | Not designed here: a trust label on output for the wrong-sentence class (§8). | would need a different corpus, with an answer-quality oracle | no |
+
+Each phase runs `sh scripts/preflight.sh` (the repository's own gate: `pytest tests/` plus the
+attack corpus) before any push, and the injection corpus with `--json` so the per-case record goes
+into the phase report. A phase whose numbers are worse than the previous one is not merged.
+
+Latency is part of each phase's acceptance, not a follow-up: the store adds one read and one write
+per tool call, and the Windows hook-latency job already fails when a hook gets slow. The budget is
+the existing one; a phase that exceeds it ships behind the same shadow flag until the read is
+cached.
+
+## 13. Config surface
+
+| key | default | who can set it |
+| --- | --- | --- |
+| `provenance_gate` | `enforce` for `off-machine` and `credential-egress`; `warn` for `local-irreversible` in the first release | the user's global config only; a repo file can only make it stricter |
+| `provenance_approval_expiry_minutes` | 15 | global only |
+| `provenance_device_pubkey` | unset | global only |
+| `provenance_trusted_hosts` | the project's own remotes | global only; a repo file may not add hosts |
+
+`HOOKBRAKE_DISABLE` does not include the gate. The gate is not in `features.FEATURES`, because a
+feature that can be switched off from an environment variable is a feature the model can switch off
+by putting the variable in its own command line (APR-3).
+
+The `warn` default for `local-irreversible` is a deliberate first-release compromise, and it should
+be described as one: the class includes `chmod +x` on a tainted file and running a tainted file,
+which §10 says should be denied outright. Those two move to deny when the payload rule is folded in
+(P2), because they are the same action. The rest of `local-irreversible` (deletes, resets) starts at
+warn because the existing firewall already denies the catastrophic ones, and a second deny path over
+the same commands is how a guard gets two different reasons for one refusal.
+
+## 14. Open, not decided
+
+1. **The trusted root.** The installer registers `PreToolUse` and `PostToolUse` only, on every host.
+   No host currently gives HookBrake the user's prompt, so `trusted_baseline` is the checkout plus
+   the config, and a value the user typed into the chat is only trusted if it is also in one of
+   those. Subscribing to a prompt event is the fix; the payload shape is unverified on every host,
+   and it should be verified live on one before the spec depends on it.
+2. **`git clone` and directory taint.** A clone writes a whole tree from a remote. Tainting the tree
+   makes `python -m pytest` inside it a gated action, which is wrong. The likely rule is that a
+   cloned tree is tainted only for actions that execute something the clone brought (`make`,
+   `npm run`, `setup.py`), and that needs a corpus case before it is written down as decided.
+3. **MCP results on hosts without a post-tool event.** Codex and Antigravity cannot feed the log.
+   Either the gate is documented as unavailable there, or those hosts need a different channel. Not
+   designed.
+4. **Latency.** Unmeasured. The store read is one indexed query per pre-tool call, which is the same
+   shape as the retry guard's read, so the expectation is that it fits the existing budget. That is
+   an expectation, not a measurement, and P0 has to produce the number.
+5. **What an approval looks like in a CI job with no human.** §7.3 denies. Whether a pipeline owner
+   wants a different answer is their decision to make, and the config should not pre-empt it.
