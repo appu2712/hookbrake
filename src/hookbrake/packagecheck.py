@@ -94,6 +94,20 @@ def _classify(toks: List[str]) -> Tuple[Optional[str], List[str]]:
         return "npm", toks[2:]
     if base == "yarn" and len(toks) > 2 and toks[1] == "add":
         return "npm", toks[2:]
+    if base == "npx":
+        # npx downloads and runs a package that is not installed, so it carries the same risk as an install and was
+        # the one hole in the npm side of this check. The package is the first token that is not a flag; `-p/--package`
+        # names it explicitly, and a `pkg@1.2.3` spec is cleaned by _clean_name.
+        rest = toks[1:]
+        for i, tok in enumerate(rest):
+            if tok in ("--package", "-p"):
+                return ("npm", [rest[i + 1]]) if i + 1 < len(rest) else (None, [])
+            if tok.startswith("--package="):
+                return "npm", [tok.split("=", 1)[1]]
+            if tok.startswith("-"):
+                continue
+            return "npm", [tok]
+        return None, []
     return None, []
 
 

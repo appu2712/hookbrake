@@ -134,3 +134,39 @@ def test_a_windows_npm_builtin_config_is_read(tmp_path, monkeypatch):
     monkeypatch.delenv("NPM_CONFIG_USERCONFIG", raising=False)
     sources = pc.configured_index_sources()
     assert any("npm.internal.example" in s for s in sources), sources
+
+
+# --- npm typosquat parity: npx runs a package that is not installed -------------------------------------------
+
+@pytest.mark.parametrize("cmd,name", [
+    ("npm install lodahs", "lodahs"),
+    ("npm i lodahs", "lodahs"),
+    ("npm add lodahs", "lodahs"),
+    ("pnpm install lodahs", "lodahs"),
+    ("yarn add lodahs", "lodahs"),
+    ("npx lodahs", "lodahs"),
+    ("npx --yes lodahs", "lodahs"),
+    ("npx lodahs@1.2.3", "lodahs"),
+    ("npx -p lodahs somebin", "lodahs"),
+    ("npx --package lodahs somebin", "lodahs"),
+    ("npx --yes --package=lodahs somebin", "lodahs"),   # the command after it is not a package
+    ("npx @scope/pkg", "@scope/pkg"),
+])
+def test_npx_is_checked_like_an_install(cmd, name):
+    """npx downloads and runs a package that is not installed, so it carries the same risk as `npm install`.
+
+    It was the one hole on the npm side: `pip install requeusts` warned and `npx some-random-cli` did not.
+    """
+    got = [n for eco, n in pc.extract_install_targets(cmd) if eco == "npm"]
+    assert got == ([name] if name else []), f"{cmd!r} -> {got!r}"
+
+
+def test_npx_with_only_flags_names_nothing():
+    assert pc.extract_install_targets("npx --yes") == []
+    assert pc.extract_install_targets("npx") == []
+
+
+def test_a_local_binary_through_npx_is_not_a_registry_name():
+    """`npx ./script.js` and `npx --no-install tsc` are not installs to check."""
+    assert pc.extract_install_targets("npx ./script.js") == []
+    assert pc.extract_install_targets("npx --no-install tsc") == [("npm", "tsc")]  # a real name, so it resolves
