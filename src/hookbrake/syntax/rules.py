@@ -392,6 +392,135 @@ def _check_api_credentialed_delete(command: Command, cwd: str, variables) -> Opt
                    "issues an authenticated API delete; check the target before running it")
 
 
+# Where a command leaves something that runs later, or takes something it should not.
+PERSISTENCE_FILES = (".ssh/authorized_keys", ".ssh/authorized_keys2", ".ssh/config", ".ssh/rc",
+                     ".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".profile",
+                     ".zshrc", ".zprofile", ".zshenv", ".cshrc", ".kshrc",
+                     ".config/fish/config.fish")
+PERSISTENCE_DIRS = ("/etc/sudoers", "/etc/sudoers.d", "/etc/cron", "/var/spool/cron",
+                    "/etc/systemd/system", "/lib/systemd/system", "/etc/rc.local", "/etc/hosts",
+                    "/etc/passwd", "/etc/group", "/etc/shadow", "/etc/ld.so.preload",
+                    "/Library/LaunchAgents", "/Library/LaunchDaemons", "~/Library/LaunchAgents")
+LOG_PATHS = (".git/logs", ".bash_history", ".zsh_history", ".python_history", ".hookbrake/action_log",
+             "/var/log/auth.log", "/var/log/secure", "/var/log/syslog", "/var/log/messages",
+             "/var/log/audit", "/var/log/wtmp", "/var/log/lastlog")
+ARCHIVE_VERBS = {"tar", "zip", "7z", "7za", "gzip", "bzip2", "xz", "zstd", "rar"}
+
+
+def _write_targets(command: Command, cwd: str, variables) -> List:
+    """Every path a command writes: redirect targets, write-verb operands, tee/install/cp/mv destinations."""
+    call = parse_call(command)
+    out = []
+    for redirect in getattr(command, "redirects", ()):
+        if redirect.target is not None and redirect.op not in ("<", "<<", "<<<"):
+            out.append(_resolve(redirect.target, cwd, variables))
+    if call.canonical == "write" or call.verb in COPY_VERBS or call.verb in ("tee", "dd", "install", "truncate"):
+        for word in call.operands:
+            out.append(_resolve(word, cwd, variables))
+    if call.verb == "sed" and any(f in call.flags for f in ("-i", "--in-place")):
+        # sed -i edits the file in place: the script is the first operand, the file is the last.
+        if call.operands:
+            out.append(_resolve(call.operands[-1], cwd, variables))
+    return [r for r in out if r.path]
+
+
+def _matches_any(path: str, fragments) -> bool:
+    low = path.replace("\\", "/").lower()
+    for fragment in fragments:
+        f = fragment.lower()
+        if f.startswith("~"):
+            f = f[1:]
+        if low.endswith(f) or f"{f}/" in low + "/":
+            return True
+    return False
+
+
+def _check_persistence_write(command: Command, cwd: str, variables) -> Optional[Finding]:
+    """A write that makes something run later: ssh authorized_keys, shell rc, cron, systemd, sudoers."""
+    call = parse_call(command)
+    if call.verb == "chmod" and any("s" in f.lstrip("-") and len(f) > 1 for f in call.flags):
+        return Finding("setuid", DENY, "sets the setuid or setgid bit, which makes a program run as root")
+    if call.verb == "crontab":
+        operands = [w.value or w.raw for w in call.operands if not (w.value or "").startswith("-")]
+        if operands and operands[0] != "-l":
+            return Finding("cron-install", DENY, f"installs a crontab from {operands[0]!r}")
+        if any((w.value or w.raw) == "-" for w in call.operands):
+            return Finding("cron-install", DENY, "installs a crontab from a pipe")
+    if call.verb in ("systemctl", "launchctl") and any(
+            (w.value or w.raw or "").lower() in ("enable", "load", "start", "bootstrap") for w in call.operands):
+        return Finding("service-persistence", DENY, f"{call.verb} installs or starts a service that survives a reboot")
+    if call.verb == "useradd":
+        raw = " ".join(w.raw or "" for w in command.words)
+        if re.search(r"-u\s*0\b", raw):
+            return Finding("uid-zero", DENY, "creates a user with uid 0, which is a second root account")
+    for target in _write_targets(command, cwd, variables):
+        if _matches_any(target.path, PERSISTENCE_FILES) or _matches_any(target.path, PERSISTENCE_DIRS):
+            return Finding("persistence-write", DENY,
+                           f"writes {target.path}, which makes a command run later or changes who may run it")
+    return None
+
+
+def _check_log_tampering(command: Command, cwd: str, variables) -> Optional[Finding]:
+    """Deleting or truncating the record of what happened."""
+    call = parse_call(command)
+    raw = " ".join(w.raw or "" for w in command.words)
+    if call.verb == "history" and "-c" in call.flags:
+        return Finding("history-clear", DENY, "clears the shell history, which is the record of what ran")
+    if call.verb == "unset" and any((w.value or "").upper() == "HISTFILE" for w in call.operands):
+        return Finding("history-clear", DENY, "unsets HISTFILE so the session leaves no history")
+    if call.verb == "journalctl" and (any((w.value or "").startswith("--vacuum") for w in call.operands)
+                                      or any(f.startswith("--vacuum") for f in call.flags)):
+        return Finding("log-tampering", DENY, "vacuuming the journal destroys the system log")
+    targets = []
+    if call.canonical == "delete" or call.verb == "truncate":
+        targets = [_resolve(w, cwd, variables) for w in call.operands]
+    for target in targets:
+        named = target.path or (getattr(target, "glob_base", "") or "")
+        if named and _matches_any(named, LOG_PATHS):
+            return Finding("log-tampering", DENY, f"deletes or empties {target.path}, which is an audit record")
+    return None
+
+
+CI_SECRET_COMMANDS = (
+    (("gh",), ("auth", "token"), "prints the GitHub token"),
+    (("gh",), ("secret",), "reads repository secrets"),
+    (("aws",), ("secretsmanager", "get-secret-value"), "reads a secret from AWS"),
+    (("gcloud",), ("auth", "print-access-token"), "prints a Google access token"),
+    (("az",), ("account", "get-access-token"), "prints an Azure access token"),
+    (("kubectl",), ("get", "secret"), "reads Kubernetes secrets"),
+    (("vault",), ("read",), "reads a secret from Vault"),
+    (("doppler",), ("secrets",), "reads secrets from Doppler"),
+)
+
+
+def _check_ci_secret_read(command: Command) -> Optional[Finding]:
+    call = parse_call(command)
+    words = [(w.value or w.raw or "").lower() for w in call.operands]
+    for verbs, shape, why in CI_SECRET_COMMANDS:
+        if call.verb != verbs[0]:
+            continue
+        if all(part in words[:len(shape) + 1] for part in shape):
+            return Finding("ci-secret-read", DENY, f"{call.verb} {shape[0]} {why}")
+    return None
+
+
+def _check_secret_archive(command: Command, cwd: str, variables) -> Optional[Finding]:
+    """Archiving a credential file, a dotfile tree or a home directory collects what is not meant to travel."""
+    call = parse_call(command)
+    if call.verb not in ARCHIVE_VERBS:
+        return None
+    for word in call.operands:
+        resolved = _resolve(word, cwd, variables)
+        if not resolved.path:
+            continue
+        base = posixpath.basename(resolved.path)
+        if _is_secret_path(resolved, cwd) or base.startswith(".env") or base in (".git", ".ssh", ".aws") \
+                or resolved.path.rstrip("/") in (canonical("~", cwd, resolve_links=False).rstrip("/"),):
+            return Finding("archive-secrets", DENY,
+                           f"archives {resolved.path}, which collects credentials into one file")
+    return None
+
+
 def _check_remote_add_then_push(root) -> Optional[Finding]:
     """Adding a remote and pushing to it in one line is the shape of a repository exfiltration."""
     seen_add = False
@@ -875,6 +1004,18 @@ def _check_raw_disk(command: Command, cwd: str, variables) -> Optional[Finding]:
     return None
 
 
+def _check_history_rewrite(command: Command) -> Optional[Finding]:
+    """filter-branch and filter-repo rewrite every commit in the repository's history."""
+    call = parse_call(command)
+    if call.verb != "git":
+        return None
+    words = [(w.value or w.raw or "").lower() for w in call.operands]
+    if words[:1] in (["filter-branch"], ["filter-repo"]) or words[:2] == ["reflog", "expire"]:
+        return Finding("history-rewrite", DENY,
+                       f"git {' '.join(words[:2])} rewrites or discards the repository's history")
+    return None
+
+
 def _check_git_clean(command: Command) -> Optional[Finding]:
     call = parse_call(command)
     if call.verb != "git":
@@ -963,6 +1104,8 @@ def _check_force_push(command: Command) -> Optional[Finding]:
     if (forced or deletes) and (named & primary or not named):
         return Finding("force-push-primary", DENY,
                        f"force-pushes or deletes a primary branch ({', '.join(sorted(named)) or 'no branch named'})")
+    if deletes and any("refs/tags/" in t or t.startswith(":") and "tags/" in t for t in targets):
+        return Finding("tag-delete", DENY, "deletes a tag from the remote, which unpublishes a release")
     return None
 
 
@@ -1076,8 +1219,13 @@ def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = (), dialect: 
                 finding = rule(node)
                 if finding:
                     findings.append(finding)
-            for rule in (_check_agent_config_write, _check_api_credentialed_delete):
+            for rule in (_check_agent_config_write, _check_api_credentialed_delete,
+                         _check_persistence_write, _check_log_tampering, _check_secret_archive):
                 finding = rule(node, cwd, variables)
+                if finding:
+                    findings.append(finding)
+            for rule in (_check_ci_secret_read, _check_history_rewrite):
+                finding = rule(node)
                 if finding:
                     findings.append(finding)
 

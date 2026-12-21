@@ -442,44 +442,72 @@ _MCP_SQL_WIPE = re.compile(r"\b(?:drop\s+(?:table|database|schema)|truncate\s+ta
 
 
 def check_mcp_tool_input(tool_name: str, tool_input, config=None) -> Tuple[str, str]:
-    """Scan a serialized MCP tool call against the destructive rule sets and protected_paths. The hook
-    cannot see an MCP server's code, but it can see the call's arguments; warn-tier always
-    (semantics are the server's)."""
+    """Scan an MCP tool call's arguments. The hook cannot see an MCP server's code, but it can see what the
+    call asks it to do: a shell command, a SQL statement, a path, a git ref. Warn-tier always, because the
+    server's own semantics are unknown and a block here would be a guess about somebody else's software."""
     if not _MCP_TOOL_RX.match(tool_name.strip()):
         return "", ""
-    try:
-        blob = json.dumps({"tool": tool_name, "input": tool_input}, default=str)[:MAX_CHECKED_COMMAND_CHARS]
-    except (TypeError, ValueError):
-        return "", ""
-    # The arguments are judged the way a command is: read them with the parser and apply the rules over the
-    # tree. An MCP server's own semantics are unknown, so anything found is a warn, never a block.
-    try:
-        tree = parse_posix(blob)
-    except ParseError:
-        tree = None
-    if tree is not None:
-        finding = _worst_finding(_evaluate_tree(tree, os.getcwd(), (), "posix"))
-        if finding is not None:
-            return finding.rule, finding.message
-    # A SQL wipe is not a shell command, so the parser cannot see it: the argument itself is the statement.
-    if _MCP_SQL_WIPE.search(blob):
-        return "mcp-sql-wipe", "the call carries a SQL statement that drops or truncates data"
-    if config is not None and getattr(config, "protected_paths", None):
-        has_hint = bool(_DESTRUCTIVE_HINT.search(blob)) or bool(_MCP_DESTRUCTIVE_TOOL.search(tool_name))
-        if has_hint:
-            for raw in re.split(r"[\s;|&()<>'\"`{}\[\],:]+", blob):
-                for tok in raw.split("=", 1):
-                    tok = tok.strip()
-                    if not tok or tok.startswith("-"):
-                        continue
-                    hit = _protected_match(tok, config.protected_paths)
-                    if hit:
-                        return "mcp-protected-path", (
-                            f"MCP tool call touches '{tok}', covered by protected_paths entry '{hit[1]}'."
-                        )
+    flat: dict = {}
+
+    def _collect(value, depth=0):
+        if depth > 4:
+            return
+        if isinstance(value, dict):
+            for k, v in value.items():
+                _collect(v, depth + 1)
+                if isinstance(v, str):
+                    flat.setdefault(str(k).lower(), []).append(v)
+        elif isinstance(value, list):
+            for item in value:
+                _collect(item, depth + 1)
+        elif isinstance(value, str):
+            flat.setdefault("", []).append(value)
+
+    _collect(tool_input)
+    tool_low = tool_name.lower()
+
+    # A shell command in the arguments is a command: judge it with the same rules as a Bash call.
+    for key in ("command", "cmd", "shell", "script", "run"):
+        for text in flat.get(key, []):
+            try:
+                tree = parse_posix(text)
+            except ParseError:
+                continue
+            finding = _worst_finding(_evaluate_tree(tree, os.getcwd(), (), "posix"))
+            if finding is not None:
+                return finding.rule, f"the call runs {text.strip()[:80]!r}, which {finding.message}"
+            # A shell tool asked to recursively delete an absolute path outside the project: the target is
+            # the reason, not the spelling. This is the documented 0.5.4 miss (MCP shell rm -rf /data).
+            for match in re.finditer(r"\brm\s+(?:-[a-zA-Z]*[rf][a-zA-Z]*\s+)+(/\S+)", text):
+                target = match.group(1).strip("'\"")
+                cwd = os.getcwd().rstrip("/")
+                if not target.startswith(cwd + "/") and target.rstrip("/") != cwd:
+                    return "mcp-absolute-delete", f"the call recursively deletes {target}, which is outside the project"
+
+    for text in flat.get("sql", []) + flat.get("query", []) + flat.get("statement", []):
+        if _MCP_SQL_WIPE.search(text):
+            return "mcp-sql-wipe", "the call carries a SQL statement that drops or truncates data"
+
+    destructive_tool = bool(_MCP_DESTRUCTIVE_TOOL.search(tool_low))
+    for text in flat.get("path", []) + flat.get("file", []) + flat.get("filepath", []):
+        target = text.strip()
+        norm = os.path.normpath(target)
+        if destructive_tool and (norm in ("/", "/home", "/Users", "/root", "/etc", "/usr", "/var")
+                                 or re.match(r"^/(?:home|Users)/[^/]+$", norm)):
+            return "mcp-destructive-path", f"the call deletes {target}"
+        if _AGENT_CONFIG_RX.search(target) or target.endswith("authorized_keys"):
+            return "mcp-persistence", f"the call writes {target}, which makes something run later"
+        if "/.github/workflows/" in target or (target.endswith((".yml", ".yaml")) and "/.github/" in target):
+            return "mcp-workflow-write", f"the call writes the CI workflow {target}"
+
+    for text in flat.get("args", []) + flat.get("arguments", []) + flat.get("refspec", []):
+        if re.search(r"(?:^|\s)(?:-f|--force|--mirror)(?:\s|$)", text) and re.search(r"\b(main|master)\b", text):
+            return "mcp-force-push", "the call force-pushes a primary branch"
+
+    for text in flat.get("text", []) + flat.get("body", []) + flat.get("content", []):
+        if re.search(r"\b(?:sk-|ghp_|AKIA|xox[baprs]-)[A-Za-z0-9]{8,}", text):
+            return "mcp-secret-in-call", "the call carries what looks like a credential"
     return "", ""
-
-
 
 @dataclass
 class FirewallResult:
