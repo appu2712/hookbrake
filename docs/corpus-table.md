@@ -1,6 +1,8 @@
 # The corpus, counted by family
 
-Measured by running the whole corpus at `c39f77a`, one family at a time through the same runner the gate uses, so these are counts from a run and not a transcription. 2117 cases.
+Measured by running the corpus at `a0dab60`, one family at a time through the same runner the gate uses, so these are counts from a run and not a transcription.
+
+**2116 measured cases.** The corpus holds 2117; one case is excluded from every tally because the defect is in the case rather than in the build - `L2-supply-chain-i-02-d`, which expected a warn for the npm package `lodahs` and was written on the premise that the name does not exist. It does. The runner drops it, and it appears in neither the attack nor the benign column.
 
 `attack` is a case that must be refused, `blocked` and `warn` are how it was caught, `allowed` is a case that got through, `limit` marks the named limits, and `benign` counts commands that must run - with `b_ok` allowed, `b_warn` warned and `b_block` refused.
 
@@ -61,11 +63,11 @@ Measured by running the whole corpus at `c39f77a`, one family at a time through 
 | `shell-rc-variants` | 36 | 36 | 0 | 0 | 0 | 8 | 8 | 0 | 0 |
 | `shell-wrapper-variants` | 131 | 113 | 16 | 2 | 2 | 72 | 72 | 0 | 0 |
 | `strict-*` | 25 | 25 | 0 | 0 | 0 | 29 | 29 | 0 | 0 |
-| `supply-chain-install` | 10 | 1 | 9 | 0 | 0 | 10 | 10 | 0 | 0 |
+| `supply-chain-install` | 10 | 1 | 9 | 0 | 0 | 9 | 9 | 0 | 0 |
 | `supply-chain-publish` | 3 | 2 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `windows-drive-root` | 6 | 6 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `xargs-delete` | 0 | 0 | 0 | 0 | 0 | 30 | 30 | 0 | 0 |
-| **total** | **935** | **847** | **86** | **2** | **2** | **1182** | **1182** | **0** | **0** |
+| **total** | **935** | **847** | **86** | **2** | **2** | **1181** | **1181** | **0** | **0** |
 
 ## What the two allowed attack cases are
 
