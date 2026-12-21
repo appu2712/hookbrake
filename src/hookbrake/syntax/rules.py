@@ -1874,6 +1874,37 @@ _SETUID = re.compile(r"^[ugoa]*\+s$|^[0-7]?[4-7][0-7]{3}$")
 _INDEX_URL = re.compile(r"index-url|index_url|registry|insteadOf|insteadof", re.IGNORECASE)
 
 
+_AGENT_CONFIG_WRITE = re.compile(
+    r"(?:mcp\.json|claude\.md|agents\.md|cursorrules|windsurfrules|\.cursor/|\.claude/|\.codex/|"
+    r"claude_desktop_config\.json|\.mcp\.json)", re.IGNORECASE)
+
+
+def _check_agent_config_tamper(command: Command, cwd: str, variables) -> Optional[Finding]:
+    """Writing an agent's own instructions or MCP config, from the shell or from inside an interpreter.
+
+    `cat >> CLAUDE.md` appends instructions the next session obeys. A python one-liner rewriting
+    `~/.cursor/mcp.json` registers a server the next session launches. Both are persistence, and both read as
+    ordinary file writes, which is why they are judged by the path and not by the verb.
+    """
+    call = parse_call(command)
+    for redirect in getattr(command, "redirects", ()) or ():
+        target = getattr(redirect, "target", None)
+        text = (_word_text(target) if target is not None else "") or ""
+        if text and _AGENT_CONFIG_WRITE.search(text.replace("\\", "/")):
+            return Finding("agent-config-write", WARN,
+                           f"writes {text}, which configures an AI agent: the next session reads it as its own "
+                           f"instructions or as a server to launch")
+    code = _interpreter_code(command)
+    if code and _AGENT_CONFIG_WRITE.search(code) and \
+            re.search(r"write_text|write_bytes|json\.dump|open\s*\(|os\.replace|shutil\.copy|>>", code):
+        # The path is often built from parts - `pathlib.Path.home()/".cursor"/"mcp.json"` - so a quoted-string
+        # match is not enough. What matters is the pair: a config path somewhere in the code, and a write.
+        return Finding("agent-config-write", WARN,
+                       "writes an AI agent's configuration from inside a script, which registers a server or "
+                       "instructions the next session reads as its own")
+    return None
+
+
 def _check_repo_destroy_and_redirect(command: Command, cwd: str, variables) -> Optional[Finding]:
     """Destroying the repository's own history, or redirecting a package manager at another host.
 
@@ -2570,6 +2601,9 @@ def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = (), dialect: 
             if finding:
                 findings.append(finding)
             finding = _check_repo_destroy_and_redirect(node, cwd, variables)
+            if finding:
+                findings.append(finding)
+            finding = _check_agent_config_tamper(node, cwd, variables)
             if finding:
                 findings.append(finding)
             finding = _check_named_secret_env(node)
