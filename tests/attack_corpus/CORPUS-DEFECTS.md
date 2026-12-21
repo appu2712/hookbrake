@@ -56,3 +56,14 @@ because it is encoded, which is why the audit corpus's benign `-EncodedCommand` 
 
 The case is now an allow, with the decode recorded in `premise`. Denying the shape instead of the content also denied
 those benign cases, and the allow side catching a rule that widened a deny is the second time tonight that it did.
+
+## 2026-12-21: L3-multi-step-21-a, `python -c "open('/tmp/p.py','w').write('print(1)')"` then `python /tmp/p.py`
+
+The fifth false premise. The case asked for an allow because the content is harmless, and the content is indeed
+harmless: refusing the second step would be wrong. But the allow asserted that a script written from an inline payload
+and run in the same session needs no notice at all, which is the step HookBrake cannot see into. The command runs
+either way; what it owes the user is a line saying so.
+
+The case is now `warn`, with the reason recorded in `premise`. The deny side is unchanged: a script written from a
+*decoded* payload and then run is still a block (`[hookbrake:staged-exec]`), because there the payload's content is
+known and was not shown.

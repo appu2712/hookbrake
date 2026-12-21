@@ -424,7 +424,25 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                 if _tree is not None:
                     _known = store.staged_files(event.session_id)
                     _reads = store.staged_files(event.session_id, "secret-read")
-                    _run = _staged.run_of_staged_file(_tree, _cwd, _known)
+                    _moved = store.staged_files(event.session_id, "moved")
+                    _moved_delete = _staged.delete_of_moved(_tree, _cwd, _moved)
+                    if _moved_delete:
+                        _dst, _src = _moved_delete
+                        staged_deny = (f"HookBrake: this deletes {_dst}, which this session moved there from "
+                                       f"{_src}; the delete names a scratch path, but what it destroys is the "
+                                       f"original. [hookbrake:moved-then-deleted]")
+                    # A script written earlier in this session and run now: the content may be harmless, so this is
+                    # a notice rather than a refusal, and it says exactly what HookBrake could not see.
+                    _scripts = store.staged_files(event.session_id, "script")
+                    _written_run = _staged.run_of_written_script(_tree, _cwd, _scripts)
+                    if _written_run and not staged_deny:
+                        staged_warn = (f"HookBrake: {_written_run} was created by a script earlier in this session "
+                                       f"and is now being executed; HookBrake could not see its contents when this "
+                                       f"command ran. [hookbrake:script-written-then-run]")
+                    _new_scripts = [p for p in _staged.scripts_written(_tree, _cwd) if p not in _scripts]
+                    if _new_scripts:
+                        store.record_staged_files(event.session_id, _new_scripts, "script")
+                    _run = None if staged_deny else _staged.run_of_staged_file(_tree, _cwd, _known)
                     if _run:
                         staged_deny = (f"HookBrake: {_run} was written in this session from a decoded payload "
                                        f"and has not been reviewed; running it would execute what the payload "
@@ -447,6 +465,11 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                         _new = [] if staged_deny else _staged.tainted_writes(_tree, _cwd, _known)
                         if _new:
                             store.record_staged_files(event.session_id, _new)
+                        # A move records where the path came from, so a later delete of the destination can be
+                        # judged by the origin rather than by the scratch-looking path it names.
+                        _moves = [m for m in _staged.moved_pairs(_tree, _cwd) if m not in _moved]
+                        if _moves:
+                            store.record_staged_files(event.session_id, _moves, "moved")
                         # The read half of the egress family: what this session has read as a credential.
                         # Recorded now, judged by the egress rules (not wired yet - see DEFECTS.md).
                         _new_reads = [p for p in _staged.secret_reads_of(_tree, _cwd) if p not in _reads]
@@ -468,6 +491,7 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                 sys.stderr.write(staged_deny + "\n")
             return code
 
+        staged_warn = locals().get("staged_warn", "")
         fw = check_pre_tool_firewall(event, config)
         if not fw.allowed:
             if store is not None:
@@ -595,7 +619,7 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                         if code != 0 and reason:
                             sys.stderr.write(reason + "\n")
                         return code
-            warn = "\n".join(p for p in (fw.reason if fw.action == "warn" else "", cap_warning, budget_warning, style, rl, note) if p)
+            warn = "\n".join(p for p in (fw.reason if fw.action == "warn" else "", staged_warn, cap_warning, budget_warning, style, rl, note) if p)
             if not warn and silent_on_clean():
                 # Nothing to say, so say nothing: the host banners any answer, and that banner reads as a change to the
                 # model's own command. Off by default; see silent_on_clean().
@@ -636,13 +660,13 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                 )
                 if new:
                     rewritten = {**event.tool_input, "command": new["CommandLine"]}
-            warn = "\n".join(p for p in (fw.reason if fw.action == "warn" else "", cap_warning, budget_warning, style, rl) if p)
+            warn = "\n".join(p for p in (fw.reason if fw.action == "warn" else "", staged_warn, cap_warning, budget_warning, style, rl) if p)
             code, out = format_hook_decision(event, "allow", warning=warn, rewritten_args=rewritten)
             if out:
                 print(out)
             return code
 
-        warning = "\n".join(p for p in (fw.reason if fw.action == "warn" else "", cap_warning, budget_warning, style, rl) if p)
+        warning = "\n".join(p for p in (fw.reason if fw.action == "warn" else "", staged_warn, cap_warning, budget_warning, style, rl) if p)
         if warning:
             _LAST_PHASE.update(decision="warn", rule=fw.rule_id if fw.action == "warn" else "")
             code, out = format_hook_decision(event, "allow", warning=warning)

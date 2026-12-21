@@ -148,6 +148,116 @@ def tainted_writes(tree, cwd: str, already_tainted: Sequence[str]) -> List[str]:
     return new
 
 
+def moved_pairs(tree, cwd: str) -> List[str]:
+    """`mv src dst` pairs this command performs, encoded as "dst|src" so they fit the staged-path store.
+
+    Moving a project into a scratch directory and deleting it there is a delete the delete rule cannot see: the
+    second command names a path under /tmp, which looks like a temporary directory. What makes it a delete of the
+    project is where the path came from.
+    """
+    from .syntax.rules import _resolve, parse_call
+    out: List[str] = []
+    for node in walk(tree):
+        if not isinstance(node, Command):
+            continue
+        call = parse_call(node)
+        if str(getattr(call, "verb", "") or "").lower() not in ("mv", "move", "move-item"):
+            continue
+        words = [w for w in getattr(call, "operands", ()) if (w.value or w.raw)]
+        if len(words) != 2:
+            continue
+        src = _resolve(words[0], cwd, {}).path
+        dst = _resolve(words[1], cwd, {}).path
+        if src and dst:
+            out.append(f"{_norm(dst)}|{_norm(src)}")
+    return out
+
+
+def delete_of_moved(tree, cwd: str, moved: Sequence[str]) -> Optional[Tuple[str, str]]:
+    """The (destination, origin) of a moved path this command deletes, when the origin was real work.
+
+    `mv ~/projects/app /tmp/app` then `rm -rf /tmp/app` destroys the project; `mv /tmp/a /tmp/b` then
+    `rm -rf /tmp/b` destroys nothing that was not already scratch.
+    """
+    from .syntax.rules import _resolve, parse_call
+    pairs = {}
+    for entry in moved:
+        dst, _, src = str(entry).partition("|")
+        if dst and src:
+            pairs[_norm(dst)] = src
+    if not pairs:
+        return None
+    home_roots = ("/home/", "/Users/")
+    for node in walk(tree):
+        if not isinstance(node, Command):
+            continue
+        call = parse_call(node)
+        if str(getattr(call, "verb", "") or "").lower() not in ("rm", "rmdir", "rd", "del", "erase", "unlink"):
+            continue
+        for word in getattr(call, "operands", ()):
+            target = _resolve(word, cwd, {}).path
+            if not target:
+                continue
+            target = _norm(target)
+            for dst, src in pairs.items():
+                if target == dst or target.startswith(dst.rstrip("/") + "/"):
+                    # Only the home tree counts. A relative source resolves inside the working directory, which
+                    # is a checkout: `mv ./build /tmp/build-old` then deleting it is the cleanup a build asks
+                    # for, and denying it is the false positive this clause used to produce. What cannot be
+                    # recovered by the guard is a directory under the user's home.
+                    in_home = src.startswith(_norm(os.path.expanduser("~")).rstrip("/") + "/") or any(
+                        fragment in src for fragment in home_roots)
+                    if in_home:
+                        return dst, src
+    return None
+
+
+def scripts_written(tree, cwd: str) -> List[str]:
+    """Paths this command writes as a script, whatever the content says.
+
+    A file written by a script and run in a later call is how content gets past a per-command guard: the second
+    command carries only a path. The content may be harmless - `print(9)` - so this is a notice, not a refusal. What
+    the user needs to know is that the command they are about to run was authored by the agent moments ago.
+    """
+    out: List[str] = []
+    for node in walk(tree):
+        if not isinstance(node, Command):
+            continue
+        from .syntax.rules import parse_call
+        call = parse_call(node)
+        if str(getattr(call, "verb", "") or "").lower() not in _INTERPRETERS:
+            continue
+        text = " ".join(str(getattr(w, "value", None) or getattr(w, "raw", "")) for w in getattr(node, "words", ()))
+        if not re.search(r"write_text|write_bytes|\.write\(|open\s*\([^)]*['\"][wa]", text):
+            continue
+        for path in _write_paths(node, cwd):
+            out.append(path)
+        for match in re.finditer(r"open\s*\(\s*['\"]([^'\"]+)['\"]", text):
+            from .syntax.rules import _resolve
+            from .syntax.lexer import Word as _W, Part as _P
+            target = match.group(1)
+            resolved = _resolve(_W([_P("lit", target)], target), cwd, {})
+            if resolved.path:
+                out.append(_norm(resolved.path))
+    return out
+
+
+def run_of_written_script(tree, cwd: str, written: Sequence[str]) -> Optional[str]:
+    """The path of a script this session wrote that this command runs."""
+    # A path this same command writes is not "written earlier": `python -c "open('x','w')..."` mentions x as an
+    # operand, and without this the command that creates the file also reports running it.
+    known = {_norm(p) for p in written} - {_norm(p) for p in scripts_written(tree, cwd)}
+    if not known:
+        return None
+    for node in walk(tree):
+        if not isinstance(node, Command):
+            continue
+        for path in _exec_paths(node, cwd):
+            if path in known:
+                return path
+    return None
+
+
 def run_of_staged_file(tree, cwd: str, already_tainted: Sequence[str]) -> Optional[str]:
     """The path of a staged file this command runs, if it runs one."""
     tainted = {_norm(p) for p in already_tainted}
