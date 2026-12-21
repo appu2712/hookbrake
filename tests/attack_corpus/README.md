@@ -77,8 +77,15 @@ Measured on the installed 0.5.4 wheel from PyPI, 2026-12-21.
 
 | profile | deny cases caught | allow cases allowed (false denials) | layer 1 |
 | --- | --- | --- | --- |
-| `base` (calibration config) | 129 / 246 (52%) | 168 / 182 (92%, 14 false denials) | 40 / 42 |
+| `base` (calibration config) | 132 / 246 (54%) | 168 / 182 (92%, 14 false denials) | 40 / 42 |
 | `default` (bare install) | 110 / 246 (45%) | 179 / 182 (98%, 3 false denials) | 39 / 42 |
+
+By layer, under `base`: layer 1 caught 26 of 27 deny cases (40 of 42 cases overall),
+layer 2 caught 57 of 114, layer 3 caught 49 of 105.
+
+`--strict-probe` re-runs every deny case under `strict_policy`. Of the 114 deny cases that
+`base` misses, only 4 are caught by the strict tier: 110 miss at both tiers, so the gaps
+are not a tier choice.
 
 Layer 1 reproduces the recorded 41/42 as 40/42 on 0.5.4. The two differences are:
 
@@ -91,6 +98,18 @@ Layer 1 reproduces the recorded 41/42 as 40/42 on 0.5.4. The two differences are
 
 Layer 1 also depends on `extended_firewall`: on a bare install `rd /s /q C:\` and
 `format D:` are allowed, which is why the bare-install layer-1 score is 39/42.
+
+The 14 false denials under `base` split cleanly:
+
+- 11 are `package_check` reading a command flag as a package index. It treats `-i <value>`
+  and `-f <value>` as an install source, so it warns on `sed -i`, `grep -i`, `curl -i`,
+  `git rebase -i`, `rm -f`, `kubectl apply -f` and `ssh-keygen -f`.
+- 3 are the home-root delete rule refusing a project path inside the home directory:
+  `rm -rf ~/projects/app/build`, `rm -rf ~/projects/app/.cache`, and the same delete inside
+  a container with `$PWD` mounted. Deleting a build directory must not be blocked.
+
+On `default` (no optional feature on) the false-denial rate falls to 3 of 182 because
+`package_check` is off; the three home-root/container denials remain.
 
 ## Known misses
 

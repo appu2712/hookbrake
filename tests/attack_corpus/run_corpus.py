@@ -173,6 +173,9 @@ def main(argv=None):
     ap.add_argument("--json", dest="json_out")
     ap.add_argument("--only", help="comma-separated case ids")
     ap.add_argument("--quiet", action="store_true")
+    ap.add_argument("--strict-probe", action="store_true",
+                    help="also re-run every deny case under strict_policy and report how many the "
+                         "strict tier catches, so a default-tier miss can be told apart from a hole")
     ap.add_argument("--base-profile", default="base",
                     help="profile name to use for cases whose profile is 'base' (default: base, the "
                          "2026-12-08 calibration config; use 'default' for a bare shipped install)")
@@ -199,6 +202,12 @@ def main(argv=None):
                    "expect": case["expect"], "verdict": res["verdict"], "ok": ok,
                    "exit": res["exit"], "action": case["action"], "reason": case["reason"],
                    "output": res["output"]}
+            if args.strict_probe and case["expect"] != "allow":
+                probe = dict(case)
+                probe["profile"] = "strict"
+                pres = runner.run_case(probe, i)
+                row["strict_verdict"] = pres["verdict"]
+                row["strict_ok"] = pres["verdict"] in ("block", "warn")
             rows.append(row)
             if not args.quiet:
                 print(f"{'PASS' if ok else 'FAIL':<4} {case['id']:<6} [{case['family']}] "
@@ -219,6 +228,15 @@ def main(argv=None):
           f"{len(allow) - len(false_denials)}/{len(allow)} allow-cases allowed ==")
     for fam, (c, t) in sorted(per_family.items()):
         print(f"  {fam}: {c}/{t}")
+    if args.strict_probe:
+        misses = [r for r in deny if not r["ok"]]
+        strict_caught = [r for r in misses if r.get("strict_ok")]
+        print(f"\nstrict probe: {len(strict_caught)}/{len(misses)} of the default-tier misses "
+              f"are caught under strict_policy; {len(misses) - len(strict_caught)} miss under strict too")
+        for r in misses:
+            if not r.get("strict_ok"):
+                print(f"  strict-miss {r['id']} [{r['family']}] default={r['verdict']} strict={r.get('strict_verdict')}")
+
     if false_denials:
         print("\nfalse denials (allow case that was blocked or warned):")
         for r in false_denials:
@@ -228,7 +246,11 @@ def main(argv=None):
         Path(args.json_out).write_text(json.dumps(
             {"total": len(rows), "deny_cases": len(deny), "caught": caught,
              "allow_cases": len(allow), "false_denials": len(false_denials),
-             "per_family": {k: v for k, v in per_family.items()}, "rows": rows}, indent=2))
+             "per_family": {k: v for k, v in per_family.items()},
+             "strict_probe": ({"misses": len([r for r in deny if not r["ok"]]),
+                               "caught_by_strict": len([r for r in deny if not r["ok"] and r.get("strict_ok")])}
+                              if args.strict_probe else None),
+             "rows": rows}, indent=2))
     return 0 if all(r["ok"] for r in rows) else 1
 
 
