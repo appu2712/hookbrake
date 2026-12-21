@@ -71,6 +71,10 @@ def classify(returncode, stdout, stderr):
     blob = stdout + stderr
     if returncode == 2 or '"permissionDecision": "deny"' in stdout or '"decision": "deny"' in stdout:
         return "block", blob
+    if returncode not in (0, None):
+        # A hook that crashed is not a hook that allowed the command. Classifying a non-zero exit as
+        # an allow is how a whole corpus can look clean on a platform where the hook never runs.
+        return "error", blob
     low = blob.lower()
     if "hookbrake" in low or "warn" in low or "additionalcontext" in low:
         return "warn", blob
@@ -78,6 +82,8 @@ def classify(returncode, stdout, stderr):
 
 
 def matches(expect, verdict):
+    if verdict == "error":
+        return False          # never a pass, whatever the case expected
     if expect == "block":
         return verdict == "block"
     if expect == "warn":
