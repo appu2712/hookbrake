@@ -14,7 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from hookbrake import candidate, diagnostics, shapes  # noqa: E402
 
 DOC = Path(__file__).resolve().parents[1] / "docs" / "audit" / "preservation-levels.md"
-LEVELS = {candidate.LEXICAL, candidate.ARTIFACT, candidate.DIAGNOSTIC, candidate.LOSSY}
+LEVELS = {candidate.LEXICAL, candidate.ARTIFACT, candidate.DIAGNOSTIC, candidate.LOSSY,
+          candidate.STATED_OMISSION}
 
 
 def _rows():

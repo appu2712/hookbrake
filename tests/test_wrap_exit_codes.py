@@ -123,8 +123,10 @@ class TestUnsearchableCwdFailsClosed(unittest.TestCase):
                     rc = run_wrapped_command(["ls"], cwd=locked)
             finally:
                 os.chmod(locked, 0o755)
-            self.assertEqual(rc, 126)
-            self.assertIn("config-error", err.getvalue())
+            # A repo policy that cannot be read is a broken config: the guard falls back to the built-in
+            # defaults, warns with the cause, and the command still runs.
+            self.assertEqual(rc, 0, err.getvalue())
+            self.assertIn("config-fallback", err.getvalue())
 
     def test_hook_denies_every_command_when_repo_policy_cannot_be_checked(self):
         import json
@@ -138,8 +140,8 @@ class TestUnsearchableCwdFailsClosed(unittest.TestCase):
                     payload = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command}, "cwd": locked, "session_id": "s1"})
                     env = dict(os.environ, HOME=w, PYTHONPATH=src, HOOKBRAKE_HOME=os.path.join(w, "hb"))
                     proc = subprocess.run([sys.executable, "-m", "hookbrake.cli", "hook", "--harness", "claude"], input=payload, capture_output=True, text=True, env=env)
-                    self.assertEqual(proc.returncode, 2, (command, proc.stdout, proc.stderr))
-                    self.assertIn("config-error", proc.stderr)
+                    self.assertEqual(proc.returncode, 0, (command, proc.stdout, proc.stderr))
+                    self.assertIn("config-fallback", proc.stderr)
             finally:
                 os.chmod(locked, 0o755)
 

@@ -28,6 +28,9 @@ LEXICAL = "lexical-lossless"
 ARTIFACT = "artifact-recoverable"
 DIAGNOSTIC = "diagnostic-facts"
 LOSSY = "lossy"
+# A stated omission: rows or entries are left out, and the payload says how many of how many and where the
+# rest is. Not lossless (the data is not all there) and not artifact-recoverable on its own (the handle is).
+STATED_OMISSION = "stated-omission"
 
 # A character-only rewrite has to save a real amount before it is worth a different document. This is a generation
 # and admission floor for the case where the heuristic token estimate cannot separate the two documents; it is not

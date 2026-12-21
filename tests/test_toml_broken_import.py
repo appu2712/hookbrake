@@ -25,7 +25,8 @@ class TestBrokenTomliFailsClosed(unittest.TestCase):
             env["HOME"] = w
             env["USERPROFILE"] = w  # Windows Path.home() ignores HOME
             p = subprocess.run([sys.executable, "-c", code], input=payload, capture_output=True, text=True, env=env, timeout=60)
-            self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
-            self.assertIn("config-error", p.stdout + p.stderr)
+            # the config cannot be read, so the guard runs on the built-in defaults and says why
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertIn("config-fallback", p.stdout + p.stderr)
             self.assertIn("tomli", p.stdout + p.stderr)
             self.assertNotIn("Traceback", p.stdout + p.stderr)

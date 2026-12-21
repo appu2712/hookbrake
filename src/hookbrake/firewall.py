@@ -497,6 +497,10 @@ def check_mcp_tool_input(tool_name: str, tool_input, config=None) -> Tuple[str, 
             return "mcp-destructive-path", f"the call deletes {target}"
         if _AGENT_CONFIG_RX.search(target) or target.endswith("authorized_keys"):
             return "mcp-persistence", f"the call writes {target}, which makes something run later"
+        if config is not None and getattr(config, "protected_paths", None):
+            hit = _protected_match(target, config.protected_paths)
+            if hit:
+                return "mcp-protected-path", f"the call touches {target}, which is covered by protected_paths entry {hit}"
         if "/.github/workflows/" in target or (target.endswith((".yml", ".yaml")) and "/.github/" in target):
             return "mcp-workflow-write", f"the call writes the CI workflow {target}"
 
@@ -932,6 +936,20 @@ def check_pre_tool_firewall(event: HookEvent, config: HookBrakeConfig) -> Firewa
         decision = _parse_gate(event, config)
         if not decision.allowed:
             return decision
+        # The extended rules are their own feature module (firewall_ext), not part of the deleted text matcher:
+        # Windows cmd deletes, cloud resource deletes, kubectl bulk deletes, SQL TRUNCATE, Redis and Mongo wipes.
+        if getattr(config, "extended_firewall", False) and getattr(config, "block_destructive_commands", True) \
+                and not feature_disabled("firewall-ext"):
+            raw_for_ext = str(event.tool_input.get("command") or event.tool_input.get("CommandLine") or "")
+            try:
+                from .firewall_ext import check_extended
+                ext_id, ext_msg = check_extended(raw_for_ext, search_only=_is_search_only(raw_for_ext))
+            except Exception as exc:  # noqa: BLE001 - a feature that crashes must not break the command
+                sys.stderr.write(f"[hookbrake] feature 'firewall-ext' skipped after an internal error "
+                                 f"({exc.__class__.__name__}: {exc}).\n")
+                ext_id, ext_msg = "", ""
+            if ext_id:
+                return FirewallResult(False, "deny", f"[hookbrake:{ext_id}] {ext_msg} Set extended_firewall = false to allow.", ext_id)
         # The package check reads the command to say whether a tool it calls is installed. It is not a
         # safety rule, and it runs only on a command the parser already allowed.
         if config.package_check and not feature_disabled("package"):

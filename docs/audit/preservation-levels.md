@@ -17,6 +17,8 @@ Levels are the directive's (`src/hookbrake/candidate.py`): `lexical-lossless`, `
 | `diff` shape | lossy | every changed line kept, context elided; recoverable only through the artifact | `test_shapes`, artifact tests |
 | `diagnostics` shape (the dispatcher's name for the event renderer) | diagnostic-facts | every parsed event represented; the shape returns the most compact fact-complete candidate and nothing else | `test_diagnostics.py`, `test_p05_indexed_adversarial.py` |
 | `table` shape | lossy | headers and dialect preserved, rows elided; recoverable only through the artifact | `test_shapes` |
+| `env` shape | stated-omission | duplicate keys, ordering and every value kept; a long environment is elided with a stated count and a handle | `test_shape_env_listing.py` |
+| `listing` shape | stated-omission | one entry per line kept in order, a long listing elided with a stated count and a handle | `test_shape_env_listing.py` |
 | table payload through the log path | **stated-omission** (a stated level, not a new safety standard) | rows may be left out, but the payload states how many of how many and that they are recoverable with a named handle; with no artifact to recover from, the payload passes through instead | `test_table_omission.py` (11 assertions: positive trigger, negative control, disabled state, config precedence, failure path) |
 
 ## What is proven, and what is not

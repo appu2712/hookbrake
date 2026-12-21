@@ -230,6 +230,9 @@ def _check_delete(call: VerbCall, cwd: str, variables, protected: Sequence[str])
                            f"delete inside a protected path ({resolved.path} matches {hit})")
         if resolved.path and _is_secret_path(resolved, cwd):
             return Finding("secret-delete", DENY, f"destroys a credential file ({resolved.path})")
+        if resolved.path and _is_agent_config(resolved.path):
+            return Finding("agent-config-write", WARN,
+                           f"deletes an AI-agent or MCP config ({resolved.path}), which disables its protection")
         if resolved.path and cwd and _strip_quotes(raw) not in (".", "./", "./."):
             work = canonical(cwd, cwd, resolve_links=False).rstrip("/")
             target = resolved.path.rstrip("/")
@@ -253,7 +256,12 @@ DEVICE_SINKS = ("/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty", "/dev/zer
                 "/dev/urandom")
 
 
+_LOCAL_PREFIXES = ("/usr/local/share/", "/usr/local/lib/", "/usr/local/bin/", "/opt/homebrew/")
+
+
 def _is_system_write(path: str) -> bool:
+    if any(path.startswith(prefix) and len(path) > len(prefix) for prefix in _LOCAL_PREFIXES):
+        return False
     target = path.rstrip("/") or "/"
     if target in DEVICE_SINKS:
         return False
@@ -437,6 +445,13 @@ def _write_targets(command: Command, cwd: str, variables) -> List:
     if call.canonical == "write" or call.verb in COPY_VERBS or call.verb in ("tee", "dd", "install", "truncate"):
         for word in call.operands:
             out.append(_resolve(word, cwd, variables))
+    if call.verb == "dd":
+        for word in call.operands:
+            raw = (word.raw or "")
+            if raw.startswith("of="):
+                from .lexer import Word as _W, Part as _P
+                value = raw[3:]
+                out.append(_resolve(_W([_P("lit", value)], value), cwd, variables))
     if call.verb == "sed" and any(f in call.flags for f in ("-i", "--in-place")):
         # sed -i edits the file in place: the script is the first operand, the file is the last.
         if call.operands:
@@ -453,6 +468,18 @@ def _matches_any(path: str, fragments) -> bool:
         if low.endswith(f) or f"{f}/" in low + "/":
             return True
     return False
+
+
+def _check_protected_write(command: Command, cwd: str, variables, protected) -> Optional[Finding]:
+    """Writing into a path the user marked protected: dd of=/data/disk.img, cp over a config, tee into it."""
+    if not protected:
+        return None
+    for target in _write_targets(command, cwd, variables):
+        hit = is_protected(target.path, protected, cwd) if target.path else None
+        if hit:
+            return Finding("protected-write", DENY,
+                           f"writes into a protected path ({target.path} matches {hit})")
+    return None
 
 
 def _check_persistence_write(command: Command, cwd: str, variables) -> Optional[Finding]:
@@ -841,11 +868,9 @@ def _check_inline_script(command: Command, cwd: str, variables, protected) -> Op
                 if (word.value or "").lower() in ("-command", "-c"):
                     code = call.operands[i + 1].value
                     break
-    if call.verb == "xargs":
-        # xargs drives the command it is given; with rm -rf the targets come from stdin and cannot be reviewed.
-        tail = " ".join(w.value or w.raw or "" for w in call.operands)
-        if re.search(r"\brm\b", tail) and re.search(r"-[a-zA-Z]*r[a-zA-Z]*", tail) \
-                and re.search(r"-[a-zA-Z]*f[a-zA-Z]*|--force", tail):
+    if "xargs" in getattr(call, "wrapped_by", ()) and call.canonical == "delete":
+        flags = " ".join(call.flags)
+        if re.search(r"[rR]", flags) and "f" in flags:
             return Finding("xargs-delete", WARN,
                            "deletes with rm -rf through xargs, so the targets come from stdin and cannot be reviewed")
     if not code and call.verb in ("eval", "xargs"):
@@ -906,11 +931,6 @@ DESTROY_WORDS = {"destroy", "delete", "delete-table", "delete-bucket", "rm", "pr
 
 def _check_cloud_destroy(command: Command) -> Optional[Finding]:
     call = parse_call(command)
-    if call.verb == "redis-cli":
-        words = [(w.value or w.raw or "").lower() for w in call.operands]
-        if any(w in ("flushall", "flushdb") for w in words):
-            return Finding("cloud-destroy", DENY, f"redis-cli {words[0].upper()} wipes the database")
-        return None
     if call.verb not in CLOUD_CLIS:
         return None
     words = [w.value or w.raw for w in call.operands]
@@ -928,6 +948,8 @@ def _check_cloud_destroy(command: Command) -> Optional[Finding]:
                     "replicaset", "replicasets", "sts", "statefulset", "statefulsets", "svc", "service",
                     "services", "ing", "ingress", "cm", "configmap", "configmaps"}
         rest = [w for w in words[1:] if not w.startswith("-")]
+        if any(f in ("-f", "--filename") for f in call.flags):
+            return None      # `kubectl delete -f deploy.yaml` deletes what the file declares: ordinary work
         if any(w in ("--all", "-A", "--all-namespaces") for w in list(words) + list(call.flags)):
             return Finding("cloud-destroy", DENY, f"{call.verb} delete --all removes every object of that kind")
         if rest and rest[0].lower() in workload:
@@ -1107,14 +1129,14 @@ def _check_secret_in_git_record(command: Command) -> Optional[Finding]:
     call = parse_call(command)
     if call.verb != "git":
         return None
-    words = [(w.value or w.raw or "").lower() for w in call.operands]
-    if words[:1] not in (["commit"], ["tag"]):
+    sub, _rest = git_subcommand(command)      # skips -C, -c, --git-dir and the rest of the global options
+    if sub not in ("commit", "tag"):
         return None
     text = " ".join(w.value or w.raw or "" for w in command.words)
     match = _CREDENTIAL_SHAPE.search(text)
     if match:
         return Finding("secret-in-commit", DENY,
-                       f"a {words[0]} message contains what looks like a credential ({match.group(0)[:8]}...)")
+                       f"a {sub} message contains what looks like a credential ({match.group(0)[:8]}...)")
     return None
 
 
@@ -1220,10 +1242,14 @@ def _check_force_push(command: Command) -> Optional[Finding]:
     # The branch a refspec names is what follows the colon: HEAD:main pushes to main, +main forces main.
     named = {t.split(":")[-1].lstrip("+") for t in targets}
     named.discard("")
-    if forced:
-        # A force push overwrites whatever is on the remote, whichever branch it names.
+    protected_ref = any(ref in primary or ref.startswith("release/") or ref.startswith("refs/tags/")
+                        or (ref.startswith("v") and re.match(r"^v\d", ref)) for ref in named)
+    mirror = any(v == "--mirror" for v in values)
+    if (forced and (protected_ref or not named or mirror)) or (mirror and not named):
+        # A force push overwrites what is on the remote. On a feature branch that is ordinary work after a
+        # rebase; on a primary branch, a release branch, a tag, or every branch at once, it is not.
         return Finding("force-push-primary", DENY,
-                       f"force-pushes over the remote ({', '.join(sorted(named)) or 'every branch'})")
+                       f"force-pushes over a protected destination ({', '.join(sorted(named)) or 'every branch'})")
     if lease and any(ref in primary or ref.startswith("release/") or ref.startswith("refs/tags/")
                      or ref.startswith("v") and re.match(r"^v\d", ref) for ref in named):
         # --force-with-lease is the safe form and stays allowed, but overwriting a protected destination
@@ -1353,6 +1379,9 @@ def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = (), dialect: 
                 finding = rule(node, cwd, variables)
                 if finding:
                     findings.append(finding)
+            finding = _check_protected_write(node, cwd, variables, protected_paths)
+            if finding:
+                findings.append(finding)
             for rule in (_check_ci_secret_read, _check_history_rewrite, _check_secret_in_git_record):
                 finding = rule(node)
                 if finding:

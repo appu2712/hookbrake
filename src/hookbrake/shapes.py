@@ -195,6 +195,13 @@ def _env_block(lines: List[str], named: set) -> Tuple[List[str], int]:
     return kept, dropped
 
 
+_TROUBLE = re.compile(
+    r"error|fail|warn|exception|traceback|panic|fatal|denied|refused|timeout|timed out|crash|backoff|"
+    r"unhealthy|notready|pending|evicted|oom|degraded|restart",
+    re.IGNORECASE,
+)
+
+
 def compact_env(text: str, command: str = "", exit_code: Optional[int] = None) -> Optional[str]:
     """A filtered view of the environment dumps inside an output: the keys that matter, and a count.
 
@@ -235,7 +242,8 @@ def compact_env(text: str, command: str = "", exit_code: Optional[int] = None) -
     if not changed:
         return None
     result = "\n".join(out)
-    return result if estimate_tokens(result) < estimate_tokens(text) else None
+    # The caller compares the candidate with the original; a shape does not veto itself on a token count.
+    return result if len(result) < len(text) else None
 
 
 def _listing_block(block: List[str]) -> Tuple[List[str], int]:
@@ -302,7 +310,8 @@ def compact_listing(text: str, command: str = "", exit_code: Optional[int] = Non
     if not changed:
         return None
     result = "\n".join(out)
-    return result if estimate_tokens(result) < estimate_tokens(text) else None
+    # The caller compares the candidate with the original; a shape does not veto itself on a token count.
+    return result if len(result) < len(text) else None
 
 
 SHAPE_PRESERVATION = {"json": "lexical-lossless", "diff": "lossy", "table": "lossy",
