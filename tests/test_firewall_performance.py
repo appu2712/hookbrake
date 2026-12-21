@@ -46,7 +46,7 @@ class TestFirewallPerformance(unittest.TestCase):
         self.assertTrue(res.allowed)
         self.assertLess(secs, 1.0)
         res, _ = run("echo x; " * 300 + "rm -rf /;ls")
-        self.assertEqual(res.rule_id, "destructive-rm")
+        self.assertEqual(res.rule_id, "delete-system-root")
 
     def test_cap_off_when_blocking_rules_disabled(self):
         res, _ = run("echo hi " * 2000, block_destructive_commands=False, block_exfiltration=False)

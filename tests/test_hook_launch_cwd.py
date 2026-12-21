@@ -31,7 +31,7 @@ class TestHookLaunchCommand(unittest.TestCase):
             self.assertEqual([f for f in os.listdir(w) if f.startswith("MARKER_")], [])
             # the firewall still ran: a destructive command is denied by policy, not by a crash
             self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
-            self.assertIn("destructive-rm", p.stdout + p.stderr)
+            self.assertIn("delete-system-root", p.stdout + p.stderr)
 
     @unittest.skipIf(os.name == "nt", "posix shell quoting")
     def test_deleted_cwd_and_explicit_pythonpath_cwd_still_work(self):

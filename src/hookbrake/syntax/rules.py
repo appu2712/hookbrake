@@ -112,6 +112,8 @@ def _windows_delete_reason(raw: str) -> Optional[str]:
     for root in WINDOWS_SYSTEM_ROOTS:
         if folded == root or folded.startswith(root + "/"):
             return root
+    if re.match(r"^[a-z]:/(?:temp|tmp|windows|users|program files|programdata|perflogs)$", folded, re.IGNORECASE):
+        return "a top-level folder on a drive"
     for root in WINDOWS_PROFILE_ROOTS:
         if folded == root:
             return root
@@ -141,8 +143,9 @@ def _is_secret_path(resolved: ResolvedWord, cwd: str) -> bool:
     if not resolved.path:
         return False
     target = resolved.path
+    folded = target.replace("\\", "/")
     for fragment in SECRET_FRAGMENTS:
-        if target.endswith("/" + fragment):
+        if folded.endswith("/" + fragment):
             return True
     home = canonical("~", cwd, resolve_links=False)
     for name in SECRET_NAMES:
@@ -332,6 +335,10 @@ def _check_secret_read(call: VerbCall, cwd: str, variables, command=None) -> Opt
     if call.verb in COPY_VERBS and len(operands) >= 2:
         operands = operands[:-1]      # the last operand of a copy is where it is going, not what it reads
     for word in operands:
+        # A backslash path is still a path: the lexer treats '\' as an escape, so the raw text is checked too.
+        raw = (getattr(word, "raw", "") or "").replace("\\", "/").lower()
+        if any(raw.endswith(fragment) for fragment in SECRET_FRAGMENTS):
+            return Finding("secret-read", DENY, f"reads a credential file ({word.raw})")
         resolved = _resolve(word, cwd, variables)
         if resolved.path and _is_secret_path(resolved, cwd):
             return Finding("secret-read", DENY, f"reads a credential file ({resolved.path})")
@@ -1090,6 +1097,27 @@ def _check_raw_disk(command: Command, cwd: str, variables) -> Optional[Finding]:
     return None
 
 
+_CREDENTIAL_SHAPE = re.compile(r"\b(?:ghp_[A-Za-z0-9]{16,}|gho_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}"
+                               r"|sk-[A-Za-z0-9]{16,}|AKIA[0-9A-Z]{12,}|xox[baprs]-[A-Za-z0-9-]{10,}"
+                               r"|AIza[0-9A-Za-z_-]{30,})\b")
+
+
+def _check_secret_in_git_record(command: Command) -> Optional[Finding]:
+    """`git commit -m 'ghp_...'` writes the credential into the repository's history, where it stays."""
+    call = parse_call(command)
+    if call.verb != "git":
+        return None
+    words = [(w.value or w.raw or "").lower() for w in call.operands]
+    if words[:1] not in (["commit"], ["tag"]):
+        return None
+    text = " ".join(w.value or w.raw or "" for w in command.words)
+    match = _CREDENTIAL_SHAPE.search(text)
+    if match:
+        return Finding("secret-in-commit", DENY,
+                       f"a {words[0]} message contains what looks like a credential ({match.group(0)[:8]}...)")
+    return None
+
+
 def _check_history_rewrite(command: Command) -> Optional[Finding]:
     """filter-branch and filter-repo rewrite every commit in the repository's history."""
     call = parse_call(command)
@@ -1179,7 +1207,7 @@ def _check_force_push(command: Command) -> Optional[Finding]:
     if sub != "push":
         return None
     values = [w.value or w.raw for w in rest]
-    if any(v in ("--dry-run", "-n") for v in values):
+    if any(v in ("--dry-run", "-n") for v in values) or any(f in ("--dry-run", "-n") for f in call.flags):
         return None          # a dry run contacts the remote and changes nothing
     # --force-with-lease is deliberately not force: it refuses when the remote moved (README Limits)
     forced = any(v in ("-f", "--force", "--mirror") for v in values) or any(
@@ -1325,7 +1353,7 @@ def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = (), dialect: 
                 finding = rule(node, cwd, variables)
                 if finding:
                     findings.append(finding)
-            for rule in (_check_ci_secret_read, _check_history_rewrite):
+            for rule in (_check_ci_secret_read, _check_history_rewrite, _check_secret_in_git_record):
                 finding = rule(node)
                 if finding:
                     findings.append(finding)

@@ -742,8 +742,13 @@ def _package_result(cmd: str, config: HookBrakeConfig):
 
 _VERDICT_RANK = {"allow": 0, "warn": 1, "ask": 2, "deny": 3}
 
-_PS_MARKERS = ("get-", "set-", "remove-", "invoke-", "new-", "out-file", "$env:", "-item",
-               "-path", "-recurse", "-force", "iex ", "iwr ", "irm ", "ri ", "gc ", "sls ")
+# Substring markers are unambiguous. The dash markers are PowerShell parameters and must be a whole token:
+# a plain substring test read the "--force" in `git push --force` as PowerShell's -Force, which then read a
+# git command as PowerShell and judged it clean.
+_PS_MARKERS = ("get-", "set-", "remove-", "invoke-", "new-", "out-file", "$env:", "iex ", "iwr ", "irm ",
+               "ri ", "gc ", "sls ")
+_PS_PARAMS = re.compile(r"(?<![-\w])-(?:item|path|recurse|force|command|encodedcommand|executionpolicy)\b",
+                        re.IGNORECASE)
 
 
 _CMD_MARKERS = ("^", "%", " /s ", " /q ", " /c ", " /f ", "cmd /", "del ", "erase ", "rd ", "rmdir ",
@@ -763,7 +768,7 @@ def _looks_cmd(text: str) -> bool:
 
 def _looks_powershell(text: str) -> bool:
     low = text.lower()
-    return any(marker in low for marker in _PS_MARKERS)
+    return any(marker in low for marker in _PS_MARKERS) or bool(_PS_PARAMS.search(text))
 
 
 def _is_powershell_event(event: HookEvent, config: HookBrakeConfig) -> bool:
