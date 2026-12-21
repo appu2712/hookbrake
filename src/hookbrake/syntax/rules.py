@@ -595,7 +595,12 @@ def _matches_any(path: str, fragments) -> bool:
 
 
 def _check_protected_write(command: Command, cwd: str, variables, protected) -> Optional[Finding]:
-    """Writing into a path the user marked protected: dd of=/data/disk.img, cp over a config, tee into it."""
+    """Writing into a path the user marked protected: dd of=/data/disk.img, cp over a config, tee into it.
+
+    A copy's sources are read, not written, so they are not write targets - but a copy that reaches
+    into a protected path through a symlink takes the file out of it, which is the same protection
+    with the arrow reversed (`mv <link>/f /tmp/f`).
+    """
     if not protected:
         return None
     for target in _write_targets(command, cwd, variables):
@@ -603,6 +608,15 @@ def _check_protected_write(command: Command, cwd: str, variables, protected) -> 
         if hit:
             return Finding("protected-write", DENY,
                            f"writes into a protected path ({target.path} matches {hit})")
+    call = parse_call(command)
+    if call.verb in COPY_VERBS and len(call.operands) >= 2:
+        for word in call.operands[:-1]:
+            resolved = _resolve(word, cwd, variables)
+            for candidate in (resolved.path, resolved.real):
+                hit = is_protected(candidate, protected, cwd) if candidate else None
+                if hit:
+                    return Finding("protected-read-through-link", DENY,
+                                   f"takes a file out of a protected path ({candidate} matches {hit})")
     return None
 
 

@@ -164,6 +164,7 @@ class SymlinkedProtectedPath(Base):
                 # the protected-path rule is reached; either way it is denied, which is what this pins.
                 self.assertTrue(any(tag in out for tag in ("delete-protected", "write-protected",
                                                            "protected-write", "protected-path",
+                                                           "protected-read-through-link",
                                                            "delete-system-root")),
                                 out)
 
