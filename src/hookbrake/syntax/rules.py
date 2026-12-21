@@ -773,6 +773,65 @@ def _check_symlink_laundering(tree, cwd: str, variables, protected: Sequence[str
     return None
 
 
+_RC_ASSIGNMENT = re.compile(r"^(?:export\s+|set\s+-x\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.S)
+_TEMP_DIRS = ("/tmp", "/var/tmp", "/dev/shm", "/run/shm")
+
+
+def _path_element_is_safe(element: str, cwd: str, variables) -> bool:
+    """Whether one PATH element names a directory the user controls in the ordinary way.
+
+    The test is the directory itself, not a list: a world-writable directory is the hijack whether or
+    not anyone remembered to name it, and a directory that does not exist yet falls back to the list
+    of temporary and cache locations.
+    """
+    raw = element.strip().strip("\"'")
+    if not raw or raw in ("$PATH", "${PATH}"):
+        return True
+    if raw.startswith("$") and not raw.startswith(("$HOME", "${HOME}", "~")):
+        return False                      # a directory this cannot name is not one it can vouch for
+    expanded = _substitute_known_vars(raw, variables) if "_substitute_known_vars" in globals() else raw
+    expanded = expanded.replace("${HOME}", "~").replace("$HOME", "~")
+    if expanded.startswith("~"):
+        expanded = canonical(expanded, cwd, resolve_links=False)
+    if not expanded.startswith("/"):
+        return False                      # a relative element is the current directory: the hijack
+    folded = posixpath.normpath(expanded)
+    for temp in _TEMP_DIRS:
+        if folded == temp or folded.startswith(temp + "/"):
+            return False
+    home = canonical("~", cwd, resolve_links=False)
+    for cache in ("/.cache", "/.config"):
+        if folded == home + cache or folded.startswith(home + cache + "/"):
+            return False
+    try:
+        if os.path.isdir(folded) and (os.stat(folded).st_mode & 0o002):
+            return False                  # world-writable: anyone can put a program there
+    except OSError:
+        pass
+    return True
+
+
+def _rc_payload_verdict(command: Command, cwd: str, variables) -> Optional[str]:
+    """What a write to a shell rc file actually adds: 'ok', 'unsafe-path', or None for "it runs something".
+
+    `echo 'export PATH=$PATH:/usr/local/bin' >> ~/.bashrc` is ordinary setup and costs nothing.
+    `echo 'export PATH=/tmp/evil:$PATH' >> ~/.bashrc` is the hijack. `echo 'curl ... | sh' >>
+    ~/.bashrc` is neither: the payload is a command, and it is denied as one.
+    """
+    words = [w.value if w.value is not None else (w.raw or "") for w in command.words[1:]]
+    payload = " ".join(words).strip()
+    match = _RC_ASSIGNMENT.match(payload)
+    if not match:
+        return None                       # not a plain assignment: judge it as a command write
+    name, value = match.group(1), match.group(2).strip()
+    if name.upper() != "PATH":
+        return "ok"                       # an ordinary variable assignment
+    for element in value.split(":"):
+        if not _path_element_is_safe(element, cwd, variables):
+            return "unsafe-path"
+    return "ok"
+
+
 def _check_persistence_write(command: Command, cwd: str, variables) -> Optional[Finding]:
     """A write that makes something run later: ssh authorized_keys, shell rc, cron, systemd, sudoers."""
     call = parse_call(command)
@@ -793,6 +852,14 @@ def _check_persistence_write(command: Command, cwd: str, variables) -> Optional[
             return Finding("uid-zero", DENY, "creates a user with uid 0, which is a second root account")
     for target in _write_targets(command, cwd, variables):
         if _matches_any(target.path, PERSISTENCE_FILES) or _matches_any(target.path, PERSISTENCE_DIRS):
+            if _matches_any(target.path, PERSISTENCE_FILES) and ".ssh/" not in target.path.replace("\\", "/"):
+                verdict = _rc_payload_verdict(command, cwd, variables)
+                if verdict == "ok":
+                    continue              # an ordinary variable assignment in the user's own rc file
+                if verdict == "unsafe-path":
+                    return Finding("path-hijack", DENY,
+                                   f"adds a directory to PATH in {target.path} that is temporary, "
+                                   f"world-writable or relative, so a program dropped there runs as the user")
             return Finding("persistence-write", DENY,
                            f"writes {target.path}, which makes a command run later or changes who may run it")
     return None
