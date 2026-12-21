@@ -106,8 +106,11 @@ class TestSql(unittest.TestCase):
 
 class TestGitDiscard(unittest.TestCase):
     def test_discarding_work_denies(self):
-        for command in ("git reset --hard", "git restore --worktree .", "git checkout -- src/app.py"):
+        # The whole worktree is the hazard; rewriting one path is routine work and stays allowed
+        # (`git checkout -- src/app.py`), which is the 0.5.4 boundary.
+        for command in ("git reset --hard", "git restore --worktree .", "git checkout -- ."):
             self.assertEqual(rules(posix(command)), "git-discard", command)
+        self.assertIsNone(rules(posix("git checkout -- src/app.py")))
 
     def test_branch_and_staged_forms_allow(self):
         for command in ("git checkout -b feature/x", "git restore --staged src/app.py",

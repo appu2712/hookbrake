@@ -17,7 +17,7 @@ from .syntax.parse import ParseError, parse_posix
 from .syntax.cmd import parse_cmd
 from .syntax.ps import parse_powershell
 from .syntax.decode import encoded_payloads
-from .syntax.rules import (data_only as _data_only, evaluate as _evaluate_tree,
+from .syntax.rules import (STRICT_ONLY_RULES, data_only as _data_only, evaluate as _evaluate_tree,
                            judged_clean as _judged_clean, worst as _worst_finding)
 from .features import feature_disabled
 
@@ -868,6 +868,7 @@ def _parse_gate(event: HookEvent, config: HookBrakeConfig):
         return FirewallResult(True, "allow", "", "empty-command")
     protected = getattr(config, "protected_paths", ()) or ()
     cwd = str(getattr(event, "cwd", "") or "")
+    _strict = bool(getattr(config, "strict_policy", False))
     # An encoded payload is code: decode it and judge what it says, not what it looks like.
     payloads = encoded_payloads(tree)
     for payload in payloads:
@@ -877,7 +878,7 @@ def _parse_gate(event: HookEvent, config: HookBrakeConfig):
                                   f"HookBrake: the command decodes to something that could not be read "
                                   f"({payload[:80]!r}), so it was not run. [hookbrake:encoded-payload]",
                                   "encoded-payload")
-        inner_finding = _worst_finding(_evaluate_tree(inner, cwd, protected, inner_dialect))
+        inner_finding = _worst_finding(_evaluate_tree(inner, cwd, protected, inner_dialect, _strict))
         if inner_finding is not None and inner_finding.verdict == "deny":
             return FirewallResult(False, "deny",
                                   f"HookBrake: the command decodes to {payload.strip()[:120]!r}, which "
@@ -891,11 +892,16 @@ def _parse_gate(event: HookEvent, config: HookBrakeConfig):
 
     finding = None
     for name, candidate_tree in parsed:
-        candidate = _worst_finding(_evaluate_tree(candidate_tree, cwd, protected, name))
+        candidate = _worst_finding(_evaluate_tree(candidate_tree, cwd, protected, name, _strict))
         if candidate is None:
             continue
         if finding is None or _VERDICT_RANK.get(candidate.verdict, 0) > _VERDICT_RANK.get(finding.verdict, 0):
             finding = candidate
+    if finding is not None and finding.verdict == "deny" and finding.rule in STRICT_ONLY_RULES and not _strict:
+        # The contentious tier: 0.5.4 kept these behind strict_policy because they are routine for some
+        # users. Preserved as a switch, not a second rule layer - with the switch off the rule does not
+        # fire at all, and the command is judged on the rules that are on.
+        finding = None
     if finding is not None and finding.verdict == "deny":
         return FirewallResult(False, "deny",
                               f"HookBrake: {finding.message}. "
@@ -931,6 +937,21 @@ def check_pre_tool_firewall(event: HookEvent, config: HookBrakeConfig) -> Firewa
     tool = event.tool_name.strip().lower()
 
     if tool in _SHELL_TOOLS:
+        # The user's own block patterns are not a rule layer: they are the user's list, empty unless they
+        # write it, and the one place a regex over the command text is still the point. A repo file only
+        # reaches this list when allow_repo_policy_overrides is on (config.py decides that).
+        raw_command = str(event.tool_input.get("command") or event.tool_input.get("CommandLine") or "")
+        for pattern in getattr(config, "custom_block_patterns", ()) or ():
+            try:
+                hit = re.search(pattern, raw_command)
+            except re.error:
+                continue
+            if hit:
+                return FirewallResult(False, "deny",
+                                      f"HookBrake: the command matches your own block pattern {pattern!r} "
+                                      f"(matched {hit.group(0)[:60]!r}). "
+                                      f"[hookbrake:custom-block-pattern]",
+                                      "custom-block-pattern")
         # The parser is the only rule layer for shell commands. It either reads the command and judges
         # it, or refuses to guess and denies.
         decision = _parse_gate(event, config)

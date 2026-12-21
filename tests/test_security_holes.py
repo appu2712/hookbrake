@@ -162,8 +162,9 @@ class SymlinkedProtectedPath(Base):
                 self.assertTrue(_denied(code, out), f"{cmd} was allowed")
                 # Windows can deny a recursive delete under a temp path by its own drive-root rule before
                 # the protected-path rule is reached; either way it is denied, which is what this pins.
-                if "destructive-rm-windows" not in out:
-                    self.assertIn("protected-path", out)
+                self.assertTrue(any(tag in out for tag in ("delete-protected", "write-protected",
+                                                           "protected-path", "delete-system-root")),
+                                out)
 
     def test_a_pattern_behind_a_symlink_still_matches(self):
         """macOS: /var is a symlink to /private/var, so the protected entry and the command can name the same

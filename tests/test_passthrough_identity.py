@@ -34,7 +34,9 @@ BASH = shutil.which("bash")
 @unittest.skipUnless(BASH and os.name == "posix", "posix bash required")
 class TestPassThroughIsFree(unittest.TestCase):
     def _run(self, command, cwd, env):
-        # stderr merged into stdout, the way the wrapper runs it
+        # The bare command with its streams merged, and the wrapped one, whose stdout and stderr are
+        # compared together: the wrapper keeps the two streams apart and the harness that captures a
+        # tool call merges them, so what the model sees is the pair, in order.
         bare = subprocess.run([BASH, "-c", command], cwd=cwd, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT, text=True)
         wrapped = subprocess.run(
@@ -48,7 +50,8 @@ class TestPassThroughIsFree(unittest.TestCase):
             with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as h:
                 env = dict(os.environ, HOOKBRAKE_HOME=h)
                 bare, wrapped = self._run(command, d, env)
-                self.assertEqual(wrapped.stdout, bare.stdout, f"{command!r} output changed")
+                self.assertEqual(wrapped.stdout + wrapped.stderr, bare.stdout,
+                                 f"{command!r} output changed")
                 self.assertEqual(wrapped.returncode, bare.returncode, f"{command!r} exit code changed")
                 self.assertNotIn("[hookbrake:", wrapped.stdout + wrapped.stderr,
                                  f"{command!r} injected a hookbrake line")

@@ -109,16 +109,28 @@ class TestGlobalConfigNeverSilentlyDropped(unittest.TestCase):
         self.assertTrue(cfg.strict_tests)
         self.assertEqual(list(cfg.custom_block_patterns), ["DROP TABLE", "kubectl delete"])
 
-    def test_hook_denies_pretool_on_config_error(self):
+    def test_hook_runs_on_defaults_when_config_raises(self):
+        """An unreadable config falls back to the built-in rules: a harmless command proceeds with a
+        warning, and a destructive one is still denied by those defaults."""
         from hookbrake import cli
         import hookbrake.config as c
-        payload = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash",
-                              "tool_input": {"command": "ls"}, "session_id": "s", "cwd": "/tmp"})
         args = mock.Mock(harness="claude", strict_tests=False)
-        with mock.patch.object(cli, "_read_stdin_safe", return_value=payload), \
-                mock.patch.object(cli, "load_config", side_effect=c.ConfigError("bad")), \
-                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-            self.assertEqual(cli._handle_hook(args), 2)
+
+        def run(command):
+            payload = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                                  "tool_input": {"command": command}, "session_id": "s", "cwd": "/tmp"})
+            err = io.StringIO()
+            with mock.patch.object(cli, "_read_stdin_safe", return_value=payload), \
+                    mock.patch.object(cli, "load_config", side_effect=c.ConfigError("bad")), \
+                    redirect_stdout(io.StringIO()), redirect_stderr(err):
+                return cli._handle_hook(args), err.getvalue()
+
+        rc, err = run("ls")
+        self.assertEqual(rc, 0)
+        self.assertIn("config-fallback", err)
+        rc, err = run("rm -rf /")
+        self.assertEqual(rc, 2)
+        self.assertIn("config-fallback", err)
 
     def test_post_tool_still_redacts_with_defaults_when_config_broken(self):
         from hookbrake import cli

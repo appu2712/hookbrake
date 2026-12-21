@@ -23,8 +23,17 @@ class TestJsonShapeStaysParseable(unittest.TestCase):
         raw = self._object()
         res = compact_output(raw, threshold_chars=2000, shapes=True)
         self.assertTrue(res.was_compacted)
-        self.assertLess(len(res.text), len(raw))
+        self.assertLessEqual(len(res.text), len(raw))
         data = json.loads(res.text)          # would raise "Extra data" before the fix
+        self.assertIn("items", data)
+
+    def test_object_with_room_for_the_note_carries_it_inside(self):
+        # The note is only added when the whitespace saving pays for it; here there is plenty of room.
+        raw = json.dumps({"items": [{"id": i, "text": "x" * 200} for i in range(300)]}, indent=2)
+        res = compact_output(raw, threshold_chars=2000, shapes=True)
+        self.assertTrue(res.was_compacted)
+        self.assertLess(len(res.text), len(raw))
+        data = json.loads(res.text)
         self.assertIn("items", data)
         self.assertIn("_hookbrake", data)
 

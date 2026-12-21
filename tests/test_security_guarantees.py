@@ -72,7 +72,7 @@ def test_a_denial_stays_a_denial_and_prints_no_payload(tmp_path):
     out = _wrap(home, "rm -rf /")
     assert out.returncode == 2, "a refusal keeps its own exit status"
     assert out.stdout.strip() == "", "a refused command produces no payload to compact or leak"
-    assert "destructive-rm" in out.stderr, "the refusal names the rule that fired"
+    assert "hookbrake:delete-system-root" in out.stderr, "the refusal names the rule that fired"
 
 
 def test_a_permitted_prefix_does_not_authorise_a_destructive_suffix(tmp_path):
@@ -81,6 +81,6 @@ def test_a_permitted_prefix_does_not_authorise_a_destructive_suffix(tmp_path):
     assert allowed.returncode == 0, allowed.stderr
     mixed = _wrap(home, "echo hi && rm -rf /")
     assert mixed.returncode == 2, "the whole command is evaluated, not just its first segment"
-    assert "destructive-rm" in mixed.stderr
+    assert "hookbrake:delete-system-root" in mixed.stderr
     benign = _wrap(home, "echo one && echo two")
     assert benign.returncode == 0 and "two" in benign.stdout

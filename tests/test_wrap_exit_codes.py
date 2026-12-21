@@ -124,11 +124,14 @@ class TestUnsearchableCwdFailsClosed(unittest.TestCase):
             finally:
                 os.chmod(locked, 0o755)
             # A repo policy that cannot be read is a broken config: the guard falls back to the built-in
-            # defaults, warns with the cause, and the command still runs.
-            self.assertEqual(rc, 0, err.getvalue())
+            # defaults and warns with the cause, so it does not refuse. Here the kernel refuses first -
+            # the working directory itself is unreadable, so the child cannot start (126) - which is the
+            # operating system's answer, not the guard's.
+            self.assertNotEqual(rc, 2, err.getvalue())
+            self.assertEqual(rc, 126, err.getvalue())
             self.assertIn("config-fallback", err.getvalue())
 
-    def test_hook_denies_every_command_when_repo_policy_cannot_be_checked(self):
+    def test_hook_falls_back_to_defaults_when_repo_policy_cannot_be_checked(self):
         import json
         import subprocess
         import hookbrake
@@ -136,11 +139,11 @@ class TestUnsearchableCwdFailsClosed(unittest.TestCase):
         with tempfile.TemporaryDirectory() as w:
             locked = self._locked(w)
             try:
-                for command in ("rm -rf /", "echo hello"):
+                for command, expected in (("rm -rf /", 2), ("echo hello", 0)):
                     payload = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command}, "cwd": locked, "session_id": "s1"})
                     env = dict(os.environ, HOME=w, PYTHONPATH=src, HOOKBRAKE_HOME=os.path.join(w, "hb"))
                     proc = subprocess.run([sys.executable, "-m", "hookbrake.cli", "hook", "--harness", "claude"], input=payload, capture_output=True, text=True, env=env)
-                    self.assertEqual(proc.returncode, 0, (command, proc.stdout, proc.stderr))
+                    self.assertEqual(proc.returncode, expected, (command, proc.stdout, proc.stderr))
                     self.assertIn("config-fallback", proc.stderr)
             finally:
                 os.chmod(locked, 0o755)

@@ -1181,7 +1181,30 @@ def machine_readable(text: str) -> Optional[str]:
     return "ndjson"
 
 
-def _compact_machine_readable(text: str, kind: str, *, shapes: bool) -> CompactionResult:
+def _json_with_note(text: str, note: str) -> Optional[str]:
+    """The same JSON document with the compaction note inside it, still valid JSON.
+
+    An object carries the note under `_hookbrake`; an array cannot carry a key without changing its
+    shape, so it is returned unchanged.
+    """
+    if not note:
+        return text
+    try:
+        data = json.loads(text)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    data["_hookbrake"] = note
+    indent = 2 if "\n" in text else None
+    try:
+        return json.dumps(data, indent=indent, ensure_ascii=False)
+    except (TypeError, ValueError):
+        return None
+
+
+def _compact_machine_readable(text: str, kind: str, *, shapes: bool,
+                              artifacts_dir: Optional[Path] = None) -> CompactionResult:
     """Only a transformation that keeps the payload parseable and value-identical is allowed here.
 
     For one JSON document that is whitespace removal, which is lexical-lossless and verified below. For NDJSON there is
@@ -1206,6 +1229,21 @@ def _compact_machine_readable(text: str, kind: str, *, shapes: bool) -> Compacti
     ok, _note = verify_invariants("lexical-lossless", text, out)
     if not ok:
         return passthrough("machine_readable_unverified_passthrough")
+    # The note rides inside the document, under `_hookbrake`: a footer after the closing brace makes
+    # the output unparseable, and the page promises the result stays valid JSON. It is only added when
+    # the whitespace saving pays for it - a note that costs more than the compaction saved is overhead
+    # on a command that gained nothing.
+    artifact = _write_artifact(text, artifacts_dir) if artifacts_dir is not None else None
+    handle = handle_for_path(artifact) if artifact is not None else None
+    note = f"[hookbrake: compacted {orig_len:,} -> {len(out):,} chars, still valid JSON"
+    if handle is not None:
+        note += f" | retrieve full output: hookbrake retrieve {handle}"
+    elif artifact is not None:
+        note += f" | raw log: {artifact}"
+    note += "]"
+    noted = _json_with_note(out, note)
+    if noted is not None and len(noted) < orig_len:
+        out = noted
     return CompactionResult(text=out, was_compacted=True, original_chars=orig_len, final_chars=len(out),
                             strategy="json_whitespace", preservation="lexical-lossless")
 
@@ -1293,7 +1331,7 @@ def compact_output(
     kind = machine_readable(text)
     if kind is not None:
         # A machine-readable payload never reaches the log path: an elision marker or a footer breaks its parser.
-        return _compact_machine_readable(text, kind, shapes=shapes)
+        return _compact_machine_readable(text, kind, shapes=shapes, artifacts_dir=artifacts_dir)
     res = _compact_output_impl(text, threshold_chars, artifacts_dir, min_input_chars, pointer_mode, True,
                                token_gate=token_gate, shapes=shapes, banner=banner,
                                command=command, exit_code=exit_code)

@@ -46,30 +46,43 @@ class TestRepoConfigThroughHooks(unittest.TestCase):
         rc, _ = hook("PreToolUse", self.repo, self.home, "echo harmless")
         self.assertEqual(rc, 0)
 
-    def test_malformed_repo_config_denies_even_harmless_command(self):
+    def test_malformed_repo_config_falls_back_to_defaults_and_says_so(self):
+        """A config that cannot be read must not refuse every command, and must not run unguarded: the
+        guard stays on the built-in defaults, names the file, and the command proceeds."""
         self.repo_toml("custom_block_patterns = [\n")
         rc, out = hook("PreToolUse", self.repo, self.home, "echo harmless")
-        self.assertEqual(rc, 2)
-        self.assertIn("config-error", out)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("config-fallback", out)
+        self.assertIn("hookbrake.toml", out)
+        rc, out = hook("PreToolUse", self.repo, self.home, "rm -rf /")
+        self.assertEqual(rc, 2, out)
+        self.assertIn("config-fallback", out)
+        self.assertIn("delete-system-root", out)
 
-    def test_invalid_known_value_denies_and_unknown_key_does_not(self):
+    def test_invalid_known_value_falls_back_and_unknown_key_does_not(self):
         self.repo_toml('max_identical_retries = "two"\n')
         rc, out = hook("PreToolUse", self.repo, self.home, "echo harmless")
-        self.assertEqual(rc, 2)
-        self.assertIn("config-error", out)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("config-fallback", out)
+        self.assertIn("max_identical_retries", out)
         self.repo_toml("not_a_real_key = 1\n")
-        rc, _ = hook("PreToolUse", self.repo, self.home, "echo harmless")
+        rc, out = hook("PreToolUse", self.repo, self.home, "echo harmless")
         self.assertEqual(rc, 0)
+        # An unknown key is named, with the file it came from; the rest of the file still applies, and
+        # nothing is guessed about the key it does not know.
+        self.assertIn("not_a_real_key", out)
+        self.assertIn("hookbrake.toml", out)
 
     @unittest.skipIf(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0), "posix non-root")
-    def test_unreadable_repo_config_denies(self):
+    def test_unreadable_repo_config_falls_back(self):
         self.repo_toml("max_identical_retries = 2\n")
         p = os.path.join(self.repo, "hookbrake.toml")
         os.chmod(p, 0)
         self.addCleanup(os.chmod, p, 0o644)
         rc, out = hook("PreToolUse", self.repo, self.home, "echo harmless")
-        self.assertEqual(rc, 2)
-        self.assertIn("config-error", out)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("config-fallback", out)
+        self.assertIn("hookbrake.toml", out)
 
     def _first_block(self, session):
         for i in range(1, 8):

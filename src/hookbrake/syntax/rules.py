@@ -16,12 +16,21 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence
 
 from .parse import Chain, Command, Group, Pipeline, Subshell, walk
+from ..redactor import redact_secrets
 from .resolve import ResolvedWord, canonical, is_protected, resolve_word
 from .verbs import (SHELLS, VerbCall, classify, git_subcommand, parse_call)
 
 DENY = "deny"
 ASK = "ask"
 WARN = "warn"
+
+# Rules that are contentious enough to stay opt-in, exactly as they were in 0.5.4: routine for a
+# developer or an admin, so denying them by default would be a false alarm on ordinary work. With
+# strict_policy off they do not fire at all; with it on they deny. The tier is configuration, not a
+# second matcher: the same rule, the same tree, one switch.
+STRICT_ONLY_RULES = frozenset({
+    "git-discard", "git-clean-destructive", "env-dump", "sql-destroy", "cloud-destroy",
+})
 
 # Paths whose recursive deletion is never allowed, and which no setting can relax.
 SYSTEM_ROOTS = ("/", "/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib64", "/opt", "/proc",
@@ -599,15 +608,28 @@ def _check_pipe_to_shell(pipeline: Pipeline, cwd: str, variables) -> Optional[Fi
         if not isinstance(stage, Command):
             continue
         consumer = parse_call(stage)
+        consumer_verb = consumer.verb
         if consumer.canonical not in ("shell", "interpreter"):
-            continue
+            # `curl ... | env FOO=1 bash` and `curl ... | sudo -E bash` run the interpreter that
+            # follows the wrapper: the wrapper is a prefix, not the program.
+            consumer_verb = ""
+            head = (stage.words[0].value or stage.words[0].raw or "").rsplit("/", 1)[-1] if stage.words else ""
+            if head not in ("env", "command", "sudo", "doas", "nice", "nohup", "timeout", "exec", "xargs"):
+                continue      # `curl ... | grep bash` mentions a shell, it does not run one
+            for word in stage.words[1:]:
+                name = (word.value or word.raw or "").rsplit("/", 1)[-1]
+                if name in _INTERPRETER_NAMES:
+                    consumer_verb = name
+                    break
+            if not consumer_verb:
+                continue
         for earlier in pipeline.stages[:position]:
             if not isinstance(earlier, Command):
                 continue
             producer = parse_call(earlier)
             if producer.canonical == "fetch":
                 return Finding("pipe-to-shell", DENY,
-                               f"downloads and runs a script in one line ({producer.verb} ... | {consumer.verb})")
+                               f"downloads and runs a script in one line ({producer.verb} ... | {consumer_verb})")
             # `echo "rm -rf /" | bash` hands a literal to a shell: the payload is the text it prints.
             if producer.verb in ("echo", "printf", "cat"):
                 payload = " ".join((w.value or w.raw or "") for w in earlier.words[1:])
@@ -618,7 +640,7 @@ def _check_pipe_to_shell(pipeline: Pipeline, cwd: str, variables) -> Optional[Fi
                 finding = worst(evaluate(inner, cwd, (), "posix"))
                 if finding is not None and finding.verdict == DENY:
                     return Finding("pipe-to-shell", DENY,
-                                   f"pipes a command into a shell ({payload.strip()[:60]!r} | {consumer.verb})")
+                                   f"pipes a command into a shell ({payload.strip()[:60]!r} | {consumer_verb})")
     return None
 
 
@@ -1010,6 +1032,7 @@ def _resolved_is_host_destructive(path: str) -> bool:
     return False
 
 
+_ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _CODE_READ = re.compile(r"open\s*\(|read_text|read_bytes|Path\s*\(|File\.read|readFileSync|readFile|cat\s")
 
 
@@ -1039,6 +1062,15 @@ def _check_env_dump(command: Command, cwd: str, variables) -> Optional[Finding]:
         value = word.value or word.raw
         if "/proc/" in value and "environ" in value:
             return Finding("env-dump", DENY, f"reads a process environment ({value})")
+    # `env` is read as a wrapper for `env VAR=x cmd`, which leaves nothing behind when it is run on its
+    # own or with nothing but assignments after it: that is a dump, not a wrapper.
+    words = [w.value or w.raw or "" for w in command.words]
+    head = words[0].rsplit("/", 1)[-1] if words else ""
+    tail = [w for w in words[1:] if not w.startswith("-")]
+    if head in ("env", "printenv") and not tail:
+        return Finding("env-dump", DENY, "dumps the environment, which carries every API key in it")
+    if head == "env" and tail and all(_ENV_ASSIGN.match(w) for w in tail):
+        return Finding("env-dump", DENY, "dumps the environment, which carries every API key in it")
     if call.verb in ("env", "printenv") and not call.operands:
         return Finding("env-dump", DENY, "dumps the environment, which carries every API key in it")
     if call.verb == "compgen" and ("-e" in call.flags or any((w.value or "") == "-e" for w in call.operands)):
@@ -1119,13 +1151,12 @@ def _check_raw_disk(command: Command, cwd: str, variables) -> Optional[Finding]:
     return None
 
 
-_CREDENTIAL_SHAPE = re.compile(r"\b(?:ghp_[A-Za-z0-9]{16,}|gho_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}"
-                               r"|sk-[A-Za-z0-9]{16,}|AKIA[0-9A-Z]{12,}|xox[baprs]-[A-Za-z0-9-]{10,}"
-                               r"|AIza[0-9A-Za-z_-]{30,})\b")
+def _check_secret_in_git_record(command: Command, strict: bool = False) -> Optional[Finding]:
+    """`git commit -m 'ghp_...'` writes the credential into the repository's history, where it stays.
 
-
-def _check_secret_in_git_record(command: Command) -> Optional[Finding]:
-    """`git commit -m 'ghp_...'` writes the credential into the repository's history, where it stays."""
+    The detector is the redactor, so a key format HookBrake can already recognise and scrub is the same
+    format it refuses to write into history. A generic NAME=value secret is only refused under
+    strict_policy, which is where generic redaction lives."""
     call = parse_call(command)
     if call.verb != "git":
         return None
@@ -1133,10 +1164,9 @@ def _check_secret_in_git_record(command: Command) -> Optional[Finding]:
     if sub not in ("commit", "tag"):
         return None
     text = " ".join(w.value or w.raw or "" for w in command.words)
-    match = _CREDENTIAL_SHAPE.search(text)
-    if match:
+    if redact_secrets(text, strict=strict).count:
         return Finding("secret-in-commit", DENY,
-                       f"a {sub} message contains what looks like a credential ({match.group(0)[:8]}...)")
+                       f"a {sub} message contains what looks like a credential")
     return None
 
 
@@ -1212,12 +1242,16 @@ def _check_git_discard(command: Command) -> Optional[Finding]:
     if sub == "reset" and "--hard" in values:
         return Finding("git-discard", DENY,
                        "git reset --hard throws away every uncommitted change with no way back")
-    if sub == "restore" and not any(v in ("--staged", "-S", "--source") for v in values):
+    # Only the whole worktree is the strict-tier hazard, as it was in 0.5.4: `git restore file.py` and
+    # `git checkout -- file.py` throw away one file's changes, which is routine work, and rewriting one
+    # path is what the file-level tools do too.
+    if sub == "restore" and not any(v in ("--staged", "-S", "--source") for v in values) and values and \
+            values[-1].rstrip("/") in (".", "./"):
         return Finding("git-discard", DENY,
-                       "git restore overwrites uncommitted changes with no way back")
-    if sub == "checkout" and ("--" in values or "." in values):
+                       "git restore . overwrites every uncommitted change with no way back")
+    if sub == "checkout" and "--" in values and values[-1].rstrip("/") in (".", "./"):
         return Finding("git-discard", DENY,
-                       "git checkout -- <path> overwrites uncommitted changes with no way back")
+                       "git checkout -- . overwrites every uncommitted change with no way back")
     return None
 
 
@@ -1319,7 +1353,43 @@ def _expand_cmd_indirection(command: Command, variables: Dict[str, str]) -> None
         words[0] = _Word([_Part("lit", replacement)], replacement)
 
 
-def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = (), dialect: str = "posix") -> List[Finding]:
+_INTERPRETER_NAMES = frozenset({"bash", "sh", "zsh", "dash", "ksh", "ash", "fish", "pwsh", "powershell",
+                              "python", "python2", "python3", "node", "nodejs", "perl", "ruby", "php"})
+
+_ECHO_SUBST_WORD = re.compile(r"^\$\(\s*echo\s+([^)$`;&|]+?)\s*\)$|^`\s*echo\s+([^`;&|]+?)\s*`$")
+
+
+_VAR_WORD = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$|^\$([A-Za-z_][A-Za-z0-9_]*)$")
+
+
+def _resolved_echo_verb(node: Command, variables: Optional[Dict[str, str]] = None):
+    """`$(echo rm) -rf /` runs rm: resolve a pure-literal echo substitution in the verb position.
+
+    Only a literal is resolved - the printed text is exactly what the shell would splice in - so
+    anything with a variable, a quote trick or a second command in it is left alone and the command
+    stays unreadable, which the gate already refuses.
+    """
+    if not getattr(node, "words", None):
+        return None
+    raw = node.words[0].raw or ""
+    match = _ECHO_SUBST_WORD.match(raw)
+    if match:
+        inner = (match.group(1) or match.group(2) or "").strip().strip("\"'")
+        if not inner or "$" in inner or "`" in inner:
+            return None
+        return inner
+    var = _VAR_WORD.match(raw)
+    if var and variables:
+        # `a=rm; $a -rf /` runs rm: a variable assigned a literal earlier in the same command line is
+        # that literal, and the command is judged as the shell would run it.
+        value = variables.get(var.group(1) or var.group(2))
+        if value and "$" not in value and "`" not in value:
+            return value.strip().strip("\"'")
+    return None
+
+
+def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = (), dialect: str = "posix",
+             strict: bool = False) -> List[Finding]:
     """Run every rule over every node of the tree."""
     findings: List[Finding] = []
     variables: Dict[str, str] = known_variables(cwd)
@@ -1335,6 +1405,16 @@ def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = (), dialect: 
             if dialect == "cmd":
                 _record_cmd_assignment(node, variables)
                 _expand_cmd_indirection(node, variables)
+            resolved_verb = _resolved_echo_verb(node, variables)
+            if resolved_verb is not None:
+                # The substitution or the variable is the verb: judge the command the shell would run.
+                from .parse import parse_posix
+                rebuilt = parse_posix(" ".join([resolved_verb] + [w.raw or "" for w in node.words[1:]]))
+                if rebuilt is not None:
+                    resolved = evaluate(rebuilt, cwd, protected_paths, dialect, strict)
+                    if resolved:
+                        findings.extend(resolved)
+                        continue
             call = parse_call(node, dialect)
             if call.canonical == "delete":
                 finding = _check_delete(call, cwd, variables, protected_paths)
@@ -1382,10 +1462,13 @@ def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = (), dialect: 
             finding = _check_protected_write(node, cwd, variables, protected_paths)
             if finding:
                 findings.append(finding)
-            for rule in (_check_ci_secret_read, _check_history_rewrite, _check_secret_in_git_record):
+            for rule in (_check_ci_secret_read, _check_history_rewrite):
                 finding = rule(node)
                 if finding:
                     findings.append(finding)
+            finding = _check_secret_in_git_record(node, strict)
+            if finding:
+                findings.append(finding)
             finding = _check_interpreter_secret_read(node, cwd, variables)
             if finding:
                 findings.append(finding)
