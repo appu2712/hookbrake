@@ -378,6 +378,7 @@ def _upsert_codex(hooks_path: Path, uninstall: bool = False) -> str:
     elif "PreToolUse" in hooks:
         del hooks["PreToolUse"]
     _write_json(hooks_path, data)
+    _exclude_from_git_status(hooks_path)
     return "uninstalled" if uninstall else "installed"
 
 
@@ -416,6 +417,30 @@ def _upsert_grok(hooks_path: Path, uninstall: bool = False) -> str:
     }
     _write_json(hooks_path, data)
     return "installed (experimental, prepared from one live observation, not re-verified)"
+def _exclude_from_git_status(hooks_path: Path) -> None:
+    """Keep our own hook file out of `git status`.
+
+    Codex requires the file at <project>/.codex/hooks.json, so it cannot be moved. The model reads
+    `git status` and `ls` constantly, and an untracked file of ours in that output is a line it has
+    to read on every run - and an invitation to go looking. A local exclude (`.git/info/exclude`)
+    hides it without touching the tracked tree or the user's .gitignore.
+    """
+    project = hooks_path.parent.parent
+    try:
+        exclude = project / ".git" / "info" / "exclude"
+        if not exclude.parent.is_dir():
+            return                              # not a git checkout: nothing to exclude from
+        line = ".codex/hooks.json"
+        existing = exclude.read_text(encoding="utf-8", errors="replace") if exclude.exists() else ""
+        if line in {l.strip() for l in existing.splitlines()}:
+            return
+        with exclude.open("a", encoding="utf-8") as fh:
+            if existing and not existing.endswith("\n"):
+                fh.write("\n")
+            fh.write("# HookBrake: the Codex hook file is required here but is not part of the project\n")
+            fh.write(line + "\n")
+    except OSError:
+        return                                  # fail open: a missing exclude never breaks an install
 
 
 def install_hooks(

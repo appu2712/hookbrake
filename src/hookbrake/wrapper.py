@@ -447,7 +447,7 @@ def _run_stream(
                 with open(_rp, encoding="utf-8", errors="replace") as _fh:
                     _rc = _fh.read()
                 if _rc:
-                    _red_min = 0 if cfg.compact_threshold_chars <= 2500 else cfg.compact_threshold_chars
+                    _red_min = max(cfg.compact_threshold_chars, 1)
                     _how = "digesting" if len(_rc) > _red_min else "showing"
                     tail_emit += (f"[hookbrake: output was redirected to {_rt} ({len(_rc):,} chars); "
                                   f"{_how} it here so it does not need to be re-read. The raw file stays on disk.]" + "\n")
@@ -500,6 +500,8 @@ def _run_stream(
             artifacts_dir=cfg.artifacts_dir,
             pointer_mode=cfg.recovery_pointer,
             banner=_retrieve_banner(),
+            command=cmd_str,
+            exit_code=rc,
         )
         v2_class = command_compaction_class(cmd_str)
         if v2_class == "never" and len(tail_raw) <= cfg.command_aware_hard_cap_chars and not digestable_log(tail_raw):
@@ -616,9 +618,15 @@ def _run_stream(
         chars_saved = len(combined) - emitted_chars
 
     if tail_emit:
-        execution.emit_exact(("\n" if streamed and not tail_emit.startswith("\n") else "") + tail_emit)
-        if not tail_emit.endswith("\n"):
-            execution.emit_exact("\n")
+        # Nothing cut, nothing added: when the tail is exactly the child's remaining bytes and no marker or notice
+        # was inserted, they go out verbatim. A guard with nothing to cut must not change the byte stream it guards.
+        if (not marker_chars and not _mandatory_tail and _tail_choice == "baseline"
+                and tail_emit == _raw_remainder):
+            execution.emit_exact(tail_emit)
+        else:
+            execution.emit_exact(("\n" if streamed and not tail_emit.startswith("\n") else "") + tail_emit)
+            if not tail_emit.endswith("\n"):
+                execution.emit_exact("\n")
 
     if crossed:
         try:
@@ -966,7 +974,7 @@ def run_wrapped_command(
                     if _rc:
                         # v3e: when the operator raises the compaction threshold, the redirect digest
                         # follows it (small redirected logs are merely pointed to, not inlined).
-                        _red_min = 0 if cfg.compact_threshold_chars <= 2500 else cfg.compact_threshold_chars
+                        _red_min = max(cfg.compact_threshold_chars, 1)
                         _how = "digesting" if len(_rc) > _red_min else "showing"
                         _marker = (f"[hookbrake: output was redirected to {_rt} ({len(_rc):,} chars); "
                                    f"{_how} it here so it does not need to be re-read. The raw file stays on disk.]" + "\n")
@@ -1033,6 +1041,8 @@ def run_wrapped_command(
                     shapes=cfg.compact_shapes,
                     pointer_mode=cfg.recovery_pointer,
                     banner=False,
+                    command=cmd_str,
+                    exit_code=None,
                 )
                 decision = profit_gate(len(combined), len(probe.text), cfg.profit_gate_calls_after,
                                        cfg.profit_gate_run_tokens, cfg.profit_gate_max_cost_ratio_pct)
@@ -1074,6 +1084,8 @@ def run_wrapped_command(
                 shapes=cfg.compact_shapes,
                 pointer_mode=cfg.recovery_pointer,
                 banner=_retrieve_banner(),
+                command=cmd_str,
+                exit_code=None,
             )
             if v2_unknown and (comp.original_chars <= 2 * cfg.compact_threshold_chars or comp.final_chars > int(0.6 * comp.original_chars)):
                 comp = CompactionResult(text=combined, was_compacted=False, original_chars=len(combined), final_chars=len(combined), strategy="passthrough")

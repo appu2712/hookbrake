@@ -16,9 +16,11 @@ cannot be verified are omitted rather than invented.
   itself has no required dependencies). Offline token counting used
   tiktoken 0.14.0 (not a test dependency).
 - Test runner A (CI runner): `python -m pytest -q`, after `pip install .` and `pip install pytest` (see `.github/workflows/ci.yml`)
-  - 1,072 tests collected, 1,062 passed and 2 skipped on Linux with Python 3.10
-    (the two skips are the POSIX/root-gated tests), plus 5,327 subtests. Counts
-    move as tests are added; this page states the ones measured at the 0.5.3 tag.
+  - 1,086 tests collected, 1,084 passed and 2 skipped on Linux with Python 3.10
+    (the two skips are the POSIX/root-gated tests), plus 5,357 subtests. Counts
+    move as tests are added; this page states the ones measured at commit 8faac96,
+    the head of the 0.5.3 branch (`pytest -q`: `1084 passed, 2 skipped, 5357
+    subtests passed`).
   - Skip count varies by platform, Python version, privilege and optional
     packages: tests gated on POSIX or on a non-root user skip on Windows or
     when run as root, and the full-TOML tests skip when no full parser is

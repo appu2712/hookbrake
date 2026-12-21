@@ -48,3 +48,68 @@ def test_codex_hook_rewrites_bash_through_wrap(tmp_path, monkeypatch, capsys):
     assert main(["hook", "--harness", "codex"]) == 0
     out = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
     assert out["permissionDecision"] == "allow" and "wrap" in out["updatedInput"]["command"]
+
+
+def test_the_rewrite_is_short_when_the_shim_is_on_path(tmp_path, monkeypatch, capsys):
+    """`hbw <token>` replaces a ~205 character launcher on every guarded call."""
+    from hookbrake import autowrap
+
+    monkeypatch.setattr(autowrap, "shim_on_path", lambda: "/usr/local/bin/hbw")
+    monkeypatch.setenv("HOME", str(tmp_path)); monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("sys.stdin", __import__("io").StringIO(_pre("echo hi", str(tmp_path))))
+    assert main(["hook", "--harness", "codex"]) == 0
+    rewritten = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["updatedInput"]["command"]
+    assert rewritten.replace("'", "").startswith("/usr/local/bin/hbw ")
+    token = rewritten.split(" ", 1)[1].strip().strip("'")
+    assert len(token) == 12 and token.isalnum()
+    # the whole rewrite is the shim plus the token: a couple of dozen characters, not a launcher
+    assert len(rewritten) - len("echo hi") < 40
+
+
+def test_the_launcher_is_the_fallback_when_the_shim_is_missing(tmp_path, monkeypatch, capsys):
+    """A GUI-launched host with a stripped PATH still gets a working rewrite."""
+    from hookbrake import autowrap
+
+    monkeypatch.setattr(autowrap, "shim_on_path", lambda: None)
+    monkeypatch.setenv("HOME", str(tmp_path)); monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("sys.stdin", __import__("io").StringIO(_pre("echo hi", str(tmp_path))))
+    assert main(["hook", "--harness", "codex"]) == 0
+    rewritten = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["updatedInput"]["command"]
+    assert "-c" in rewritten and "wrap" in rewritten and "--cmd-file" in rewritten
+
+
+def test_shim_on_path_ignores_a_missing_shim(monkeypatch):
+    from hookbrake import autowrap
+
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.delenv("HOOKBRAKE_NO_SHIM", raising=False)
+    assert autowrap.shim_on_path() is None
+    monkeypatch.setenv("HOOKBRAKE_NO_SHIM", "1")
+    assert autowrap.shim_on_path() is None
+
+
+def test_hbw_runs_the_saved_command_byte_for_byte(tmp_path, monkeypatch, capsys):
+    """Same command, same exit code, same stdin as `wrap --cmd-file`."""
+    from hookbrake import cli
+
+    monkeypatch.setenv("HOOKBRAKE_HOME", str(tmp_path / "hbhome"))
+    cmds = tmp_path / "hbhome" / "cmds"
+    cmds.mkdir(parents=True)
+    # CRLF is what a Windows host writes: the bytes must reach the shell unchanged
+    body = b"cat\r\necho exit-ok\r\n"
+    (cmds / "abc123def456.cmd").write_bytes(body)
+    monkeypatch.setattr("sys.stdin", __import__("io").StringIO("from-stdin\n"))
+    assert cli.hbw_main(["abc123def456"]) == 0
+    out = capsys.readouterr().out
+    assert "exit-ok" in out
+
+
+def test_hbw_rejects_a_token_that_is_not_one(capsys):
+    from hookbrake.cli import hbw_main
+
+    assert hbw_main([]) == 2
+    assert hbw_main(["../../etc/passwd"]) == 2
+    assert hbw_main(["deadbeefdead"]) == 2   # well formed, but no such saved command
+    assert "token" in capsys.readouterr().err

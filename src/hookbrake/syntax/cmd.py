@@ -1,0 +1,159 @@
+"""A cmd.exe lexer and parser that produces the same tree as the other dialects.
+
+cmd is small and its differences are exactly the ones a text matcher trips over:
+
+* `^` escapes the next character, so `~^/.ssh^/id_rsa` names `~/.ssh/id_rsa`;
+* `%VAR%` is a parameter, and `!VAR!` is one too when delayed expansion is on;
+* `&`, `&&`, `||` separate commands, and a command may be `cmd /c "..."` with the whole thing
+  quoted once more;
+* quotes protect spaces but not `&` inside `cmd /c`.
+
+The output is the shared Command/Pipeline/Chain tree, so every rule applies unchanged.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import List, Optional
+
+from .lexer import DQ, ESC, GLOB, LIT, PARAM, SQ, Part, Word
+from .parse import Chain, Command, ParseError, Pipeline
+
+_OPS = ("&&", "||", "&", "|")
+
+
+class CmdToken:
+    __slots__ = ("kind", "text", "word", "position")
+
+    def __init__(self, kind: str, text: str, word: Optional[Word] = None, position: int = 0):
+        self.kind = kind
+        self.text = text
+        self.word = word
+        self.position = position
+
+
+class CmdLexer:
+    def __init__(self, text: str):
+        self.text = text
+        self.i = 0
+        self.n = len(text)
+
+    def tokens(self) -> List[CmdToken]:
+        out: List[CmdToken] = []
+        while self.i < self.n:
+            c = self.text[self.i]
+            if c in " \t\r\n":
+                self.i += 1
+                continue
+            start = self.i
+            for op in _OPS:
+                if self.text.startswith(op, self.i):
+                    self.i += len(op)
+                    out.append(CmdToken("OP", op, position=start))
+                    break
+            else:
+                word = self._read_word()
+                out.append(CmdToken("WORD", word.raw, word=word, position=start))
+        return out
+
+    def _read_word(self) -> Word:
+        start = self.i
+        parts: List[Part] = []
+        buf: List[str] = []
+        quoted = False
+
+        def flush() -> None:
+            if buf:
+                parts.append(Part(SQ if quoted else LIT, "".join(buf)))
+                buf.clear()
+
+        while self.i < self.n:
+            c = self.text[self.i]
+            if not quoted and (c in " \t\r\n" or any(self.text.startswith(op, self.i) for op in _OPS)):
+                break
+            if c == '"':
+                flush()
+                quoted = not quoted
+                self.i += 1
+                continue
+            if c == "^" and self.i + 1 < self.n:
+                flush()
+                parts.append(Part(ESC, self.text[self.i:self.i + 2]))
+                self.i += 2
+                continue
+            if c == "%":
+                end = self.text.find("%", self.i + 1)
+                if end > self.i + 1:
+                    flush()
+                    parts.append(Part(PARAM, self.text[self.i:end + 1], name=self.text[self.i + 1:end]))
+                    self.i = end + 1
+                    continue
+            if c == "!" and not quoted:
+                end = self.text.find("!", self.i + 1)
+                if end > self.i + 1:
+                    flush()
+                    parts.append(Part(PARAM, self.text[self.i:end + 1], name=self.text[self.i + 1:end]))
+                    self.i = end + 1
+                    continue
+            if c in "*?" and not quoted:
+                flush()
+                parts.append(Part(GLOB, c))
+                self.i += 1
+                continue
+            buf.append(c)
+            self.i += 1
+        flush()
+        if not parts:
+            parts.append(Part(LIT, self.text[start:self.i]))
+        return Word(parts, self.text[start:self.i])
+
+
+class CmdParser:
+    def __init__(self, tokens: List[CmdToken]):
+        self.toks = tokens
+        self.i = 0
+
+    def parse(self):
+        if not self.toks:
+            return None
+        node = self._chain()
+        if self.i < len(self.toks):
+            tok = self.toks[self.i]
+            raise ParseError(f"unexpected {tok.text!r}", tok.position)
+        return node
+
+    def _chain(self):
+        parts = [self._pipeline()]
+        ops: List[str] = []
+        while self.i < len(self.toks) and self.toks[self.i].kind == "OP":
+            ops.append(self.toks[self.i].text)
+            self.i += 1
+            if self.i >= len(self.toks):
+                break
+            parts.append(self._pipeline())
+        return parts[0] if len(parts) == 1 else Chain(parts, ops)
+
+    def _pipeline(self):
+        stages = [self._command()]
+        ops: List[str] = []
+        while self.i < len(self.toks) and self.toks[self.i].text == "|":
+            ops.append(self.toks[self.i].text)
+            self.i += 1
+            stages.append(self._command())
+        return stages[0] if len(stages) == 1 else Pipeline(stages, ops)
+
+    def _command(self) -> Command:
+        cmd = Command()
+        while self.i < len(self.toks) and self.toks[self.i].kind == "WORD":
+            cmd.words.append(self.toks[self.i].word)
+            self.i += 1
+        if not cmd.words:
+            tok = self.toks[self.i] if self.i < len(self.toks) else None
+            raise ParseError(f"unexpected {tok.text if tok else 'end of input'!r}",
+                             tok.position if tok else 0)
+        return cmd
+
+
+def parse_cmd(text: str):
+    """Parse a cmd.exe command line into the shared tree."""
+    return CmdParser(CmdLexer(text).tokens()).parse()

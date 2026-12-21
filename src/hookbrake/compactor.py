@@ -1280,6 +1280,8 @@ def compact_output(
     shapes: bool = False,
     pointer_mode: str = "path",
     banner: bool = False,
+    command: str = "",
+    exit_code: Optional[int] = None,
 ) -> CompactionResult:
     """
     Compact oversized tool outputs (see _compact_output_impl for the size contract).
@@ -1293,14 +1295,16 @@ def compact_output(
         # A machine-readable payload never reaches the log path: an elision marker or a footer breaks its parser.
         return _compact_machine_readable(text, kind, shapes=shapes)
     res = _compact_output_impl(text, threshold_chars, artifacts_dir, min_input_chars, pointer_mode, True,
-                               token_gate=token_gate, shapes=shapes, banner=banner)
+                               token_gate=token_gate, shapes=shapes, banner=banner,
+                               command=command, exit_code=exit_code)
     table = table_like(text)
     if table is not None:
         res = _state_table_omission(text, res, table)
     if (res.was_compacted and len(_strip_id_block(res.text)) > min(res.original_chars, 2 * threshold_chars)
             and "failing files, from pytest-style" in res.text):
         res = _compact_output_impl(text, threshold_chars, artifacts_dir, min_input_chars, pointer_mode, False,
-                                   token_gate=token_gate, shapes=shapes, banner=banner)
+                                   token_gate=token_gate, shapes=shapes, banner=banner,
+                                   command=command, exit_code=exit_code)
     return res
 
 
@@ -1314,6 +1318,8 @@ def _compact_output_impl(
     token_gate: bool = True,
     shapes: bool = False,
     banner: bool = False,
+    command: str = "",
+    exit_code: Optional[int] = None,
 ) -> CompactionResult:
     """
     Compact oversized tool outputs while preserving failures and saving the full raw log
@@ -1364,7 +1370,7 @@ def _compact_output_impl(
     # candidate: the controller decides profitability on the complete payload (`candidate.admission_basis`).
     lexical_shaped = False
     if shapes and len(candidate) > threshold_chars:
-        shape_result = compact_shape(candidate)
+        shape_result = compact_shape(candidate, command=command, exit_code=exit_code)
         if shape_result is not None:
             candidate, shape_name = shape_result
             strategy = shape_name if strategy == "none" else f"{strategy}+{shape_name}"

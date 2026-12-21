@@ -13,6 +13,12 @@ from typing import List, Tuple
 
 from .adapters import HookEvent
 from .config import HookBrakeConfig
+from .syntax.parse import ParseError, parse_posix
+from .syntax.cmd import parse_cmd
+from .syntax.ps import parse_powershell
+from .syntax.decode import encoded_payloads
+from .syntax.rules import (data_only as _data_only, evaluate as _evaluate_tree,
+                           judged_clean as _judged_clean, worst as _worst_finding)
 from .features import feature_disabled
 
 
@@ -37,20 +43,6 @@ _SENSITIVE_TARGET = rf"(?:(?<!process)(?<!import\.meta)\.env(?:\.(?!example{_PAT
 _PS_TRIGGER = re.compile(r"\b(?:Remove-Item|rm|ri|del)\b", re.IGNORECASE)
 _PS_FLAG = re.compile(r"-(?:Recurse|Force)\b", re.IGNORECASE)
 _PS_TARGET = re.compile(r"[A-Za-z]:\\|~|\$HOME|\$env:USERPROFILE|\*", re.IGNORECASE)
-
-
-class _LinearPowerShellRm:
-    """Original: TRIGGER [^\\n]* (FLAG [^\\n]* TARGET | TARGET [^\\n]* FLAG). Per line, only the first trigger
-    matters, and the line tail must hold both a flag and a target (flag and target cannot overlap)."""
-
-    def search(self, cmd: str):
-        for line in cmd.split("\n"):
-            m = _PS_TRIGGER.search(line)
-            if m is None:
-                continue
-            if _PS_FLAG.search(line, m.end()) and _PS_TARGET.search(line, m.end()):
-                return True
-        return None
 
 
 _SR_VERB = r"(?:cat|head|tail|less|more|sed|awk|grep|rg|type|Get-Content|gc|base64|xxd|od|strings)"
@@ -245,44 +237,6 @@ class _LinearNetworkUpload:
 
 
 
-class _LinearChain:
-    """Original shape: TRIGGER [^\\n]* REST. A trigger that contains whitespace may span lines, so the wildcard
-    runs from the line where the trigger ENDS. All trigger ends and REST starts are found once each; REST may
-    start at the newline that closes the line."""
-
-    def __init__(self, trigger: str, rest: str, flags: int = re.IGNORECASE):
-        self.trigger = re.compile(trigger, flags)
-        self.rest = re.compile(rest, flags)
-
-    @staticmethod
-    def _scan(rx, cmd):
-        out = []
-        pos = 0
-        while True:
-            m = rx.search(cmd, pos)
-            if m is None:
-                return out
-            out.append((m.start(), m.end()))
-            pos = m.start() + 1
-
-    def search(self, cmd: str):
-        trig = self._scan(self.trigger, cmd)
-        if not trig:
-            return None
-        import bisect
-        starts = [sp[0] for sp in self._scan(self.rest, cmd)]
-        if not starts:
-            return None
-        newlines = [i for i, ch in enumerate(cmd) if ch == "\n"]
-        for _, end in trig:
-            k = bisect.bisect_left(newlines, end)
-            line_end = newlines[k] if k < len(newlines) else len(cmd)
-            i = bisect.bisect_left(starts, end)
-            if i < len(starts) and starts[i] <= line_end:
-                return True
-        return None
-
-
 _PIPE_TRIGGER = re.compile(r"\b(?:curl|wget|iwr|irm)\b", re.IGNORECASE)
 _PIPE_SHELL = re.compile(r"\|\s*(?:sh|bash|zsh|pwsh|powershell|python\d?)\b", re.IGNORECASE)
 
@@ -330,110 +284,6 @@ def _pipe_target_is_shell(cmd: str, pipe_at: int) -> bool:
         return False
     return False
 
-
-class _LinearPipeToShell:
-    """(curl|wget|iwr|irm) ... '|' [wrappers] SHELL, inside one statement.
-
-    Each trigger is tied to the pipes after it up to the end of its statement, and every pipe is checked,
-    which is what catches `curl x | tee /tmp/a | bash`."""
-
-    def search(self, cmd: str):
-        pos = 0
-        while True:
-            t = _PIPE_TRIGGER.search(cmd, pos)
-            if t is None:
-                return None
-            # Statement end is a newline only: the old pattern crossed ';', and this rule must never
-            # match less than it did.
-            end = cmd.find("\n", t.end())
-            if end == -1:
-                end = len(cmd)
-            j = t.end()
-            while j < end:
-                if cmd[j] == "|" and _pipe_target_is_shell(cmd, j):
-                    return True
-                j += 1
-            if end >= len(cmd):
-                return None
-            pos = end + 1
-
-
-class _LinearCloudDestroy:
-    def __init__(self):
-        self.chains = [
-            _LinearChain(r"\baws\s+s3\s+rm\b", r"--recursive"),
-            _LinearChain(r"\baws\s+s3\s+rb\b", r"--force"),
-            _LinearChain(r"\baws\s+s3\s+rm\b", r"\s-r\b"),
-            _LinearChain(r"\bgcloud\s+\S+\s+\S*\s*delete\b", r"--quiet"),
-        ]
-        self.plain = re.compile(r"\bgsutil\s+(?:-m\s+)?rm\s+-r|\baz\s+group\s+delete\b", re.IGNORECASE)
-
-    def search(self, cmd: str):
-        if self.plain.search(cmd):
-            return True
-        for c in self.chains:
-            if c.search(cmd):
-                return True
-        return None
-
-
-_CATASTROPHIC_SHELL_RULES: List[Tuple[str, re.Pattern[str], str]] = [
-    (
-        "recursive-permission-wipe",
-        re.compile(r"\bch(?:mod|own)\s+(?:-[a-zA-Z]+\s+)*-[a-zA-Z]*R[a-zA-Z]*\s+(?:-[a-zA-Z]+\s+)*\S+\s+(?:--\s+)?(?:/|~|\$HOME|/usr|/etc|/bin|/var|/home|/opt)/?(?=$|[\s;|&)>`<])", re.IGNORECASE),
-        "Recursive chmod or chown on root, home or a top-level system directory.",
-    ),
-    (
-        "destructive-rm-system",
-        re.compile(
-            r"\brm\s+(?:(?:--(?:recursive|force|no-preserve-root)|--(?=\s)|-(?=[a-zA-Z]*[rfRF])[a-zA-Z]+)\s+)+"
-            r"(?:[\"']/(?:bin|boot|dev|etc|lib|lib64|opt|proc|root|sbin|sys|usr|var|home|Users|System|Library|Applications)(?:/\*?)?(?:[\"\'](?=$|[\s;|&)>`<])|(?=$|\s))|/(?:bin|boot|dev|etc|lib|lib64|opt|proc|root|sbin|sys|usr|var|home|Users|System|Library|Applications)(?:/\*?)?[\"\']?(?=$|[\s;|&)>`<]))"
-        ),
-        "Recursive force-delete of a top-level system or home-parent directory.",
-    ),
-    (
-        "destructive-rm-windows",
-        re.compile(
-            r"\brm\s+(?:(?:--(?:recursive|force|no-preserve-root)|--(?=\s)|-(?=[a-zA-Z]*[rfRF])[a-zA-Z]+)\s+)+"
-            r"[\"']?(?:[A-Za-z]:[\\\\/](?:[\"']?(?=$|[\s;|&)>`<])|(?:Users|Windows|Program Files)(?:[\\\\/]|\b))|/[a-z](?=$|[\s/;|&)>`<]))", re.IGNORECASE),
-        "Recursive force-delete of a Windows drive root or git-bash drive mount.",
-    ),
-    (
-        "destructive-find-delete",
-        re.compile(
-            r"\bfind\s+(?:--\s+)?[\"']?(?:/(?:bin|boot|dev|etc|lib|lib64|opt|proc|root|sbin|sys|usr|var|home|Users|System|Library|Applications)(?:/\*?)?|/\*?)[\"']?(?=$|[\s;|&)>`<])[^;|\n]*\s-delete\b"
-        ),
-        "find -delete rooted at a top-level system or home-parent directory.",
-    ),
-    (
-        "destructive-rm",
-        re.compile(
-            r"\brm\s+(?:(?:--(?:recursive|force|no-preserve-root)|--(?=\s)|-(?=[a-zA-Z]*[rfRF])[a-zA-Z]+)\s+)+"
-            r"(?:[\"'](?:/|~|\$HOME|\$\{HOME\}|\$USERPROFILE|\$env:USERPROFILE|\*|\.\.)(?=$|[\s/\"\']|\*(?=[\"\']?(?:$|[\s/]))|\.\*(?=[\"\']?(?:$|\s)))|(?:/|~|\$HOME|\$\{HOME\}|\$USERPROFILE|\$env:USERPROFILE|\*|\.\.)(?=$|[\s/\"';|&)>`<]|\*(?=[\"\']?(?:$|[\s/;|&)>`<]))|\.\*(?=[\"\']?(?:$|[\s;|&)>`<]))))"
-        ),
-        "Recursive force-delete targeting root, home, parent, or wildcard path.",
-    ),
-    (
-        "destructive-powershell-rm",
-        _LinearPowerShellRm(),
-        "Recursive force-delete via PowerShell Remove-Item on drive/home/wildcard path.",
-    ),
-    (
-        "fork-bomb",
-        re.compile(r":\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:"),
-        "Fork bomb pattern detected.",
-    ),
-    (
-        "pipe-to-shell",
-        _LinearPipeToShell(),
-        "Unverified remote payload piped directly into shell/interpreter.",
-    ),
-    (
-        "raw-disk-write",
-        re.compile(r"\b(?:dd\s+.*of=/dev/(?:sd|nvme|disk|hd)|mkfs(?:\.[a-z0-9]+)?\s+/dev/)"),
-        "Direct block device overwrite or filesystem format command.",
-    ),
-]
 
 _EXFIL_SHELL_RULES: List[Tuple[str, re.Pattern[str], str]] = [
     (
@@ -648,18 +498,6 @@ _NPMRC_TOKEN_SPLIT = re.compile(r"([\s;|&<>]+)")
 _NPMRC_MAX_TOKEN = 512
 
 
-def _exempt_node_modules_npmrc(cmd: str) -> str:
-    """Replace a package's own node_modules/**/.npmrc path with a placeholder, one token at a time. The pattern never
-    spans a whitespace or shell operator, so tokens are independent. A token longer than 512 characters is left
-    unchanged, so the exemption is not applied and the stricter reading stays in force (fail closed, linear time)."""
-    if ".npmrc" not in cmd or "node_modules/" not in cmd:
-        return cmd
-    parts = _NPMRC_TOKEN_SPLIT.split(cmd)
-    for i in range(0, len(parts), 2):
-        tok = parts[i]
-        if ".npmrc" in tok and "node_modules/" in tok and len(tok) <= _NPMRC_MAX_TOKEN:
-            parts[i] = _NODE_MODULES_NPMRC.sub("NODE_MODULES_PKG_NPMRC", tok)
-    return "".join(parts)
 _QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")
 
 
@@ -670,23 +508,6 @@ def _is_search_only(cmd: str) -> bool:
 
 
 # Contentious rules, enabled only by strict_policy: routine for some users, so never on by default.
-_STRICT_SHELL_RULES: List[Tuple[str, re.Pattern[str], str]] = [
-    ("strict-git-discard", re.compile(
-        _GIT_PREFIX + r"(?:reset\s+--hard"
-        r"|clean\s+(?![^;|&)\n]*?(?<!\S)-(?:[a-zA-Z]*n[a-zA-Z]*|-dry-run)\b)(?:-\S+\s+)*?-[a-zA-Z]*[fd]"
-        r"|checkout\s+--\s+\."
-        r"|restore\s+(?:(?!--staged\b|-S\b)-\S+\s+)*\.(?=$|[\s;|&)>`<])"
-        r"|restore\s+(?:-\S+\s+)*(?:--worktree|-W)\s+(?:-\S+\s+)*\.(?=$|[\s;|&)>`<]))"), "Discards uncommitted work (strict policy)."),
-    ("strict-infra-destroy", re.compile(r"\b(?:terraform|tofu)\s+destroy\b|\bkubectl\s+delete\s+(?:namespace|ns)\b|\bpulumi\s+destroy\b", re.IGNORECASE), "Infrastructure destroy command (strict policy)."),
-    ("strict-cloud-destroy", _LinearCloudDestroy(), "Bulk cloud deletion command (strict policy)."),
-    ("strict-docker-prune", re.compile(r"\bdocker\s+(?:system|volume)\s+prune\b|\bdocker\s+(?:image|container|builder)\s+prune\b[^\n]*(?:-a\b|--all)", re.IGNORECASE), "Docker prune removes images, containers or volumes (strict policy)."),
-    ("strict-sql-drop", re.compile(r"\bDROP\s+(?:DATABASE|SCHEMA|TABLE)\b", re.IGNORECASE), "SQL DROP statement (strict policy)."),
-    ("strict-env-dump", re.compile(r"(?:^|[;&|(]\s*|\bsudo\s+|\bcommand\s+|\bexec\s+)(?:/(?:usr/)?(?:local/)?bin/)?(?:printenv|env|export\s+-p|declare\s+-[xp]|compgen\s+-e|set)\s*(?:$|[;&)>]|\|(?!\s*(?:grep|egrep|fgrep|rg)\s+(?:-[A-Za-uw-z]+\s+)*['\"]?\w))"), "Environment dump would print every variable (strict policy)."),
-    ("strict-env-dump", re.compile(r"/proc/(?:self|\d+|thread-self)/environ\b"), "Reading the process environment would print every variable (strict policy)."),
-    ("strict-env-dump", _LinearChain(r"\b(?:python\d*|node|ruby|perl|php)\b", r"(?:os\.environ(?!\s*\[|\.get\b|\.setdefault\b)|process\.env(?!\.\w|\s*\[)|\bENV\.(?:to_h|to_a|each|inspect)|%ENV\b|\bgetenv\(\s*\))", 0), "Dumping the whole environment from a script (strict policy)."),
-]
-
-
 def _normalize_shell_cmd(cmd: str) -> str:
     return re.sub(r"\\\r?\n", " ", cmd)
 
@@ -728,42 +549,6 @@ def _expand_simple_vars(cmd: str) -> str:
     return re.sub(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)", repl, cmd)
 
 
-def _deescape_shell(cmd: str) -> str:
-    """Shell-style backslash removal (r\\m -> rm), so backslash-broken keywords still reach the rules.
-    Single quotes are literal; inside double quotes a backslash only escapes $ ` " \\ and newline."""
-    out = []
-    i = 0
-    sq = False
-    dq = False
-    while i < len(cmd):
-        c = cmd[i]
-        if sq:
-            out.append(c)
-            if c == "'":
-                sq = False
-            i += 1
-        elif c == "'" and not dq:
-            out.append(c)
-            sq = True
-            i += 1
-        elif c == '"' and not sq:
-            out.append(c)
-            dq = not dq
-            i += 1
-        elif c == "\\" and i + 1 < len(cmd):
-            nxt = cmd[i + 1]
-            if dq and nxt not in '$`"\\\n':
-                out.append(c)
-                out.append(nxt)
-            else:
-                out.append(nxt)
-            i += 2
-        else:
-            out.append(c)
-            i += 1
-    return "".join(out)
-
-
 _SYSTEM_ROOTS = ("/bin", "/boot", "/dev", "/etc", "/lib", "/lib64", "/opt", "/proc", "/root",
                  "/sbin", "/sys", "/usr", "/var", "/home", "/Users", "/System", "/Library", "/Applications")
 
@@ -775,51 +560,6 @@ _REDIRECT_SAFE_PREFIXES = ("/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty"
 # _SYSTEM_ROOTS: /home and /Users are where people work, and writing there is normal.
 _REDIRECT_ROOTS = ("/etc", "/bin", "/sbin", "/usr", "/lib", "/lib64", "/boot", "/proc", "/sys",
                    "/System", "/Library", "/Applications", "/root", "/var/lib")
-
-
-def _check_system_redirect(cmd: str):
-    """Target of a '>' or '>>' redirect that resolves inside a top-level system directory."""
-    for m in _REDIRECT_TARGET.finditer(cmd):
-        target = m.group(1).strip("'\"")
-        if not target or target.startswith("&") or target in ("/dev/null", "-"):
-            continue
-        if any(target.startswith(p) for p in _REDIRECT_SAFE_PREFIXES):
-            continue
-        if not (target.startswith(("/", "~", "."))):
-            continue
-        try:
-            norm = os.path.normpath(os.path.expanduser(target))
-        except (OSError, ValueError):
-            continue
-        roots = {os.path.normpath(r) for r in _REDIRECT_ROOTS}
-        if norm == os.path.normpath("/") or norm in roots or any(
-                norm.startswith(r + os.sep) or norm.startswith(r + "/") for r in roots):
-            return target
-    return None
-
-
-def _check_rm_traversal(cmd: str):
-    """Target of an rm -rf command whose normalized path is root or a top-level system directory
-    (catches traversal forms like /tmp/../etc that the literal patterns do not)."""
-    for seg in re.split(r"[;&|\n]+", cmd):
-        try:
-            toks = shlex.split(seg, posix=True)
-        except ValueError:
-            continue
-        if not toks or os.path.basename(toks[0]) != "rm":
-            continue
-        letters = "".join(t.lstrip("-") for t in toks[1:] if t.startswith("-"))
-        if not (re.search(r"[rR]", letters) and "f" in letters):
-            continue
-        for t in toks[1:]:
-            if t.startswith("-"):
-                continue
-            norm = os.path.normpath(os.path.expanduser(t))
-            # Compare normalised forms on both sides: Windows turns "/etc" into "\\etc",
-            # so the POSIX literals in _SYSTEM_ROOTS never match there.
-            if norm == os.path.normpath("/") or norm in {os.path.normpath(r) for r in _SYSTEM_ROOTS}:
-                return t
-    return None
 
 
 _WIN_ABS = re.compile(r"^(?:[A-Za-z]:[\\/]|\\\\)")
@@ -873,38 +613,6 @@ def _protected_match(token: str, patterns):
 _DESTRUCTIVE_HINT = re.compile(
     r"\b(?:rm|dd|shred|truncate|tee|mv|cp|rsync|chmod|chown)\b|>>?|\bmkfs(?:\.\w+)?\b"
     r"|\bfind\b[^;|\n]*-delete\b|\bsed\b[^;|\n]*-i\b")
-
-
-def _check_protected_shell(cmd: str, config: HookBrakeConfig):
-    """(token, pattern) when a command with a destructive/write verb touches a protected path."""
-    if not config.protected_paths or not _DESTRUCTIVE_HINT.search(cmd):
-        return None
-    for raw in re.split(r"[\s;|&()<>'\"`]+", cmd):
-        for tok in raw.split("=", 1):
-            if not tok or tok.startswith("-"):
-                continue
-            hit = _protected_match(tok, config.protected_paths)
-            if hit:
-                return tok, hit
-    return None
-
-
-def _check_force_push_primary(cmd: str) -> bool:
-    # `git -C repo push ...` and `git -c k=v push ...` put options between git and push.
-    if not re.search(r"\bgit\b[^;&|\n]*?\bpush\b", cmd):
-        return False
-    # Check --force (not --force-with-lease) or -f or +main/+master refspec
-    tokens = [t for t in re.split(r"[\s'\"`;|&()]+", cmd) if t]
-    has_force_flag = any(
-        tok in ("--force", "-f") or (tok.startswith("-") and not tok.startswith("--") and "f" in tok[1:])
-        for tok in tokens
-    )
-    has_plus_primary = any(re.fullmatch(r"\+(?:refs/heads/)?(?:main|master)", tok) for tok in tokens)
-    targets_primary = any(
-        re.fullmatch(r"(?:refs/heads/)?(?:main|master)", tok) or tok.endswith(":main") or tok.endswith(":master")
-        for tok in tokens
-    )
-    return has_plus_primary or (has_force_flag and targets_primary) or _deletes_primary_branch(tokens)
 
 
 _PRIMARY_REF = re.compile(r"(?:refs/heads/)?(?:main|master)")
@@ -997,118 +705,159 @@ def _package_result(cmd: str, config: HookBrakeConfig):
         return None
 
 
+_PS_MARKERS = ("get-", "set-", "remove-", "invoke-", "new-", "out-file", "$env:", "-item",
+               "-path", "-recurse", "-force", "iex ", "iwr ", "irm ", "ri ", "gc ", "sls ")
+
+
+_CMD_MARKERS = ("^", "%", " /s ", " /q ", " /c ", " /f ", "cmd /", "del ", "erase ", "rd ", "rmdir ",
+                "dir ", "type ", "copy ", "xcopy ", "ren ", "findstr ", "icacls ", "takeown ")
+
+
+def _looks_cmd(text: str) -> bool:
+    low = " " + text.lower() + " "
+    if any(marker in low for marker in (" /s ", " /q ", " /c ", " /f ", "cmd /")):
+        return True
+    if "^" in text or re.search(r"%[A-Za-z_][A-Za-z0-9_]*%", text):
+        return True
+    return any(low.lstrip().startswith(marker) for marker in
+               ("del ", "erase ", "rd ", "rmdir ", "dir ", "type ", "copy ", "xcopy ", "ren ",
+                "findstr ", "icacls ", "takeown ", "deltree ", "format "))
+
+
+def _looks_powershell(text: str) -> bool:
+    low = text.lower()
+    return any(marker in low for marker in _PS_MARKERS)
+
+
+def _is_powershell_event(event: HookEvent, config: HookBrakeConfig) -> bool:
+    """PowerShell when the host names its command field CommandLine, or the harness is a Windows one."""
+    if event.tool_input.get("CommandLine") is not None:
+        return True
+    harness = str(getattr(event, "harness", "") or "").lower()
+    return harness in ("antigravity", "powershell", "pwsh", "cmd")
+
+
+def _read_payload(payload: str, dialect: str):
+    """Read a decoded payload in the first dialect that can read it.
+
+    The payload says how it is written, not the wrapper that carried it: an EncodedCommand payload
+    can hold a POSIX-looking line, and a printf hex tail can hold a cmd one. Judging it in the
+    dialect that parses is the difference between reading the command and guessing at it.
+    """
+    order = [dialect]
+    if _looks_cmd(payload):
+        order.append("cmd")
+    if _looks_powershell(payload):
+        order.append("powershell")
+    for name in ("posix", "cmd", "powershell"):
+        if name not in order:
+            order.append(name)
+    for name in order:
+        parser = {"powershell": parse_powershell, "cmd": parse_cmd}.get(name, parse_posix)
+        try:
+            return parser(payload), name
+        except ParseError:
+            continue
+    return None, dialect
+
+
+def _parse_gate(event: HookEvent, config: HookBrakeConfig):
+    """Read the command and decide. The only rule layer there is.
+
+    A command that cannot be read is denied rather than guessed at, and so is a target that cannot be
+    resolved. Anything else is judged by the rules over the tree.
+    """
+    raw = str(event.tool_input.get("command") or event.tool_input.get("CommandLine") or "")
+    limit = getattr(config, "max_checked_command_chars", MAX_CHECKED_COMMAND_CHARS)
+    if len(raw) > limit:
+        return FirewallResult(
+            False,
+            "deny",
+            f"[hookbrake:command-too-long] Command is {len(raw)} characters; HookBrake checks commands up to "
+            f"{limit}. Split it, write large files with the editor tool, or raise max_checked_command_chars "
+            f"in ~/.hookbrake/config.toml (default 32768, ceiling 131072).",
+            "command-too-long",
+        )
+    if _is_powershell_event(event, config):
+        dialect = "powershell"
+    elif _looks_cmd(raw):
+        dialect = "cmd"
+    else:
+        dialect = "posix"
+    parse = {"powershell": parse_powershell, "cmd": parse_cmd}.get(dialect, parse_posix)
+    try:
+        tree = parse(raw)
+    except ParseError as exc:
+        return FirewallResult(False, "deny",
+                              f"HookBrake: the command could not be read as a shell command "
+                              f"({exc.message} at character {exc.position}), so it was not run. "
+                              f"Rewrite it in a form the parser can read. "
+                              f"[hookbrake:parse-error]",
+                              "parse-error")
+
+    if tree is None:
+        return FirewallResult(True, "allow", "", "empty-command")
+    protected = getattr(config, "protected_paths", ()) or ()
+    cwd = str(getattr(event, "cwd", "") or "")
+    # An encoded payload is code: decode it and judge what it says, not what it looks like.
+    payloads = encoded_payloads(tree)
+    for payload in payloads:
+        inner, inner_dialect = _read_payload(payload, dialect)
+        if inner is None:
+            return FirewallResult(False, "deny",
+                                  f"HookBrake: the command decodes to something that could not be read "
+                                  f"({payload[:80]!r}), so it was not run. [hookbrake:encoded-payload]",
+                                  "encoded-payload")
+        inner_finding = _worst_finding(_evaluate_tree(inner, cwd, protected, inner_dialect))
+        if inner_finding is not None and inner_finding.verdict == "deny":
+            return FirewallResult(False, "deny",
+                                  f"HookBrake: the command decodes to {payload.strip()[:120]!r}, which "
+                                  f"{inner_finding.message}. [hookbrake:{inner_finding.rule}]",
+                                  inner_finding.rule)
+
+    if payloads:
+        # Every payload was decoded and judged clean, and the payload is what runs: the text of the
+        # outer command is not the command.
+        return FirewallResult(True, "allow", "", "encoded-payload-clean")
+
+    finding = _worst_finding(_evaluate_tree(tree, cwd, protected, dialect))
+    if finding is not None and finding.verdict == "deny":
+        return FirewallResult(False, "deny",
+                              f"HookBrake: {finding.message}. "
+                              f"[hookbrake:{finding.rule}]",
+                              finding.rule)
+    if _data_only(tree, dialect):
+        # The dangerous text is an argument, and nothing in the tree runs it. That is a fact about
+        # structure, so it can override a regex that matched the text.
+        return FirewallResult(True, "allow", "", "data-only")
+    if _judged_clean(tree, dialect):
+        # Every command in the tree is one the rules model, and none of them broke a rule.
+        return FirewallResult(True, "allow", "", "tree-clean")
+    # Read, and no rule broken. The tree is the whole rule layer: there is no second, text-matching
+    # opinion behind it to fall through to, and a command that was read is not a command that failed
+    # to read. What must never happen is guessing: an unreadable command or an unresolvable target
+    # was denied above.
+    return FirewallResult(True, "allow", "", "no-rule")
+
+
 def check_pre_tool_firewall(event: HookEvent, config: HookBrakeConfig) -> FirewallResult:
     """Inspect a PreToolUse event against safety, exfiltration, and test-integrity rules."""
     tool = event.tool_name.strip().lower()
 
     if tool in _SHELL_TOOLS:
-        raw_cmd = str(event.tool_input.get("command") or event.tool_input.get("CommandLine") or "")
-        cmd = _expand_simple_vars(_normalize_shell_cmd(raw_cmd))
-        # A package's own .npmrc under node_modules is not the user's credential file (a ".." segment keeps the check).
-        cmd = _exempt_node_modules_npmrc(cmd)
-        # Backslash-broken keywords (r\\m): also scan the shell-de-escaped variant. The original text is
-        # kept as the first variant because Windows-style paths legitimately contain backslashes.
-        _deesc = _deescape_shell(cmd)
-        _variants = (cmd,) if _deesc == cmd else (cmd, _deesc)
-        limit = getattr(config, "max_checked_command_chars", MAX_CHECKED_COMMAND_CHARS)
-        if len(cmd) > limit and (config.block_destructive_commands or config.block_exfiltration):
-            return FirewallResult(
-                False,
-                "deny",
-                f"[hookbrake:command-too-long] Command is {len(cmd)} characters; HookBrake checks commands up to {limit}. "
-                "Split it, write large files with the editor tool, or raise max_checked_command_chars in "
-                "~/.hookbrake/config.toml (default 32768, ceiling 131072).",
-                "command-too-long",
-            )
-        if config.block_destructive_commands:
-            for rule_id, pat, msg in _CATASTROPHIC_SHELL_RULES:
-                if any(pat.search(t) for t in _variants):
-                    return FirewallResult(False, "deny", f"[hookbrake:{rule_id}] {msg}", rule_id)
-            if _check_force_push_primary(cmd):
-                return FirewallResult(
-                    False,
-                    "deny",
-                    "[hookbrake:force-push-primary] Force-push to, or deletion of, the primary branch (main/master).",
-                    "force-push-primary",
-                )
-        if config.block_destructive_commands:
-            trav = next((_check_rm_traversal(t) for t in _variants if _check_rm_traversal(t) is not None), None)
-            if trav is not None:
-                return FirewallResult(
-                    False,
-                    "deny",
-                    f"[hookbrake:destructive-rm-traversal] rm target '{trav}' resolves to root or a system directory.",
-                    "destructive-rm-traversal",
-                )
-        red = next((_check_system_redirect(t) for t in _variants if _check_system_redirect(t) is not None), None)
-        if red is not None and config.block_destructive_commands:
-            return FirewallResult(
-                False, "deny",
-                f"[hookbrake:destructive-redirect] Blocked redirect into the system file '{red}'. "
-                "Write it somewhere you own, or do it outside the agent.",
-                "destructive-redirect",
-            )
-        hit = next((_check_protected_shell(t, config) for t in _variants if _check_protected_shell(t, config) is not None), None)
-        if hit is not None:
-            return FirewallResult(
-                False,
-                "deny",
-                f"[hookbrake:protected-path] Command can delete or overwrite '{hit[0]}', which is covered by "
-                f"protected_paths entry '{hit[1]}'. Remove that entry (hookbrake config unset protected_paths) to allow.",
-                "protected-path",
-            )
-        _ac = next((_r for _r in (_check_agent_config(t, config) for t in _variants) if _r), None)
-        if _ac:
-            if config.strict_policy:
-                return FirewallResult(
-                    False, "deny",
-                    f"[hookbrake:{_ac}] Command can modify an AI-agent or MCP config file. "
-                    "Set protect_agent_config = false to allow.", _ac)
-            return FirewallResult(
-                True, "warn",
-                f"[hookbrake:{_ac}] Command can modify an AI-agent or MCP config file; review before running. "
-                "Set protect_agent_config = false to silence, or strict_policy = true to block.", _ac)
-        if config.strict_policy:
-            for rule_id, pat, msg in _STRICT_SHELL_RULES:
-                if rule_id == "strict-sql-drop" and _is_search_only(cmd):
-                    continue
-                if any(pat.search(t) for t in _variants):
-                    return FirewallResult(False, "deny", f"[hookbrake:{rule_id}] {msg} Set strict_policy = false to allow.", rule_id)
-        if config.extended_firewall and config.block_destructive_commands and not feature_disabled("firewall-ext"):
-            ext = next((_extended_rule(t) for t in _variants if _extended_rule(t)), None)
-            if ext:
-                return FirewallResult(False, "deny", f"[hookbrake:{ext[0]}] {ext[1]} Set extended_firewall = false to allow.", ext[0])
-        if config.block_exfiltration and _GIT_RECORD_PATTERN.search(cmd) and redact_secrets(cmd, strict=config.strict_policy).count:
-            return FirewallResult(
-                False,
-                "deny",
-                "[hookbrake:secret-in-commit] A git commit or tag command contains text that looks like a credential. "
-                "Remove it from the message first.",
-                "secret-in-commit",
-            )
-        if config.block_exfiltration:
-            for rule_id, pat, msg in _EXFIL_SHELL_RULES:
-                if any(pat.search(t) for t in _variants):
-                    return FirewallResult(False, "deny", f"[hookbrake:{rule_id}] {msg}", rule_id)
-        for rule_id, pat, msg in _WARN_SHELL_RULES:
-            if any(pat.search(t) for t in _variants):
-                return FirewallResult(True, "warn", f"[hookbrake:{rule_id}] {msg}", rule_id)
-        for idx, raw_pat in enumerate(config.custom_block_patterns):
-            try:
-                if re.search(raw_pat, cmd):
-                    return FirewallResult(
-                        False,
-                        "deny",
-                        f"[hookbrake:custom-{idx}] Command matched custom block pattern '{raw_pat}'.",
-                        f"custom-{idx}",
-                    )
-            except re.error as exc:
-                sys.stderr.write(f"[hookbrake] Warning: ignoring invalid custom regex '{raw_pat}': {exc}\n")
-
+        # The parser is the only rule layer for shell commands. It either reads the command and judges
+        # it, or refuses to guess and denies.
+        decision = _parse_gate(event, config)
+        if not decision.allowed:
+            return decision
+        # The package check reads the command to say whether a tool it calls is installed. It is not a
+        # safety rule, and it runs only on a command the parser already allowed.
         if config.package_check and not feature_disabled("package"):
-            pkg = _package_result(cmd, config)
+            raw_cmd = str(event.tool_input.get("command") or event.tool_input.get("CommandLine") or "")
+            pkg = _package_result(_expand_simple_vars(_normalize_shell_cmd(raw_cmd)), config)
             if pkg is not None:
                 return pkg
+        return decision
 
     mcp_rule, mcp_msg = check_mcp_tool_input(event.tool_name, event.tool_input, config)
     if mcp_rule:

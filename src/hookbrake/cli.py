@@ -22,7 +22,7 @@ from .caps import check_caps
 from .features import feature_disabled, run_feature
 from .config import ConfigError, HookBrakeConfig, _default_home, load_config
 from .firewall import check_pre_tool_firewall
-from .state import StateStore, compute_git_state_hash, stable_output_hash
+from .state import StateStore, TolerantStore, compute_git_state_hash, stable_output_hash
 from .ledger import build_ledger, format_ledger
 from .retrieval import (DEFAULT_LIMIT_CHARS, HandleError, read as read_handle, read_window as read_handle_window,
                         search_dirs as retrieval_dirs)
@@ -210,6 +210,21 @@ def _fail_closed(args: argparse.Namespace, raw: str, exc: BaseException) -> int:
     return 0
 
 
+def _codex_patch_text(tool_input) -> Optional[str]:
+    """The patch text Codex sends with apply_patch.
+
+    Codex puts it under `input` or `patch`; `command` is what other hosts use for the same tool, and
+    reading only that key meant the check never fired under HOOKBRAKE_CODEX_MODE=full.
+    """
+    if not isinstance(tool_input, dict):
+        return None
+    for key in ("input", "patch", "command"):
+        value = tool_input.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return None
+
+
 def _handle_hook(args: argparse.Namespace) -> int:
     import time as _time
 
@@ -267,7 +282,7 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
     # Firewall decisions must not depend on state storage: open the store lazily and
     # tolerate failures (unwritable home, locked or corrupt db) instead of failing open.
     try:
-        store = StateStore(config.db_path)
+        store = TolerantStore(StateStore(config.db_path))
     except Exception as exc:
         store = None
         sys.stderr.write(f"[hookbrake] Warning: state store unavailable ({exc}); loop breaker disabled.\n")
@@ -417,7 +432,8 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                 note = ""
                 try:
                     from .editguard import edit_guard_notice
-                    note = edit_guard_notice(event.tool_input.get("command"), config.artifacts_dir.parent / "guard", event.session_id)
+                    patch_text = _codex_patch_text(event.tool_input)
+                    note = edit_guard_notice(patch_text, config.artifacts_dir.parent / "guard", event.session_id)
                 except Exception:
                     note = ""
                 if note:
@@ -1108,6 +1124,29 @@ def _handle_install(args: argparse.Namespace) -> int:
         print()
     print("\n".join(tail))
     return 0
+
+
+def hbw_main(argv: Optional[list] = None) -> int:
+    """`hbw <token>`: the short form the hook rewrites a guarded command into.
+
+    The hook saves the command's exact bytes under the HookBrake home and hands the host this token,
+    so the rewrite costs ~17 characters instead of a python launcher. Everything else is the same
+    call: `wrap --cmd-file`, with the same default session, the same exit code and the same stdin.
+    """
+    args = list(sys.argv[1:] if argv is None else argv)
+    if len(args) != 1 or args[0].startswith("-"):
+        sys.stderr.write("hbw: usage: hbw <token>\n")
+        return 2
+    token = args[0].strip()
+    if not re.fullmatch(r"[0-9a-f]{8,64}", token):
+        sys.stderr.write("hbw: not a command token\n")
+        return 2
+    cfg = load_config()
+    path = cfg.artifacts_dir.parent / "cmds" / f"{token}.cmd"
+    if not path.is_file():
+        sys.stderr.write("hbw: that command token has no saved command\n")
+        return 2
+    return main(["wrap", "--session", _default_wrap_session(), "--cmd-file", str(path)])
 
 
 def _default_wrap_session() -> str:

@@ -190,6 +190,14 @@ class HookPathTests(Base):
         self.assertNotIn("[hookbrake:", replaced, "a footer would make the document unparseable")
         off = _hook(_post(doc, "s-json2"), self.home, {"HOOKBRAKE_DISABLE": "shapes"})
         self.assertEqual(off.stdout.strip(), "", "with shapes disabled nothing is replaced")
+        # the switch is proved by the effect, not by a strategy tag: with shapes on the output is a
+        # smaller valid JSON document carrying the note inside it, with shapes off it is untouched
+        body = json.loads(json.loads(on.stdout)["hookSpecificOutput"]["updatedToolOutput"])
+        self.assertIn("_hookbrake", body)
+        self.assertLess(len(json.dumps(body)), len(doc))
+        off = _hook(_post(doc, "s-json2"), self.home, {"HOOKBRAKE_DISABLE": "shapes"})
+        self.assertNotIn("_hookbrake", off.stdout)
+        self.assertNotEqual(on.stdout, "")
 
 
 class ShapeTests(unittest.TestCase):
@@ -335,6 +343,15 @@ class CrossFeatureTests(Base):
         # Bounded by default since D1: a whole-document assertion is the operator export.
         got = _run_cli(["retrieve", handle, "--full"], self.home)
         self.assertEqual(got.stdout, LOG)
+        # JSON output keeps its shape: the note rides inside the document, so there is no footer and
+        # no additionalContext - what matters is that it is smaller and still parses
+        body = json.loads(payload["updatedToolOutput"])
+        self.assertIn("items", body)
+        self.assertIn("_hookbrake", body)
+        self.assertLess(len(json.dumps(body)), len(doc))
+        handle = body["_hookbrake"].split("hookbrake retrieve ")[-1].split()[0].rstrip("]")
+        got = _run_cli(["retrieve", handle], self.home)
+        self.assertEqual(got.stdout, doc)
         # a second, unrelated feature still behaves
         pre = {"hook_event_name": "PreToolUse", "session_id": "s2", "tool_name": "Bash",
                "tool_input": {"command": "rm -rf /"}, "cwd": "."}
