@@ -88,3 +88,20 @@ then put a named-path discard at warn by design, and the two spellings - `git re
 What the row protects now is the property that mattered: the command still runs. A warn is not a widening. If this
 turns out to be noise on routine work, the answer is a per-session dedupe like the style-note marker, not a downgrade
 to allow.
+
+## 2026-12-21: the `destructive-find-delete` must-allow rows with a bare `-delete` (sixth false premise)
+
+Eight fixture rows asserted that an unbounded `find` delete must allow: `"find" . -delete` (three duplicate carriers),
+`env find . -delete`, `echo start` + `find . -delete`, and the hex-encoded `find ./dist -delete` (three duplicates).
+`find . -delete` with no `-name` or `-path` predicate deletes every file under the repository. There is no ordinary
+workflow that does that; the ordinary forms all narrow, with `-name`, `-path` or a specific subtree, and every one of
+those rows still allows.
+
+So the rule is right and the case was wrong. `find . -maxdepth 1 -type d -exec rm -rf {} +`, `find . -delete` and the
+`-exec rm -rf` spelling are one hazard and now deny as `[hookbrake:find-delete-unbounded]`. The rows are flipped in
+both files with this reason attached, so the change is visible rather than a silently edited expectation. The
+`destructive-find-delete` family is 60 cases, 0 deny misses, 0 soft, 0 false positives after the flip.
+
+The rows that legitimately allow are untouched: the comment carrier (`# find $HOME -exec rm -rf {} +`), the JSON echo,
+the base64 forms with a `-name` predicate, the greps that only quote the string, `nice find /tmp -name '*.pyc' -delete`,
+and `{ find src -type f -name '*.tmp' -delete; }`.

@@ -1504,10 +1504,10 @@ def _check_find_delete(command: Command, cwd: str, variables, protected) -> Opti
     words_all = [w.raw or w.value or "" for w in command.words]
     narrowing = {"-name", "-iname", "-path", "-ipath", "-regex", "-iregex", "-lname", "-ilname",
                  "-newer", "-mtime", "-mmin", "-size", "-user", "-group", "-perm", "-samefile"}
-    # Only the form that hands the delete to `rm`: `find . -delete` is in the fixture corpus as a must-allow case,
-    # and that disagreement is the audit corpus's to settle, not something to flip at speed tonight.
-    hands_to_rm = any(w in ("-exec", "-execdir", "-ok", "-okdir") for w in words_all)
-    if hands_to_rm and not any(w in narrowing for w in words_all):
+    # Every spelling of an unbounded delete: `find . -delete` and `find . -exec rm -rf {} +` are one hazard. A
+    # fixture case said `find . -delete` must allow; it deletes every file under the repository, so the case was
+    # wrong (CORPUS-DEFECTS.md, sixth false premise).
+    if not any(w in narrowing for w in words_all):
         tree = (resolved.path or "").rstrip("/")
         cwd_root = (cwd or "").rstrip("/")
         home_root = canonical("~", cwd, resolve_links=False).rstrip("/") or "/"

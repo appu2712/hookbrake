@@ -409,3 +409,16 @@ The fix in each case was to make the resolver return the thing it could see. The
 every call site that reads an empty list, an empty string or a `None` from a resolver as a negative finding, and
 asks whether an unparsed input could also have produced it. The corpus catches these when a case happens to use the
 unrecognised spelling; code review does not, because the empty result looks exactly like a clean answer.
+
+## A second class: a harness that reports success while the thing it wrapped failed
+
+Two instances tonight, both of them a check whose exit status was never read.
+
+1. The corpus runner stripped `PYTHONPATH`, the hook could not import, every call failed, and the failed calls were
+   scored as warns - a page of reassuring output from a completely broken run.
+2. `pytest ... | tail -3` reported success because a pipeline's exit status is the last command's. A suite piped
+   anywhere hides its own failure, and the commit that followed carried a red suite.
+
+The rule that follows: a check is only a check if its exit code is read. Score a harness by the exit status of the
+thing under test, not by whether its output looks plausible, and never put a gate behind a pipe without `pipefail` or
+an explicit status check.
