@@ -34,14 +34,34 @@ def _hook(env: dict, payload: str) -> subprocess.CompletedProcess:
 @pytest.mark.parametrize("payload", [
     '{"totally": "unrelated"}',
     "not json at all",
-    "",
-    '{"hook_event_name": "PostToolUse"}',
-], ids=["unrelated", "not-json", "empty", "no-output"])
-def test_an_event_the_hook_does_not_understand_produces_the_hosts_noop(tmp_path, payload):
+], ids=["unrelated", "not-json"])
+def test_an_event_the_hook_does_not_understand_is_denied_not_ignored(tmp_path, payload):
+    """CONTRACT CHANGE, 21 Dec, ordered by the user: fail closed on a payload we cannot read.
+
+    This test used to assert a noop. Fail-open means the guard is silently absent - the user believes they are
+    protected and is not - so an unreadable payload now denies, and the reason names the cause, `hookbrake doctor`
+    and the escape (`hookbrake disable --host <name>`). What does not change: the hook must never fail the host
+    session with a traceback, and it must never invent a decision for an event it cannot read.
+    """
+    out = _hook(_env(tmp_path), payload)
+    assert "Traceback" not in out.stderr, "a traceback in a hook breaks the host's turn"
+    assert out.returncode == 2, f"an unreadable payload must deny ({out.stderr[:200]})"
+    assert "[hookbrake:unreadable-payload]" in (out.stdout + out.stderr)
+    assert "hookbrake disable --host" in (out.stdout + out.stderr)
+
+
+@pytest.mark.parametrize("payload", ["", '{"hook_event_name": "PostToolUse"}'],
+                         ids=["empty", "post-tool-with-nothing-in-it"])
+def test_a_payload_with_nothing_to_judge_stays_a_noop(tmp_path, payload):
+    """Nothing to read is not the same as something we cannot read.
+
+    An empty stdin is not a tool call, and a post-tool event carries no command to judge and cannot block anything.
+    Neither is evidence that the host changed its shape, so neither denies.
+    """
     out = _hook(_env(tmp_path), payload)
     assert out.returncode == 0, f"a hook must not fail the host session ({out.stderr[:200]})"
-    assert "Traceback" not in out.stderr, "a traceback in a hook breaks the host's turn"
-    assert out.stdout.strip() == "", "no decision is invented for an event it cannot read"
+    assert "Traceback" not in out.stderr
+    assert out.stdout.strip() == ""
 
 
 def test_a_handle_that_does_not_resolve_fails_loudly_with_a_reason(tmp_path):

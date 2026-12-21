@@ -489,6 +489,10 @@ class HookBrakeConfig:
     budget_scan_interval_secs: int = 120
     action_log_max_bytes: int = 0
     action_log_keep_archives: int = 10
+    # Hosts whose guard the user switched off with `hookbrake disable --host <name>`. It is the documented escape
+    # from a fail-closed guard that cannot read a payload, and it is deliberately a file the user edits through a
+    # command they run themselves, never an environment variable a model can set for itself.
+    disabled_hosts: List[str] = field(default_factory=list)
     # Package-existence check for install commands (network lookup, off by default). See packagecheck.py.
     package_check: bool = False
     package_check_block: bool = False
@@ -583,7 +587,7 @@ _INT_FIELDS = (
     "command_aware_hard_cap_chars",
 )
 _ZERO_OK_INTS = ("compact_min_input_chars", "digest_min_chars", "session_max_steps", "session_max_minutes", "session_max_same_command", "project_token_budget", "action_log_max_bytes")
-_LIST_FIELDS = ("custom_block_patterns", "readonly_poll_commands", "protected_paths")
+_LIST_FIELDS = ("custom_block_patterns", "readonly_poll_commands", "protected_paths", "disabled_hosts")
 # Enum fields and their allowed values, ordered LEAST tightening first: a repo config may only
 # move a value towards the end of the tuple (see _restrict_repo).
 _ENUM_FIELDS = {"recovery_pointer": ("path", "handle")}

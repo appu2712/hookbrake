@@ -210,6 +210,99 @@ def _fail_closed(args: argparse.Namespace, raw: str, exc: BaseException) -> int:
     return 0
 
 
+HOST_NAMES = ("claude", "codex", "gemini", "cursor", "antigravity", "generic")
+
+_UNREADABLE_REASON = (
+    "[hookbrake:unreadable-payload] HookBrake could not read the {host} hook payload{shape}, so it blocked this "
+    "command. This usually means {host} changed its payload shape. Run `hookbrake doctor` for details, and "
+    "`hookbrake disable --host {host}` to turn the guard off for this host until this is fixed."
+)
+
+
+def _host_disabled(harness: Optional[str]) -> bool:
+    """The user's own escape from a fail-closed guard: `hookbrake disable --host <name>`.
+
+    Deliberately a file the user writes through a command they run themselves, never an environment variable a
+    model could set for itself. Global config only: a repo-level file must not be able to switch the guard off.
+    """
+    try:
+        cfg = load_config(None)
+    except Exception:  # noqa: BLE001 - a corrupt config must not read as "disabled"
+        return False
+    return (harness or "") in {str(h).strip().lower() for h in (getattr(cfg, "disabled_hosts", None) or [])}
+
+
+def _unreadable_payload(args: argparse.Namespace, raw: str) -> int:
+    """One code path, every host: a payload we cannot read is a deny in that host's own contract.
+
+    Fail-open means the guard is silently absent: the user believes they are protected and is not, and nothing
+    says so. Fail-closed breaks loudly on the next upstream change, and the reason names the cause, the check
+    (`hookbrake doctor`) and the escape (`hookbrake disable --host <name>`), so it is recoverable.
+    """
+    host = (getattr(args, "harness", None) or "generic")
+    shape = ""
+    try:
+        keys = sorted(json.loads(raw).keys())[:8] if raw.strip() else []
+        if keys:
+            shape = " (top-level keys: " + ", ".join(str(k) for k in keys) + ")"
+    except Exception:  # noqa: BLE001 - the payload is unreadable; that is the whole point
+        shape = ""
+    reason = _UNREADABLE_REASON.format(host=host, shape=shape)
+    _LAST_PHASE.update(decision="blocked-unreadable-payload", rule="unreadable-payload", phase="pre_tool")
+    # Its own event, not an ordinary deny: `hookbrake log` and `hookbrake doctor` both read this decision.
+    try:
+        from . import actionlog
+
+        cfg = load_config(None)
+        if getattr(cfg, "action_log", False):
+            actionlog.append(cfg.home_dir, "", "hook-payload", f"unreadable payload from {host}{shape}",
+                             "blocked-unreadable-payload", "unreadable-payload",
+                             max_bytes=getattr(cfg, "action_log_max_bytes", 0),
+                             keep_archives=getattr(cfg, "action_log_keep_archives", 10))
+    except Exception:  # noqa: BLE001 - logging must never change the verdict
+        pass
+    try:
+        from .adapters import HarnessType, HookEvent, format_hook_decision
+
+        try:
+            harness = HarnessType(host)
+        except ValueError:
+            harness = HarnessType.GENERIC
+        code, out = format_hook_decision(
+            HookEvent(harness=harness, phase="pre_tool", session_id="", tool_name=""), "deny", reason=reason)
+        if out:
+            print(out)
+        if code != 0:
+            sys.stderr.write(reason + "\n")
+        return code
+    except Exception:  # noqa: BLE001 - even the formatter failing must not allow the command
+        try:
+            sys.stderr.write(reason + "\n")
+        except Exception:
+            pass
+        return 2
+
+
+def _handle_disable(args: argparse.Namespace) -> int:
+    """`hookbrake disable --host <name>` / `enable --host <name>`: the documented way out of a fail-closed guard."""
+    from . import configui
+
+    host = (args.host or "").strip().lower()
+    if host not in HOST_NAMES:
+        sys.stderr.write(f"Unknown host {host!r}. Choose one of: {', '.join(HOST_NAMES)}\n")
+        return 2
+    cfg = load_config()
+    current = [str(h) for h in (getattr(cfg, "disabled_hosts", None) or []) if str(h) != host]
+    if args.enable:
+        configui.set_value(cfg, "disabled_hosts", current)
+        print(f"HookBrake guard is ON again for {host}.")
+        return 0
+    configui.set_value(cfg, "disabled_hosts", current + [host])
+    print(f"HookBrake guard is OFF for {host} until you run `hookbrake enable --host {host}`.\n"
+          f"Commands from {host} are not checked while this is set. Nothing else changes.")
+    return 0
+
+
 def _codex_patch_text(tool_input) -> Optional[str]:
     """The patch text Codex sends with apply_patch.
 
@@ -253,14 +346,23 @@ def _handle_hook(args: argparse.Namespace) -> int:
 
 
 def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
+    if _host_disabled(args.harness):
+        return 0
     if not raw.strip():
         return 0
     try:
         event = parse_hook_event(raw, harness_hint=args.harness)
         _LAST_PHASE["phase"] = event.phase
     except Exception:
-        # Never break the host harness on malformed stdin
-        return 0
+        # Fail closed on every host, on one code path. Fail-open is a guard that is silently absent; this breaks
+        # loudly, names the cause, and offers a command the user can run to get out of the way.
+        return _unreadable_payload(args, raw)
+
+    # A payload can parse into a dict and still tell us nothing: an event name we do not know lands here with no
+    # tool name and no arguments, and judging nothing allows the call. That is the same silent absence, so it takes
+    # the same path. A real call always names its tool, and MCP tool names arrive intact.
+    if event.phase == "pre_tool" and str(event.tool_name or "").strip().lower() in ("", "unknown") and not event.tool_input:
+        return _unreadable_payload(args, raw)
 
     try:
         config = load_config(event.cwd)
@@ -1916,6 +2018,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_wrap.add_argument("--cmd-file", default=None, help="Read the exact command bytes from this file and run them as a shell -c string (for agent-CLI hook handoff; mutually exclusive with a trailing command).")
     p_wrap.add_argument("cmd", nargs=argparse.REMAINDER, help="Command to execute (use '--' before command flags).")
 
+    for _name, _help in (("disable", "Turn the HookBrake guard OFF for one host (the documented escape from a fail-closed deny)."),
+                         ("enable", "Turn the HookBrake guard back ON for one host.")):
+        _p = sub.add_parser(_name, help=_help, description=_help)
+        _p.add_argument("--host", required=True, choices=list(HOST_NAMES), help="The host to change, e.g. codex.")
+        _p.set_defaults(enable=(_name == "enable"))
     p_rs = sub.add_parser("reasoning", help="Report hidden-reasoning tokens per session from Codex/Claude logs (measure only).", description="Report hidden-reasoning tokens per session from Codex/Claude logs (measure only).")
     p_rs.add_argument("paths", nargs="*", help="Session files or folders (default: ~/.codex/sessions and ~/.claude/projects).")
     p_rs.add_argument("--json", action="store_true")
@@ -2028,6 +2135,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         "report": _handle_report,
         "features": _handle_features,
         "config": _handle_config,
+        "disable": _handle_disable,
+        "enable": _handle_disable,
         "setup": _handle_setup,
     }
     try:

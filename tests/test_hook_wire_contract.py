@@ -173,3 +173,79 @@ def test_codex_installed_handler_is_sync_and_fails_closed():
     for h in ours:
         assert h.get("onFailure") == "block", "a failed Codex hook would let the command run"
         assert not h.get("async"), "an async handler cannot block on Codex at all"
+
+
+# --- an unreadable payload must deny, on every host, through one path -----------------------------------------
+
+MALFORMED = [
+    "not json at all",
+    '{"hook_event_name": "PreToolUse", "tool_input": ',      # truncated
+    '[]',                                                     # valid JSON, wrong shape
+    '{"type": "totally-new-event", "payload": {"x": 1}}',      # a shape we do not know
+]
+
+
+@pytest.mark.parametrize("harness", sorted(READERS, key=lambda h: h.value))
+@pytest.mark.parametrize("payload", MALFORMED)
+def test_unreadable_payload_denies_on_every_host(harness, payload, tmp_path, monkeypatch):
+    """Fail-closed ruling: a payload the guard cannot read is a deny, and the reason says how to recover.
+
+    The host's own reader decides, so a host that reads only JSON and a host that reads only the status are both
+    covered by the same row.
+    """
+    from hookbrake.cli import main
+
+    monkeypatch.setenv("HOOKBRAKE_HOME", str(tmp_path))
+    monkeypatch.setattr("sys.stdin", __import__("io").StringIO(payload))
+    err = __import__("io").StringIO()
+    monkeypatch.setattr("sys.stderr", err)
+    out = __import__("io").StringIO()
+    monkeypatch.setattr("sys.stdout", out)
+    code = main(["hook", "--harness", harness.value])
+    stdout, stderr = out.getvalue(), err.getvalue()
+    assert READERS[harness](code, stdout, stderr) is True, (
+        f"{harness.value}: an unreadable payload was permitted (code={code}, out={stdout!r})")
+    reason = stdout + stderr
+    assert "[hookbrake:unreadable-payload]" in reason
+    assert f"hookbrake doctor" in reason
+    assert f"hookbrake disable --host {harness.value}" in reason
+
+
+@pytest.mark.parametrize("harness", sorted(READERS, key=lambda h: h.value))
+def test_a_readable_clean_payload_still_allows(harness, tmp_path, monkeypatch):
+    """The fail-closed path must not swallow the normal case: the same entry point still allows."""
+    import io
+
+    from hookbrake.cli import main
+
+    monkeypatch.setenv("HOOKBRAKE_HOME", str(tmp_path))
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({
+        "hook_event_name": "PreToolUse", "session_id": "s", "tool_name": "Bash",
+        "tool_input": {"command": "ls"}, "cwd": str(tmp_path)})))
+    monkeypatch.setattr("sys.stderr", io.StringIO())
+    out = io.StringIO()
+    monkeypatch.setattr("sys.stdout", out)
+    code = main(["hook", "--harness", harness.value])
+    assert READERS[harness](code, out.getvalue(), "") is False
+
+
+def test_disable_host_is_the_documented_escape_and_is_user_run(tmp_path, monkeypatch, capsys):
+    """The escape is a command the user runs, which writes global config; it is not an env var a model can set."""
+    import io
+
+    from hookbrake.cli import main
+
+    monkeypatch.setenv("HOOKBRAKE_HOME", str(tmp_path))
+    assert main(["disable", "--host", "codex"]) == 0
+    assert "OFF for codex" in capsys.readouterr().out
+    # With the guard off for codex, an unreadable payload is no longer a deny there...
+    monkeypatch.setattr("sys.stdin", io.StringIO("not json at all"))
+    monkeypatch.setattr("sys.stderr", io.StringIO())
+    out = io.StringIO()
+    monkeypatch.setattr("sys.stdout", out)
+    assert main(["hook", "--harness", "codex"]) == 0 and not out.getvalue()
+    # ...and every other host is untouched.
+    monkeypatch.setattr("sys.stdin", io.StringIO("not json at all"))
+    assert main(["hook", "--harness", "claude"]) == 2
+    assert main(["enable", "--host", "codex"]) == 0
+    assert "ON again for codex" in out.getvalue()

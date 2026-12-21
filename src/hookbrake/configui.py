@@ -225,6 +225,8 @@ SETTING_INFO: Dict[str, str] = {
     "session_caps_warn_only": "Only warn at session limits instead of stopping the session",
     "project_budget_enabled": "Warn at 80% and block at 100% of project_token_budget",
     "project_budget_warn_only": "Only warn at the budget instead of blocking",
+    "disabled_hosts": ("Hosts whose guard you switched off with `hookbrake disable --host <name>`; the documented "
+                       "escape from a fail-closed deny when a host changes its hook payload"),
     "package_check": "Check install commands against the real package registry",
     "package_check_block": "Block installs of nonexistent packages instead of only warning",
     "concise_output_note": "Add a short keep-replies-brief note once per session",

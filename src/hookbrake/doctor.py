@@ -36,6 +36,25 @@ def run_doctor(home: Path, config: HookBrakeConfig) -> List[Dict[str, str]]:
         rows.append({"check": f"{name} hook", "status": status, "detail": f"{path}: {note}"})
     rows.append({"check": "codex cli hook", "status": "project-level", "detail": "written per project by `hookbrake install --codex` (.codex/hooks.json); run it in the project you want guarded"})
     rows.append({"check": "antigravity hook", "status": "project-level", "detail": "written per project by `hookbrake install --antigravity` (.agents/hooks.json); run it in the project you want guarded"})
+    # The fail-closed state, reported specifically so the one command in the deny message actually explains it.
+    try:
+        from . import actionlog
+
+        rows_raw = actionlog.export_rows(home)
+        blocked = [r for r in rows_raw if str(r.get("decision")) == "blocked-unreadable-payload"]
+        if blocked:
+            hosts = sorted({str(r.get("summary", "")).split("from ")[-1].split(" (")[0] for r in blocked})
+            rows.append({"check": "unreadable hook payload", "status": f"{len(blocked)} blocked",
+                         "detail": ("HookBrake could not read the hook payload from " + ", ".join(hosts) +
+                                    " and denied those calls. This usually means the host changed its payload shape. "
+                                    "Update HookBrake, or run `hookbrake disable --host <name>` to switch the guard "
+                                    "off for that host until this is fixed.")})
+        else:
+            rows.append({"check": "unreadable hook payload", "status": "none", "detail": "no payload has failed to parse since the log began"})
+    except Exception as exc:  # noqa: BLE001 - doctor reports, it never fails
+        rows.append({"check": "unreadable hook payload", "status": "unknown", "detail": f"could not read the action log: {exc.__class__.__name__}"})
+    if getattr(config, "disabled_hosts", None):
+        rows.append({"check": "guard disabled for", "status": "OFF", "detail": ", ".join(config.disabled_hosts) + " (re-enable with `hookbrake enable --host <name>`)"})
     rows.append({"check": "strict_policy", "status": "on" if config.strict_policy else "off", "detail": "extra deny rules and generic secret redaction"})
     for tool in ("claude sandbox", "gemini sandbox", "codex sandbox", "container or VM"):
         rows.append({"check": tool, "status": "unknown", "detail": "HookBrake cannot verify a tool's own sandbox or your container; a config flag does not prove enforcement"})
