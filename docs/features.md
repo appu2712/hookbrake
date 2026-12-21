@@ -1,0 +1,48 @@
+# Every feature
+
+Six guards are on the front page because they stop something that has already happened. Everything else is here.
+All of it ships, all of it is switchable, and nothing on this page is a claim the front page makes.
+
+Off by default unless stated. Turn one on with `hookbrake features enable <name>`; each is skipped if it errors, and
+`HOOKBRAKE_DISABLE=<name>` turns one off for a single run.
+
+On by default: the command firewall, secret redaction, the loop breaker, the edit guard, config-write protection and
+output compaction.
+
+## Budgets and spend
+
+- `budget` - warn at 80% and at 100% of a project's token budget.
+- `caps` - stop a session past a step, time or repeat limit.
+- `ratelimit` - warn when the API starts rate-limiting, or a call repeats fast.
+
+## Safety
+
+- `injection` - warn when tool output looks like instructions aimed at the model. It matches English phrasings plus
+  one rule covering German, French, Spanish and Italian, and nothing else. A warning, not a filter.
+- `secret-scan` - warn on secrets with no known prefix.
+- `package` - detect an install or `npx` naming a package that does not exist on PyPI or npm. Catches names that were
+  never registered; does not catch a registered typosquat. The only feature that makes a network request, and the
+  answer is cached.
+- `log` - tamper-evident record of what was blocked.
+- `firewall-ext` - extra rules for Windows, cloud and databases.
+- `protected-paths` - folders the agent may never delete or overwrite.
+- `mcp-vet` - scan an MCP server's tool text for injection-style content (the same phrasings the injection notice
+  matches, and nothing else).
+
+## Cost and measurement
+
+- `mcp-cost` - what an MCP server's tool list costs in tokens.
+- `reasoning` - hidden reasoning tokens per session.
+- `report --by project` - token use per project.
+- `latency` - how long each hook call takes.
+
+## Output
+
+- `style` - ask once per session for shorter replies.
+- `shapes` - shrink big JSON, diffs and tables, saying what was elided.
+
+## Two of these are honest-but-weak, and it is why they are here
+
+`injection` is a text heuristic: a plainly worded attack passes it, and the limits section on the front page says so.
+Output compaction measures at parity on small outputs, which is why the size floor passes anything under 10,000
+characters through untouched. Both are useful behind a switch. Neither belongs in a headline.

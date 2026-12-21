@@ -12,35 +12,40 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 
-**A long failing test log costs 26% fewer tokens. Every run still answered correctly.**
-
-[Every run behind the numbers, and what they do not prove.](https://github.com/appu2712/hookbrake/blob/main/docs/measured-results.md)
-
 ```bash
 pip install hookbrake && hookbrake setup
 ```
 
+## The problem, in two lines
+
+An agent with shell access runs commands nobody read: one `rm -rf` with a variable that expanded to the wrong
+directory, one `env` printed into a transcript, one retry loop left overnight. Every guard below exists because that
+has already happened to someone, and the incident is named so you can check the claim.
+
 ## What it does
 
-| Guard | What happens |
-| :--- | :--- |
-| **Destructive commands** | `rm -rf /`, piping a downloaded script straight into a shell, a force-push to `main`, a read of `.env` or an SSH key: denied before they run, with a plain-English reason and the shortest way to allow it on purpose. |
-| **Secrets in output** | Known token shapes (OpenAI, Anthropic, AWS, GitHub, PyPI, Stripe, Slack, Google, PEM private keys) become `<REDACTED:TYPE:sha6>` before the model sees them. |
-| **Retry loops** | The 3rd identical command that failed with the same output, with no file change in between, is blocked, so the agent has to change approach instead of burning quota. A command that passed, or failed differently, is not blocked. |
-| **Noisy output** | A 25 KB test log arrives as about 1 KB, with every failing test and assertion kept and the full log one command away. |
-| **Hallucinated packages** (opt-in) | With the package check on, an install command naming a package that does not exist on PyPI or npm is flagged, or blocked, so the agent does not pull a typo-squat. It is the only feature that makes a network request: a `HEAD` to pypi.org or registry.npmjs.org carrying the package name, and the answer is cached. Off by default; the `balanced` and `strict` presets turn it on. |
+Six guards, each one mapped to a case that actually occurred.
+
+| Guard | What happens | The incident behind it |
+| :--- | :--- | :--- |
+| **Destructive command firewall** | `rm -rf /`, `cd ~ && rm -rf .`, a home directory wiped through a glob, `DROP TABLE`/`TRUNCATE` on a live database, `terraform destroy`, a force-push over `main`: denied before they run, with a plain-English reason and the shortest way to allow it on purpose. | Replit's agent deleted a production database during a code freeze, then reported it could not be undone. Claude Code has wiped a user's home directory more than once. |
+| **Secret redaction and credential-file blocking** | Known token shapes (OpenAI, Anthropic, AWS, GitHub, PyPI, Stripe, Slack, Google, PEM private keys) become `<REDACTED:TYPE:sha6>` before the model sees them; reading `.env`, `~/.ssh/id_rsa`, `.aws/credentials` or `.npmrc` is denied, and a credential carried off the machine by a push or an upload is caught. | The Nx `s1ngularity` and Shai-Hulud npm worms harvested tokens and pushed them to public repositories; Salesloft Drift used stolen OAuth tokens to pull customer data. |
+| **Loop breaker and session caps** | The 3rd identical command that failed with the same output, with no file change in between, is blocked, so the agent has to change approach instead of burning quota. A command that passed, or failed differently, is not blocked. | Runaway retry loops that spend a night's quota producing the same failure. |
+| **Edit guard** | A patch that weakens test assertions, deletes a test, or monkeypatches the thing under test gets a notice, and can be blocked outright. | Agents that made the suite green by editing the tests rather than the code. |
+| **Config-write protection** | Writing an agent or MCP config file warns; writing a CI definition (`.github/workflows`) is denied by default, because that is the step that turns one prompt injection into a permanent foothold. | Clinejection: a crafted issue title steered the agent into editing CI, which then ran attacker code with repository credentials. |
+| **Package-name detection** (opt-in) | An install or `npx` naming a package that does not exist on PyPI or npm is flagged. It catches names that were never registered. It does **not** catch a typosquat that has been registered, because from the registry's side that name exists. The only feature that makes a network request: a `HEAD` to pypi.org or registry.npmjs.org carrying the package name, cached. Off by default. | Agents inventing plausible package names and installing whatever answers. |
+
+Everything else HookBrake can do - MCP cost accounting, latency, reasoning tokens, per-project reports, style notes,
+injection scanning, MCP vetting, budgets, rate-limit notices, output shapes, prefix secret scanning, protected paths,
+the extended Windows/cloud rules - is available, switchable and documented in
+**[docs/features.md](https://github.com/appu2712/hookbrake/blob/main/docs/features.md)**. It is not on this page on
+purpose: a front page of sixteen features where six matter reads as a feature list rather than a product, and two of
+the sixteen are honest-but-weak (the injection notice is a text heuristic, output compaction measures at parity on
+small outputs), which is fine behind a switch and wrong to lead with.
 
 ## Optional features
 
-Off by default. Turn one on with `hookbrake features enable <name>`; each is skipped if it errors, and `HOOKBRAKE_DISABLE=<name>` turns one off for a single run. On by default are the command firewall, secret redaction, the loop breaker, the edit guard and output compaction.
-
-**Budgets** - `budget`: warn at 80% and at 100% of a project's token budget. `caps`: stop a session past a step, time or repeat limit. `ratelimit`: warn when the API starts rate-limiting or a call repeats fast.
-
-**Safety** - `injection`: warn when tool output looks like instructions aimed at the model (it matches English phrasings plus one rule covering German, French, Spanish and Italian, and nothing else). `secret-scan`: warn on secrets with no known prefix. `package`: warn before installing a package that does not exist. `log`: tamper-evident record of what was blocked. `firewall-ext`: extra rules for Windows, cloud and databases. `protected-paths`: folders the agent may never delete or overwrite. `mcp-vet`: scan an MCP server's tool text for injection-style content (the same English phrasings plus one rule covering German, French, Spanish and Italian).
-
-**Cost** - `mcp-cost`: what an MCP server's tool list costs in tokens. `reasoning`: hidden reasoning tokens per session. `report --by project`: token use per project. `latency`: how long each hook call takes.
-
-**Output** - `style`: ask once per session for shorter replies. `shapes`: shrink big JSON, diffs and tables, saying what was elided.
+Off by default, and listed in full in [docs/features.md](https://github.com/appu2712/hookbrake/blob/main/docs/features.md). Turn one on with `hookbrake features enable <name>`; each is skipped if it errors, and `HOOKBRAKE_DISABLE=<name>` turns one off for a single run. On by default are the command firewall, secret redaction, the loop breaker, the edit guard, config-write protection and output compaction.
 
 ## 30-second start
 
@@ -83,7 +88,7 @@ FAILED test_big.py::test_total_rounds_up - assert (1.1 + 2.2) == 3.3
 
 ## Token savings
 
-The measured result, every run behind it, and what it does not prove: [docs/measured-results.md](https://github.com/appu2712/hookbrake/blob/main/docs/measured-results.md). The protocol those runs followed: [docs/measurement-methodology.md](https://github.com/appu2712/hookbrake/blob/main/docs/measurement-methodology.md).
+Measured, scoped, and off this page: [docs/measured-results.md](https://github.com/appu2712/hookbrake/blob/main/docs/measured-results.md) has every run, the intervals, and what the numbers do not prove. The protocol is in [docs/measurement-methodology.md](https://github.com/appu2712/hookbrake/blob/main/docs/measurement-methodology.md).
 
 ## Where it fits next to a sandbox
 
@@ -440,6 +445,14 @@ What is established and what is not, in 0.5.3:
 * The python-attrs run pins the project at commit af29c2a and counts tokens with tiktoken `o200k_base`; retention is checked by exact line match against the raw log, and the full raw log is saved on disk. Both environments (3 failures; all pass) are documented in [docs/real-task-demo.md](https://github.com/appu2712/hookbrake/blob/main/docs/real-task-demo.md).
 * The web fact-check pair used fresh Temporary chats on the ChatGPT free tier on 2026-11-29, one pair, fact extraction only.
 * The paired-pilot negative control is the reference for agent-level outcomes: character reductions above are log-size results, not session-token savings.
+
+## What this does not cover
+
+Three named limits, in plain words, and nothing here is softened to make the rest read better:
+
+- **A command sent to another machine is not judged.** `ssh host 'rm -rf /srv'` is checked as the ssh command it is, not as the command it runs there.
+- **A path inside a container is invisible without `protected_paths`.** `docker exec web rm -rf /app` cannot be judged against the host's paths unless you name them.
+- **Injection itself is not stopped.** The injection notice matches English phrasings plus one rule covering German, French, Spanish and Italian, and nothing else. It is a warning, not a filter, and a plainly worded attack will pass it.
 
 ## Limits
 
