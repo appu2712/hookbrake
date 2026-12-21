@@ -71,4 +71,9 @@ def test_a_measured_policy_would_be_used_and_its_worst_case_is_the_threshold(mon
 def test_the_levels_are_described_without_claiming_more_than_they_are():
     text = evidence.describe_levels()
     assert evidence.EXACT_LOCAL in text and evidence.CALIBRATED_POLICY in text and evidence.CONSERVATIVE_FALLBACK in text
-    assert "payload" not in text.lower() or True
+    # This line used to end in `or True`, which asserts nothing at all. The claim under test is that no level's
+    # description suggests the payload itself was inspected, and that every level carries a description.
+    assert "payload" not in text.lower(), "a level description claims payload content was inspected"
+    for name in (evidence.EXACT_LOCAL, evidence.CALIBRATED_POLICY, evidence.CONSERVATIVE_FALLBACK):
+        line = next((l for l in text.splitlines() if l.startswith(name + ":")), "")
+        assert line.split(":", 1)[1].strip(), f"{name} is described with nothing after the colon"

@@ -179,6 +179,34 @@ def _handle_setup(args: argparse.Namespace) -> int:
         return 1
 
 
+_POST_TOOL_KEYS = ("tool_response", "tool_output", "output", "result")
+_POST_TOOL_EVENTS = ("posttooluse", "aftertool", "aftershellexecution", "aftermcpexecution", "post_tool")
+
+
+def _phase_from_raw(raw: str) -> str:
+    """The phase when the parser never set one: pre-tool unless the payload says otherwise.
+
+    This used to be `"pre_tool" if "PreToolUse" in raw else ""`, which is Claude's spelling only. Gemini sends
+    BeforeTool, Cursor beforeShellExecution, Codex no event name at all - so on every host but Claude a crash with
+    the phase unset took the non-blocking branch and returned 0, an allow, while the docstring above says a crash is
+    a deny. Nothing reaches this today, because the only code before the phase assignment cannot raise; it becomes
+    live the first time a line is added above it. A default that points at "allow" is a defect whether or not the
+    path is open.
+    """
+    try:
+        data = json.loads(raw) if raw.strip() else {}
+    except Exception:  # noqa: BLE001 - unparseable means we cannot tell, and we cannot tell means deny
+        return "pre_tool"
+    if not isinstance(data, dict):
+        return "pre_tool"
+    if any(key in data for key in _POST_TOOL_KEYS):
+        return "post_tool"
+    event = str(data.get("hook_event_name") or data.get("hookEventName") or data.get("event") or "").lower()
+    if any(marker in event for marker in _POST_TOOL_EVENTS):
+        return "post_tool"
+    return "pre_tool"
+
+
 def _fail_closed(args: argparse.Namespace, raw: str, exc: BaseException) -> int:
     """A crash inside the guard is a deny, not a silent pass.
 
@@ -187,7 +215,7 @@ def _fail_closed(args: argparse.Namespace, raw: str, exc: BaseException) -> int:
     call cannot block anything, so it exits 0 with a note on stderr rather than a decision the host may
     misread. Nothing about the command text is echoed, and no traceback is printed.
     """
-    phase = _LAST_PHASE.get("phase") or ("pre_tool" if "PreToolUse" in raw else "")
+    phase = _LAST_PHASE.get("phase") or _phase_from_raw(raw)
     name = exc.__class__.__name__
     if phase == "pre_tool":
         reason = (f"[hookbrake:internal-error] HookBrake hit an internal error ({name}) while checking this call, "

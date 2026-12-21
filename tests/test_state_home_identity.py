@@ -84,4 +84,4 @@ def test_building_an_index_does_not_move_the_home_or_lose_settings(tmp_path, mon
     assert after.home_dir == before.home_dir, (
         f"building an index moved the state directory: {before.home_dir} -> {after.home_dir}")
     assert after.action_log is True, "the user's action_log setting was lost by an unrelated feature"
-    assert not (Path.home() / ".hookbrake").exists() or True  # the directory may exist; it must not capture state
+    # The home_dir equality above is the assertion; a directory under HOME may exist, it just must not capture state.
