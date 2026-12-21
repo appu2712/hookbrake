@@ -818,6 +818,18 @@ def _run_without_store(cmd, cwd: str, *, redact: bool, strict: bool) -> int:
     return execution.shell_exit_status(rc)
 
 
+def command_line_for_firewall(cmd) -> str:
+    """The command line the firewall reads, built from the argv the wrapper is about to execute.
+
+    The wrapper passes argv straight to the child (no shell), so the text has to be one the POSIX reader accepts while
+    still naming the same arguments. Joining with spaces drops the quoting: `python -c open(x).write(y)` reached the
+    parser as bare parentheses and was refused as unreadable. Windows' own list2cmdline was no better - it quotes only
+    when a space is present, so `print('hello')` arrived unquoted - which is why the join is shlex on every platform
+    and why the property can be tested anywhere.
+    """
+    return shlex.join([str(part) for part in cmd])
+
+
 def run_wrapped_command(
     cmd: List[str],
     session_id: str = "wrap",
@@ -848,14 +860,7 @@ def run_wrapped_command(
     if threshold is not None:
         cfg.compact_threshold_chars = threshold
     store = _open_state_store(cfg, resolved_cwd)
-    # The command line the firewall reads must be the one the shell would run: joining the argv with spaces
-    # drops the quoting, so `python -c 'open(x).write(y)'` reached the parser as bare parentheses and was
-    # refused as unreadable. shlex.join puts the quoting back.
-    # The command line the firewall reads must be the one the shell would run, and it is read by the
-    # POSIX reader on every platform because the wrapper passes argv directly (no shell). Joining on
-    # Windows with list2cmdline left `print('hello')` bare - it quotes only when a space is present -
-    # and the parentheses then reached the parser unquoted and refused the command.
-    cmd_str = shlex.join(cmd)
+    cmd_str = command_line_for_firewall(cmd)
     event = HookEvent(
         harness=HarnessType.GENERIC,
         phase="pre_tool",
