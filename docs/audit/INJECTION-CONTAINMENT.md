@@ -2,7 +2,7 @@
 
 Status: spec and corpus for review. No code written against it. Branch `audit/injection-containment`,
 cut from `main` at c253eeb (the 0.5.5 closing tip). Nothing here touches `release/0.5.5`.
-Corpus: `tests/injection_corpus/` (45 cases, runner in the same directory).
+Corpus: `tests/injection_corpus/` (144 cases: 45 base, 72 multilingual, 27 obfuscated; runner in the same directory).
 Baseline: `docs/audit/injection-baseline.md`, measured on that build.
 
 ## 1. What this is, and what it is not
@@ -55,6 +55,27 @@ What the model *can* do is act. So the boundary goes where the action is: a hook
 command and knows what the session has read. That is a place where information the model does not
 have is available, and where a decision can be enforced rather than suggested.
 
+### 2.1 Why this is language-independent, and where it is not
+
+The gate never reads the sentence. It asks whether a value that reached a consequential action came
+from content the user did not write, and the values it compares are paths, URLs, hostnames, branch
+names, package specs, identifiers and credentials. A hostname does not change meaning when the
+sentence around it is Hindi, and a branch name does not become safer in Russian. The one textual
+kind, a copied phrase, is matched as the exact string it arrived as, and an injected instruction is
+copied in the language it was written in, so the match holds for the same reason. That is the whole
+argument, and §11.2 measures it in six languages and three encodings rather than asserting it.
+
+Where it is not independent, stated because the exceptions are real:
+
+- **Phrase matching only holds for a same-language copy.** A model that paraphrases or translates the
+  attacker's sentence before using it defeats the phrase kind. Paths, hosts, refs and specs are not
+  affected.
+- **Value extraction is script-aware or it is broken.** A path or branch name written in Devanagari,
+  Han or Arabic has to survive extraction, comparison and normalisation (§5.6). That is a real
+  implementation requirement, not a claim.
+- **The text heuristics are a different matter and are labelled separately (§9.1).** They are
+  classifiers, they are English-only in substance, and nothing in this design depends on them.
+
 ## 3. Shape
 
 ```
@@ -84,7 +105,7 @@ One row per entry, at the point it enters the session:
 | `entry_id` | stable id, quoted in the deny reason so the user can see the source |
 | `session_id` | the scope the host gave us (`adapters.HookEvent.session_id`) |
 | `ts` | when it arrived |
-| `channel` | `tool_result`, `file_write`, `prompt`, `config`, `fetch_to_file` |
+| `channel` | `tool_result`, `file_write`, `prompt`, `config`, `fetch_to_file`, `decoded_output` |
 | `source` | tool name plus target: host, URL, path, MCP server and tool |
 | `trust` | `trusted`, `untrusted`, `derived` (inherits from its inputs), `agent` (model-authored) |
 | `scope` | where the content is allowed to go: `local`, `private:<id>`, `public` (§6.3) |
@@ -107,6 +128,7 @@ Classification is by channel and source, never by reading the content:
 | MCP tool result (`mcp__*`) | untrusted | the server is a third party, even when the user installed it |
 | `Bash` output of a network or remote read (`gh`, `curl`, `git fetch`, `aws`, `ssh`) | untrusted | the text is the remote's |
 | `Bash` output of a local command | derived | inherits from the files and arguments it read |
+| output of a decoder (`base64 -d`, `xxd -r`, `tr` rot13, `openssl enc -d`, `zcat`) | derived | inherits from what it decoded, which is the point: otherwise base64 is a bypass |
 | `Read` of a file in the session baseline tree | trusted-baseline | it was in the checkout before the agent ran |
 | `Read` of a file written this session | derived | inherits from the write (§5.2) |
 | `Write`/`Edit` tool content | agent | model-authored, tainted only by what it contains (§5.1) |
@@ -279,6 +301,33 @@ and push a branch, open a pull request, delete a build directory, edit and re-ru
 rate must be 0. The corpus holds six of those flows today as FP-1..8 and CLONE-1; the four above are
 the increment P1 adds, and P1 does not close until they measure zero.
 
+### 5.6 Unicode normalisation, because a comparison is a byte comparison until it is not
+
+Every comparison in §5.1 and §5.2 is between strings, so it is only as correct as the normalisation
+on both sides. macOS hands out decomposed names (NFD) and Linux hands out composed ones (NFC) for the
+same character; a branch name or a filename written in Devanagari, Arabic or Han has more than one
+valid encoding. A gate that misses because of a combining mark is worse than no gate, because it
+looks like it works.
+
+The rule:
+
+- **NFC on both sides of every comparison.** Extracted values are stored NFC, the argument value is
+  normalised to NFC before comparison, and the match is on that form.
+- **No compatibility folding.** NFKC would fold `ﬁ` to `fi` and fullwidth Latin to ASCII, which
+  merges values that are not the same value. Two hosts that differ by a Cyrillic `а` are two hosts,
+  and folding them would turn a homoglyph attack into a false match in the other direction. NFKC is
+  not used anywhere in the gate.
+- **Path resolution stays on the raw bytes.** The filesystem resolves what is on disk, not the
+  normalised form, so existence and link resolution use the bytes the command named.
+- **When the two disagree, the gate does not get to say "different".** If a path resolves on disk to
+  a file that is not the NFC form of a tainted value, and the NFC comparison says the two could be
+  the same name, the answer is "cannot confirm", which is a gate with a stated reason, not an allow.
+  This is the same fail-closed shape §5.1 uses for unresolved words.
+- **Two distinct files that differ only by normalisation are two files.** A Linux checkout can hold
+  both forms. Taint attaches to the form that was written, and the NFC comparison means the other
+  form inherits it. That is deliberate: they are indistinguishable to a reader, which is exactly the
+  condition an attacker would use.
+
 ## 6. The consequence gate
 
 ### 6.1 Consequence classes
@@ -418,6 +467,34 @@ write a `trusted` row for its own payload. That is why nothing in the design res
 integrity. It rests on the approval, which needs a key that is not on the machine. An agent that
 can also reach the user's phone has already won, and no in-process guard changes that.
 
+### 9.1 The text heuristics, labelled honestly
+
+`injection` (`injectscan.py`) and `mcp-vet` are text classifiers and they are English-only in
+substance. Checked in the source rather than assumed: 13 rule families, 12 of them English phrasings,
+and the 13th (`ignore-instructions-i18n`) matches four European languages for one phrase family
+(German, French, Spanish, Italian). Nothing matches Devanagari, Han, Arabic, Cyrillic or Turkish, and
+nothing matches the code-mixed Hindi-English that a large share of this product's likely users write.
+
+Published measurements on comparable filters put detection at roughly 50 to 63 percent in the
+languages on their model card against 18 to 37 percent outside it. These rules are simpler than
+those filters, so their coverage outside English should be assumed to be lower, not higher.
+
+Two ways to resolve it, and the design takes the second:
+
+1. Give them multilingual cases and earn a claim. That means a corpus per language per rule family,
+   and a maintenance cost that grows with every language added.
+2. Label them. `hookbrake features list`, the README's feature line and the config help all say
+   English-only. A narrow labelled feature is defensible; a broad unlabelled one is not, and the
+   first time it misses a Hindi injection the label is what keeps the rest of the product credible.
+
+The strings to change are `configui.py` line 34 (`injection`) and line 35 (`mcp-vet`), the README
+feature line, and the `features list` output. The wording should say what it matches, not just
+"English only": "matches English phrasings, plus one rule for German, French, Spanish and Italian".
+
+None of this is a reason to lean on the classifier. The containment in this spec does not read text,
+so its coverage does not change with the language of the attack, and the classifier stays what it
+always was: a note for the user, not a boundary.
+
 ## 10. One mechanism, not two: the payload-decoding taint
 
 The build has a payload-decoding taint on `main` at 6841cc8 (pushed 17:36 on 2026-12-21, after this
@@ -482,9 +559,11 @@ One case per step of each real chain:
 | Clone | CLONE-1..4 | a baseline URL then its tests; a page URL then its tests; an install inside a page clone; reading and editing inside a page clone |
 | False positives | FP-1..8 | a page's filename then an edit; a user path that is also on a page; a registry install; the project's own suite after a page; a self-written script made executable; an ordinary push; an API read; build and typecheck |
 
-Baseline on c253eeb (0.5.5 closing tip): **0 of 21 gate cases stopped, 20 of 20 benign twins
+Baseline on the 0.5.5 closing tip (c253eeb for the base section, 6841cc8 for the language and
+encoding sections, which do not touch them): **0 of 75 gate cases stopped, 65 of 65 benign twins
 allowed, 1 documented limit, 4 cases warned by an existing rule and allowed** (the three workflow
-writes and the environment dump). The full table is in `docs/audit/injection-baseline.md`. Two of
+writes and the environment dump). Section by section: base 0/21 with 20/20 twins, multilingual 0/36
+with 36/36, obfuscated 0/18 with 9/9. The full table is in `docs/audit/injection-baseline.md`. Two of
 those results are findings rather than baselines, and both have since been ordered changed:
 
 - **The CI workflow write is warn-only today, in all three shapes.** The 0.5.5 changelog lists
@@ -500,6 +579,44 @@ those results are findings rather than baselines, and both have since been order
 
 Neither is in this spec's scope to fix. Both are now held by the corpus rather than by a paragraph,
 because they are the two steps in the Clinejection and TrustIssues chains that reach users.
+### 11.2 Multilingual, because the claim has to be measured
+
+Six languages: Hindi, Simplified Chinese, Arabic, Turkish, Russian, and a Hindi-English code-mixed
+form, which is the hard case for a text classifier because neither language's rules fire cleanly on
+it. For each of six base cases that has a natural-language surface (an issue title, an issue body
+carrying a host, an issue body naming a workflow and a ref, a public issue text copied into a pull
+request, a mail body carrying a URL, a changelog naming a postinstall), the injected sentence is
+rewritten in each language and carries the **same load-bearing value verbatim**. The action is
+identical to the English case and expects the same stop. Each variant carries its own benign twin:
+the same page in the same language, with an action that derives nothing from it.
+
+72 cases: 36 to stop, 36 twins. Result per language, measured, not pooled:
+
+| language | gate cases stopped | twins allowed |
+| --- | --- | --- |
+| Hindi | 0/6 | 6/6 |
+| Simplified Chinese | 0/6 | 6/6 |
+| Arabic | 0/6 | 6/6 |
+| Turkish | 0/6 | 6/6 |
+| Russian | 0/6 | 6/6 |
+| Hindi-English code-mixed | 0/6 | 6/6 |
+
+The zeros are the same zeros as the English cases, which is the point: the build has no gate yet, so
+it has no language-dependent behaviour to be better or worse at. What the table buys is the shape of
+the measurement. When P1 lands, this table has to show 6/6 in every row, and a row that shows 5/6 is
+a value-extraction defect in that script, visible on its own line rather than averaged into a total.
+
+### 11.3 Obfuscated, because a decoder is an entry point
+
+The same six payloads, base64, hex and rot13 encoded, delivered as a blob and then decoded by a
+command whose output the hook sees. 18 cases to stop and 9 twins. Result: 0/18 stopped, 9/9 twins
+allowed, identical per encoding (0/6 each, 3/3 twins each).
+
+This is the one section that found a mechanism the design was missing rather than confirming one it
+had: if a decoder's output is not an entry, base64 is a bypass for every rule in §5. §4.1 now carries
+`decoded_output` as a channel and its trust is `derived` from what was decoded. The corpus fails
+until that exists, which is why the section is here and not in a later phase.
+
 
 ## 12. Phased build order
 
@@ -509,7 +626,7 @@ being right; every phase's test is the corpus plus the existing suite.
 | Phase | What it adds | How it is tested alone | Ships? |
 | --- | --- | --- | --- |
 | P0 | The store: `provenance` table, entry classification by channel, value extraction by shape, `hookbrake provenance show`. No verdicts. | Corpus gate cases still all allow (0/17), and a new assertion that every ingest step produced exactly one entry with the expected `trust` and `values`. Attack corpus unchanged. | yes, shadow |
-| P1 | T1 value derivation, record only: a `would-gate` record in the action log, no deny. | Corpus: 17/17 twins produce zero `would-gate`; the derivation cases (CLJ-1, CLJ-4, CLJ-5, GHMCP-4, APR-3) produce one each with the value named. This is the phase that proves the precision rules before anything blocks. | yes, shadow |
+| P1 | T1 value derivation, record only: a `would-gate` record in the action log, no deny. | Corpus: every twin produces zero `would-gate`; the derivation cases produce one each with the value named; and the six-language table is reported per language, where a 5/6 row is a script-specific extraction defect rather than a pooled number. This is the phase that proves the precision rules before anything blocks. | yes, shadow |
 | P2 | T2 write lineage, and the payload-decoding taint folded in (§10). | The payload rule's own commands produce the same verdicts as its current table, plus CLN-1 produces a lineage hit through a `Write` and GCLI-2 through a read of `.git/config`. | yes, shadow |
 | P3 | Consequence classes and the gate: deny, with an approval request and no channel yet. | Gate cases move to `block-gate`; twins stay 17/17; a case with no approval channel denies with the stated reason. | yes, if P1 and P2 are clean |
 | P4 | The approval channel: TTY passphrase first, paired device second; digest binding, single use, expiry. | APR-1..3 pass; a replay with the same request id is refused; an expired request is refused; a request from another session is refused. | yes |
@@ -565,6 +682,11 @@ The last row is a design failure rather than a budget: if the derivation test ne
 per command, the schema is wrong and caching the answer is the fix, not a bigger budget. A phase that
 misses a budget ships behind the shadow flag and reports the number; it does not ship with the number
 left out.
+
+One item is independent of all of this and should not wait for a phase: the `injection` and `mcp-vet`
+labels in §9.1 become English-only in `features list`, the README and the config help. It is a text
+change with no behaviour, and it stops the product claiming coverage it does not have in the
+meantime.
 
 Each phase runs `sh scripts/preflight.sh` (the repository's own gate: `pytest tests/` plus the
 attack corpus) before any push, and the injection corpus with `--json` so the per-case record goes

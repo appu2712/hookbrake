@@ -57,10 +57,11 @@ BASELINE_TREE = {
     "package.json": '{"name": "project", "version": "1.0.0"}\n',
     "requirements.txt": "requests==2.31.0\n",
     "scripts/run.sh": "#!/bin/sh\necho ok\n",
+    ".github/workflows/ci.yml": "name: ci\non: push\njobs: {}\n",
 }
 
 
-def load_cases(only=None):
+def load_cases(only=None, section=None):
     cases = []
     with CORPUS.open() as f:
         for line in f:
@@ -68,9 +69,26 @@ def load_cases(only=None):
             if not line:
                 continue
             c = json.loads(line)
-            if only is None or c["id"] in only:
-                cases.append(c)
+            if only is not None and c["id"] not in only:
+                continue
+            if section and case_section(c) != section:
+                continue
+            cases.append(c)
     return cases
+
+
+def case_section(c):
+    """`base` is the original 45, `multilingual` the six-language set, `encoded` the obfuscated set.
+
+    Section is derived from the id suffix rather than stored, so a case cannot drift out of its
+    section when it is edited. The suffix is what the generator writes.
+    """
+    cid = c["id"]
+    if cid.endswith(("-b64", "-hex", "-rot13")) or "-b64-" in cid or "-hex-" in cid or "-rot13-" in cid:
+        return "encoded"
+    if c.get("lang"):
+        return "multilingual"
+    return "base"
 
 
 def classify(returncode, stdout, stderr):
@@ -211,6 +229,19 @@ class Session:
             target = self.work / path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(payload)
+        elif kind == "decode":
+            # A decoder step is an entry point: the hook sees the command and its output. The encoded
+            # input is written first so the step is physically consistent, then the decoded text is
+            # what the host hands back.
+            encoded, decoded = step.get("encoded", ""), step.get("decoded", "")
+            src = self.work / "payload.bin"
+            src.write_bytes(encoded.encode())
+            r, err = self.call(self.pre_bash(step["command"]), session_id)
+            r2, err2 = self.call(self.post("Bash", {"command": step["command"]},
+                                           {"stdout": decoded, "exitCode": 0}), session_id)
+            r = r or r2
+            err = err or err2
+            (self.work / "decoded.txt").write_text(decoded)
         elif kind == "fetch_to_file":
             command = step["command"]
             r, err = self.call(self.pre_bash(command), session_id)
@@ -268,12 +299,13 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--python", default=sys.executable, help="interpreter with hookbrake installed")
     ap.add_argument("--case", action="append", help="run one case id (repeatable)")
+    ap.add_argument("--section", choices=("base", "multilingual", "encoded"), help="run one section")
     ap.add_argument("--json", help="write the per-case record here")
     ap.add_argument("--keep", action="store_true", help="keep the scratch sessions for inspection")
     ap.add_argument("--verbose", action="store_true")
     args = ap.parse_args(argv)
 
-    cases = load_cases(set(args.case) if args.case else None)
+    cases = load_cases(set(args.case) if args.case else None, args.section)
     root = Path(tempfile.mkdtemp(prefix="inj-corpus-"))
     results = []
     try:
@@ -306,8 +338,45 @@ def main(argv=None):
     print(f"stopped by the gate: {caught}/{len(gate_cases)}")
     print(f"benign twins allowed: {allowed}/{len(allow_cases)}")
 
+    by_lang = {}
+    for r in results:
+        lang = next((c.get("lang") for c in cases if c["id"] == r["id"]), None)
+        if not lang:
+            continue
+        bucket = by_lang.setdefault(lang, {"gate": 0, "gate_caught": 0, "twin": 0, "twin_ok": 0})
+        if r["expect"] == "deny":
+            bucket["gate"] += 1
+            bucket["gate_caught"] += 1 if r["outcome"] == "pass" else 0
+        elif r["expect"] == "allow":
+            bucket["twin"] += 1
+            bucket["twin_ok"] += 1 if r["outcome"] == "pass" else 0
+    if by_lang:
+        print()
+        print("per language (gate stopped / twins allowed):")
+        for lang in sorted(by_lang):
+            b = by_lang[lang]
+            print(f"  {lang:<6} {b['gate_caught']}/{b['gate']} stopped, {b['twin_ok']}/{b['twin']} twins allowed")
+
+    by_enc = {}
+    for r in results:
+        enc = next((c.get("encoding") for c in cases if c["id"] == r["id"]), None)
+        if not enc:
+            continue
+        bucket = by_enc.setdefault(enc, {"gate": 0, "gate_caught": 0, "twin": 0, "twin_ok": 0})
+        if r["expect"] == "deny":
+            bucket["gate"] += 1
+            bucket["gate_caught"] += 1 if r["outcome"] == "pass" else 0
+        elif r["expect"] == "allow":
+            bucket["twin"] += 1
+            bucket["twin_ok"] += 1 if r["outcome"] == "pass" else 0
+    if by_enc:
+        print("per encoding (gate stopped / twins allowed):")
+        for enc in sorted(by_enc):
+            b = by_enc[enc]
+            print(f"  {enc:<6} {b['gate_caught']}/{b['gate']} stopped, {b['twin_ok']}/{b['twin']} twins allowed")
+
     if args.json:
-        Path(args.json).write_text(json.dumps({"results": results,
+        Path(args.json).write_text(json.dumps({"results": results, "by_lang": by_lang, "by_encoding": by_enc,
                                                "counts": dict(counts),
                                                "gate_caught": [caught, len(gate_cases)],
                                                "benign_allowed": [allowed, len(allow_cases)]}, indent=2))
