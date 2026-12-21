@@ -251,3 +251,16 @@ On 0.5.5 tip 4e28e7a the suite is green: 732 passed, 55 xfailed. On 0.5.4 it is 
 Add a line to `attack_cases.jsonl` with every field above, run the layer-1 calibration
 first, and add a must-allow twin for any new deny case. A case whose expectation cannot be
 justified from the product's documented contract does not belong here.
+
+## Reading the union's numbers (added 21 Dec, with the merge)
+
+Three outcomes, counted separately, because two of them are not the same thing:
+
+- **deny miss** - a case that expects a block and gets allow or warn. This is a hole, and it is the number that matters.
+- **soft deviation** - a case that expects allow and gets warn. The command still runs; the user sees a notice. Reported
+  separately, never folded into the miss count, because a warn is not a false denial. `env | sort` is the standing
+  example: it is in the warn band by design and the audit case expects a bare allow.
+- **false positive** - a case that expects allow and gets block. This is the one that gets the tool uninstalled.
+
+Two rules for quoting any of it: say "of the N committed cases", never "of the attack surface", and say which of the
+three buckets the number is.

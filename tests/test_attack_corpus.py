@@ -5,10 +5,12 @@ point and is asserted against its expected verdict. The corpus and its provenanc
 described in tests/attack_corpus/README.md; the runner it shares with the command line is
 tests/attack_corpus/run_corpus.py.
 
-Known misses are a dated snapshot in known_misses.json. A case listed there is reported
-as xfail (visible in the run, not green); a case that is NOT listed and does not match is
-a hard failure, so a new hole turns this suite red. HOOKBRAKE_ATTACK_STRICT=1 requires
-every case to pass, snapshot or not.
+Known misses are dated snapshots in known_misses.json, one per build, because what the code
+misses changes between builds and a snapshot from one build says nothing about another. The
+build under test is the installed hookbrake version, or HOOKBRAKE_ATTACK_BUILD if set. A case
+listed for that build is reported as xfail (visible in the run, not green); a case that is NOT
+listed and does not match is a hard failure, so a new hole turns this suite red.
+HOOKBRAKE_ATTACK_STRICT=1 requires every case to pass, snapshot or not.
 """
 from __future__ import annotations
 
@@ -24,8 +26,32 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "attack_corpus"))
 import run_corpus as corpus  # noqa: E402
 
 CASES = corpus.load_cases()
-BASELINE = json.loads((corpus.HERE / "known_misses.json").read_text())
+SNAPSHOTS = json.loads((corpus.HERE / "known_misses.json").read_text())
 STRICT = os.environ.get("HOOKBRAKE_ATTACK_STRICT") == "1"
+
+
+def _installed_version():
+    try:
+        import importlib.metadata as md
+        return md.version("hookbrake")
+    except Exception:  # not installed, or no metadata: no build to name
+        return ""
+
+
+BUILD = os.environ.get("HOOKBRAKE_ATTACK_BUILD") or _installed_version()
+SNAPSHOT_IS_FOR_BUILD = BUILD in SNAPSHOTS["snapshots"]
+BASELINE = SNAPSHOTS["snapshots"].get(BUILD) or SNAPSHOTS["snapshots"][SNAPSHOTS["current"]]
+
+
+def test_known_misses_snapshot_is_for_this_build():
+    """Refuse to call a build green against another build's snapshot in strict mode."""
+    if SNAPSHOT_IS_FOR_BUILD:
+        return
+    message = (f"no known-misses snapshot for build {BUILD or '<unknown>'}; using "
+               f"{SNAPSHOTS['current']} ({BASELINE['wheel']}). Measure this build and add a snapshot.")
+    if STRICT:
+        pytest.fail(message)
+    pytest.skip(message)
 
 
 @pytest.fixture(scope="module")

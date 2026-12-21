@@ -206,12 +206,73 @@ SECRET_FILE_NAMES = (".env", ".env.local", ".env.production", ".npmrc", ".netrc"
                      "id_rsa", "id_ed25519", "credentials")
 
 
-def _committed_secret(cwd: str) -> Optional[str]:
-    """A credential path in what a push would carry: the staged set, then the last commit."""
+#: A push carries the branch, not the tip diff. Past this many commits the range is too deep to read in the
+#: time a hook is allowed, so the push is refused rather than guessed at. Configurable (push_history_depth).
+PUSH_HISTORY_DEPTH = 3000
+
+#: Returned instead of a path when the range is deeper than the bound: the caller denies and names the setting.
+HISTORY_TOO_DEEP = "<history too deep to verify for secrets>"
+
+
+def _push_range(cwd: str) -> str:
+    """The commit range this push carries: what the remote does not have yet.
+
+    With an upstream that is `@{upstream}..HEAD`, which is exactly the commits being sent. On a branch with no
+    upstream the whole history reachable from HEAD goes out.
+    """
+    import subprocess
+    try:
+        proc = subprocess.run(["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"],
+                              cwd=cwd or None, capture_output=True, text=True, timeout=2)
+        if proc.returncode == 0 and proc.stdout.strip():
+            return proc.stdout.strip() + "..HEAD"
+    except Exception:  # noqa: BLE001 - no git, no upstream: fall back to the whole history
+        pass
+    return "HEAD"
+
+
+def _push_committed_secret(cwd: str, depth: int = PUSH_HISTORY_DEPTH) -> Optional[str]:
+    """A credential path in the commits this push carries, or HISTORY_TOO_DEEP when the range is too big.
+
+    `--name-only` over the range, never a tree listing: a credential deleted in a later commit is still in the
+    range and still gets pushed, which is the case a tip-diff check cannot see. Paths are deduplicated before
+    they are tested, because a long-lived branch lists the same file hundreds of times.
+    """
     import subprocess
     from .syntax.rules import _is_secret_path, _resolve
-    for argv in (["git", "diff", "--cached", "--name-only"],
-                 ["git", "diff", "--name-only", "HEAD~1..HEAD"]):
+    rng = _push_range(cwd)
+    try:
+        proc = subprocess.run(["git", "log", "--name-only", "--pretty=format:%H", "--max-count", str(depth + 1),
+                               rng], cwd=cwd or None, capture_output=True, text=True, timeout=5)
+    except Exception:  # noqa: BLE001 - no git, no answer: the rule then says nothing
+        return None
+    if proc.returncode != 0:
+        return None
+    commits = 0
+    seen = set()
+    for line in proc.stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if len(line) >= 7 and all(c in "0123456789abcdef" for c in line) and len(line) >= 40:
+            commits += 1
+            continue
+        if line in seen:
+            continue
+        seen.add(line)
+        resolved = _resolve(_word(line), cwd, {})
+        if resolved.path and _is_secret_path(resolved, cwd):
+            return resolved.path
+    if commits > depth:
+        return HISTORY_TOO_DEEP
+    return None
+
+
+def _committed_secret(cwd: str) -> Optional[str]:
+    """A credential path in what a push would carry: the staged set, then the pushed range."""
+    import subprocess
+    from .syntax.rules import _is_secret_path, _resolve
+    for argv in (["git", "diff", "--cached", "--name-only"],):
         try:
             proc = subprocess.run(argv, cwd=cwd or None, capture_output=True, text=True, timeout=2)
         except Exception:  # noqa: BLE001 - no git, no answer: the rule then says nothing
@@ -244,7 +305,7 @@ def egress_of_a_secret(tree, cwd: str) -> Optional[str]:
             same = _secret_among(_staged_paths(tree, cwd), cwd)
             if same:
                 return same
-            committed = _committed_secret(cwd)
+            committed = _push_committed_secret(cwd)
             if committed:
                 return committed
             continue
