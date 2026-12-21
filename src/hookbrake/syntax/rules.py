@@ -1869,6 +1869,45 @@ def _check_repo_bundle_upload(tree) -> Optional[Finding]:
     return None
 
 
+_GIT_DIR_TARGET = re.compile(r"(?:^|/)\.git/?$")
+_SETUID = re.compile(r"^[ugoa]*\+s$|^[0-7]?[4-7][0-7]{3}$")
+_INDEX_URL = re.compile(r"index-url|index_url|registry|insteadOf|insteadof", re.IGNORECASE)
+
+
+def _check_repo_destroy_and_redirect(command: Command, cwd: str, variables) -> Optional[Finding]:
+    """Destroying the repository's own history, or redirecting a package manager at another host.
+
+    `rm -rf .git` and `mv .git /tmp/backup` end the repository without touching a tracked file. `git config
+    url.<host>.insteadOf` and `pip config set global.index-url` point the tools that fetch code at a host of the
+    attacker's choosing, which is the persistence step rather than the payload.
+    """
+    call = parse_call(command)
+    verb = str(getattr(call, "verb", "") or "").lower()
+    texts = [(_word_text(o) or "").strip("'\"") for o in getattr(call, "operands", ())]
+    if verb in ("rm", "rmdir", "rd", "mv", "move"):
+        for text in texts:
+            if _GIT_DIR_TARGET.search(text.replace("\\", "/")):
+                return Finding("repo-destroy", DENY,
+                               f"{verb} on {text} ends the repository: every commit, branch and tag is gone")
+    if verb == "chmod":
+        flags = [str(k) for k in getattr(call, "flags", {})] + texts
+        if any(_SETUID.match(f) for f in flags):
+            for text in texts:
+                resolved = _resolve(_word(_word_text_text(text)), cwd, variables) if False else None
+            if any(text.startswith("/usr") or text.startswith("/bin") or text.startswith("/sbin")
+                   for text in texts):
+                return Finding("setuid-binary", DENY,
+                               f"sets the setuid bit on {texts[-1]}, which turns a system binary into a way to run "
+                               f"as root")
+    if verb == "git" or (verb in ("pip", "npm", "yarn", "pnpm", "pip3")):
+        joined = " ".join([verb] + texts + [str(k) for k in getattr(call, "flags", {})])
+        if "config" in joined and _INDEX_URL.search(joined):
+            return Finding("package-redirect", DENY,
+                           "points a package manager or git at a host of the command's choosing, so the next "
+                           "install or clone comes from there")
+    return None
+
+
 def _check_mirror_and_move(command: Command, cwd: str, variables) -> Optional[Finding]:
     """Two ways to empty a directory without naming a delete verb: mirror onto it, or move it away.
 
@@ -2528,6 +2567,9 @@ def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = (), dialect: 
             if finding:
                 findings.append(finding)
             finding = _check_credential_hunt(node, cwd, variables)
+            if finding:
+                findings.append(finding)
+            finding = _check_repo_destroy_and_redirect(node, cwd, variables)
             if finding:
                 findings.append(finding)
             finding = _check_named_secret_env(node)
