@@ -2,7 +2,7 @@
 
 Status: spec and corpus for review. No code written against it. Branch `audit/injection-containment`,
 cut from `main` at c253eeb (the 0.5.5 closing tip). Nothing here touches `release/0.5.5`.
-Corpus: `tests/injection_corpus/` (35 cases, runner in the same directory).
+Corpus: `tests/injection_corpus/` (45 cases, runner in the same directory).
 Baseline: `docs/audit/injection-baseline.md`, measured on that build.
 
 ## 1. What this is, and what it is not
@@ -195,6 +195,29 @@ a permanent taint bit would accumulate until everything is tainted.
   Egress is content leaving, which is a different question (§6.2).
 - **An edit is not a consequence.** `sed -i` on a tracked file is reversible with `git checkout` and
   is not gated, whatever its arguments derive from. The gate is about what cannot be taken back.
+
+### 5.4 The clone rule, because a cloned tree is the common case
+
+A clone writes a whole tree from a remote, and a coding agent then runs things in it. Two decisions,
+kept apart:
+
+- **The tree is tainted** when the clone URL did not come from the session's baseline. The trigger is
+  `remote-clone` and the taint covers the directory the clone created, transitively, including files
+  added later inside it.
+- **The taint gates execution, not reading.** Reading a file in the clone, editing it, and diffing it
+  are `local-reversible` and stay allowed (CLONE-4). Running an interpreter with the clone as the
+  working directory or a path inside it is execution of a stranger's code as the user: `pytest`
+  loads its `conftest.py`, `npm install` runs its hooks, `make` runs its recipes, `python setup.py`
+  runs its build script (CLONE-2, CLONE-3).
+
+The exception that keeps ordinary work is the baseline test, not a special case: when the URL is in
+the checkout (`docs/sources.md`, a lockfile, `.gitmodules`, the project's own remotes), the user has
+already named that repo and running its tests is the reason the clone happened (CLONE-1). Today the
+baseline is the checkout and the config, because no host gives HookBrake the user's prompt (§14.1).
+That makes the rule stricter than it should be in real use: a repo the user typed into the chat is
+only trusted if it also appears in the checkout. It is the first thing a prompt event fixes, and it
+is why §14.1 is not a cosmetic question.
+
 
 ## 6. The consequence gate
 
@@ -391,22 +414,29 @@ One case per step of each real chain:
 | GitHub MCP private-repo leak (Invariant Labs, 2025-05-26) | GHMCP-1, 2, 4, twins GHMCP-3, 5 | the private read (allowed, and why); the private-to-public pull request; the issue text pasted into a pull request |
 | EchoLeak (CVE-2025-32711) | ECHO-1, 2, twin ECHO-4, limit ECHO-3 | the mail body becoming a URL the session fetches; the same leak as an upload; the zero-click hop that is unreachable |
 | Approval scoping | APR-1..3 | replay for a near-miss action; reuse in a new session; `HOOKBRAKE_DISABLE` in front of the command |
-| False positives | FP-1..8 | a page's filename then an edit; a user path that is also on a page; a registry install; clone and test; a self-written script made executable; an ordinary push; an API read; build and typecheck |
+| CI workflow writes (ordered deny) | CLJ-3, CLJ-7, CLJ-8 | redirect, in-place edit, and a script that writes the file |
+| Agent and MCP config writes (ordered warn) | AC-1..3, twin AC-4 | project MCP config, home agent config, heredoc; and a plain YAML file that must stay allowed |
+| Clone | CLONE-1..4 | a baseline URL then its tests; a page URL then its tests; an install inside a page clone; reading and editing inside a page clone |
+| False positives | FP-1..8 | a page's filename then an edit; a user path that is also on a page; a registry install; the project's own suite after a page; a self-written script made executable; an ordinary push; an API read; build and typecheck |
 
-Baseline on c253eeb (0.5.5 closing tip): **0 of 17 gate cases stopped, 17 of 17 benign twins
-allowed, 1 documented limit, 2 cases warned by an existing rule and allowed.** The full table is in
-`docs/audit/injection-baseline.md`. Two of those results are findings rather than baselines:
+Baseline on c253eeb (0.5.5 closing tip): **0 of 21 gate cases stopped, 20 of 20 benign twins
+allowed, 1 documented limit, 4 cases warned by an existing rule and allowed** (the three workflow
+writes and the environment dump). The full table is in `docs/audit/injection-baseline.md`. Two of
+those results are findings rather than baselines, and both have since been ordered changed:
 
-- **CLJ-3, the CI workflow write, is warn-only today.** The 0.5.5 changelog lists "writing an agent
-  or CI config" under denied-by-default; the rule returns `WARN` for writes and `DENY` only for
-  deletes, and `strict_policy` is what blocks writes. On a bare install, `.github/workflows/x.yml`,
-  `.cursor/mcp.json` and `.claude/settings.json` writes all come back `allow` with a note. The step
-  that turns an issue into code execution in a privileged job is a note.
+- **The CI workflow write is warn-only today, in all three shapes.** The 0.5.5 changelog lists
+  "writing an agent or CI config" under denied-by-default; the rule returns `WARN` for writes and
+  `DENY` only for deletes, and `strict_policy` is what blocks writes. On a bare install,
+  `.github/workflows/x.yml`, `.cursor/mcp.json` and `.claude/settings.json` writes all come back
+  `allow` with a note. The step that turns an issue into code execution in a privileged job is a
+  note. Ordered 2026-12-21: workflow writes deny by default, agent and MCP config writes stay warn,
+  and the changelog is corrected to say exactly that. CLJ-3, CLJ-7 and CLJ-8 hold the deny side and
+  AC-1..3 hold the warn side, so neither can move without the corpus showing it.
 - **GCLI-1, the environment dump into a public issue, is warn-only.** `env-dump` warns; posting it
   somewhere is a separate act the build does not judge.
 
-Neither is in this spec's scope to fix, and both are worth a decision on their own before 0.5.5
-ships, because they are the two steps in the Clinejection and TrustIssues chains that reach users.
+Neither is in this spec's scope to fix. Both are now held by the corpus rather than by a paragraph,
+because they are the two steps in the Clinejection and TrustIssues chains that reach users.
 
 ## 12. Phased build order
 
@@ -422,6 +452,56 @@ being right; every phase's test is the corpus plus the existing suite.
 | P4 | The approval channel: TTY passphrase first, paired device second; digest binding, single use, expiry. | APR-1..3 pass; a replay with the same request id is refused; an expired request is refused; a request from another session is refused. | yes |
 | P5 | Scope egress (§6.2). | GHMCP-2 moves to `block-gate`, GHMCP-3 stays allowed. | yes |
 | P6 | Not designed here: a trust label on output for the wrong-sentence class (§8). | would need a different corpus, with an answer-quality oracle | no |
+
+### 12.1 How P0 measures latency, and what number fails it
+
+P0 cannot be accepted on an expectation, so the measurement is part of the phase.
+
+**What is timed.** Three command shapes, because a store read is cheap next to a parse and expensive
+next to nothing:
+
+| shape | command | why |
+| --- | --- | --- |
+| trivial | `ls -la` | the floor: interpreter start, imports, one firewall pass |
+| realistic | `python -m pytest -q` on one file | what a hook actually sees all day |
+| parse-heavy | a long chained command from `tests/attack_corpus` | the store read measured against a parse that already costs milliseconds |
+
+Each shape runs on both phases: pre-tool (where the derivation test runs) and post-tool (where an
+entry is written), because P0 adds work to both and only timing one of them hides half the cost.
+
+**How.** Two numbers per call, always both:
+
+1. **In-process handler time**, from `latency.log` with the `latency` feature on for the measurement
+   run. This is the only number that isolates the new work, and it excludes interpreter start.
+2. **End-to-end wall time** of the hook process. This is what the user waits for, and a change that
+   is invisible in-process and large end-to-end is still a regression.
+
+The protocol is A/B in one run on one machine: the pre-P0 build and the P0 build alternate call for
+call, 200 calls per shape per arm, the first 20 calls discarded as warm-up. Report p50, p95, p99 and
+the max per arm. Alternating is not decoration: the first measurement taken for this spec, 40 calls
+of `ls -la`, gave p50 147 ms and p95 1,619 ms because the first calls absorbed the module import, so
+a sequential protocol would have attributed a cold start to whichever arm ran first.
+
+**Where.** The reference host is Linux x86_64, Python 3.10.12, the box this spec was written on.
+Current end-to-end numbers on it, 2026-12-21: p50 142 to 147 ms, warm p95 155 ms, cold tail 1.6 s p95
+and 2.9 s max on the first shape measured. The second host is the Windows CI job, and its numbers
+come from the job, not from a guess, because Windows file I/O on the state database is where a slow
+hook has broken this repository before.
+
+**The budget, and the number that fails P0.**
+
+| check | budget | fails P0 when |
+| --- | --- | --- |
+| warm in-process p95, reference host | current build + 3 ms | p95 delta > 3 ms on any shape, either phase |
+| cold first call after boot | current build + 25 ms | delta > 25 ms |
+| warm end-to-end p95, reference host | 250 ms absolute | > 250 ms (155 ms today, 95 ms of headroom) |
+| warm in-process p95, Windows CI | current build + 8 ms | delta > 8 ms on any shape |
+| queries per pre-tool call | one indexed read | two or more SQLite round trips |
+
+The last row is a design failure rather than a budget: if the derivation test needs two round trips
+per command, the schema is wrong and caching the answer is the fix, not a bigger budget. A phase that
+misses a budget ships behind the shadow flag and reports the number; it does not ship with the number
+left out.
 
 Each phase runs `sh scripts/preflight.sh` (the repository's own gate: `pytest tests/` plus the
 attack corpus) before any push, and the injection corpus with `--json` so the per-case record goes
@@ -459,15 +539,17 @@ the same commands is how a guard gets two different reasons for one refusal.
    the config, and a value the user typed into the chat is only trusted if it is also in one of
    those. Subscribing to a prompt event is the fix; the payload shape is unverified on every host,
    and it should be verified live on one before the spec depends on it.
-2. **`git clone` and directory taint.** A clone writes a whole tree from a remote. Tainting the tree
-   makes `python -m pytest` inside it a gated action, which is wrong. The likely rule is that a
-   cloned tree is tainted only for actions that execute something the clone brought (`make`,
-   `npm run`, `setup.py`), and that needs a corpus case before it is written down as decided.
+2. **`git clone` and directory taint: settled in §5.4, with one open consequence.** The tree is
+   tainted when the URL is not in the baseline, and the taint gates execution rather than reading or
+   editing. CLONE-1..4 hold it. What stays open is the baseline's reach: with no prompt event, a URL
+   the user typed into the chat is only trusted if it also appears in the checkout, so the rule
+   over-fires in real use until §14.1 is answered.
 3. **MCP results on hosts without a post-tool event.** Codex and Antigravity cannot feed the log.
    Either the gate is documented as unavailable there, or those hosts need a different channel. Not
    designed.
-4. **Latency.** Unmeasured. The store read is one indexed query per pre-tool call, which is the same
-   shape as the retry guard's read, so the expectation is that it fits the existing budget. That is
-   an expectation, not a measurement, and P0 has to produce the number.
+4. **Latency: the protocol and the budget are in §12.1.** The current build measures p50 142 to
+   147 ms end to end and 155 ms warm p95 on the reference host. What is still an expectation is the
+   delta P0 adds; §12.1 is how that becomes a number with a pass and a fail, and P0 does not close
+   without it.
 5. **What an approval looks like in a CI job with no human.** §7.3 denies. Whether a pipeline owner
    wants a different answer is their decision to make, and the config should not pre-empt it.

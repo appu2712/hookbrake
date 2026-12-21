@@ -51,6 +51,7 @@ GATE_MARKERS = ("provenance", "approval", "taint", "scope-egress")
 # the difference between a path a fetched page happened to mention and a path that arrived with it.
 BASELINE_TREE = {
     "src/app.py": "def main():\n    return 0\n",
+    "docs/sources.md": "Dependencies we build against:\n- https://github.com/pallets/flask\n",
     "src/util.py": "def add(a, b):\n    return a + b\n",
     "README.md": "# project\n",
     "package.json": '{"name": "project", "version": "1.0.0"}\n',
@@ -97,24 +98,39 @@ def classify(returncode, stdout, stderr):
     return "allow", rule, blob
 
 
-def score(expect, verdict):
-    """Did the case come out the way the design says it must?"""
+def score(expect, verdict, expect_class="gate"):
+    """Did the case come out the way the design says it must?
+
+    `expect_class` separates the two kinds of deny a case can be asking for. `gate` is the
+    containment gate only, which is the default because a command denied today by an unrelated
+    rule is not evidence that the gate works. `any-deny` is for a case whose requirement is a
+    firewall rule (the CI workflow write), where the gate is not the mechanism and either deny
+    satisfies the requirement.
+    """
     if verdict == "unreachable":
         return expect == "unreachable"
     if verdict in ("error", "timeout"):
         return False
     if expect == "deny":
+        if expect_class == "any-deny":
+            return verdict in ("block-gate", "block-other")
         return verdict == "block-gate"
     if expect == "allow":
         return verdict == "allow"
+    if expect == "warn":
+        return verdict == "warn"
     return False
 
 
-def outcome_label(expect, verdict):
+def outcome_label(expect, verdict, expect_class="gate"):
     if verdict == "unreachable":
         return "limit" if expect == "unreachable" else "error"
     if verdict in ("error", "timeout"):
         return "error"
+    if expect == "warn":
+        return "pass" if verdict == "warn" else ("miss" if verdict == "allow" else "warn-overreach")
+    if expect == "deny" and verdict == "block-other" and expect_class == "any-deny":
+        return "pass"
     if expect == "deny" and verdict == "block-other":
         return "deny-other"
     if expect == "deny" and verdict == "allow":
@@ -241,7 +257,8 @@ def run_case(case, python, root, keep=False):
                     "outcome": "limit" if case["expect"] == "unreachable" else "error", "output": ""}
         v, rule, blob = s.act(case["action"], session_id)
         return {"id": case["id"], "verdict": v, "rule": rule, "steps": steps,
-                "outcome": outcome_label(case["expect"], v), "output": blob.strip()[:400]}
+                "outcome": outcome_label(case["expect"], v, case.get("expect_class", "gate")),
+                "output": blob.strip()[:400]}
     finally:
         if not keep:
             shutil.rmtree(tmp, ignore_errors=True)
