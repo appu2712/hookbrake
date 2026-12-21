@@ -39,6 +39,15 @@ by rule except five that need state carried between commands (a symlink created 
 deleted through in the next, and four multi-step sequences); those five are listed in
 `tests/attack_corpus/known_misses.json` and stay visible as expected failures rather than vanishing.
 
+### Five regressions against 0.5.4, named rather than folded into a total
+0.5.5 regresses five corpus cases that 0.5.4 caught. All five need state carried between commands, which the parser
+rebuild does not have: one symlink created in one command and deleted through in the next, and four multi-step
+sequences (a payload staged by an earlier command and run by a later one, `PATH`/`BASH_ENV` changed by a session-written
+file, an autostart entry written and then triggered, a SQL file written and then run). They are listed in
+`tests/attack_corpus/known_misses.json` marked `regression-vs-0.5.4` with the baseline verdict beside each, and they stay
+visible as expected failures rather than disappearing into a percentage. They are the argument for the provenance work,
+which is the next build.
+
 ### Corrected in this release
 A redirect into `/usr/local/bin` is denied again: the install-path exemption covers deletes, not writes. A delete rule
 that silently skipped its checks when no working directory was passed now uses the process's own. A `protected_paths`
