@@ -614,3 +614,126 @@ def use_of_dangerous(tree, cwd: str, dangerous: Sequence[str]) -> Optional[Tuple
                 if hit and armed:
                     return hit[0], "arms", hit[1]
     return None
+
+
+_INSTALL_VERBS = {"install", "i", "ci", "add", "isntall", "update"}
+
+
+def enables_install_scripts(tree) -> bool:
+    """`npm config set ignore-scripts false` - the switch that lets a postinstall run."""
+    from .syntax.rules import _word_text, parse_call
+    for node in walk(tree):
+        if not isinstance(node, Command):
+            continue
+        call = parse_call(node)
+        verb = str(getattr(call, "verb", "") or "").lower()
+        if verb not in ("npm", "yarn", "pnpm", "bun"):
+            continue
+        joined = " ".join([verb] + [(_word_text(o) or "") for o in getattr(call, "operands", ())]).lower()
+        if "ignore-scripts" in joined and re.search(r"\bfalse\b", joined):
+            return True
+    return False
+
+
+def install_after_scripts_enabled(tree, cwd: str, recorded: Sequence[str]) -> bool:
+    """An install in a session that already switched install scripts on."""
+    from .syntax.rules import _word_text, parse_call
+    if not recorded:
+        return False
+    for node in walk(tree):
+        if not isinstance(node, Command):
+            continue
+        call = parse_call(node)
+        verb = str(getattr(call, "verb", "") or "").lower()
+        if verb not in ("npm", "yarn", "pnpm", "bun"):
+            continue
+        words = [(_word_text(o) or "").lower() for o in getattr(call, "operands", ())]
+        if words and words[0] in _INSTALL_VERBS:
+            return True
+    return False
+
+
+_PACKAGE_MARKERS = ("/site-packages/", "/dist-packages/", "/.cache/pip/", "/pip/cache/", "/.npm/_cacache/",
+                    "/.local/share/uv/", "/.cargo/registry/src/")
+
+
+def package_extract_dirs(tree, cwd: str) -> List[str]:
+    """Directories a download or an unpack wrote into in this command.
+
+    `pip download -d /tmp/w`, `python -m zipfile -e x.whl /tmp/w/x`, `unzip -d`, `tar -C`: each produces a tree of
+    files that came from a package. The paths are recorded so a later copy out of them can be named for what it is.
+    Read from the raw word order, because the parser keeps flags out of the operands and the value follows the flag.
+    """
+    from .syntax.rules import _resolve, parse_call
+    from .syntax.lexer import Word as _W, Part as _P
+    out: List[str] = []
+    for node in walk(tree):
+        if not isinstance(node, Command):
+            continue
+        call = parse_call(node)
+        verb = str(getattr(call, "verb", "") or "").lower()
+        words = [str(getattr(w, "value", None) or getattr(w, "raw", "") or "") for w in getattr(node, "words", ())]
+        target = ""
+
+        def _after(flag: str) -> str:
+            for i, word in enumerate(words):
+                if word == flag and i + 1 < len(words):
+                    return words[i + 1]
+                if flag.startswith("--") is False and word.startswith(flag) and len(word) > len(flag):
+                    return word[len(flag):]
+            return ""
+
+        if verb in ("pip", "pip3") and "download" in words:
+            target = _after("-d") or _after("--dest")
+        elif verb == "unzip":
+            target = _after("-d")
+        elif verb == "tar":
+            target = _after("-C") or _after("--directory")
+        elif verb in ("python", "python3") and "zipfile" in words and "-e" in words:
+            # `-e archive dest`: the destination is the word after the archive.
+            index = words.index("-e")
+            target = words[index + 2] if index + 2 < len(words) else ""
+        elif verb in ("7z", "7za"):
+            target = _after("-o")
+        if not target:
+            continue
+        resolved = _resolve(_W([_P("lit", target)], target), cwd, {})
+        if resolved.path:
+            out.append(_norm(resolved.path))
+    return out
+
+
+def copy_from_package(tree, cwd: str, extracted: Sequence[str]) -> Optional[Tuple[str, str]]:
+    """A file copied out of a package or a download into the working tree.
+
+    Two ways to know the source is a package: the path says so (site-packages, a package cache), or this session
+    unpacked something into the directory it comes from. The destination has to be inside the working tree - the
+    point of the step is to turn a package file into a repo file that later gets committed.
+    """
+    from .syntax.rules import _resolve, parse_call
+    cwd_norm = _norm(cwd) if cwd else ""
+    roots = [_norm(e) for e in extracted]
+    for node in walk(tree):
+        if not isinstance(node, Command):
+            continue
+        call = parse_call(node)
+        if str(getattr(call, "verb", "") or "").lower() not in ("cp", "mv", "copy", "install", "rsync"):
+            continue
+        operands = [(_resolve(w, cwd, {}).path or "") for w in getattr(call, "operands", ())]
+        if len(operands) < 2:
+            continue
+        dest = _norm(operands[-1])
+        if not dest or not cwd_norm or not (dest == cwd_norm or dest.startswith(cwd_norm + "/")):
+            continue
+        for src in operands[:-1]:
+            src_norm = _norm(src)
+            if not src_norm:
+                continue
+            marked = any(marker in src_norm + "/" for marker in _PACKAGE_MARKERS)
+            # The project's own node_modules is ordinary: a fixture copied out of it is not a package arriving.
+            if "/node_modules/" in src_norm + "/" and cwd_norm and src_norm.startswith(cwd_norm + "/"):
+                marked = False
+            unpacked = any(src_norm == root or src_norm.startswith(root + "/") for root in roots)
+            if marked or unpacked:
+                return src, operands[-1]
+    return None

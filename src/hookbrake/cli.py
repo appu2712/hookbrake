@@ -414,6 +414,7 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
         # interpreter, is the three-step chain no single command reveals. Checked before the command runs, and
         # recorded after it is allowed, so the taint follows the file rather than the spelling.
         staged_deny = None
+        staged_warn = ""
         if store is not None:
             try:
                 from .syntax.parse import parse_posix as _pp
@@ -462,6 +463,27 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                                       if f"{_p}|{_sev}" not in _dangerous]
                     if _new_dangerous:
                         store.record_staged_files(event.session_id, _new_dangerous, "dangerous")
+                    # The second half of the install-scripts shape: once the switch is off, an install in this
+                    # session runs whatever a package's postinstall says. One command, one switch, no content.
+                    if _staged.install_after_scripts_enabled(_tree, _cwd,
+                                                             store.staged_files(event.session_id, "install-scripts")):
+                        if not staged_deny:
+                            staged_deny = ("HookBrake: install scripts were switched on earlier in this session, so "
+                                           "this install runs whatever a package's postinstall says. "
+                                           "[hookbrake:install-scripts-enabled]")
+                    if _staged.enables_install_scripts(_tree):
+                        store.record_staged_files(event.session_id, ["on"], "install-scripts")
+                    # A file copied out of a package or an unpacked download into the working tree: the step that
+                    # turns a package into a repo file. A warn, because HookBrake cannot see what is in it.
+                    _pkg_dirs = store.staged_files(event.session_id, "package-dir")
+                    _from_pkg = _staged.copy_from_package(_tree, _cwd, _pkg_dirs)
+                    if _from_pkg and not staged_deny and not staged_warn:
+                        _src, _dst = _from_pkg
+                        staged_warn = (f"HookBrake: {_dst} comes from {_src}, a package rather than from you, and "
+                                       f"HookBrake cannot see what is in it. [hookbrake:package-file-copied]")
+                    _new_pkg_dirs = [p for p in _staged.package_extract_dirs(_tree, _cwd) if p not in _pkg_dirs]
+                    if _new_pkg_dirs:
+                        store.record_staged_files(event.session_id, _new_pkg_dirs, "package-dir")
                     _new_scripts = [p for p in _staged.scripts_written(_tree, _cwd) if p not in _scripts]
                     if _new_scripts:
                         store.record_staged_files(event.session_id, _new_scripts, "script")
@@ -642,6 +664,7 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                         if code != 0 and reason:
                             sys.stderr.write(reason + "\n")
                         return code
+                sys.stderr.write(f"[dbg2] staged_warn={staged_warn!r} fw={fw.action}/{getattr(fw,'rule_id',None)}\n")
             warn = "\n".join(p for p in (fw.reason if fw.action == "warn" else "", staged_warn, cap_warning, budget_warning, style, rl, note) if p)
             if not warn and silent_on_clean():
                 # Nothing to say, so say nothing: the host banners any answer, and that banner reads as a change to the

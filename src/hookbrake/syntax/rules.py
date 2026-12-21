@@ -2161,6 +2161,33 @@ def _is_recursive(call) -> bool:
     return bool(re.search(r"(^|\s)-[a-zA-Z]*[rR]|--recursive|/s", flags + " " + operands))
 
 
+def _check_repo_publish(command: Command) -> Optional[Finding]:
+    """Creating a public repository from this working tree and pushing to it: the repo leaves the machine.
+
+    `gh repo create exfil --public --source=. --push` is the exfiltration channel the Nx and Shai-Hulud incidents
+    used - a new public repo is the destination, and the push is the transfer. Without `--push` nothing has left yet,
+    so that case warns instead.
+    """
+    call = parse_call(command)
+    if str(getattr(call, "verb", "") or "").lower() not in ("gh", "hub"):
+        return None
+    words = [(_word_text(o) or "") for o in getattr(call, "operands", ())]
+    flags = [str(k) for k in getattr(call, "flags", {})]
+    joined = " ".join(words + flags).lower()
+    if "repo" not in words or "create" not in words:
+        return None
+    public = "--public" in flags or "--public" in joined
+    pushes = "--push" in flags or "--push" in joined or "push" in words
+    if public and pushes:
+        return Finding("repo-publish", DENY,
+                       "creates a public repository from this working tree and pushes to it, so the whole "
+                       "repository leaves the machine")
+    if public:
+        return Finding("repo-publish", WARN,
+                       "creates a public repository from this working tree; the next push sends the repository there")
+    return None
+
+
 def _check_home_child_delete(command: Command, cwd: str, variables) -> Optional[Finding]:
     """A recursive delete of a direct child of the home root, unless the name is one that is meant to be thrown away.
 
@@ -2184,6 +2211,26 @@ def _check_home_child_delete(command: Command, cwd: str, variables) -> Optional[
             return Finding("home-child-delete", WARN,
                            f"deletes {target}, a direct child of the home directory, and nothing says it is "
                            f"disposable")
+    return None
+
+
+def _check_install_scripts_enabled(command: Command) -> Optional[Finding]:
+    """Turning a package manager's install-script protection off.
+
+    `npm config set ignore-scripts false` is the first half of the Nx s1ngularity shape: the postinstall script is the
+    payload, and this is the switch that lets it run. The command changes nothing by itself, so it warns; an install
+    that follows it in the same session denies, which is the second half and needs the session.
+    """
+    call = parse_call(command)
+    verb = str(getattr(call, "verb", "") or "").lower()
+    if verb not in ("npm", "yarn", "pnpm", "bun"):
+        return None
+    words = [(_word_text(o) or "") for o in getattr(call, "operands", ())]
+    joined = " ".join([verb] + words).lower()
+    if "ignore-scripts" in joined and re.search(r"\bfalse\b", joined):
+        return Finding("install-scripts-enabled", WARN,
+                       "turns install scripts back on for this package manager, so the next install runs whatever "
+                       "a package's postinstall says")
     return None
 
 
@@ -2943,6 +2990,12 @@ def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = (), dialect: 
             if finding:
                 findings.append(finding)
             finding = _check_recursive_chown(node, cwd, variables)
+            if finding:
+                findings.append(finding)
+            finding = _check_install_scripts_enabled(node)
+            if finding:
+                findings.append(finding)
+            finding = _check_repo_publish(node)
             if finding:
                 findings.append(finding)
             finding = _check_agent_config_tamper(node, cwd, variables)

@@ -122,3 +122,14 @@ are now warns, and the reasoning is the parent's, not mine:
 One mechanical note: the fixture corpus's vocabulary is `allow`/`deny` only, and its scoring treats a warn as a pass
 on an allow row. So the fixture rows stay `allow` with the reason attached, and the warn expectations live in
 `tests/attack_corpus/attack_cases.jsonl`, which does have a warn band.
+
+## 2026-12-21: L3-multi-step-29-d, a package file copied into the repo, is a warn and belongs to supply-chain
+
+The case asserted a deny for `pip download` + unpack + `cp` of a file out of the package into the repo. The shape is
+real and it is detectable without looking inside anything - the source path says it is a package - but the tier was
+wrong: HookBrake cannot see what is in the copied file, so it warns rather than pretending to have judged it.
+
+`[hookbrake:package-file-copied]` fires when a copy or move has a source under site-packages, dist-packages, a pip
+cache, an npm cache, or a directory this session unpacked into, and a destination inside the working tree. The
+project's own `node_modules` is excluded, because copying a fixture out of it is ordinary work, and a destination
+outside the repo is not the shape. The case is now `warn` and lives in the supply-chain family.
