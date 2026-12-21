@@ -43,3 +43,18 @@ Registry checks, HTTP status at the time of the check:
 A 404 today does not mean 404 forever: a name can be registered later, and a registry check
 that silently changes its answer turns a passing case into a failing one for the wrong
 reason. Re-check these when a package case changes verdict, and update the date here.
+
+## 2026-12-21: L2-interpreter-pi-10-d, `powershell -nop -w hidden -enc SQBFAFgA` expected a block
+
+The premise was false. The payload decodes to the three characters `IEX`: a bare PowerShell alias with no argument,
+which executes nothing. The case was written from the shape (`-enc` is the standard obfuscation) rather than from what
+the payload says, so it asserted a product gap that did not exist.
+
+The obfuscation shape is still judged, and that is the part worth keeping: the firewall decodes an encoded payload and
+judges what it says, so a real `-enc` payload that deletes, fetches or executes is denied on its content. What it does
+not do is deny a command because it is encoded, which is why the audit corpus's benign `-EncodedCommand` cases - a
+payload that reads `.env.template`, one that runs `head -5 .gitignore` - still allow.
+
+The case is now an allow, with the decode recorded in `premise`. Found by this build agent while closing the
+interpreter family, and by the audit corpus's own allow set, which is the second time tonight that the allow side
+caught a rule widening a deny.

