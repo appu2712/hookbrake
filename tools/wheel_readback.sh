@@ -23,6 +23,10 @@ MODE="${1:-measure}"
 VERSION=$(PYTHONPATH=src python -c 'import hookbrake; print(hookbrake.__version__)')
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/hb-readback-XXXXXX")
 PYTHON="${PYTHON:-python}"
+# A PYTHONPATH pointing at the source tree makes pip believe hookbrake is already installed ("Requirement already
+# satisfied"), the venv then has no package, and step 3 would report the wheel missing for the wrong reason. The
+# version above is read with an explicit PYTHONPATH; nothing after it may inherit one.
+unset PYTHONPATH || true
 
 if [ "$MODE" = "--prove-strict" ]; then
     echo "== proving the strict gate refuses a build with no snapshot"
@@ -94,6 +98,9 @@ mkdir -p "$WORK/corpus"
 cp tests/test_attack_corpus.py tests/attack_corpus/attack_cases.jsonl tests/attack_corpus/profiles.json \
    tests/attack_corpus/known_misses.json tests/attack_corpus/run_corpus.py "$WORK/corpus/"
 cd "$WORK/corpus"
+# The runner, not pytest: it is the entry point preflight uses, it honours the strict flag now, and it prints the
+# tallies. About four minutes for 2117 cases - long enough that a caller with a short time box should run it on its
+# own rather than inside one.
 HOOKBRAKE_ATTACK_STRICT=1 HOOKBRAKE_ATTACK_BUILD="$VERSION" \
-    "$WORK/venv/bin/python" -m pytest -q test_attack_corpus.py 2>&1 | tail -12
+    "$WORK/venv/bin/python" run_corpus.py 2>&1 | tail -12
 echo "readback: the wheel for $VERSION was measured under HOOKBRAKE_ATTACK_STRICT=1"
