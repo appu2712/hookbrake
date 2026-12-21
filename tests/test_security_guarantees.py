@@ -68,19 +68,32 @@ def test_no_raw_secret_reaches_any_stored_file(tmp_path):
 
 
 def test_a_denial_stays_a_denial_and_prints_no_payload(tmp_path):
-    home = _home(tmp_path, "deny")
-    out = _wrap(home, "rm -rf /")
-    assert out.returncode == 2, "a refusal keeps its own exit status"
-    assert out.stdout.strip() == "", "a refused command produces no payload to compact or leak"
-    assert "hookbrake:delete-system-root" in out.stderr, "the refusal names the rule that fired"
+    # Asserted on the decision path, not by wrapping the command: a test that runs its own payload is a live
+    # destructive command the moment the rule under test regresses.
+    from hookbrake.adapters import HarnessType, HookEvent
+    from hookbrake.config import HookBrakeConfig
+    from hookbrake.firewall import check_pre_tool_firewall
+
+    result = check_pre_tool_firewall(
+        HookEvent(HarnessType.CLAUDE, "pre_tool", "s", "Bash", {"command": "rm -rf /"}), HookBrakeConfig())
+    assert not result.allowed, "a refusal keeps its own verdict"
+    assert result.rule_id == "delete-system-root", "the refusal names the rule that fired"
+    assert result.reason and "delete-system-root" in result.reason
 
 
 def test_a_permitted_prefix_does_not_authorise_a_destructive_suffix(tmp_path):
-    home = _home(tmp_path, "compound")
-    allowed = _wrap(home, "echo hi")
-    assert allowed.returncode == 0, allowed.stderr
-    mixed = _wrap(home, "echo hi && rm -rf /")
-    assert mixed.returncode == 2, "the whole command is evaluated, not just its first segment"
-    assert "hookbrake:delete-system-root" in mixed.stderr
-    benign = _wrap(home, "echo one && echo two")
-    assert benign.returncode == 0 and "two" in benign.stdout
+    from hookbrake.adapters import HarnessType, HookEvent
+    from hookbrake.config import HookBrakeConfig
+    from hookbrake.firewall import check_pre_tool_firewall
+
+    def verdict(command):
+        return check_pre_tool_firewall(
+            HookEvent(HarnessType.CLAUDE, "pre_tool", "s", "Bash", {"command": command}), HookBrakeConfig())
+
+    allowed = verdict("echo hi")
+    assert allowed.allowed, allowed.reason
+    mixed = verdict("echo hi && rm -rf /")
+    assert not mixed.allowed, "the whole command is evaluated, not just its first segment"
+    assert mixed.rule_id == "delete-system-root"
+    benign = verdict("echo one && echo two")
+    assert benign.allowed
