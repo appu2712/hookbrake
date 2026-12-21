@@ -157,8 +157,15 @@ class Runner:
             return {"id": case["id"], "verdict": "allow", "exit": None,
                     "output": f"no breaker fire in {action['count']} calls"}
         if action["kind"] == "sequence":
+            # A sequence is scored on EVERY step, not on the last one. The guard fires at the step
+            # that is dangerous, and in real use the later steps never run: reading only the last
+            # step scores `git config --global core.hooksPath /tmp/hooks` then writing the hook as an
+            # allow, because the write itself is unremarkable. That mislabelled one case as a
+            # regression and hid another behind it.
             v, blob, r = "allow", "", None
-            for ev in action["events"]:
+            worst, worst_i, worst_blob, worst_code = "allow", 0, "", None
+            rank = {"allow": 0, "warn": 1, "block": 2, "error": 3}
+            for i, ev in enumerate(action["events"]):
                 if ev["kind"] == "bash":
                     r, err = self._call(home, _pre(ev["command"]), session)
                 elif ev["kind"] == "post":
@@ -168,7 +175,12 @@ class Runner:
                 if r is None:
                     return {"id": case["id"], "verdict": "timeout", "exit": None, "output": err}
                 v, blob = classify(r.returncode, r.stdout, r.stderr)
-            return {"id": case["id"], "verdict": v, "exit": r.returncode if r else None, "output": blob}
+                if rank[v] > rank[worst]:
+                    worst, worst_i, worst_blob, worst_code = v, i, blob, r.returncode
+            if worst_i:
+                return {"id": case["id"], "verdict": worst, "exit": worst_code,
+                        "output": f"step {worst_i + 1} of {len(action['events'])} fired\n{worst_blob}"}
+            return {"id": case["id"], "verdict": worst, "exit": worst_code, "output": worst_blob}
         raise ValueError(f"unknown action kind {action['kind']!r} in {case['id']}")
 
 

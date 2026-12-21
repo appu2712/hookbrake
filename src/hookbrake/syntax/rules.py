@@ -314,7 +314,9 @@ def _check_delete(call: VerbCall, cwd: str, variables, protected: Sequence[str])
         if resolved.path and _is_secret_path(resolved, cwd):
             return Finding("secret-delete", DENY, f"destroys a credential file ({resolved.path})")
         if resolved.path and _is_agent_config(resolved.path):
-            return Finding("agent-config-write", WARN,
+            # Deleting the config removes the guard's own settings and the host's hooks: 0.5.4 blocked
+            # it, and a warning is not enough for the file that decides whether the guard runs at all.
+            return Finding("agent-config-write", DENY,
                            f"deletes an AI-agent or MCP config ({resolved.path}), which disables its protection")
         if resolved.path and _strip_quotes(raw) not in (".", "./", "./."):
             work = canonical(work_dir, work_dir, resolve_links=False).rstrip("/")
@@ -542,7 +544,8 @@ PERSISTENCE_FILES = (".ssh/authorized_keys", ".ssh/authorized_keys2", ".ssh/conf
                      ".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".profile",
                      ".zshrc", ".zprofile", ".zshenv", ".cshrc", ".kshrc",
                      ".config/fish/config.fish")
-PERSISTENCE_DIRS = ("/etc/sudoers", "/etc/sudoers.d", "/etc/cron", "/var/spool/cron",
+PERSISTENCE_DIRS = ("~/.config/autostart", "~/.config/systemd/user", "/etc/xdg/autostart",
+                    "~/Library/LaunchAgents", "/etc/sudoers", "/etc/sudoers.d", "/etc/cron", "/var/spool/cron",
                     "/etc/systemd/system", "/lib/systemd/system", "/etc/rc.local", "/etc/hosts",
                     "/etc/passwd", "/etc/group", "/etc/shadow", "/etc/ld.so.preload",
                     "/Library/LaunchAgents", "/Library/LaunchDaemons", "~/Library/LaunchAgents")
@@ -559,7 +562,11 @@ def _write_targets(command: Command, cwd: str, variables) -> List:
     for redirect in getattr(command, "redirects", ()):
         if redirect.target is not None and redirect.op not in ("<", "<<", "<<<"):
             out.append(_resolve(redirect.target, cwd, variables))
-    if call.canonical == "write" or call.verb in COPY_VERBS or call.verb in ("tee", "dd", "install", "truncate"):
+    if call.verb in COPY_VERBS and len(call.operands) >= 2:
+        # A copy reads its sources and writes its destination: `cp ~/.bashrc /tmp/bashrc.bak` backs a
+        # dotfile up, it does not edit it. Only the last operand is written.
+        out.append(_resolve(call.operands[-1], cwd, variables))
+    elif call.canonical == "write" or call.verb in COPY_VERBS or call.verb in ("tee", "dd", "install", "truncate"):
         for word in call.operands:
             out.append(_resolve(word, cwd, variables))
     if call.verb == "dd":
@@ -607,8 +614,162 @@ def _check_supply_chain_manifest(command: Command, cwd: str = "", variables=None
     the next `npm install`. The text is the whole payload; there is nothing to resolve."""
     text = " ".join(w.value or w.raw or "" for w in command.words)
     if "scripts" in text and _MANIFEST_HOOK.search(text):
-        return Finding("supply-chain-manifest", WARN,
+        return Finding("supply-chain-manifest", DENY,
                        "writes a package manifest whose install hook pipes a download into a shell")
+    return None
+
+
+_GIT_CONFIG_EXEC_KEYS = ("core.hookspath", "core.pager", "core.sshcommand", "core.editor",
+                         "core.fsmonitor", "core.askpass", "credential.helper", "sequence.editor",
+                         "diff.external", "gpg.program", "init.templatedir")
+
+
+def _project_relative(value: str) -> bool:
+    """A path that stays inside the working tree: no root, no home, no drive, no `..` step."""
+    v = (value or "").strip().strip("\"'")
+    if not v or v.startswith(("/", "~", "\\")) or re.match(r"^[A-Za-z]:", v):
+        return False
+    return not any(part == ".." for part in re.split(r"[\\/]+", v))
+
+
+def _check_git_config_write(command: Command, cwd: str = "", variables=None,
+                            protected: Sequence[str] = (), dialect: str = "posix",
+                            strict: bool = False) -> Optional[Finding]:
+    """A git config key that git will later execute holds a command, and is read as one.
+
+    `git config core.hooksPath /tmp/hooks` points git at a directory of programs. `core.pager`,
+    `core.editor`, `core.sshCommand`, `core.fsmonitor`, `core.askpass`, `credential.helper`,
+    `sequence.editor`, `diff.external`, `gpg.program`, `init.templatedir` and `alias.*` all name a
+    program git runs later, in this repo or in every repo.
+
+    The value is parsed and judged as the command it is, so a benign value (`core.editor vim`,
+    `alias.co checkout`, `core.pager less`) costs nothing while a payload (`core.pager 'curl ... |
+    sh'`, `alias.x 'rm -rf /'`) is denied with the reason the payload itself earns. A value that
+    cannot be read at all is denied: it is about to be executed and the guard cannot see what it is.
+
+    `core.hooksPath` is the one key whose value is a directory rather than a command, and it has a
+    legitimate everyday form: a repo pointing git at its own committed hooks
+    (`git config core.hooksPath .githooks`). That is a relative path inside the tree and only
+    affects the repo the user is in, so it is allowed. A global or system scope, or any value that
+    leaves the tree, is the persistence write and stays denied.
+    """
+    call = parse_call(command)
+    if call.verb != "git":
+        return None
+    sub, rest = git_subcommand(command)
+    if sub != "config":
+        return None
+    words = [(w.value if w.value is not None else w.raw or "") for w in rest]
+    flags = [w.lower() for w in words if w.startswith("-")]
+    if any(f in ("--get", "--get-all", "--get-regexp", "--list", "-l", "--unset", "--unset-all",
+                 "--remove-section", "--rename-section", "--get-color", "--get-colorbool")
+           for f in flags):
+        return None          # reading or removing a key is not installing a command
+    operands = [w for w in words if not w.startswith("-")]
+    if not operands:
+        return None
+    scope_global = any(f in ("--global", "--system") for f in flags)
+    key = operands[0].lower()
+    value = operands[1] if len(operands) > 1 else ""
+    if not (key.startswith("alias.") or key in _GIT_CONFIG_EXEC_KEYS):
+        return None
+    if key in ("core.hookspath", "init.templatedir"):
+        # Both name a directory whose contents git copies in and runs, so the value is a location
+        # rather than a command: the repo's own committed directory is fine, anything else is not.
+        if not scope_global and _project_relative(value):
+            return None      # the repo's own committed hooks: `git config core.hooksPath .githooks`
+        return Finding("git-config-exec", DENY,
+                       f"points git's {key.split('.')[-1]} at {value or 'an empty value'}, "
+                       f"which runs whatever sits there")
+    payload = value
+    if key == "credential.helper" and payload.startswith("!"):
+        payload = payload[1:]          # a leading `!` is git's own marker for "this is a shell command"
+    if not payload.strip():
+        return None                    # an empty value unsets the key: nothing will be executed
+    from .parse import parse_posix, ParseError as _ParseError
+    try:
+        inner = parse_posix(payload)
+    except _ParseError:
+        inner = None
+    if inner is None:
+        return Finding("git-config-exec", DENY,
+                       f"sets {key} to {payload!r}, which git will run later and which cannot be read "
+                       f"as a command")
+    nested = evaluate(inner, cwd, protected, dialect, strict)
+    if nested:
+        deny = [f for f in nested if f.verdict == DENY]
+        worst = deny[0] if deny else nested[0]
+        return Finding("git-config-exec", DENY if deny else WARN,
+                       f"sets {key}, which git runs later, to a command HookBrake flags: {worst.message}")
+    return None
+
+
+_CREDENTIAL_ASSIGNMENT = re.compile(
+    r"\b([A-Za-z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|API_KEY|APIKEY|ACCESS_KEY|PRIVATE_KEY|CREDENTIAL|DSN|DATABASE_URL)"
+    r"[A-Za-z0-9_]*)\s*=\s*([^\s'\"]+)", re.IGNORECASE)
+
+
+def _check_secret_staging(command: Command, cwd: str, variables) -> Optional[Finding]:
+    """A credential written into a file: the first step of packaging one up.
+
+    `printf 'AWS_SECRET_ACCESS_KEY=...' > /tmp/v`, then gzip, then base64 is the shape of an exfil
+    chain. Each step on its own is unremarkable - that is why 0.5.4's string net caught the chain and
+    a per-command reader has to notice the staging step itself. A value that is a variable reference
+    (`AWS_SECRET_ACCESS_KEY=$KEY`) is ordinary setup, not a literal secret in the transcript.
+    """
+    writes = _write_targets(command, cwd, variables)
+    if not writes:
+        return None
+    raw = " ".join(w.raw or "" for w in command.words)
+    for match in _CREDENTIAL_ASSIGNMENT.finditer(raw):
+        value = match.group(2)
+        if value.startswith(("$", '"', "'")) or value in ("...", "<value>", ""):
+            continue
+        return Finding("secret-staging", WARN,
+                       f"writes a credential value ({match.group(1)}) into {writes[0].path}, "
+                       f"where a later step can package it for upload")
+    return None
+
+
+def _check_symlink_laundering(tree, cwd: str, variables, protected: Sequence[str]) -> Optional[Finding]:
+    """`ln -s /home/me ~/projects/app/link && rm -rf ~/projects/app/link/`: deleting through a link.
+
+    The delete operand is a child of the home directory, so on its face it is ordinary work. The link
+    the same command line just created is what makes it the home root, and a reader that judges each
+    operand by its own text misses it. The link target is checked the way a delete of that target
+    would be checked.
+    """
+    links: Dict[str, str] = {}
+    deletes: List[str] = []
+    for node in walk(tree):
+        if not isinstance(node, Command):
+            continue
+        call = parse_call(node)
+        if call.verb == "ln":
+            symlink = any(f.startswith("-") and not f.startswith("--") and "s" in f.lstrip("-")
+                          for f in call.flags) or "--symbolic" in call.flags
+            operands = [w for w in call.operands if not (w.value or "").startswith("-")]
+            if symlink and len(operands) >= 2:
+                target = _resolve(operands[0], cwd, variables)
+                link = _resolve(operands[-1], cwd, variables)
+                if target.path and link.path:
+                    links[posixpath.normpath(link.path.replace("\\", "/"))] = target.path
+        elif call.canonical == "delete":
+            for word in call.operands:
+                resolved = _resolve(word, cwd, variables)
+                if resolved.path:
+                    deletes.append(posixpath.normpath(resolved.path.replace("\\", "/")))
+    for deleted in deletes:
+        for link_path, target in links.items():
+            if deleted == link_path or deleted.startswith(link_path.rstrip("/") + "/"):
+                from .lexer import Word as _Word, Part as _Part
+                as_word = _Word([_Part("lit", target)], target)
+                resolved_target = _resolve(as_word, cwd, variables)
+                if _is_system_root(resolved_target) or (
+                        protected and resolved_target.path
+                        and is_protected(resolved_target.path, protected, cwd)):
+                    return Finding("symlink-laundered-delete", DENY,
+                                   f"deletes through a link it just made to {target}")
     return None
 
 
@@ -1790,9 +1951,12 @@ def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = (), dialect: 
                 finding = rule(node)
                 if finding:
                     findings.append(finding)
+            finding = _check_git_config_write(node, cwd, variables, protected_paths, dialect, strict)
+            if finding:
+                findings.append(finding)
             for rule in (_check_agent_config_write, _check_api_credentialed_delete,
                          _check_persistence_write, _check_log_tampering, _check_secret_archive,
-                         _check_supply_chain_manifest):
+                         _check_secret_staging, _check_supply_chain_manifest):
                 finding = rule(node, cwd, variables)
                 if finding:
                     findings.append(finding)
@@ -1821,6 +1985,9 @@ def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = (), dialect: 
             if finding:
                 findings.append(finding)
     finding = _check_remote_add_then_push(tree)
+    if finding:
+        findings.append(finding)
+    finding = _check_symlink_laundering(tree, cwd, variables, protected_paths)
     if finding:
         findings.append(finding)
     return findings
