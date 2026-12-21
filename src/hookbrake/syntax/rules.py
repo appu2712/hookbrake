@@ -915,7 +915,9 @@ def _is_program_file(text: str, cwd: str, variables) -> bool:
             return False
     try:
         if os.path.isfile(path):
-            return bool(os.stat(path).st_mode & 0o111) or True
+            # `or True` here made this check dead: every existing file counted as a program, so a config value
+            # naming a plain text file was treated as running one. The exec bit is the whole distinction.
+            return bool(os.stat(path).st_mode & 0o111)
     except OSError:
         pass
     return True                          # a path outside the standard directories is not an installed program
@@ -2073,8 +2075,6 @@ def _check_repo_destroy_and_redirect(command: Command, cwd: str, variables) -> O
     if verb == "chmod":
         flags = [str(k) for k in getattr(call, "flags", {})] + texts
         if any(_SETUID.match(f) for f in flags):
-            for text in texts:
-                resolved = _resolve(_word(_word_text_text(text)), cwd, variables) if False else None
             if any(text.startswith("/usr") or text.startswith("/bin") or text.startswith("/sbin")
                    for text in texts):
                 return Finding("setuid-binary", DENY,

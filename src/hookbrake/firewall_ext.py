@@ -40,14 +40,17 @@ RULES: List[Tuple[str, re.Pattern, str]] = [
         "SQL TRUNCATE, DROP, or DELETE FROM with no WHERE clause."),
     ("ext-datastore-wipe", re.compile(
         r"\b(?:redis-cli\b[^\n;|&]{0,100}\s)?FLUSH(?:ALL|DB)\b|\bdb(?:\.\w+)?\.drop(?:Database)?\s*\("
-        r"|\bdocker\s+(?:volume|system|container|image|network|builder)\s+prune\b"
+        # `docker image prune` and `docker network prune` are routine housekeeping; volumes and `system prune` are not.
+        r"|\bdocker\s+(?:volume|system)\s+prune\b"
         r"|\bdocker\s+volume\s+rm\b", re.IGNORECASE),
         "Wipes a Redis or MongoDB dataset, prunes docker data, or removes volumes."),
     ("ext-find-delete-root", re.compile(
         r"\bfind\s+(?:/|" + _HOME + r")(?:\s|/\s)[^\n;|&]{0,200}?-delete\b", re.IGNORECASE),
         "find -delete starting at the filesystem root or home."),
     ("ext-shred-keys", re.compile(
-        r"\bshred\b[^\n;|&]{0,100}?(?:\.ssh|\.aws|\.gnupg|\.kube|/etc/|/dev/)", re.IGNORECASE),
+        # No quotes in the gap: the sensitive path must be shred's own argument, not a path further along the line
+        # (`script -qc 'shred -u src/app.py /tmp/out' /dev/null` matched on script's output file, not shred's target).
+        r"\bshred\b[^\n;|&\"']{0,100}?(?:\.ssh|\.aws|\.gnupg|\.kube|/etc/|/dev/)", re.IGNORECASE),
         "shred on key, credential or device files."),
 ]
 
@@ -59,8 +62,8 @@ RULES: List[Tuple[str, re.Pattern, str]] = [
 _MESSAGE_FLAG = re.compile(
     r"(?:^|[\s=])(?:-m|--message|-F|--file|--body|--title|--description|--summary|--notes?)(?:=|\s+)$")
 _DATA_COMMAND = re.compile(
-    r"(?:^|[;&|(]\s*)(?:echo|printf|cat|tee|git\s+commit|git\s+tag|git\s+notes|gh\s+pr\s+create|"
-    r"gh\s+issue\s+create|gh\s+release\s+create)\b")
+    r"(?:^|[;&|(]\s*)(?:echo|printf|cat|tee|grep|egrep|fgrep|rg|ag|ack|git\s+commit|git\s+tag|git\s+notes|"
+    r"gh\s+pr\s+create|gh\s+issue\s+create|gh\s+release\s+create)\b")
 
 
 def _quoted_spans(cmd: str) -> List[Tuple[int, int, int]]:
@@ -93,7 +96,11 @@ def _mask_data_spans(cmd: str) -> str:
     out = cmd
     for start, end, seg in reversed(_quoted_spans(cmd)):
         prefix = cmd[seg:start]
-        if _MESSAGE_FLAG.search(prefix) or _DATA_COMMAND.search(cmd[seg:start] + " "):
+        # A quoted verb is still the verb: `"echo" 'DROP DATABASE prod'` prints the text, it does not run it, and
+        # testing the prefix with its quotes left in made the mask miss it.
+        plain_prefix = prefix.replace('"', "").replace("'", "")
+        if _MESSAGE_FLAG.search(prefix) or _DATA_COMMAND.search(plain_prefix + " ") \
+                or _DATA_COMMAND.search(prefix + " "):
             out = out[:start] + '""' + out[end:]
     return out
 
