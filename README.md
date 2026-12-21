@@ -12,7 +12,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 
-**A long failing test log arrives 26% smaller. Every run still answered correctly.**
+**A long failing test log costs 26% fewer tokens. Every run still answered correctly.**
 
 [Every run behind the numbers, and what they do not prove.](https://github.com/appu2712/hookbrake/blob/main/docs/measured-results.md)
 

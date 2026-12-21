@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.4 (21 December 2026)
+
+The front-page sentence is corrected: it now says a long failing test log costs 26% fewer tokens, because the 26% is the session-token ratio the results page reports, not the size of the log. No code or behaviour changes.
+
 ## 0.5.3 (20 December 2026)
 
 This entry and the one below it are the same version: the second was prepared on 11 December and held back while the publish pipeline was failing, so both ship in 0.5.3. Read the first two sections of each before upgrading.
