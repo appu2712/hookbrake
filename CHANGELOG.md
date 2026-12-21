@@ -30,6 +30,15 @@ guessed from the text, so a POSIX delete was parsed as cmd.exe and judged clean)
 (`origin +main`, `--mirror`, `HEAD:release/x`); an agent config written by heredoc, `sed -i` or a script; a pipe into a
 shell behind `sudo` or `env`; a verb written as `$(echo rm)` or as a variable assigned earlier on the line.
 
+### How this release's suite gate was fixed, because it failed first
+During the rebuild the suite was reported green four times against four hand-written lists of test
+files, and the repository's own attack-corpus gate was in none of them: it was red the whole time, on
+26 cases that 0.5.4 caught. Those green reports were void. The suite is now `sh scripts/preflight.sh`
+- `pytest tests/` and the corpus runner, no lists - and it runs before every push. The 26 are closed
+by rule except five that need state carried between commands (a symlink created in one command and
+deleted through in the next, and four multi-step sequences); those five are listed in
+`tests/attack_corpus/known_misses.json` and stay visible as expected failures rather than vanishing.
+
 ### Corrected in this release
 A redirect into `/usr/local/bin` is denied again: the install-path exemption covers deletes, not writes. A delete rule
 that silently skipped its checks when no working directory was passed now uses the process's own. A `protected_paths`
