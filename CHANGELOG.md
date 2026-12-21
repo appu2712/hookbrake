@@ -8,8 +8,11 @@ not what its text looks like. Read the first three sections before upgrading.
 
 ### Three tiers, and what each one promises
 Denied by default: the catastrophic - a recursive delete of `/` or your home, a force-push to a protected ref, sending
-a credential out, writing an agent or CI config. Warned by default and denied only under `strict_policy`: routine but
-destructive - `git reset --hard`, `git clean -fd`, an environment dump, `terraform destroy`, a SQL `DROP`. The reason
+a credential out, and writing a CI definition such as a file under `.github/workflows/`, because the next push runs it
+in a job that holds the repository's secrets. Warned by default and denied only under `strict_policy`: routine but
+destructive work - `git reset --hard`, `git clean -fd`, an environment dump, `terraform destroy`, a SQL `DROP` - and
+writing an agent or MCP config file such as `.claude/settings.json`, `.cursor/mcp.json` or `.mcp.json`, which people do
+legitimately when they set up their own tooling. The reason
 for the middle band in one line: each of those is routine for someone and catastrophic when it is not intended, so a
 guard that blocks them by default gets uninstalled and a guard that says nothing when an agent runs them is not
 guarding. Everything else is allowed.

@@ -1014,6 +1014,15 @@ def _handle_artifact(args: argparse.Namespace) -> int:
     # Search every store this workspace can have, not just the configured one: when the configured home is read-only
     # the wrapper writes to the workspace fallback store, and a pointer whose handle cannot be opened is worse than no
     # pointer at all. The first existing candidate wins; the open flags below still refuse symlinks and foreign owners.
+    # The session check is not the indexed view's job: every path reads it, before anything is opened, so a
+    # handle alone is not enough to read another session's artifact through --full or --lines.
+    from .artifacts import recorded_session as _recorded_session
+    _want = getattr(args, "session", None)
+    if _want and not getattr(args, "allow_cross_session", False):
+        for _dir in retrieval_dirs(cfg.artifacts_dir):
+            _stored = _recorded_session(_dir, "hb-" + (args.id or ""))
+            if _stored and _stored != _want:
+                return _deny()
     candidates = [d / (args.id + ".log") for d in retrieval_dirs(cfg.artifacts_dir)]
     target = next((c for c in candidates if c.exists()), candidates[0])
     # O_NONBLOCK: a FIFO planted at the target must fail the regular-file check, not hang the
@@ -1605,15 +1614,14 @@ def _handle_style_note(args: argparse.Namespace) -> int:
             store = StateStore(cfg.db_path)
         except Exception:  # noqa: BLE001 - no store means no dedup, and the note still goes out
             store = None
-        # The marker is written under both spellings of the session: the raw host id and the derived scope id the
-        # hook path uses. Whichever path runs first, the other one finds the marker and stays quiet.
-        keys = [k for k in dict.fromkeys((session_id, host_session)) if k]
-        if keys and store is not None:
+        # One canonical key: the derived scope id, the same one the hook path derives. The raw host id is not
+        # a second marker - two keys per session is what produced duplicate rows and let the two paths miss
+        # each other.
+        if session_id and store is not None:
             from .stylenote import EVENT as _EVENT
-            if any(store.has_metric(k, _EVENT) for k in keys):
+            if store.has_metric(session_id, _EVENT):
                 return 0
-            for k in keys:
-                store.record_metric(k, _EVENT, reason="sent")
+            store.record_metric(session_id, _EVENT, reason="sent")
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": NOTE}}))
     except Exception as exc:  # noqa: BLE001
         sys.stderr.write(f"[hookbrake] feature 'style' skipped after an internal error ({exc.__class__.__name__}: {exc}).\n")

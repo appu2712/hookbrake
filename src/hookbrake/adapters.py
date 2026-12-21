@@ -222,7 +222,10 @@ def parse_hook_event(raw_json: str, harness_hint: str = "auto") -> HookEvent:
     # P06.1: the host id alone is not an identity. The scope is the host id namespaced by the exact project identity,
     # the worktree and branch, the integration and the policy generation, and it is an opaque digest - state is keyed
     # on it, and it is safe to put in model-visible text because it spells out neither a path nor an account.
-    scope = _session_identity.derive(host_session, cwd, integration=str(harness or ""),
+    # The harness's own value, not str(Enum): str(HarnessType.CLAUDE) renders as "HarnessType.CLAUDE", which
+    # produced a different scope id from the one every other caller derives for the same session.
+    _harness_name = getattr(harness, "value", None) or str(harness or "")
+    scope = _session_identity.derive(host_session, cwd, integration=_harness_name,
                                      policy_generation=str(data.get("policy_generation") or ""))
     session_id = scope.scope_id
     session_identity = scope.source

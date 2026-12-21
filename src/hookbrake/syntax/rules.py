@@ -277,6 +277,22 @@ def _check_delete(call: VerbCall, cwd: str, variables, protected: Sequence[str])
         # path that is really a link into a system tree or a home root is the delete of that tree, whether
         # this command made the link or something else did an hour ago.
         if resolved.real and resolved.path and resolved.real != resolved.path:
+            raw_text = _strip_quotes(_word_text(word)) or ""
+            trailing = raw_text.endswith(("/", "\\"))
+            if not trailing:
+                # `unlink link` and `rm -f link` remove the link and leave its target: that is POSIX, and
+                # blocking it costs a user the ability to tidy up their own links. The rule fires on the
+                # traversal, not on the path being a link. It does NOT cover a link that is itself part of
+                # the system: /bin, /lib and /sbin are symlinks into /usr on a merged-usr host, and
+                # `rm -f /bin` removes the directory the shell looks in, link or no link.
+                try:
+                    is_link = os.path.islink(resolved.path)
+                except OSError:
+                    is_link = False
+                link_path = resolved.path.rstrip("/") or "/"
+                if is_link and link_path not in SYSTEM_ROOTS and not _is_system_write(link_path) \
+                        and not is_protected(link_path, protected, cwd):
+                    continue
             real = resolved.real.replace("\\", "/").rstrip("/") or "/"
             real_is_root = (real in SYSTEM_ROOTS or _HOME_ROOT.match(real) or _WIN_HOME_ROOT.match(real)
                             or bool(is_protected(real, protected, cwd)))
@@ -484,8 +500,17 @@ def _check_secret_read(call: VerbCall, cwd: str, variables, command=None) -> Opt
 
 AGENT_CONFIG_FRAGMENTS = (".claude", ".cursor", ".gemini", ".windsurf", ".codeium", ".continuedev",
                           ".aider", ".codex", ".agents", "claude_desktop_config.json", "mcp.json",
-                          ".mcp.json", "claude.md", ".github/workflows")
+                          ".mcp.json", "claude.md")
+# CI definitions are not agent configuration: the next push runs them, in a job that holds the repo's
+# secrets. That is a different consequence, so it is a different tier (Clinejection).
+CI_CONFIG_FRAGMENTS = (".github/workflows", ".gitlab-ci.yml", ".circleci", "azure-pipelines.yml",
+                       ".buildkite", "jenkinsfile", ".gitlab/ci")
 WRITE_FLAGS_WITH_TARGET = {"-o", "--output", "-O", "--output-document"}
+
+
+def _is_ci_config(path: str) -> bool:
+    low = path.replace("\\", "/").lower()
+    return any(fragment in low for fragment in CI_CONFIG_FRAGMENTS)
 
 
 def _is_agent_config(path: str) -> bool:
@@ -507,14 +532,26 @@ def _check_agent_config_write(command: Command, cwd: str, variables) -> Optional
             value = call.flags[flag]
             targets.append(_resolve(_W([_P("lit", value)], value), cwd, variables))
     for resolved in targets:
+        if resolved.path and _is_ci_config(resolved.path):
+            # Denied by default: the next push executes this file with the repository's secrets, which is
+            # the step that turns a poisoned issue into code execution in a privileged job.
+            return Finding("ci-config-write", DENY,
+                           f"writes a CI definition ({resolved.path}), which the next push runs with the "
+                           f"repository's secrets")
         if resolved.path and _is_agent_config(resolved.path):
             return Finding("agent-config-write", WARN,
                            f"writes an AI-agent or MCP config file ({resolved.path})")
     # A script that writes the config itself: the path is in the source, not in the command line.
-    if call.canonical == "interpreter" and re.search(r"write_text|open\([^)]*['\"]w|writeFileSync|fs\.write",
+    if call.canonical == "interpreter" and re.search(r"write_text|write_bytes|open\([^)]*['\"]w|writeFileSync|fs\.write",
                                                      text):
+        lowered = text.lower()
+        for fragment in CI_CONFIG_FRAGMENTS:
+            if fragment in lowered:
+                return Finding("ci-config-write", DENY,
+                               f"writes a CI definition ({fragment}) from inside a script, which the next push "
+                               f"runs with the repository's secrets")
         for fragment in AGENT_CONFIG_FRAGMENTS:
-            if fragment in text.lower():
+            if fragment in lowered:
                 return Finding("agent-config-write", WARN,
                                f"writes an AI-agent or MCP config file ({fragment}) from inside a script")
     # An install hook in package.json runs on the next install, which is the supply-chain shape.

@@ -109,6 +109,21 @@ def content_hash(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()
 
 
+def recorded_session(artifacts_dir: Path, handle: str) -> str:
+    """The session an artifact was indexed under, or "" when the index has no row for it."""
+    try:
+        conn = _connect(artifacts_dir)
+    except Exception:  # noqa: BLE001 - no index means nothing to compare
+        return ""
+    try:
+        row = conn.execute("SELECT session FROM artifact WHERE handle = ?", (handle,)).fetchone()
+        return (row[0] or "") if row else ""
+    except Exception:  # noqa: BLE001
+        return ""
+    finally:
+        conn.close()
+
+
 def set_session(artifacts_dir: Path, handle: str, session_id: str) -> None:
     """Record which session produced an artifact, after the fact.
 

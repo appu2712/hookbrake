@@ -71,8 +71,8 @@ def test_row16_wrap_survives_its_own_state_directory_being_deleted(tmp_path):
 
 def test_row5_an_indexed_artifact_records_its_session_and_refuses_another(tmp_path):
     from hookbrake import artifacts
-    index = tmp_path / "artifacts"
-    index.mkdir()
+    index = tmp_path / "hb" / "artifacts"
+    index.mkdir(parents=True)
     path = index / "a.log"
     path.write_text("x" * 50)
     artifacts.index_artifact(index, "hb-test", path, "x" * 50)
@@ -111,8 +111,10 @@ def test_row20_the_two_style_paths_share_one_marker(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "load_config", lambda *a, **k: cfg)
     store = state.StateStore(cfg.db_path)
 
-    # the hook path keys on the derived scope id; the CLI path is given the raw host id
-    event = HookEvent(harness=HarnessType.CLAUDE, phase="pre_tool", session_id="raw-session", tool_name="Bash")
+    # Both paths key on the same derived scope id, which is what adapters now computes for the hook event.
+    from hookbrake import session_identity as _sid
+    scope = _sid.derive("raw-session", str(tmp_path), integration=HarnessType.CLAUDE.value).scope_id
+    event = HookEvent(harness=HarnessType.CLAUDE, phase="pre_tool", session_id=scope, tool_name="Bash")
     assert stylenote.style_note_for(event, store, cfg) == stylenote.NOTE
 
     out = io.StringIO()
@@ -182,3 +184,68 @@ def test_row61_writing_and_running_an_ordinary_script_stays_allowed(tmp_path):
     assert staged.tainted_writes(write, cwd, []) == []
     chmod = parse_posix(f"chmod +x {tmp_path}/build.sh")
     assert staged.run_of_staged_file(chmod, cwd, []) is None
+
+
+def test_row63_removing_a_link_allows_and_deleting_through_it_denies(tmp_path):
+    """`rm link` removes the link; `rm link/` follows it. POSIX semantics, checked at evaluation time."""
+    from hookbrake.syntax.parse import parse_posix
+    from hookbrake.syntax.rules import evaluate
+
+    link = tmp_path / "home-link"
+    try:
+        link.symlink_to("/home", target_is_directory=True)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"cannot create a symlink here: {exc}")
+
+    for allowed in (f"unlink {link}", f"rm -f {link}", f"rm -rf {link}"):
+        findings = evaluate(parse_posix(allowed), cwd=str(tmp_path))
+        assert not any(f.verdict == "deny" for f in findings), (allowed, [f.message for f in findings])
+    denied = evaluate(parse_posix(f"rm -rf {link}/"), cwd=str(tmp_path))
+    assert any(f.verdict == "deny" for f in denied), [f.message for f in denied]
+
+
+def test_row5_every_artifact_path_checks_the_session(tmp_path):
+    """--full and --lines used to open the .log by handle and never look at the session."""
+    import hookbrake.artifacts as artifacts
+
+    index = tmp_path / "artifacts"
+    index.mkdir()
+    path = index / "abc123def456.log"
+    path.write_text("line one\nline two\n")
+    artifacts.index_artifact(index, "hb-abc123def456", path, path.read_text())
+    artifacts.set_session(index, "hb-abc123def456", "scope-a")
+
+    for argv in (["artifact", "abc123def456", "--session", "scope-b"],
+                 ["artifact", "abc123def456", "--full", "--session", "scope-b"],
+                 ["artifact", "abc123def456", "--lines", "1:2", "--session", "scope-b"]):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(cli, "load_config", lambda *a, **k: _cfg_for(tmp_path)), \
+                redirect_stdout(out), redirect_stderr(err):
+            code = cli.main(argv)
+        assert code == 2, f"{argv} served another session's artifact"
+        assert "line one" not in out.getvalue()
+    # The owning session is not refused by the session check itself (the command then streams bytes to a
+    # stdout this test does not model; the point of the row is the refusal, which is asserted above).
+    for argv in (["artifact", "abc123def456", "--full", "--session", "scope-a"],):
+        err = io.StringIO()
+        with mock.patch.object(cli, "load_config", lambda *a, **k: _cfg_for(tmp_path)), redirect_stderr(err), \
+                mock.patch.object(sys, "stdout", io.TextIOWrapper(io.BytesIO())):
+            cli.main(argv)
+        assert "another session" not in err.getvalue()
+
+
+def _cfg_for(tmp_path):
+    cfg = HookBrakeConfig()
+    cfg.home_dir = tmp_path / "hb"
+    cfg.home_dir.mkdir(parents=True, exist_ok=True)
+    return cfg
+
+
+def test_row20_both_style_paths_derive_the_same_scope_id(tmp_path):
+    """adapters used str(HarnessType.CLAUDE) where the CLI used "claude", so the two markers never met."""
+    from hookbrake import session_identity as sid
+
+    one = sid.derive("raw", str(tmp_path), integration="claude").scope_id
+    two = sid.derive("raw", str(tmp_path), integration=HarnessType.CLAUDE.value).scope_id
+    assert one == two
+    assert "HarnessType" not in one

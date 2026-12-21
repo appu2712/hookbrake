@@ -7,6 +7,7 @@ whose entire purpose is to save context.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -14,7 +15,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from hookbrake import cli, state, stylenote  # noqa: E402
+from hookbrake import cli, session_identity, state, stylenote  # noqa: E402
 from hookbrake.adapters import HarnessType, HookEvent  # noqa: E402
 from hookbrake.config import HookBrakeConfig  # noqa: E402
 
@@ -28,6 +29,10 @@ def env(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cli, "load_config", lambda *a, **k: cfg)
     store = state.StateStore(cfg.db_path)
 
+    def scope_of(host_id: str, cwd: str) -> str:
+        """The canonical marker key: the derived scope id, which both paths now use."""
+        return session_identity.derive(host_id, cwd, integration="claude").scope_id
+
     def run_cli(payload: dict) -> str:
         monkeypatch.setattr(sys, "stdin", __import__("io").StringIO(json.dumps(payload)))
         capsys.readouterr()
@@ -39,9 +44,10 @@ def env(tmp_path, monkeypatch, capsys):
 
 def test_C11_the_cli_path_marks_the_note_as_sent(env):
     cfg, store, run_cli = env
-    out = run_cli({"session_id": "s1"})
+    out = run_cli({"session_id": "s1", "cwd": os.getcwd()})
     assert stylenote.NOTE in out
-    assert store.has_metric("s1", stylenote.EVENT)
+    assert store.has_metric(session_identity.derive("s1", os.getcwd(), integration="claude").scope_id,
+                            stylenote.EVENT)
 
 
 def test_C11_a_second_cli_delivery_in_the_same_session_is_suppressed(env):
@@ -52,13 +58,15 @@ def test_C11_a_second_cli_delivery_in_the_same_session_is_suppressed(env):
 
 def test_C11_the_hook_path_and_the_cli_path_share_the_marker(env):
     cfg, store, run_cli = env
-    event = HookEvent(harness=HarnessType.CLAUDE, phase="pre_tool", session_id="s2", tool_name="Bash")
+    scope = session_identity.derive("s2", os.getcwd(), integration="claude").scope_id
+    event = HookEvent(harness=HarnessType.CLAUDE, phase="pre_tool", session_id=scope, tool_name="Bash")
     assert stylenote.style_note_for(event, store, cfg) == stylenote.NOTE
-    assert run_cli({"session_id": "s2"}) == "", "the note was delivered twice in one session"
+    assert run_cli({"session_id": "s2", "cwd": os.getcwd()}) == "", "the note was delivered twice in one session"
 
     # and the other order
-    assert stylenote.NOTE in run_cli({"session_id": "s3"})
-    event3 = HookEvent(harness=HarnessType.CLAUDE, phase="pre_tool", session_id="s3", tool_name="Bash")
+    assert stylenote.NOTE in run_cli({"session_id": "s3", "cwd": os.getcwd()})
+    scope3 = session_identity.derive("s3", os.getcwd(), integration="claude").scope_id
+    event3 = HookEvent(harness=HarnessType.CLAUDE, phase="pre_tool", session_id=scope3, tool_name="Bash")
     assert stylenote.style_note_for(event3, store, cfg) == ""
 
 
