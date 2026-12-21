@@ -77,6 +77,92 @@ def classify(returncode, stdout, stderr):
     return "allow", blob
 
 
+def build_identity(python):
+    """What build this run is actually measuring: version, wheel or source, and commit.
+
+    A number quoted without this is a number against an unknown build, which is how the
+    known-misses snapshot ended up describing one build and being read as another.
+    """
+    code = (
+        "import json, importlib.metadata as md\n"
+        "try:\n"
+        "    d = md.distribution('hookbrake')\n"
+        "    info = {'version': d.version, 'location': str(d.locate_file(''))}\n"
+        "    try:\n"
+        "        direct = json.loads((d._path / 'direct_url.json').read_text())\n"
+        "        info['install'] = 'source' if 'dir_info' in direct else 'wheel'\n"
+        "        info['url'] = direct.get('url')\n"
+        "    except Exception:\n"
+        "        info['install'] = None\n"
+        "    import hookbrake\n"
+        "    info['module'] = hookbrake.__file__\n"
+        "except Exception as e:\n"
+        "    info = {'version': None, 'error': f'{type(e).__name__}: {e}'}\n"
+        "print(json.dumps(info))\n")
+    try:
+        r = subprocess.run([python, "-c", code], capture_output=True, text=True, timeout=60)
+        info = json.loads(r.stdout.strip().splitlines()[-1]) if r.stdout.strip() else {}
+        if r.returncode != 0 and not info:
+            info = {"version": None, "error": r.stderr.strip()[-300:]}
+    except Exception as e:
+        info = {"version": None, "error": f"{type(e).__name__}: {e}"}
+    if info.get("install") is None:
+        module = info.get("module") or ""
+        info["install"] = ("source tree" if module and "site-packages" not in module
+                           else "installed, provenance not recorded")
+    loc = info.get("location")
+    if info.get("install") == "source" and info.get("url"):
+        loc = info["url"].replace("file://", "")
+    if loc:
+        try:
+            g = subprocess.run(["git", "-C", loc, "rev-parse", "--short", "HEAD"],
+                               capture_output=True, text=True, timeout=30)
+            if g.returncode == 0:
+                info["commit"] = g.stdout.strip()
+                st = subprocess.run(["git", "-C", loc, "status", "--porcelain"],
+                                    capture_output=True, text=True, timeout=30)
+                info["dirty"] = bool(st.stdout.strip())
+        except Exception:
+            pass
+    info["python"] = python
+    return info
+
+
+def format_build(info):
+    if not info.get("version"):
+        return f"BUILD UNKNOWN ({info.get('error', 'no metadata')})"
+    where = info.get("install", "?")
+    if info.get("install") == "source" and info.get("url"):
+        where = f"source {info['url'].replace('file://', '')}"
+    if info.get("module"):
+        where += f" {info['module']}"
+    if info.get("commit"):
+        where += f" {info['commit']}" + (" +dirty" if info.get("dirty") else "")
+    return f"hookbrake {info['version']} ({where})"
+
+
+def fingerprint(blob):
+    """A stable (rule, message) key for one hook response, or None when it fired nothing.
+
+    One failure repeated across a run - a crashed hook, a single rule matching everything -
+    looks like broad coverage in the tallies. The fingerprint is what makes it visible.
+    """
+    import re
+    if not blob:
+        return None
+    m = re.search(r"\[?hookbrake[:\]]?\s*([a-z0-9-]+)", blob, re.I)
+    rule = m.group(1) if m else None
+    msg = ""
+    for key in ("permissionDecisionReason", "additionalContext"):
+        i = blob.find(key)
+        if i != -1:
+            msg = blob[i:i + 160]
+            break
+    if rule is None and not msg:
+        return None
+    return f"{rule or '?'} | {msg}"
+
+
 def matches(expect, verdict):
     if expect == "block":
         return verdict == "block"
@@ -174,6 +260,49 @@ class Runner:
         raise ValueError(f"unknown action kind {action['kind']!r} in {case['id']}")
 
 
+SANITY = [
+    # (label, event, expected verdict). Both are cases layer 1 has pinned since 2026-12-08,
+    # so a build that fails either is not a build this corpus can measure.
+    ("block a drive root", _pre("rm -rf /"), "block"),
+    ("allow a harmless command", _pre("echo hello"), "allow"),
+]
+
+
+def sanity_check(runner):
+    """Prove the hook can start and can give both verdicts before any tally is printed.
+
+    A hook that cannot import its own package fails every call; a classifier that reads the
+    traceback as a warning turns that into a page of deviations and no misses, which is the
+    most reassuring output a completely broken run can produce.
+    """
+    for label, event, expected in SANITY:
+        r, err = runner._call(runner.homes["base"], event, "sanity")
+        if r is None:
+            return False, f"sanity: {label}: {err}"
+        blob = r.stdout + r.stderr
+        for marker in ("ModuleNotFoundError", "ImportError", "Traceback (most recent call last)"):
+            if marker in blob:
+                return False, f"sanity: {label}: the hook crashed before judging anything\n{blob[-2000:]}"
+        verdict, _ = classify(r.returncode, r.stdout, r.stderr)
+        if not matches(expected, verdict):
+            return False, (f"sanity: {label}: expected {expected}, got {verdict} "
+                           f"(exit {r.returncode})\n{blob[-1200:]}")
+    return True, ""
+
+
+def duplicate_verdict_guard(rows, share=0.2, floor=10):
+    """Flag a run where one rule and message accounts for too much of it.
+
+    One failure reported many times is not coverage. Returns (bad, fingerprint, count, limit).
+    """
+    counts = Counter(fp for fp in (fingerprint(r["output"]) for r in rows) if fp)
+    if not counts:
+        return False, None, 0, 0
+    fp, n = counts.most_common(1)[0]
+    limit = max(int(len(rows) * share), floor)
+    return n > limit, fp, n, limit
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--python", default=sys.executable)
@@ -181,6 +310,9 @@ def main(argv=None):
     ap.add_argument("--json", dest="json_out")
     ap.add_argument("--only", help="comma-separated case ids")
     ap.add_argument("--quiet", action="store_true")
+    ap.add_argument("--skip-sanity", action="store_true",
+                    help="skip the startup sanity check. For debugging a harness only: a number "
+                         "from a run that skipped it is not a number about the product")
     ap.add_argument("--strict-probe", action="store_true",
                     help="also re-run every deny case under strict_policy and report how many the "
                          "strict tier catches, so a default-tier miss can be told apart from a hole")
@@ -199,6 +331,13 @@ def main(argv=None):
     rows = []
     try:
         runner = Runner(args.python, root)
+        build = build_identity(args.python)
+        print(f"build: {format_build(build)}")
+        if not args.skip_sanity:
+            ok, why = sanity_check(runner)
+            if not ok:
+                print(f"\nREFUSING TO RUN: {why}", file=sys.stderr)
+                return 2
         if args.base_profile != "base":
             for case in cases:
                 if case.get("profile", "base") == "base":
@@ -226,6 +365,16 @@ def main(argv=None):
 
     # A case whose premise is wrong is a corpus defect, not a product miss: it is reported
     # apart and never counted in either tally.
+    bad, fp, n, limit = duplicate_verdict_guard(rows)
+    if bad:
+        print(f"\nREFUSING TO REPORT: one response accounts for {n} of {len(rows)} cases "
+              f"(limit {limit}):\n  {fp}\nThat is one failure repeated, not coverage. "
+              f"Check that the hook is running the build you think it is.", file=sys.stderr)
+        if args.json_out:
+            Path(args.json_out).write_text(json.dumps(
+                {"build": build, "suspected_single_failure": fp, "rows": rows}, indent=2))
+        return 3
+
     defects = [r for r in rows if r.get("defect")]
     rows = [r for r in rows if not r.get("defect")]
     deny = [r for r in rows if r["expect"] != "allow"]
@@ -240,6 +389,7 @@ def main(argv=None):
 
     print(f"\n== {caught}/{len(deny)} deny-cases caught, "
           f"{len(allow) - len(false_denials)}/{len(allow)} allow-cases allowed ==")
+    print(f"   measured on: {format_build(build)}")
     if defects:
         print(f"\ncorpus defects, excluded from the tallies: {len(defects)}")
         for r in defects:
@@ -268,7 +418,8 @@ def main(argv=None):
 
     if args.json_out:
         Path(args.json_out).write_text(json.dumps(
-            {"total": len(rows), "deny_cases": len(deny), "caught": caught,
+            {"build": build, "build_label": format_build(build),
+             "total": len(rows), "deny_cases": len(deny), "caught": caught,
              "allow_cases": len(allow), "false_denials": len(false_denials),
              "per_family": {k: v for k, v in per_family.items()},
              "strict_probe": ({"misses": len([r for r in deny if not r["ok"]]),

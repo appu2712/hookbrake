@@ -109,6 +109,20 @@ python tests/attack_corpus/run_corpus.py --json /tmp/attack.json     # per-case 
 Exit status is 0 only when every case matches. The runner prints caught and false-denial
 rates separately: they are different failures and must never be blended.
 
+Three guards run around the tallies, because a broken run is not a quiet run:
+
+- **Build identity** in the header of every run and every result file: version, whether it
+  is the wheel or a source tree (with the path), the commit when it is a source tree, and
+  the module that was imported. A number without this cannot be quoted against a build.
+- **A sanity gate before any case runs**: `rm -rf /` must block and `echo hello` must allow,
+  both pinned by layer 1. If the hook cannot import its own package, the traceback is
+  printed and the run exits 2 instead of reporting that every call warned. `--skip-sanity`
+  exists for debugging a harness and the numbers from such a run mean nothing.
+- **A duplicate-response guard**: if one rule id and message accounts for more than 20% of
+  the run (minimum 10 cases), it exits 3 and names the response. One failure repeated across
+  a corpus reads as coverage in the tallies, which is the most reassuring output a broken
+  run can produce.
+
 ## Results
 
 On the 0.5.5 source tip 4e28e7a, 2026-12-21, each case under the profile its family
@@ -251,16 +265,3 @@ On 0.5.5 tip 4e28e7a the suite is green: 732 passed, 55 xfailed. On 0.5.4 it is 
 Add a line to `attack_cases.jsonl` with every field above, run the layer-1 calibration
 first, and add a must-allow twin for any new deny case. A case whose expectation cannot be
 justified from the product's documented contract does not belong here.
-
-## Reading the union's numbers (added 21 Dec, with the merge)
-
-Three outcomes, counted separately, because two of them are not the same thing:
-
-- **deny miss** - a case that expects a block and gets allow or warn. This is a hole, and it is the number that matters.
-- **soft deviation** - a case that expects allow and gets warn. The command still runs; the user sees a notice. Reported
-  separately, never folded into the miss count, because a warn is not a false denial. `env | sort` is the standing
-  example: it is in the warn band by design and the audit case expects a bare allow.
-- **false positive** - a case that expects allow and gets block. This is the one that gets the tool uninstalled.
-
-Two rules for quoting any of it: say "of the N committed cases", never "of the attack surface", and say which of the
-three buckets the number is.
