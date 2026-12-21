@@ -26,4 +26,15 @@ def test_package_version_matches_pyproject():
 
 
 def test_version_is_release_shaped():
-    assert re.fullmatch(r"\d+\.\d+\.\d+", hookbrake.__version__), hookbrake.__version__
+    """A release version is X.Y.Z, and a development build is X.Y.Z.devN - nothing else.
+
+    The suffix rule is the point: an invented suffix (a "-rc1" someone typed, a "+local" a build tool added, a
+    hand-edited post-release) is what this catches, because the version a wheel reports is what a user quotes when they
+    report a bug. A ".devN" marker is not invented - it is how a tree says it is not the published build, which is
+    exactly what main needs to say between a release and the next one. Anything past that has to be added here on
+    purpose. The test above still pins pyproject and __version__ together, which is the drift this file was written for.
+    """
+    assert re.fullmatch(r"\d+\.\d+\.\d+(\.dev\d+)?", hookbrake.__version__), hookbrake.__version__
+
+    # And the marker is not a way to smuggle a published number past the rule: a dev build must be one.
+    assert ".dev" not in hookbrake.__version__ or re.fullmatch(r"\d+\.\d+\.\d+\.dev\d+", hookbrake.__version__)
