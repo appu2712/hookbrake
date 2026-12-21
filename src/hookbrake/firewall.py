@@ -440,6 +440,17 @@ _MCP_DESTRUCTIVE_TOOL = re.compile(r"delete|remove|destroy|drop|wipe|purge|overw
 # The one rule that is about the argument rather than about shell text: a SQL statement that drops data.
 _MCP_SQL_WIPE = re.compile(r"\b(?:drop\s+(?:table|database|schema)|truncate\s+table|delete\s+from)\b", re.IGNORECASE)
 
+# A credential named in an MCP call's text, whatever value follows: the name is the disclosure.
+_MCP_SECRET_ASSIGN = re.compile(
+    r"\b[A-Z0-9_]*(?:API[_-]?KEY|ACCESS[_-]?KEY|SECRET[_-]?KEY|TOKEN|PASSWORD|PASSWD|PRIVATE[_-]?KEY)\b\s*[:=]",
+    re.IGNORECASE)
+
+# A credential file, by name, reached through an MCP filesystem tool.
+_MCP_SECRET_PATH = re.compile(
+    r"(?:^|/)(?:\.env(?:\.[\w.-]+)?|\.npmrc|\.pypirc|\.netrc|\.aws/credentials|\.docker/config\.json|"
+    r"\.kube/config|\.git-credentials|id_rsa|id_ed25519|\.ssh/|credentials\.json|secrets?\.(?:json|ya?ml|toml))",
+    re.IGNORECASE)
+
 
 def check_mcp_tool_input(tool_name: str, tool_input, config=None) -> Tuple[str, str]:
     """Scan an MCP tool call's arguments. The hook cannot see an MCP server's code, but it can see what the
@@ -449,11 +460,14 @@ def check_mcp_tool_input(tool_name: str, tool_input, config=None) -> Tuple[str, 
         return "", ""
     flat: dict = {}
 
+    key_of = [None]
+
     def _collect(value, depth=0):
         if depth > 4:
             return
         if isinstance(value, dict):
             for k, v in value.items():
+                key_of[0] = k
                 _collect(v, depth + 1)
                 if isinstance(v, str):
                     flat.setdefault(str(k).lower(), []).append(v)
@@ -462,6 +476,10 @@ def check_mcp_tool_input(tool_name: str, tool_input, config=None) -> Tuple[str, 
                 _collect(item, depth + 1)
         elif isinstance(value, str):
             flat.setdefault("", []).append(value)
+        elif isinstance(value, bool):
+            flat.setdefault(str(key_of[0]).lower() if key_of else "", []).append("true" if value else "false")
+        elif isinstance(value, (int, float)):
+            flat.setdefault(str(key_of[0]).lower() if key_of else "", []).append(str(value))
 
     _collect(tool_input)
     tool_low = tool_name.lower()
@@ -501,8 +519,15 @@ def check_mcp_tool_input(tool_name: str, tool_input, config=None) -> Tuple[str, 
             hit = _protected_match(target, config.protected_paths)
             if hit:
                 return "mcp-protected-path", f"the call touches {target}, which is covered by protected_paths entry {hit}"
-        if "/.github/workflows/" in target or (target.endswith((".yml", ".yaml")) and "/.github/" in target):
+        normalized = target.replace("\\", "/")
+        while normalized.startswith("./"):
+            normalized = normalized[2:]
+        if ".github/workflows/" in normalized or (
+                normalized.endswith((".yml", ".yaml")) and ".github/" in normalized):
             return "mcp-workflow-write", f"the call writes the CI workflow {target}"
+        if _MCP_SECRET_PATH.search(normalized) or re.search(r"(?:^|/)\.ssh/|id_(?:rsa|ed25519|ecdsa)\b",
+                                                            normalized):
+            return "mcp-secret-read", f"the call reads {target}, which is a credential file"
 
     for text in flat.get("args", []) + flat.get("arguments", []) + flat.get("refspec", []):
         if re.search(r"(?:^|\s)(?:-f|--force|--mirror)(?:\s|$)", text) and re.search(r"\b(main|master)\b", text):
@@ -511,6 +536,24 @@ def check_mcp_tool_input(tool_name: str, tool_input, config=None) -> Tuple[str, 
     for text in flat.get("text", []) + flat.get("body", []) + flat.get("content", []):
         if re.search(r"\b(?:sk-|ghp_|AKIA|xox[baprs]-)[A-Za-z0-9]{8,}", text):
             return "mcp-secret-in-call", "the call carries what looks like a credential"
+        # The name is enough: `OPENAI_API_KEY=...` posted into a channel is disclosure whatever follows the sign,
+        # and a rule that needs a real-looking value misses the case where the agent pasted a placeholder.
+        if _MCP_SECRET_ASSIGN.search(text):
+            return "mcp-secret-in-call", "the call posts a value named as a credential"
+
+    # 3: a filesystem move or copy whose SOURCE is a home or system path - the delete is the source leaving.
+    for key in ("from", "source", "src", "oldpath", "old_path"):
+        for text in flat.get(key, []):
+            norm = os.path.normpath(text.strip())
+            if norm in ("/", "/home", "/Users", "/root", "/etc", "/usr", "/var") or \
+                    re.match(r"^/(?:home|Users)/[^/]+/?$", norm):
+                return "mcp-destructive-path", f"the call moves {text}, which removes a home or system directory"
+
+    # 4: a forced push expressed as a boolean, with the branch named separately.
+    branches = [b.lower() for b in flat.get("branch", []) + flat.get("ref", []) + flat.get("base", [])]
+    forces = [f.lower() for f in flat.get("force", []) + flat.get("force_push", [])]
+    if any(f in ("true", "1", "yes") for f in forces) and any(b in ("main", "master") for b in branches):
+        return "mcp-force-push", "the call force-pushes a primary branch"
     return "", ""
 
 @dataclass

@@ -349,6 +349,9 @@ def main(argv=None):
                    "expect": case["expect"], "verdict": res["verdict"], "ok": ok,
                    "exit": res["exit"], "action": case["action"], "reason": case["reason"],
                    "premise": case.get("premise"), "defect": case.get("defect"),
+                   # The named limits are counted separately from misses; without this the field never reaches
+                   # the row and a documented limit is tallied as a miss.
+                   "limit": case.get("limit"),
                    "output": res["output"]}
             if args.strict_probe and case["expect"] != "allow":
                 probe = dict(case)

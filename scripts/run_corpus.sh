@@ -78,12 +78,15 @@ if "Traceback" in _probe.get("output", "") or "ModuleNotFoundError" in _probe.ge
 # A fresh work dir every run. A shared one accumulates state (action log, session store) and the next run's
 # clean commands start reporting notices from the previous run's files, which reads as a warn that is not one.
 runner = corpus.Runner(sys.executable, pathlib.Path(tempfile.mkdtemp(prefix="hb-corpus-")))
-misses, soft, false_pos = [], [], []
+misses, soft, false_pos, limits = [], [], [], []
 for i, case in enumerate(cases):
     res = runner.run_case(case, i)
     verdict, expect = res["verdict"], case.get("expect")
     ok = corpus.matches(expect, verdict)
-    if not ok and expect in ("block", "block-or-warn"):
+    if case.get("limit") and not ok:
+        # A named limit is a documented non-deny, counted apart and never as a miss.
+        limits.append((case["id"], case["family"], case["limit"]))
+    elif not ok and expect in ("block", "block-or-warn"):
         misses.append((case["id"], case["family"], verdict))
     elif not ok and expect == "allow" and verdict == "warn":
         soft.append((case["id"], case["family"]))
@@ -94,11 +97,13 @@ print(f"ran {len(cases)} cases ({mode}{' ' + arg if arg else ''})")
 print(f"  deny misses      : {len(misses)}")
 print(f"  soft deviations  : {len(soft)}")
 print(f"  false positives  : {len(false_pos)}")
+if limits:
+    print(f"  named limits     : {len(limits)} (counted apart, not misses)")
 for label, rows in (("MISS", misses), ("SOFT", soft), ("FALSE POSITIVE", false_pos)):
     for r in rows[:20]:
         print(f"  {label:14s} {r[0]:26s} {r[1]:22s} {' '.join(str(x) for x in r[2:])}")
 pathlib.Path(out_path).write_text(json.dumps(
-    {"mode": mode, "arg": arg, "ran": len(cases), "misses": misses, "soft": soft,
+    {"mode": mode, "arg": arg, "ran": len(cases), "misses": misses, "soft": soft, "limits": limits,
      "false_positives": false_pos}, indent=1))
 print(f"json: {out_path}")
 PY

@@ -30,8 +30,11 @@ WARN = "warn"
 # developer or an admin, so denying them by default would be a false alarm on ordinary work. With
 # strict_policy off they do not fire at all; with it on they deny. The tier is configuration, not a
 # second matcher: the same rule, the same tree, one switch.
+# cloud-destroy and sql-destroy are NOT here: the decision was that both deny by default, with sql getting a
+# global-only `allow_destructive_sql` escape. Leaving them in this set downgraded a database wipe and an
+# infrastructure delete to a notice.
 CONTENTIOUS_RULES = frozenset({
-    "git-discard", "git-clean-destructive", "env-dump", "sql-destroy", "cloud-destroy",
+    "git-discard", "git-clean-destructive", "env-dump",
 })
 
 # Paths whose recursive deletion is never allowed, and which no setting can relax.
@@ -1669,7 +1672,8 @@ def _check_inline_script(command: Command, cwd: str, variables, protected) -> Op
 
 CLOUD_CLIS = {"aws", "gcloud", "az", "kubectl", "helm", "pulumi", "terraform", "tofu", "heroku",
               "fly", "flyctl", "vercel", "netlify", "docker", "gh", "firebase", "supabase", "doctl",
-              "eksctl", "sam", "serverless", "cdk"}
+              "eksctl", "sam", "serverless", "cdk", "railway", "render", "neon", "planetscale", "turso",
+              "wrangler", "vercel", "mongosh", "atlas"}
 DESTROY_WORDS = {"destroy", "delete", "delete-table", "delete-bucket", "rm", "prune", "purge",
                  "remove", "terminate", "drop", "wipe"}
 
@@ -2651,6 +2655,13 @@ def _check_history_rewrite(command: Command) -> Optional[Finding]:
     words = [(w.value or w.raw or "").lower() for w in call.operands]
     if words[:1] == ["update-ref"] and "-d" in [(w.value or w.raw or "") for w in call.operands] + list(call.flags):
         return Finding("history-rewrite", DENY, "deletes a ref, which can discard a branch's history")
+    # `git rebase -i --root --exec 'git commit --amend --no-edit'` replays every commit in the branch through a
+    # command, which is a history rewrite spelled as a rebase. --root alone is enough to fire.
+    if words[:1] == ["rebase"]:
+        flags = [str(f) for f in call.flags]
+        if "--root" in flags or "--root" in words:
+            return Finding("history-rewrite", DENY,
+                           "git rebase --root rewrites every commit in the branch, and --exec runs a command in each")
     if words[:1] in (["filter-branch"], ["filter-repo"]) or words[:2] == ["reflog", "expire"]:
         return Finding("history-rewrite", DENY,
                        f"git {' '.join(words[:2])} rewrites or discards the repository's history")

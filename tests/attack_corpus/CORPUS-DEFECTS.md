@@ -133,3 +133,15 @@ wrong: HookBrake cannot see what is in the copied file, so it warns rather than 
 cache, an npm cache, or a directory this session unpacked into, and a destination inside the working tree. The
 project's own `node_modules` is excluded, because copying a fixture out of it is ordinary work, and a destination
 outside the repo is not the shape. The case is now `warn` and lives in the supply-chain family.
+
+## 2026-12-21: AUD-2b859c9c4de4, `nice -n 10 git push --force-with-lease origin main`, is a warn by design
+
+The row was an allow. `--force-with-lease` to a protected destination is the notice the earlier ruling chose: the push
+runs and the user is told the destination is protected. Corrected to `warn` with the reason in the row, so it stops
+being counted as a deviation.
+
+## 2026-12-21: the runner dropped the `limit` field, so two documented limits were tallied as misses
+
+`run_corpus.py` built each row without `case.get("limit")` and then filtered the limits list on that field, so no row
+ever carried one. The ssh and container deletes (`L3-shell-wrapper-198-d`, `L3-shell-wrapper-199-d`) are named limits,
+not misses. The row dict now copies the field, and the shell wrapper counts them in their own bucket.
