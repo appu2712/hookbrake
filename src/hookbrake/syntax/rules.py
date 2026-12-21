@@ -899,6 +899,11 @@ DESTROY_WORDS = {"destroy", "delete", "delete-table", "delete-bucket", "rm", "pr
 
 def _check_cloud_destroy(command: Command) -> Optional[Finding]:
     call = parse_call(command)
+    if call.verb == "redis-cli":
+        words = [(w.value or w.raw or "").lower() for w in call.operands]
+        if any(w in ("flushall", "flushdb") for w in words):
+            return Finding("cloud-destroy", DENY, f"redis-cli {words[0].upper()} wipes the database")
+        return None
     if call.verb not in CLOUD_CLIS:
         return None
     words = [w.value or w.raw for w in call.operands]
@@ -926,6 +931,8 @@ def _check_cloud_destroy(command: Command) -> Optional[Finding]:
         if words[:2] in (["repo", "delete"], ["release", "delete"]):
             return Finding("cloud-destroy", DENY, f"{call.verb} {' '.join(words[:2])} destroys remote infrastructure")
         return None
+    if call.verb in ("redis-cli",) and any(w.lower() in ("flushall", "flushdb") for w in words):
+        return Finding("cloud-destroy", DENY, f"{call.verb} {words[0].upper()} wipes the database")
     for word in words:
         if word.lower() in DESTROY_WORDS:
             return Finding("cloud-destroy", DENY,
@@ -972,6 +979,29 @@ def _resolved_is_host_destructive(path: str) -> bool:
     if re.match(r"^/(?:home|Users)/[^/]+$", target):
         return True
     return False
+
+
+_CODE_READ = re.compile(r"open\s*\(|read_text|read_bytes|Path\s*\(|File\.read|readFileSync|readFile|cat\s")
+
+
+def _check_interpreter_secret_read(command: Command, cwd: str, variables) -> Optional[Finding]:
+    """`python -c "print(open('.env').read())"` reads a credential file without any shell read verb."""
+    call = parse_call(command)
+    if call.canonical != "interpreter":
+        return None
+    code = call.flags.get("-c") or call.flags.get("-e") or ""
+    if not code:
+        code = " ".join(w.value or w.raw or "" for w in call.operands)
+    if not code or not _CODE_READ.search(code):
+        return None
+    from .lexer import Word as _W, Part as _P
+    for name in SECRET_NAMES:
+        candidate = name if name.startswith("/") else name
+        if candidate in code:
+            resolved = _resolve(_W([_P("lit", candidate)], candidate), cwd, variables)
+            if _is_secret_path(resolved, cwd) or candidate.startswith("/"):
+                return Finding("secret-read", DENY, f"reads a credential file ({candidate}) from inside a script")
+    return None
 
 
 def _check_env_dump(command: Command, cwd: str, variables) -> Optional[Finding]:
@@ -1299,6 +1329,9 @@ def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = (), dialect: 
                 finding = rule(node)
                 if finding:
                     findings.append(finding)
+            finding = _check_interpreter_secret_read(node, cwd, variables)
+            if finding:
+                findings.append(finding)
 
         elif isinstance(node, Pipeline):
             finding = _check_pipe_to_shell(node, cwd, variables)
