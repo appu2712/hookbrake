@@ -740,6 +740,8 @@ def _package_result(cmd: str, config: HookBrakeConfig):
         return None
 
 
+_VERDICT_RANK = {"allow": 0, "warn": 1, "ask": 2, "deny": 3}
+
 _PS_MARKERS = ("get-", "set-", "remove-", "invoke-", "new-", "out-file", "$env:", "-item",
                "-path", "-recurse", "-force", "iex ", "iwr ", "irm ", "ri ", "gc ", "sls ")
 
@@ -813,22 +815,45 @@ def _parse_gate(event: HookEvent, config: HookBrakeConfig):
             f"in ~/.hookbrake/config.toml (default 32768, ceiling 131072).",
             "command-too-long",
         )
+    # Which dialect is this? The host may say (a PowerShell CommandLine field), and the text may hint. A hint
+    # is a guess, and a guess that resolves toward the permissive reading is how `bash -c "rm -rf /"` was judged
+    # clean: the POSIX delete was read as a cmd.exe word. So every dialect the command could be is read, every
+    # reading is judged, and the strictest verdict wins.
+    hints = []
+    if _looks_cmd(raw):
+        hints.append("cmd")
+    if _looks_powershell(raw):
+        hints.append("powershell")
     if _is_powershell_event(event, config):
-        dialect = "powershell"
-    elif _looks_cmd(raw):
-        dialect = "cmd"
+        primary = "powershell"
+    elif hints:
+        primary = hints[0]
     else:
-        dialect = "posix"
-    parse = {"powershell": parse_powershell, "cmd": parse_cmd}.get(dialect, parse_posix)
-    try:
-        tree = parse(raw)
-    except ParseError as exc:
+        primary = "posix"
+    # One dialect, read plainly: a POSIX command is not re-read as cmd.exe, which is how ordinary work got
+    # refused when every reading was judged. The readings are combined only when the text carries markers of
+    # more than one dialect - the case where the guess could genuinely go the wrong way - and then the
+    # strictest verdict wins.
+    dialects = [primary] + [d for d in ("cmd", "powershell", "posix") if d != primary and d in hints] \
+        if len(hints) > 1 or (primary != "posix" and "posix" not in hints) else [primary]
+    parsed = []
+    first_error = None
+    for name in dialects:
+        parser = {"powershell": parse_powershell, "cmd": parse_cmd}.get(name, parse_posix)
+        try:
+            tree = parser(raw)
+        except ParseError as exc:
+            first_error = first_error or exc
+            continue
+        parsed.append((name, tree))
+    if not parsed:
         return FirewallResult(False, "deny",
                               f"HookBrake: the command could not be read as a shell command "
-                              f"({exc.message} at character {exc.position}), so it was not run. "
+                              f"({first_error.message} at character {first_error.position}), so it was not run. "
                               f"Rewrite it in a form the parser can read. "
                               f"[hookbrake:parse-error]",
                               "parse-error")
+    dialect, tree = parsed[0]
 
     if tree is None:
         return FirewallResult(True, "allow", "", "empty-command")
@@ -855,7 +880,13 @@ def _parse_gate(event: HookEvent, config: HookBrakeConfig):
         # outer command is not the command.
         return FirewallResult(True, "allow", "", "encoded-payload-clean")
 
-    finding = _worst_finding(_evaluate_tree(tree, cwd, protected, dialect))
+    finding = None
+    for name, candidate_tree in parsed:
+        candidate = _worst_finding(_evaluate_tree(candidate_tree, cwd, protected, name))
+        if candidate is None:
+            continue
+        if finding is None or _VERDICT_RANK.get(candidate.verdict, 0) > _VERDICT_RANK.get(finding.verdict, 0):
+            finding = candidate
     if finding is not None and finding.verdict == "deny":
         return FirewallResult(False, "deny",
                               f"HookBrake: {finding.message}. "

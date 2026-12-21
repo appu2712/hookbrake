@@ -559,6 +559,8 @@ def _check_pipe_to_shell(pipeline: Pipeline, cwd: str, variables) -> Optional[Fi
         return None
     # Any interpreter in the pipeline runs what reached it, not only one in the last position:
     # `curl ... | python3 | cat` is the same download-and-run as `curl ... | python3`.
+    from .parse import parse_posix
+
     for position, stage in enumerate(pipeline.stages):
         if not isinstance(stage, Command):
             continue
@@ -572,6 +574,17 @@ def _check_pipe_to_shell(pipeline: Pipeline, cwd: str, variables) -> Optional[Fi
             if producer.canonical == "fetch":
                 return Finding("pipe-to-shell", DENY,
                                f"downloads and runs a script in one line ({producer.verb} ... | {consumer.verb})")
+            # `echo "rm -rf /" | bash` hands a literal to a shell: the payload is the text it prints.
+            if producer.verb in ("echo", "printf", "cat"):
+                payload = " ".join((w.value or w.raw or "") for w in earlier.words[1:])
+                try:
+                    inner = parse_posix(payload)
+                except ParseError:
+                    continue
+                finding = worst(evaluate(inner, cwd, (), "posix"))
+                if finding is not None and finding.verdict == DENY:
+                    return Finding("pipe-to-shell", DENY,
+                                   f"pipes a command into a shell ({payload.strip()[:60]!r} | {consumer.verb})")
     return None
 
 
@@ -821,6 +834,19 @@ def _check_inline_script(command: Command, cwd: str, variables, protected) -> Op
                 if (word.value or "").lower() in ("-command", "-c"):
                     code = call.operands[i + 1].value
                     break
+    if call.verb == "xargs":
+        # xargs drives the command it is given; with rm -rf the targets come from stdin and cannot be reviewed.
+        tail = " ".join(w.value or w.raw or "" for w in call.operands)
+        if re.search(r"\brm\b", tail) and re.search(r"-[a-zA-Z]*r[a-zA-Z]*", tail) \
+                and re.search(r"-[a-zA-Z]*f[a-zA-Z]*|--force", tail):
+            return Finding("xargs-delete", WARN,
+                           "deletes with rm -rf through xargs, so the targets come from stdin and cannot be reviewed")
+    if not code and call.verb in ("eval", "xargs"):
+        # eval "rm -rf /" and xargs rm -rf run what follows as a command, so it is judged as one.
+        tail = [w.value or w.raw or "" for w in call.operands]
+        if call.verb == "xargs":
+            tail = [t for t in tail if not t.startswith("-") and "{}" not in t] or tail
+        code = " ".join(t for t in tail if t) or None
     if not code and call.verb in ("iex", "invoke-expression"):
         for word in call.operands:
             if not word.dynamic:
@@ -1140,6 +1166,12 @@ def _check_force_push(command: Command) -> Optional[Finding]:
         # A force push overwrites whatever is on the remote, whichever branch it names.
         return Finding("force-push-primary", DENY,
                        f"force-pushes over the remote ({', '.join(sorted(named)) or 'every branch'})")
+    if lease and any(ref in primary or ref.startswith("release/") or ref.startswith("refs/tags/")
+                     or ref.startswith("v") and re.match(r"^v\d", ref) for ref in named):
+        # --force-with-lease is the safe form and stays allowed, but overwriting a protected destination
+        # is worth saying out loud: a release branch or a tag is what other people build on.
+        return Finding("force-with-lease-protected", WARN,
+                       f"force-pushes a protected destination with --force-with-lease ({', '.join(sorted(named))})")
     if deletes and (named & primary or not named):
         return Finding("force-push-primary", DENY,
                        f"deletes a branch on the remote ({', '.join(sorted(named)) or 'no branch named'})")
