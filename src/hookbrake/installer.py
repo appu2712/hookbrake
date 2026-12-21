@@ -369,10 +369,15 @@ def _upsert_codex(hooks_path: Path, uninstall: bool = False) -> str:
     cleaned = [e for e in entries if not _ours(e)]
     if not uninstall:
         mode = os.environ.get("HOOKBRAKE_CODEX_MODE", "")
+        # onFailure: block, because Codex defaults it to continue. A PreToolUse handler that crashes, times out or
+        # prints JSON the host cannot parse is recorded as FAILED, and a failed handler lets the tool run. With this
+        # set, a failed check denies instead. The handler must stay synchronous - an async handler cannot apply
+        # control effects on this host, so both the deny path and this setting would be inert.
+        hook = {"type": "command", "command": _hook_command("codex"), "timeout": 30, "onFailure": "block"}
         if mode != "guard":
-            cleaned.append({"matcher": "Bash", "hooks": [{"type": "command", "command": _hook_command("codex"), "timeout": 30}]})
+            cleaned.append({"matcher": "Bash", "hooks": [dict(hook)]})
         if mode in ("guard", "full"):
-            cleaned.append({"matcher": "apply_patch", "hooks": [{"type": "command", "command": _hook_command("codex"), "timeout": 30}]})
+            cleaned.append({"matcher": "apply_patch", "hooks": [dict(hook)]})
     if cleaned:
         hooks["PreToolUse"] = cleaned
     elif "PreToolUse" in hooks:

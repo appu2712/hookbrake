@@ -1,0 +1,175 @@
+"""One gate row per host: the exact bytes we emit, the exit status, and whether that host reads it as a block.
+
+Why this file exists. A guard can report a block and permit the command. The audit reads only what we emit, so the
+question "does this host block on this output" has to be answered here, against each vendor's own rule, not against
+our adapter's intent.
+
+The readers below are written from the published contracts, not from our code:
+
+  Claude Code  PreToolUse - exit 2 with a reason on stderr blocks; or exit 0 with
+               hookSpecificOutput.permissionDecision "deny" + permissionDecisionReason.
+  Codex CLI    PreToolUse - exit 2 WITH a reason on stderr blocks (exit 2 with an empty stderr is recorded as a
+               failure and does NOT block); or exit 0 with hookSpecificOutput.permissionDecision "deny" +
+               permissionDecisionReason. Source: learn.chatgpt.com/docs/hooks, PreToolUse; and
+               codex-rs/hooks/src/events/pre_tool_use.rs, whose test permission_decision_deny_blocks_processing
+               feeds exactly our payload and asserts the call is blocked.
+  Gemini CLI   PreToolUse - a JSON decision on stdout: {"decision": "deny", "reason": ...}.
+  Cursor       PreToolUse - a JSON permission on stdout: {"permission": "deny", "user_message": ...}.
+  Antigravity  PreToolUse - a JSON decision on stdout: {"decision": "deny", "reason": ...}.
+  generic      The Claude-shaped JSON decision, and exit 2 as the fallback.
+
+Codex's own failure rule matters as much as its deny rule, and it is why the installed handler sets
+onFailure: block (installer._upsert_codex): a hook that crashes, times out, or prints JSON the host cannot use is
+recorded as FAILED, and a failed handler lets the tool run unless onFailure is block. The last test in this file
+holds the invariant that makes that setting safe - we never emit permissionDecision "allow" without updatedInput,
+which the host rejects as an unsupported decision (a failure, and therefore a block once onFailure is block).
+"""
+
+import json
+
+import pytest
+
+from hookbrake.adapters import HarnessType, HookEvent, format_hook_decision
+
+
+def _ev(harness, phase="pre_tool"):
+    return HookEvent(harness=harness, phase=phase, session_id="s", tool_name="Bash")
+
+
+def _json(out):
+    return json.loads(out) if out.strip() else {}
+
+
+# --- each host's documented rule, expressed as a reader -------------------------------------------------------
+
+def _reads_claude(code, out, err):
+    if code == 2 and err.strip():
+        return True
+    return _json(out).get("hookSpecificOutput", {}).get("permissionDecision") == "deny"
+
+
+def _reads_codex(code, out, err):
+    if code == 2:
+        return bool(err.strip())  # exit 2 with an empty stderr is a failure, not a block
+    if code != 0:
+        return False  # any other status is a failure; it blocks only under onFailure: block
+    return _json(out).get("hookSpecificOutput", {}).get("permissionDecision") == "deny"
+
+
+def _reads_json_decision(code, out, err):
+    return _json(out).get("decision") == "deny"
+
+
+def _reads_cursor(code, out, err):
+    return _json(out).get("permission") == "deny"
+
+
+def _reads_generic(code, out, err):
+    return _reads_json_decision(code, out, err) or (code == 2 and bool(err.strip()))
+
+
+READERS = {
+    HarnessType.CLAUDE: _reads_claude,
+    HarnessType.CODEX: _reads_codex,
+    HarnessType.GEMINI: _reads_json_decision,
+    HarnessType.CURSOR: _reads_cursor,
+    HarnessType.ANTIGRAVITY: _reads_json_decision,
+    HarnessType.GENERIC: _reads_generic,
+}
+
+
+# --- the pinned bytes ----------------------------------------------------------------------------------------
+
+DENY_BYTES = {
+    HarnessType.CLAUDE: (2, {"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                                    "permissionDecision": "deny",
+                                                    "permissionDecisionReason": "no"}}),
+    # Codex reads the JSON, not the status: this row is the one the audit flagged, and it is correct by contract.
+    HarnessType.CODEX: (0, {"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                                   "permissionDecision": "deny",
+                                                   "permissionDecisionReason": "no"}}),
+    HarnessType.GEMINI: (2, {"decision": "deny", "reason": "no"}),
+    HarnessType.CURSOR: (2, {"permission": "deny", "user_message": "no", "agent_message": "no"}),
+    HarnessType.ANTIGRAVITY: (0, {"decision": "deny", "reason": "no"}),
+    HarnessType.GENERIC: (2, {"decision": "deny", "reason": "no"}),
+}
+
+
+@pytest.mark.parametrize("harness", sorted(READERS, key=lambda h: h.value))
+def test_deny_bytes_and_status_are_pinned_and_the_host_reads_a_block(harness):
+    want_code, want_payload = DENY_BYTES[harness]
+    code, out = format_hook_decision(_ev(harness), "deny", reason="no")
+    assert (code, _json(out)) == (want_code, want_payload), f"{harness.value}: deny bytes moved"
+    # The host's own reader, not our intent, decides whether the command is stopped.
+    assert READERS[harness](code, out, "no\n") is True, (
+        f"{harness.value}: we emit a deny the host does not read as one - the guard would permit the command")
+
+
+@pytest.mark.parametrize("harness", sorted(READERS, key=lambda h: h.value))
+def test_allow_does_not_block(harness):
+    code, out = format_hook_decision(_ev(harness), "allow")
+    assert code == 0, f"{harness.value}: a clean allow must exit 0"
+    assert READERS[harness](code, out, "") is False
+
+
+@pytest.mark.parametrize("harness", sorted(READERS, key=lambda h: h.value))
+def test_a_warning_never_blocks(harness):
+    code, out = format_hook_decision(_ev(harness), "allow", warning="careful")
+    assert READERS[harness](code, out, "") is False, f"{harness.value}: a warning must never stop the command"
+
+
+def test_codex_deny_carries_the_documented_fields_and_nothing_invented():
+    """The deny fields are the host's own wire struct (PreToolUseHookSpecificOutputWire), not a shape we made up."""
+    code, out = format_hook_decision(_ev(HarnessType.CODEX), "deny", reason="no")
+    body = _json(out)
+    assert code == 0
+    assert set(body) == {"hookSpecificOutput"}
+    assert set(body["hookSpecificOutput"]) == {"hookEventName", "permissionDecision", "permissionDecisionReason"}
+    assert body["hookSpecificOutput"]["hookEventName"] == "PreToolUse"
+
+
+def test_codex_rewrite_is_allow_plus_a_string_command():
+    """Codex rewrites only through permissionDecision: allow with updatedInput.command as a string."""
+    code, out = format_hook_decision(_ev(HarnessType.CODEX), "allow", rewritten_args={"command": "echo x"})
+    body = _json(out)["hookSpecificOutput"]
+    assert code == 0
+    assert body["permissionDecision"] == "allow"
+    assert isinstance(body["updatedInput"]["command"], str)
+
+
+def test_codex_never_sends_an_allow_decision_without_updated_input():
+    """The invariant behind onFailure: block, on the one host where it matters.
+
+    Codex records permissionDecision "allow" with no updatedInput as an unsupported decision - a FAILED handler
+    (codex-rs test permission_decision_allow_without_updated_input_fails_open). With onFailure: block a failed
+    handler stops the tool, so emitting that shape would turn a benign call into a false denial. Codex is the only
+    host that both reads "allow" and has the setting, so the row is scoped to it: Claude's warn path legitimately
+    sends permissionDecision "allow" with additionalContext, and no setting of ours turns that into a failure.
+    """
+    for kwargs in ({}, {"warning": "careful"}, {"rewritten_args": None}):
+        code, out = format_hook_decision(_ev(HarnessType.CODEX), "allow", **kwargs)
+        sent = _json(out).get("hookSpecificOutput", {})
+        assert sent.get("permissionDecision") != "allow", "allow decision without updatedInput would be a failure"
+
+
+def test_codex_installed_handler_is_sync_and_fails_closed():
+    """A crashed, timed-out or unparseable hook must deny, not permit.
+
+    Codex defaults onFailure to continue: a failed PreToolUse handler lets the tool run. Only a synchronous handler
+    can apply control effects at all, so async: true would make the deny path inert as well.
+    """
+    import tempfile
+    from pathlib import Path
+
+    from hookbrake.installer import install_hooks
+
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        install_hooks(codex=True, project_dir=root)
+        data = json.loads((root / ".codex" / "hooks.json").read_text(encoding="utf-8"))
+    handlers = [h for e in data["hooks"]["PreToolUse"] for h in e["hooks"]]
+    ours = [h for h in handlers if "hook --harness codex" in h["command"]]
+    assert ours, "the Codex hook was not installed"
+    for h in ours:
+        assert h.get("onFailure") == "block", "a failed Codex hook would let the command run"
+        assert not h.get("async"), "an async handler cannot block on Codex at all"
