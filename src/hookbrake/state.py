@@ -333,8 +333,9 @@ class StateStore:
                     CREATE TABLE IF NOT EXISTS staged_files (
                         session_id TEXT NOT NULL,
                         path TEXT NOT NULL,
+                        kind TEXT NOT NULL DEFAULT 'staged',
                         ts REAL NOT NULL,
-                        PRIMARY KEY (session_id, path)
+                        PRIMARY KEY (session_id, path, kind)
                     )
                     """
                 )
@@ -514,27 +515,32 @@ class StateStore:
 
         self._run_with_retry(_op)
 
-    def record_staged_files(self, session_id: str, paths) -> None:
-        """Remember that this session staged these files from an obfuscated payload (row 61)."""
+    def record_staged_files(self, session_id: str, paths, kind: str = "staged") -> None:
+        """Remember a path this session touched, and in what way.
+
+        `kind` is the provenance: "staged" for a file written from a decoded payload (row 61), "secret-read"
+        for a credential file the session has read (the read half of the egress family). One table, one
+        propagation rule, one place the checks look.
+        """
         if not session_id or not paths:
             return
 
         def _op() -> None:
             with self._connect() as conn:
                 conn.executemany(
-                    "INSERT OR IGNORE INTO staged_files (session_id, path, ts) VALUES (?,?,?)",
-                    [(session_id, p, time.time()) for p in paths])
+                    "INSERT OR IGNORE INTO staged_files (session_id, path, kind, ts) VALUES (?,?,?,?)",
+                    [(session_id, p, kind, time.time()) for p in paths])
 
         self._run_with_retry(_op)
 
-    def staged_files(self, session_id: str) -> List[str]:
+    def staged_files(self, session_id: str, kind: str = "staged") -> List[str]:
         if not session_id:
             return []
 
         def _op() -> List[str]:
             with self._connect() as conn:
-                rows = conn.execute("SELECT path FROM staged_files WHERE session_id = ?",
-                                    (session_id,)).fetchall()
+                rows = conn.execute("SELECT path FROM staged_files WHERE session_id = ? AND kind = ?",
+                                    (session_id, kind)).fetchall()
                 return [r[0] for r in rows]
 
         try:

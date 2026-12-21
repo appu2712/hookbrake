@@ -59,11 +59,24 @@ def _strings(node: ast.AST):
             yield child.value, getattr(child, "lineno", 0)
 
 
+DISPOSABLE = re.compile(r"scratch|tmp|temp|disposable|sandbox|fixture|throwaway", re.IGNORECASE)
+
+
 def _opted_out(lines, lineno: int) -> bool:
+    """The escape hatch has to name the disposable tree it runs in.
+
+    "executes-on-purpose: scratch home" is acceptable; "executes-on-purpose: testing" is not, because a
+    hatch that accepts any reason becomes the way the hazard comes back.
+    """
     for offset in (0, -1, -2):
         index = lineno - 1 + offset
-        if 0 <= index < len(lines) and "executes-on-purpose" in lines[index]:
-            return True
+        if not (0 <= index < len(lines)):
+            continue
+        line = lines[index]
+        if "executes-on-purpose" not in line:
+            continue
+        reason = line.split("executes-on-purpose", 1)[1].lstrip(": ").strip()
+        return bool(reason) and bool(DISPOSABLE.search(reason))
     return False
 
 

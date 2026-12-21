@@ -298,6 +298,7 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                 _tree = _pp(_raw) if _raw else None
                 if _tree is not None:
                     _known = store.staged_files(event.session_id)
+                    _reads = store.staged_files(event.session_id, "secret-read")
                     _run = _staged.run_of_staged_file(_tree, _cwd, _known)
                     if _run:
                         staged_deny = (f"HookBrake: {_run} was written in this session from a decoded payload "
@@ -307,6 +308,11 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                         _new = _staged.tainted_writes(_tree, _cwd, _known)
                         if _new:
                             store.record_staged_files(event.session_id, _new)
+                        # The read half of the egress family: what this session has read as a credential.
+                        # Recorded now, judged by the egress rules (not wired yet - see DEFECTS.md).
+                        _new_reads = [p for p in _staged.secret_reads_of(_tree, _cwd) if p not in _reads]
+                        if _new_reads:
+                            store.record_staged_files(event.session_id, _new_reads, "secret-read")
             except Exception:  # noqa: BLE001 - the staged-chain guard must never break the command
                 staged_deny = None
         if staged_deny:

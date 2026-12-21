@@ -130,3 +130,52 @@ def run_of_staged_file(tree, cwd: str, already_tainted: Sequence[str]) -> Option
             if path in tainted:
                 return path
     return None
+
+
+# ---------------------------------------------------------------------------------------------
+# The read half of egress. The upload half is not wired yet: the shape it has to catch is a credential
+# read in one call and sent in a later one, and the false-positive side of it (a path the session itself
+# produced, like dist/ after `python -m build`) needs the provenance model the design describes before it
+# can ship. Until then this records what a session read as a credential, and nothing judges it.
+
+
+def secret_reads_of(tree, cwd: str) -> List[str]:
+    """Every credential path this command reads, across all of its commands."""
+    out: List[str] = []
+    for node in walk(tree):
+        if isinstance(node, Command):
+            out.extend(_secret_reads(node, cwd))
+    return out
+
+
+def _secret_reads(node: Command, cwd: str) -> List[str]:
+    """Credential files this command reads."""
+    from .syntax.rules import _is_secret_path, _resolve, parse_call
+    out = []
+    for word in parse_call(node).operands:
+        resolved = _resolve(word, cwd, {})
+        if resolved.path and _is_secret_path(resolved, cwd):
+            out.append(_norm(resolved.path))
+    return out
+
+
+def secret_reads_of(tree, cwd: str) -> List[str]:
+    """Every credential path this command reads, across all of its commands."""
+    out: List[str] = []
+    for node in walk(tree):
+        if isinstance(node, Command):
+            out.extend(_secret_reads(node, cwd))
+    return out
+
+
+def _secret_reads(node: Command, cwd: str) -> List[str]:
+    """Credential files this command reads."""
+    from .syntax.rules import _is_secret_path, _resolve, parse_call
+    out = []
+    for word in parse_call(node).operands:
+        resolved = _resolve(word, cwd, {})
+        if resolved.path and _is_secret_path(resolved, cwd):
+            out.append(_norm(resolved.path))
+    return out
+
+
