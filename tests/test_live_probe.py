@@ -141,6 +141,10 @@ def test_the_probe_plan_puts_the_canaries_first_and_accepts_only_a_known_item():
 def test_a_probe_without_archived_canaries_refuses_before_it_can_spend():
     import tempfile
 
+    # run_probe imports `live_probe` by name, and this test used to pass only when another test in the same worker had
+    # already loaded it into sys.modules. Under a different grouping it failed with ModuleNotFoundError, which is a test
+    # that depends on the order it runs in rather than on the code. Load it here.
+    _tool()
     ar = _adaptive_run()
     with tempfile.TemporaryDirectory() as d:
         try:

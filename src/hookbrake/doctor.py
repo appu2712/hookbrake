@@ -14,6 +14,14 @@ _TOOLS = {
 
 
 def run_doctor(home: Path, config: HookBrakeConfig) -> List[Dict[str, str]]:
+    """Report what HookBrake can and cannot verify.
+
+    `home` is the user's home directory, which is where the host settings files live. HookBrake's own state does not
+    live there: the hook writes it under `config.home_dir` (~/.hookbrake, or HOOKBRAKE_HOME). Passing `home` to the
+    state rows made doctor read an empty directory and report "none" on every real install, which is a check that
+    reports green because it is looking in the wrong place - the exact defect these rows exist to catch.
+    """
+    state_home = Path(getattr(config, "home_dir", None) or home)
     rows: List[Dict[str, str]] = []
     for name, rel in _TOOLS.items():
         path = home / rel
@@ -40,7 +48,7 @@ def run_doctor(home: Path, config: HookBrakeConfig) -> List[Dict[str, str]]:
     try:
         from . import actionlog
 
-        rows_raw = actionlog.export_rows(home)
+        rows_raw = actionlog.export_rows(state_home)
         blocked = [r for r in rows_raw if str(r.get("decision")) == "blocked-unreadable-payload"]
         if blocked:
             hosts = sorted({str(r.get("summary", "")).split("from ")[-1].split(" (")[0] for r in blocked})
@@ -59,12 +67,13 @@ def run_doctor(home: Path, config: HookBrakeConfig) -> List[Dict[str, str]]:
     try:
         from .cli import unmapped_payload_hosts
 
-        unmapped = unmapped_payload_hosts(home)
+        unmapped = unmapped_payload_hosts(state_home)
         if unmapped:
             rows.append({"check": "installed but not judging", "status": ", ".join(sorted(unmapped)),
-                         "detail": ("HookBrake cannot read this host's hook payload shape, so its calls run "
-                                    "unguarded and the warning is printed once per session. Update HookBrake, or run "
-                                    "`hookbrake disable --host <name>` to stop installing a guard that is not there.")})
+                         "detail": ("HookBrake cannot read this host's hook payload shape, so every call in the "
+                                    "session runs unguarded, not only the one that warned; the warning is repeated "
+                                    "every fifty calls. Update HookBrake, or run `hookbrake disable --host <name>` "
+                                    "to stop installing a guard that is not there.")})
         else:
             rows.append({"check": "installed but not judging", "status": "none",
                          "detail": "every host that has sent a payload has sent one this build can read"})

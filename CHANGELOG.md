@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.5.7 (21 December 2026)
+
+Two fixes to the warning that 0.5.6 introduced, and one to the command that is supposed to report it.
+
+### Doctor was looking in the wrong directory
+The two state rows in `hookbrake doctor` - `unreadable hook payload` and `installed but not judging` - were given the
+user's home directory, which is right for the host settings files and wrong for HookBrake's own state. The hook writes
+`~/.hookbrake/unmapped-payloads.json` and `~/.hookbrake/actions.log`; doctor read `~/unmapped-payloads.json` and
+`~/actions.log`, found nothing, and reported "none". On 0.5.6, if a host had changed its payload shape, doctor would
+have told you everything was fine. It now reads the state where the hook writes it, and a test writes the files in the
+hook's own location and fails if the row reports none.
+
+### The warning says what the session costs
+It said the call runs unguarded, which was true and misleading: every later call from that host runs unguarded too. It
+now says so, in the hook output and in the doctor row.
+
+### The warning comes back
+Once per session is not enough for a session that runs from nine to six: the first warning scrolls away and the rest of
+the day is silent. The marker now carries a count and the warning repeats every fifty calls. Markers written by 0.5.6
+are read, not discarded.
+
 ## 0.5.6 (21 December 2026)
 
 A host-shape release. 0.5.5 could not read Antigravity's Agent Plugins payload and denied every tool call on that

@@ -264,15 +264,16 @@ def _names_a_shell_tool(event) -> bool:
 
 _UNMAPPED_REASON = (
     "[hookbrake:unmapped-payload] HookBrake cannot read the {host} hook payload{shape}, so it is not checking this "
-    "call: the command runs unguarded. This usually means {host} changed its payload shape, and the fix is an update. "
-    "Run `hookbrake doctor` for details, or `hookbrake disable --host {host}` to stop installing a guard for this "
-    "host until it is supported."
+    "host's calls: every call in this session runs unguarded, not only this one. This usually means {host} changed "
+    "its payload shape, and the fix is an update. Run `hookbrake doctor` for details, or "
+    "`hookbrake disable --host {host}` to stop installing a guard for this host until it is supported."
 )
 
 # One warning per session, not per call: a warning on every call is a warning nobody reads, and the call runs
 # either way. The marker lives in the config home, next to the state the rest of the hook keeps.
 _UNMAPPED_FILE = "unmapped-payloads.json"
 _UNMAPPED_KEEP = 200
+_UNMAPPED_REISSUE_EVERY = 50
 
 
 def _unmapped_markers(home) -> dict:
@@ -289,7 +290,12 @@ def unmapped_payload_hosts(home) -> set:
 
 
 def _warn_once(host: str, session: str) -> bool:
-    """True the first time this host's payload is unmapped in this session, False after that.
+    """True when this call should warn: the first call in a session, then every fiftieth after that.
+
+    Once per session is not enough for a session that runs all day. A warning printed at nine and never again is a
+    warning nobody reads at two, and the rest of the day runs unguarded in silence. The marker carries a count, so
+    the warning comes back every fifty calls; a marker written by 0.5.6 (a bare timestamp) is read as one call
+    already counted rather than thrown away, so upgrading does not lose the record.
 
     A failure to write the marker warns again rather than staying silent: the warning is the only thing standing
     between the user and a guard they believe exists.
@@ -297,9 +303,16 @@ def _warn_once(host: str, session: str) -> bool:
     home = _default_home()
     key = f"{host}|{session or '-'}"
     markers = _unmapped_markers(home)
-    if key in markers:
-        return False
-    markers[key] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    entry = markers.get(key)
+    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    if isinstance(entry, dict):
+        count = int(entry.get("n") or 0) + 1
+        first = entry.get("first") or now
+    elif isinstance(entry, str):  # 0.5.6 wrote a bare timestamp
+        count, first = 2, entry
+    else:
+        count, first = 1, now
+    markers[key] = {"first": first, "last": now, "n": count}
     while len(markers) > _UNMAPPED_KEEP:
         markers.pop(next(iter(markers)))
     try:
@@ -309,7 +322,7 @@ def _warn_once(host: str, session: str) -> bool:
         tmp.replace(home / _UNMAPPED_FILE)
     except Exception:  # noqa: BLE001 - not remembering is survivable; not warning is not
         pass
-    return True
+    return count == 1 or count % _UNMAPPED_REISSUE_EVERY == 1
 
 
 def _unmapped_payload(args: argparse.Namespace, raw: str, event) -> int:

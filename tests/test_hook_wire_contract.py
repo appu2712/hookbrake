@@ -403,3 +403,42 @@ def test_a_judgeable_payload_is_not_denied(payload, why, tmp_path, monkeypatch):
     code = main(["hook", "--harness", "claude"])
     assert code == 0, f"{why}: denied a payload we can judge"
     assert "[hookbrake:unreadable-payload]" not in out.getvalue()
+
+
+def test_the_unmapped_warning_comes_back_every_fifty_calls(tmp_path, monkeypatch):
+    """Once per session is not enough for a session that runs all day: the first warning scrolls away."""
+    import io
+
+    from hookbrake.cli import main
+
+    monkeypatch.setenv("HOOKBRAKE_HOME", str(tmp_path))
+    payload = '{"something": "we have never seen", "session_id": "long-session"}'
+    warned_at = []
+    for call in range(1, 52):
+        monkeypatch.setattr("sys.stdin", io.StringIO(payload))
+        monkeypatch.setattr("sys.stderr", io.StringIO())
+        out = io.StringIO()
+        monkeypatch.setattr("sys.stdout", out)
+        assert main(["hook", "--harness", "claude"]) == 0
+        if "[hookbrake:unmapped-payload]" in out.getvalue():
+            warned_at.append(call)
+    assert warned_at == [1, 51], f"the warning came back at {warned_at}, expected the first call and the fifty-first"
+
+
+def test_a_0_5_6_marker_is_read_not_discarded(tmp_path, monkeypatch):
+    """0.5.6 wrote a bare timestamp. Upgrading must not make the next call look like the first one."""
+    import io
+    import json
+
+    from hookbrake.cli import main
+
+    monkeypatch.setenv("HOOKBRAKE_HOME", str(tmp_path))
+    (tmp_path / "unmapped-payloads.json").write_text(json.dumps({"claude|old": "2026-12-21T17:00:00Z"}))
+    monkeypatch.setattr("sys.stdin", io.StringIO('{"something": "new", "session_id": "old"}'))
+    monkeypatch.setattr("sys.stderr", io.StringIO())
+    out = io.StringIO()
+    monkeypatch.setattr("sys.stdout", out)
+    assert main(["hook", "--harness", "claude"]) == 0
+    assert "[hookbrake:unmapped-payload]" not in out.getvalue(), "a 0.5.6 marker was ignored and the user warned twice"
+    stored = json.loads((tmp_path / "unmapped-payloads.json").read_text())
+    assert isinstance(stored["claude|old"], dict) and stored["claude|old"]["n"] == 2
