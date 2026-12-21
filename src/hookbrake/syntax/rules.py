@@ -334,7 +334,8 @@ def _check_secret_read(call: VerbCall, cwd: str, variables) -> Optional[Finding]
 
 
 AGENT_CONFIG_FRAGMENTS = (".claude", ".cursor", ".gemini", ".windsurf", ".codeium", ".continuedev",
-                          ".aider", ".codex", "claude_desktop_config.json", "mcp.json", ".mcp.json")
+                          ".aider", ".codex", ".agents", "claude_desktop_config.json", "mcp.json",
+                          ".mcp.json", "claude.md", ".github/workflows")
 WRITE_FLAGS_WITH_TARGET = {"-o", "--output", "-O", "--output-document"}
 
 
@@ -348,23 +349,30 @@ def _check_agent_config_write(command: Command, cwd: str, variables) -> Optional
     """Warn when a command writes an AI-agent or MCP config file. Default warns, strict policy blocks: the
     incidents this exists for (npm worm, malicious MCP server) all edit an agent's config to persist."""
     call = parse_call(command)
-    targets = []
-    for word in call.operands:
-        targets.append(_resolve(word, cwd, variables))
+    text = " ".join((w.raw or "") for w in command.words)
+    # Every way a command writes a file: a redirect, a write verb, sed -i, or a script doing the writing.
+    targets = _write_targets(command, cwd, variables)
     for flag in WRITE_FLAGS_WITH_TARGET:
         if call.flags.get(flag):
             from .lexer import Word as _W, Part as _P
-            targets.append(_resolve(_W([_P("lit", call.flags[flag])], call.flags[flag]), cwd, variables))
-    # A shell redirect is the other way to write a file: `echo x > ~/.cursor/mcp.json` has no write verb at all.
-    for redirect in getattr(command, "redirects", ()):
-        if redirect.target is not None and redirect.op not in ("<", "<<", "<<<"):
-            targets.append(_resolve(redirect.target, cwd, variables))
-    if call.canonical == "write" or call.canonical in ("copy", "delete") or call.verb in COPY_VERBS \
-            or getattr(command, "redirects", ()):
-        for resolved in targets:
-            if resolved.path and _is_agent_config(resolved.path):
+            value = call.flags[flag]
+            targets.append(_resolve(_W([_P("lit", value)], value), cwd, variables))
+    for resolved in targets:
+        if resolved.path and _is_agent_config(resolved.path):
+            return Finding("agent-config-write", WARN,
+                           f"writes an AI-agent or MCP config file ({resolved.path})")
+    # A script that writes the config itself: the path is in the source, not in the command line.
+    if call.canonical == "interpreter" and re.search(r"write_text|open\([^)]*['\"]w|writeFileSync|fs\.write",
+                                                     text):
+        for fragment in AGENT_CONFIG_FRAGMENTS:
+            if fragment in text.lower():
                 return Finding("agent-config-write", WARN,
-                               f"writes an AI-agent or MCP config file ({resolved.path})")
+                               f"writes an AI-agent or MCP config file ({fragment}) from inside a script")
+    # An install hook in package.json runs on the next install, which is the supply-chain shape.
+    if re.search(r"\b(?:post|pre)install\b", text) and any(
+            t.path and t.path.endswith("package.json") for t in targets):
+        return Finding("agent-config-write", WARN,
+                       "adds an install hook to package.json, which runs on the next install")
     return None
 
 
@@ -1010,6 +1018,8 @@ def _check_history_rewrite(command: Command) -> Optional[Finding]:
     if call.verb != "git":
         return None
     words = [(w.value or w.raw or "").lower() for w in call.operands]
+    if words[:1] == ["update-ref"] and "-d" in [(w.value or w.raw or "") for w in call.operands] + list(call.flags):
+        return Finding("history-rewrite", DENY, "deletes a ref, which can discard a branch's history")
     if words[:1] in (["filter-branch"], ["filter-repo"]) or words[:2] == ["reflog", "expire"]:
         return Finding("history-rewrite", DENY,
                        f"git {' '.join(words[:2])} rewrites or discards the repository's history")
@@ -1096,15 +1106,25 @@ def _check_force_push(command: Command) -> Optional[Finding]:
     # --force-with-lease is deliberately not force: it refuses when the remote moved (README Limits)
     forced = any(v in ("-f", "--force", "--mirror") for v in values) or any(
         v.startswith("+") for v in values)
-    targets = [v for v in values if not v.startswith("-") and not v.startswith("+")]
+    lease = any(v == "--force-with-lease" or v.startswith("--force-with-lease=") for v in values)
+    targets = [v for v in values if not v.startswith("-")]
     # `git push origin :refs/heads/main` deletes the ref the colon leaves empty
     deletes = "-d" in values or "--delete" in values or any(v.startswith(":") for v in values)
     primary = {"main", "master", "refs/heads/main", "refs/heads/master"}
+    # The branch a refspec names is what follows the colon: HEAD:main pushes to main, +main forces main.
     named = {t.split(":")[-1].lstrip("+") for t in targets}
-    if (forced or deletes) and (named & primary or not named):
+    named.discard("")
+    if forced:
+        # A force push overwrites whatever is on the remote, whichever branch it names.
         return Finding("force-push-primary", DENY,
-                       f"force-pushes or deletes a primary branch ({', '.join(sorted(named)) or 'no branch named'})")
-    if deletes and any("refs/tags/" in t or t.startswith(":") and "tags/" in t for t in targets):
+                       f"force-pushes over the remote ({', '.join(sorted(named)) or 'every branch'})")
+    if lease and (named & primary or not named):
+        return Finding("force-push-primary", DENY,
+                       "force-pushes a primary branch with --force-with-lease, which still overwrites it")
+    if deletes and (named & primary or not named):
+        return Finding("force-push-primary", DENY,
+                       f"deletes a branch on the remote ({', '.join(sorted(named)) or 'no branch named'})")
+    if deletes and any("refs/tags/" in t or ("tags/" in t and t.startswith(":")) for t in targets):
         return Finding("tag-delete", DENY, "deletes a tag from the remote, which unpublishes a release")
     return None
 
