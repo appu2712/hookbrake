@@ -10,11 +10,11 @@ Every item here starts the process with a HOME of its own, so nothing touches th
 what the process left behind. The installer round trips are asserted from the host's own file, not from the installer's
 return value: "installed" in a JSON report is a claim, and the file is the fact.
 
-One thing found while writing this file and deliberately not fixed, because it is a product change and the brief was
-tests only: `install --antigravity --uninstall --json` reports `"antigravity_plugin_index": "installed"` after it has
-removed the index file. The filesystem is correct (`.agents/plugins.json` is gone, the plugin directory is gone,
-`.agents/hooks.json` keeps no HookBrake entry), so the round trip below asserts the files and does not assert that key.
-Reported to the parent rather than encoded as an expectation.
+One defect was found by writing this file: `install --antigravity --uninstall --json` reported
+`"antigravity_plugin_index": "installed"` after removing the index file, because both the add and the remove path in
+`_upsert_plugins_index` fell through to the same return. The round trip below therefore asserts the report as well as
+the files: after an uninstall, no key may say "installed". The assertion was written first and watched failing on the
+build that had the bug, with only the index key named in the failure.
 """
 from __future__ import annotations
 
@@ -150,6 +150,14 @@ def test_install_then_uninstall_round_trips_through_the_process(tmp_path, host):
     removed = _run(["install", f"--{host}", "--uninstall", "--json"], home, project)
     assert removed.returncode == 0, removed.stderr
     _no_traceback(removed, f"install --{host} --uninstall")
+
+    # The report is what a user reads to decide whether it worked, so every key it prints has to describe what
+    # happened. A key that says "installed" after a removal is worse than no key at all: it is the one sentence
+    # nobody goes back to check.
+    report = json.loads(removed.stdout)
+    still_installed = sorted(k for k, v in report.items() if v == "installed")
+    assert not still_installed, (
+        f"uninstall for {host} reports {still_installed} as installed after removing it: {json.dumps(report)}")
     after = target.read_text(encoding="utf-8") if target.exists() else "{}"
     assert "hookbrake" not in after.lower(), f"uninstall left a HookBrake entry in {rel}: {after[:300]}"
     assert f"hook --harness {host}" not in after, f"uninstall left the {host} command behind in {rel}"

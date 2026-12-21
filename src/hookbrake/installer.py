@@ -308,7 +308,10 @@ def _upsert_plugins_index(root: Path, uninstall: bool = False) -> str:
         _write_json(index, data)
     elif index.exists():
         index.unlink()
-    return "installed"
+    # Two paths reach here: the entry was added, or the entry was removed. They are different outcomes and the report
+    # says which one happened; returning "installed" for both told a user the index was installed after an uninstall
+    # removed it, and a report nobody goes back to check is the sentence this project keeps finding.
+    return "uninstalled" if uninstall else "installed"
 
 
 def _upsert_antigravity_plugin(root: Path, uninstall: bool = False) -> str:
