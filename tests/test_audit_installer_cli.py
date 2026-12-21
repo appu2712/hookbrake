@@ -264,7 +264,8 @@ class TestAuditInstallerAndCLI(unittest.TestCase):
                 with redirect_stderr(io.StringIO()) as err_fw:
                     fw_code = main(["wrap", "--", "rm", "-rf", "/"])
                 self.assertEqual(fw_code, 2)
-                self.assertIn("destructive-rm", err_fw.getvalue())
+                # the parser's rule id; the text matcher that named it destructive-rm is gone
+                self.assertIn("delete-system-root", err_fw.getvalue())
 
                 # 2. Loop breaker trips on 3rd identical wrapped FAILING execution (verified successes get a higher limit,
                 # see test_outcome_retry)

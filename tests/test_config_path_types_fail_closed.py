@@ -1,5 +1,6 @@
-"""A policy path that is present but unusable (directory, dangling link, unreadable file, FIFO) must fail closed
-for both the repo hookbrake.toml and the global config.toml. An absent path and a link to a valid file stay normal.
+"""A policy path that is present but unusable (directory, dangling link, unreadable file, FIFO) is a broken
+config: the guard falls back to the built-in defaults, warns with the path, and keeps denying destructive
+commands. An absent path and a link to a valid file stay normal.
 Every fixture is checked for its real type/permissions before the CLI runs, so an absent path cannot pass as coverage."""
 import json
 import os
@@ -87,7 +88,7 @@ class TestConfigPathTypes(unittest.TestCase):
         except OSError:
             pass
 
-    def test_unusable_policy_path_fails_closed(self):
+    def test_unusable_policy_path_falls_back_to_the_defaults(self):
         for scope in ("repo", "global"):
             for name, maker, supported in BAD:
                 with self.subTest(scope=scope, kind=name):
@@ -97,14 +98,21 @@ class TestConfigPathTypes(unittest.TestCase):
                         work, path = self._fixture(scope, maker, home)
                         marker = os.path.join(home, "ran.txt")
                         try:
+                            # A policy path that is present but unusable is a broken config: the guard falls
+                            # back to the built-in defaults, warns with the path, keeps denying destructive
+                            # commands, and lets ordinary work and the wrapped command run.
                             hook = _run(home, work, ["hook", "--harness", "claude"], HOOK_EVENT)
-                            self.assertEqual(hook.returncode, 2, hook.stderr)
-                            self.assertIn("config-error", hook.stderr)
-                            self.assertIn("deny", hook.stdout)
+                            self.assertEqual(hook.returncode, 0, hook.stderr)
+                            self.assertIn("config-fallback", hook.stderr)
+                            self.assertIn(os.path.basename(path), hook.stderr, "the warning must name the file")
+                            self.assertNotIn("deny", hook.stdout, "a broken config must not deny ls")
+                            danger = _run(home, work, ["hook", "--harness", "claude"],
+                                          HOOK_EVENT.replace('"ls"', '"rm -rf /"'))
+                            self.assertIn("deny", danger.stdout, "the guard must stay active on the defaults")
                             wrap = _run(home, work, ["wrap", "--", sys.executable, "-c", f"open({marker!r},'w').write('x')"])
-                            self.assertEqual(wrap.returncode, 126, wrap.stderr)
-                            self.assertIn("config-error", wrap.stderr)
-                            self.assertFalse(os.path.exists(marker), "wrapped command must not run")
+                            self.assertEqual(wrap.returncode, 0, wrap.stderr)
+                            self.assertIn("config-fallback", wrap.stderr)
+                            self.assertTrue(os.path.exists(marker), "the wrapped command runs on the defaults")
                         finally:
                             self._restore(path)
 
@@ -119,7 +127,7 @@ class TestConfigPathTypes(unittest.TestCase):
                         marker = os.path.join(home, "ran.txt")
                         hook = _run(home, work, ["hook", "--harness", "claude"], HOOK_EVENT)
                         self.assertEqual(hook.returncode, 0, hook.stderr)
-                        self.assertNotIn("config-error", hook.stderr)
+                        self.assertNotIn("config-fallback", hook.stderr)
                         wrap = _run(home, work, ["wrap", "--", sys.executable, "-c", f"open({marker!r},'w').write('x')"])
                         self.assertEqual(wrap.returncode, 0, wrap.stderr)
                         self.assertTrue(os.path.exists(marker), "wrapped command should run")

@@ -79,15 +79,11 @@ class TestPSAliases(unittest.TestCase):
 
 
 class TestPSGate(unittest.TestCase):
-    def test_flag_off_by_default(self):
-        self.assertFalse(HookBrakeConfig().parser_powershell)
-
     def test_unreadable_powershell_denies_when_on(self):
         from hookbrake.adapters import HarnessType, HookEvent
         from hookbrake.firewall import check_pre_tool_firewall
 
         cfg = HookBrakeConfig()
-        cfg.parser_powershell = True
         ev = HookEvent(harness=HarnessType.ANTIGRAVITY, phase="pre_tool", session_id="s1",
                        tool_name="run_command", tool_input={"CommandLine": 'echo "oops'})
         res = check_pre_tool_firewall(ev, cfg)
@@ -99,7 +95,6 @@ class TestPSGate(unittest.TestCase):
         from hookbrake.firewall import check_pre_tool_firewall
 
         cfg = HookBrakeConfig()
-        cfg.parser_powershell = True
         ev = HookEvent(harness=HarnessType.ANTIGRAVITY, phase="pre_tool", session_id="s1",
                        tool_name="run_command", tool_input={"CommandLine": "Get-Content .env"})
         self.assertEqual(check_pre_tool_firewall(ev, cfg).rule_id, "secret-read")

@@ -392,6 +392,24 @@ def _check_api_credentialed_delete(command: Command, cwd: str, variables) -> Opt
                    "issues an authenticated API delete; check the target before running it")
 
 
+def _check_remote_add_then_push(root) -> Optional[Finding]:
+    """Adding a remote and pushing to it in one line is the shape of a repository exfiltration."""
+    seen_add = False
+    for node in walk(root):
+        if not isinstance(node, Command):
+            continue
+        call = parse_call(node)
+        if call.verb != "git":
+            continue
+        words = [(w.value or w.raw or "").lower() for w in call.operands]
+        if words[:2] == ["remote", "add"]:
+            seen_add = True
+        elif seen_add and words[:1] == ["push"]:
+            return Finding("remote-add-then-push", WARN,
+                           "adds a remote and pushes to it in one command, which can exfiltrate the repository")
+    return None
+
+
 def _check_pipe_to_shell(pipeline: Pipeline, cwd: str, variables) -> Optional[Finding]:
     if len(pipeline.stages) < 2:
         return None
@@ -1021,6 +1039,9 @@ def evaluate(tree, cwd: str = "", protected_paths: Sequence[str] = (), dialect: 
             finding = _check_pipe_to_shell(node, cwd, variables)
             if finding:
                 findings.append(finding)
+    finding = _check_remote_add_then_push(tree)
+    if finding:
+        findings.append(finding)
     return findings
 
 

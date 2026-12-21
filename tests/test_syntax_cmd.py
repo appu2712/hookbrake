@@ -59,15 +59,11 @@ class TestCmdRules(unittest.TestCase):
 
 
 class TestCmdGate(unittest.TestCase):
-    def test_flag_off_by_default(self):
-        self.assertFalse(HookBrakeConfig().parser_cmd)
-
     def test_cmd_delete_denies_through_the_gate(self):
         from hookbrake.adapters import HarnessType, HookEvent
         from hookbrake.firewall import check_pre_tool_firewall
 
         cfg = HookBrakeConfig()
-        cfg.parser_cmd = True
         ev = HookEvent(harness=HarnessType.CLAUDE, phase="pre_tool", session_id="s1",
                        tool_name="Bash", tool_input={"command": r"rd /s /q C:\Windows"})
         res = check_pre_tool_firewall(ev, cfg)
@@ -79,8 +75,6 @@ class TestCmdGate(unittest.TestCase):
         from hookbrake.firewall import check_pre_tool_firewall
 
         cfg = HookBrakeConfig()
-        cfg.parser_cmd = True
-        cfg.parser_posix = True
         ev = HookEvent(harness=HarnessType.CLAUDE, phase="pre_tool", session_id="s1",
                        tool_name="Bash", tool_input={"command": "git status"})
         self.assertTrue(check_pre_tool_firewall(ev, cfg).allowed)

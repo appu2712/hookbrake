@@ -30,8 +30,10 @@ class CommandLength(unittest.TestCase):
         self.assertNotEqual(result.rule_id, "command-too-long")
 
     def test_long_command_with_a_destructive_pattern_is_still_caught(self):
-        for tail, rule in (("rm -rf /", "destructive-rm"),
-                           ("cat .env", "secret-file-shell-read"),
+        # The decision is what this test is about - the destructive command is caught despite its length.
+        # The rule id is the parser's now: the text matcher that produced destructive-rm is gone.
+        for tail, rule in (("rm -rf /", "delete-system-root"),
+                           ("cat .env", "secret-read"),
                            ("git push --force origin main", "force-push-primary")):
             with self.subTest(tail=tail):
                 cmd = "echo " + "a" * 30000 + "; " + tail

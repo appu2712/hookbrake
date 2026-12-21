@@ -131,7 +131,6 @@ class TestCorpusWithParsers(unittest.TestCase):
         cls.cases = {name: _load(name) for name in FILES}
         cls.runner = HookRunner()
         cls.runner.__enter__()
-        cls.runner.write_config("parser_posix = true\nparser_powershell = true\nparser_cmd = true\n")
 
     @classmethod
     def tearDownClass(cls):

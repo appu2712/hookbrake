@@ -133,7 +133,6 @@ class TestParseGate(unittest.TestCase):
         self._event = HookEvent
         self._harness = HarnessType.CLAUDE
         self.cfg = HookBrakeConfig()
-        self.cfg.parser_posix = True
 
     def _run(self, command):
         from hookbrake.firewall import check_pre_tool_firewall
@@ -141,9 +140,6 @@ class TestParseGate(unittest.TestCase):
         ev = self._event(harness=self._harness, phase="pre_tool", session_id="s1",
                          tool_name="Bash", tool_input={"command": command})
         return check_pre_tool_firewall(ev, self.cfg)
-
-    def test_off_by_default(self):
-        self.assertFalse(HookBrakeConfig().parser_posix)
 
     def test_unreadable_command_denies_when_on(self):
         res = self._run("echo 'unterminated")
@@ -153,15 +149,6 @@ class TestParseGate(unittest.TestCase):
     def test_readable_command_is_judged_as_before(self):
         self.assertTrue(self._run("ls -la").allowed)
         self.assertFalse(self._run("rm -rf /").allowed)
-
-    def test_off_leaves_text_matching_alone(self):
-        cfg = HookBrakeConfig()
-        from hookbrake.firewall import check_pre_tool_firewall
-
-        ev = self._event(harness=self._harness, phase="pre_tool", session_id="s1",
-                         tool_name="Bash", tool_input={"command": "echo 'unterminated"})
-        self.assertTrue(check_pre_tool_firewall(ev, cfg).allowed)
-
 
 if __name__ == "__main__":
     unittest.main()
