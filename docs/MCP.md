@@ -23,7 +23,7 @@ Example client config (verify the exact file and keys in your client's docs):
     { "command": "hookbrake", "args": ["mcp"] }
 
 ## Python 3.10 config note
-Python 3.10 has no `tomllib`, so HookBrake uses a small fallback parser. If your global `~/.hookbrake/config.toml` uses TOML the fallback cannot read (inline tables, dates, multi-line strings, nested arrays), HookBrake blocks tool calls with a `[hookbrake:config-error]` message until you fix the file. Edit that file to use simple `key = value` lines and string arrays, or use Python 3.11+. `hookbrake redact` and `hookbrake install --uninstall` still work while the file is broken.
+Python 3.10 has no `tomllib`, so HookBrake uses a small fallback parser. If your global `~/.hookbrake/config.toml` uses TOML the fallback cannot read (inline tables, dates, multi-line strings, nested arrays), HookBrake falls back to its built-in default rules and says so on stderr (`[hookbrake:config-fallback]`, naming the file and the key), so your customisations are not in effect until you fix the file. Edit that file to use simple `key = value` lines and string arrays, or use Python 3.11+. `hookbrake redact` and `hookbrake install --uninstall` still work while the file is broken.
 
 ## Upgrading
 Run `hookbrake install` again after upgrading: the Gemini hook timeout is now written as 5000 (milliseconds); older installs wrote 5.

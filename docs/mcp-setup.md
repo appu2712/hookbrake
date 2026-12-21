@@ -110,6 +110,6 @@ If the client starts the server but the tools never appear, the usual cause is t
 - **No compaction and no loop breaking.** Those run in `hookbrake wrap` or the hook adapters.
 - **No resources, prompts, subscriptions, pagination or authorization.** Tools only. Requests are capped at 200,000 characters and one message per line at 2,000,000 bytes.
 - **No logging of request content.** Nothing from a request is written to the state database.
-- **Python 3.10 and a hand-written `config.toml`:** if the global config uses TOML the fallback parser cannot read (inline tables, dates, multi-line strings, nested arrays), HookBrake blocks tool calls with a `[hookbrake:config-error]` message until the file is fixed. Use simple `key = value` lines, or Python 3.11+.
+- **Python 3.10 and a hand-written `config.toml`:** if the global config uses TOML the fallback parser cannot read (inline tables, dates, multi-line strings, nested arrays), HookBrake falls back to its built-in default rules and says so on stderr (`[hookbrake:config-fallback]`, naming the file and the key), so your customisations are not in effect until the file is fixed. Use simple `key = value` lines, or Python 3.11+.
 
 Protocol details, the tested handshake and the review behind it: [MCP.md](MCP.md).
