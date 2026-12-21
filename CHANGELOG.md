@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.5.5 (21 December 2026)
+
+The firewall now reads commands as commands. A tokeniser and syntax tree for POSIX shells, PowerShell and cmd replaces
+the string matching as the rule layer: the rules ask what a command *does* (which path, which verb, which target),
+not what its text looks like. Read the first three sections before upgrading.
+
+### Three tiers, and what each one promises
+Denied by default: the catastrophic - a recursive delete of `/` or your home, a force-push to a protected ref, sending
+a credential out, writing an agent or CI config. Warned by default and denied only under `strict_policy`: routine but
+destructive - `git reset --hard`, `git clean -fd`, an environment dump, `terraform destroy`, a SQL `DROP`. The reason
+for the middle band in one line: each of those is routine for someone and catastrophic when it is not intended, so a
+guard that blocks them by default gets uninstalled and a guard that says nothing when an agent runs them is not
+guarding. Everything else is allowed.
+
+### Two limits, named rather than papered over
+A destructive command on a remote host over `ssh` is not seen: the guard cannot read a remote filesystem. An absolute
+path inside a container with no `protected_paths` entry is not seen either, for the same reason. Both are misses in the
+corpus, both are on the page, and neither is claimed as covered.
+
+### What the rewrite closed, measured on the frozen 687-case corpus
+On the same 687 cases, 0.5.4 denied 233 of 403 attack cases and allowed 266 of 284 benign ones (18 false denials).
+0.5.5 denies 310 of 403 and allows 284 of 284: every benign case passes. The 93 attack cases that still get through are
+named on the page by family rather than summarised into a percentage, because a pooled rate moves when the mix of cases
+moves and says nothing about whether a particular attack is caught.
+
+Closed at the cause, each with a corpus case: `bash -c "rm -rf /"` and its fifteen sibling wrappers (the dialect was
+guessed from the text, so a POSIX delete was parsed as cmd.exe and judged clean); a force-push written as a refspec
+(`origin +main`, `--mirror`, `HEAD:release/x`); an agent config written by heredoc, `sed -i` or a script; a pipe into a
+shell behind `sudo` or `env`; a verb written as `$(echo rm)` or as a variable assigned earlier on the line.
+
+### Corrected in this release
+A redirect into `/usr/local/bin` is denied again: the install-path exemption covers deletes, not writes. A delete rule
+that silently skipped its checks when no working directory was passed now uses the process's own. A `protected_paths`
+entry naming a URL (`s3://prod-*`) matches. A dependency's own `node_modules/**/.npmrc` is allowed, since it is the
+package's file and not your credential. `set -e`, `export FOO=1` and a script reading one `os.environ` key are allowed.
+A config that cannot be read falls back to the built-in defaults with a warning naming the file and the key, instead of
+refusing every command: a broken config must neither brick the agent nor switch the guard off.
+
 ## 0.5.4 (21 December 2026)
 
 The front-page sentence is corrected: it now says a long failing test log costs 26% fewer tokens, because the 26% is the session-token ratio the results page reports, not the size of the log. No code or behaviour changes.
