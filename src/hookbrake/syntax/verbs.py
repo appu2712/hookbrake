@@ -19,7 +19,7 @@ from .parse import Command
 
 # wrapper verbs: they run the command that follows them
 WRAPPERS = {"sudo", "doas", "env", "nice", "ionice", "nohup", "time", "command", "exec", "builtin",
-            "call",
+            "call", "wsl",
             "stdbuf", "timeout", "chronic", "setsid", "unbuffer", "xargs", "env"}
 # `script` is deliberately not a wrapper: `script -qc '<command>' /dev/null` runs its argument as
 # code, so peeling it would hide the command it runs (rules._check_inline_script reads it instead).
@@ -33,6 +33,7 @@ WRAPPER_VALUE_FLAGS = {
     "timeout": {"-s", "-k", "--signal", "--kill-after"},
     "xargs": {"-n", "-I", "-P", "-L", "-d", "-E", "-s", "-a"},
     "script": {"-c", "-qc", "-q", "-t", "-a", "-f", "-e"},
+    "wsl": {"-d", "--distribution", "-u", "--user", "--cd", "--exec"},
     "stdbuf": {"-i", "-o", "-e"},
 }
 
