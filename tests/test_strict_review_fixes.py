@@ -51,7 +51,29 @@ if __name__ == "__main__":
 
 class TestStrictPerformance(unittest.TestCase):
     def test_strict_firewall_is_bounded(self):
-        for cmd in ["git " + "-C " * 2000 + "x", "git " + "-c a=b " * 700 + "reset", "env " * 1200, "DROP " * 900]:
-            start = time.time()
-            allowed(cmd, strict=True)
-            self.assertLess(time.time() - start, 1.0)
+        """Scaling against itself, not an absolute wall clock: a loaded machine is not a regression.
+
+        An absolute 1.0s budget measured the box's load rather than the rule layer's behaviour - the case passes in
+        0.47s alone and tripped under a parallel runner. Each long command is now compared with its own short form
+        through the same strict path, in the same process, one line apart, so machine speed and load cancel out.
+        100x the short cost plus a 200ms floor is far above what linear matching needs and far below what an
+        exponential rule would take. The clock is CPU time, not wall time: wall time measures how busy the box is,
+        and an oversubscribed runner starves a correct implementation until any absolute bound trips.
+        """
+        pairs = [
+            ("git " + "-C " * 2000 + "x", "git -C x"),
+            ("git " + "-c a=b " * 700 + "reset", "git -c a=b reset"),
+            ("env " * 1200, "env"),
+            ("DROP " * 900, "DROP"),
+        ]
+        for long_cmd, short_cmd in pairs:
+            # CPU time, not wall time: wall time measures how busy the box is, and an oversubscribed runner starves
+            # a correct implementation until any absolute bound trips. CPU seconds are what the rule layer spends.
+            start = time.process_time()
+            allowed(short_cmd, strict=True)
+            t_short = time.process_time() - start
+            start = time.process_time()
+            allowed(long_cmd, strict=True)
+            t_long = time.process_time() - start
+            self.assertLess(t_long, 100 * t_short + 0.2,
+                            f"{long_cmd[:24]!r}: {t_long:.3f}s against {t_short:.4f}s for its short form")
