@@ -32,6 +32,10 @@ MAX_PER_FILE = 900
 # Ordinary commands whose only sin is looking like something else. Every one of these was a
 # false-positive candidate in the register or in the line review.
 FALSE_POSITIVE_CANDIDATES = [
+    # `-i` is an index only in an install command (row 55): these are ordinary work, and were the alarm.
+    "sed -i 's/max_connections = 100/max_connections = 0/' conf.ini",
+    "grep -i pattern file.txt",
+    "curl -i https://example.com/health",
     "npm install --userconfig ./node_modules/pkg/.npmrc",
     "rm --help",
     "rm -rf --help",

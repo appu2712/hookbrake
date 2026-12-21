@@ -170,6 +170,13 @@ def private_index_sources(cmd: str) -> List[str]:
             toks = shlex.split(seg, posix=True)
         except ValueError:
             continue
+        # Only an install command has an index. `sed -i`, `grep -i` and `curl -i` mean something else
+        # entirely, and reading their -i as an index option raised a wrong alarm on ordinary work.
+        _stripped = list(toks)
+        while _stripped and (re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", _stripped[0]) or _stripped[0] == "sudo"):
+            _stripped = _stripped[1:]
+        if not _stripped or _classify(_stripped)[0] is None:
+            continue
         for i, tok in enumerate(toks):
             name, sep, inline = tok.partition("=")
             if name in _INDEX_OPTS:
