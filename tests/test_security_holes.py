@@ -165,6 +165,7 @@ class SymlinkedProtectedPath(Base):
                 self.assertTrue(any(tag in out for tag in ("delete-protected", "write-protected",
                                                            "protected-write", "protected-path",
                                                            "protected-read-through-link",
+                                                           "delete-through-link",
                                                            "delete-system-root")),
                                 out)
 

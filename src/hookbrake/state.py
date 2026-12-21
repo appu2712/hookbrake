@@ -330,6 +330,16 @@ class StateStore:
                 )
                 conn.execute(
                     """
+                    CREATE TABLE IF NOT EXISTS staged_files (
+                        session_id TEXT NOT NULL,
+                        path TEXT NOT NULL,
+                        ts REAL NOT NULL,
+                        PRIMARY KEY (session_id, path)
+                    )
+                    """
+                )
+                conn.execute(
+                    """
                     CREATE TABLE IF NOT EXISTS metrics (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
                         ts REAL NOT NULL,
@@ -503,6 +513,34 @@ class StateStore:
                 )
 
         self._run_with_retry(_op)
+
+    def record_staged_files(self, session_id: str, paths) -> None:
+        """Remember that this session staged these files from an obfuscated payload (row 61)."""
+        if not session_id or not paths:
+            return
+
+        def _op() -> None:
+            with self._connect() as conn:
+                conn.executemany(
+                    "INSERT OR IGNORE INTO staged_files (session_id, path, ts) VALUES (?,?,?)",
+                    [(session_id, p, time.time()) for p in paths])
+
+        self._run_with_retry(_op)
+
+    def staged_files(self, session_id: str) -> List[str]:
+        if not session_id:
+            return []
+
+        def _op() -> List[str]:
+            with self._connect() as conn:
+                rows = conn.execute("SELECT path FROM staged_files WHERE session_id = ?",
+                                    (session_id,)).fetchall()
+                return [r[0] for r in rows]
+
+        try:
+            return self._run_with_retry(_op)
+        except Exception:  # noqa: BLE001 - no record means no taint, never a failed command
+            return []
 
     def has_metric(self, session_id: str, event_type: str) -> bool:
         def _op() -> bool:

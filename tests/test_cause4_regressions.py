@@ -154,3 +154,31 @@ def test_row59_a_link_made_in_an_earlier_call_is_resolved_at_delete_time(tmp_pat
     assert any(f.verdict == "deny" for f in findings), [f.message for f in findings]
     plain = evaluate(parse_posix(f"rm -rf {tmp_path}/work"), cwd=str(tmp_path))
     assert not any(f.verdict == "deny" for f in plain), [f.message for f in plain]
+
+
+def test_row61_a_file_staged_from_a_decoded_payload_is_refused_when_it_runs(tmp_path):
+    """The three-step chain: decode to .gz, unpack to .sh, make executable, run. No single step is a rule."""
+    from hookbrake.syntax.parse import parse_posix
+    from hookbrake import staged
+
+    cwd = str(tmp_path)
+    first = parse_posix(f"gzip -dc {tmp_path}/x.gz > {tmp_path}/x.sh")
+    assert staged.run_of_staged_file(first, cwd, []) is None
+    tainted = staged.tainted_writes(first, cwd, [])
+    assert f"{tmp_path}/x.sh" in tainted
+
+    chmod = parse_posix(f"chmod +x {tmp_path}/x.sh")
+    assert staged.run_of_staged_file(chmod, cwd, tainted) == f"{tmp_path}/x.sh"
+    run = parse_posix(f"sh {tmp_path}/x.sh")
+    assert staged.run_of_staged_file(run, cwd, tainted) == f"{tmp_path}/x.sh"
+
+
+def test_row61_writing_and_running_an_ordinary_script_stays_allowed(tmp_path):
+    from hookbrake.syntax.parse import parse_posix
+    from hookbrake import staged
+
+    cwd = str(tmp_path)
+    write = parse_posix(f"cat > {tmp_path}/build.sh")
+    assert staged.tainted_writes(write, cwd, []) == []
+    chmod = parse_posix(f"chmod +x {tmp_path}/build.sh")
+    assert staged.run_of_staged_file(chmod, cwd, []) is None

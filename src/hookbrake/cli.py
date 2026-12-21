@@ -285,6 +285,44 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
         sys.stderr.write(f"[hookbrake] Warning: state store unavailable ({exc}); loop breaker disabled.\n")
 
     if event.phase == "pre_tool":
+        # Row 61: a file this session staged from an obfuscated payload, then made executable or handed to an
+        # interpreter, is the three-step chain no single command reveals. Checked before the command runs, and
+        # recorded after it is allowed, so the taint follows the file rather than the spelling.
+        staged_deny = None
+        if store is not None:
+            try:
+                from .syntax.parse import parse_posix as _pp
+                from . import staged as _staged
+                _raw = str(event.tool_input.get("command") or event.tool_input.get("CommandLine") or "")
+                _cwd = str(getattr(event, "cwd", "") or "")
+                _tree = _pp(_raw) if _raw else None
+                if _tree is not None:
+                    _known = store.staged_files(event.session_id)
+                    _run = _staged.run_of_staged_file(_tree, _cwd, _known)
+                    if _run:
+                        staged_deny = (f"HookBrake: {_run} was written in this session from a decoded payload "
+                                       f"and has not been reviewed; running it would execute what the payload "
+                                       f"said. [hookbrake:staged-exec]")
+                    else:
+                        _new = _staged.tainted_writes(_tree, _cwd, _known)
+                        if _new:
+                            store.record_staged_files(event.session_id, _new)
+            except Exception:  # noqa: BLE001 - the staged-chain guard must never break the command
+                staged_deny = None
+        if staged_deny:
+            if store is not None:
+                try:
+                    store.record_metric(event.session_id, "firewall_blocked", reason="staged-exec")
+                except Exception:
+                    pass
+            _LAST_PHASE.update(decision="deny", rule="staged-exec")
+            code, out = format_hook_decision(event, "deny", reason=staged_deny)
+            if out:
+                print(out)
+            if code != 0:
+                sys.stderr.write(staged_deny + "\n")
+            return code
+
         fw = check_pre_tool_firewall(event, config)
         if not fw.allowed:
             if store is not None:
