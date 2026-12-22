@@ -484,7 +484,7 @@ and it passed on windows-latest on Python 3.10, 3.12 and 3.14 in run 51034834323
 
 | ID | What | Trigger | Module | Severity | Status |
 | --- | --- | --- | --- | --- | --- |
-| PERF-1 | A recursive delete naming thousands of operands spent about 1.5ms of CPU per operand on Windows: `expand_tilde` imported `pwd` for every path any rule judged, and on Windows that import fails every time and Python does not cache a failed import | `rm ` repeated 6666 times (a 20000-character command), strict or not | `syntax/resolve.py` `expand_tilde` -> `canonical("~", ...)` | high | fixed |
+| PERF-1 | A recursive delete naming thousands of operands spent about 1.5ms of CPU per operand on Windows: `expand_tilde` imported `pwd` for every path any rule judged, and on Windows that import fails every time and Python does not cache a failed import | `rm ` repeated 6666 times (a 20000-character command), strict or not | `syntax/resolve.py` `expand_tilde` -> `canonical("~", ...)` | high | closed |
 
 **Measured before, on a hosted `windows-latest` runner, Python 3.12.** The 6666-operand `rm` cost **10.031s of CPU,
 1.505ms an operand**. The profile named the cause outright: **482,174 `find_spec` calls, 2,410,870
@@ -511,3 +511,6 @@ before the fix, at most 1 after. The count is the property the cost followed.
 **The ceiling.** The Windows timing bound was raised to 60s while this defect was open. With the cost gone, both
 platforms carry one bound of 15s, set from the slowest of the 72 shape runs measured on the fixed build: 1.172s
 (`newlines`, n=20000) on `windows-latest`, 0.795s on Linux.
+
+**Closed.** Filed as issue #38, fixed in 3925c97, merged to main in f945399, and the issue is closed with
+the numbers above.
