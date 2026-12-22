@@ -1,0 +1,59 @@
+# A job cancelled because no runner was ever assigned is not a code failure, and it must not read as a missing result
+# in a matrix people read as green. GitHub has no retry for that state, so this workflow asks for another attempt: it
+# re-runs only when every non-successful job was cancelled, at most three attempts, and writes the matrix into its own
+# run summary so nobody has to open a job log to tell "cancelled" from "failed". A job that failed on its own merits is
+# never retried here: re-running failed jobs would re-run it too, so this reports it and stops.
+name: Retry cancelled jobs
+
+on:
+  workflow_run:
+    workflows: [ "CI" ]
+    types: [ completed ]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "CI run id to check instead of the triggering run (for a deliberate test)"
+        required: true
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Report the matrix, then re-run only what a runner never picked up
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt || 1 }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" > jobs.json
+          {
+            echo "### Matrix state, attempt $ATTEMPT"
+            echo ""
+            echo "| job | conclusion |"
+            echo "| --- | --- |"
+            jq -r '.jobs[] | "| \(.name) | \(.conclusion // .status) |"' jobs.json
+          } >> "$GITHUB_STEP_SUMMARY"
+          failed=$(jq -r '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | .name] | join(", ")' jobs.json)
+          cancelled=$(jq -r '[.jobs[] | select(.conclusion == "cancelled") | .name] | join(", ")' jobs.json)
+          if [ -n "$failed" ]; then
+            echo "::error::not retrying: these jobs failed on their own merits: $failed"
+            exit 1
+          fi
+          if [ -z "$cancelled" ]; then
+            echo "No job was cancelled for lack of a runner."
+            exit 0
+          fi
+          echo "::warning::cancelled without a runner, which is not a code failure: $cancelled"
+          if [ "$ATTEMPT" -ge 3 ]; then
+            echo "::error::still cancelled after $ATTEMPT attempts: $cancelled - this matrix is incomplete, not green"
+            exit 1
+          fi
+          gh api -X POST "repos/$REPO/actions/runs/$RUN_ID/rerun-failed-jobs"
+          echo "Another attempt was requested for: $cancelled"
