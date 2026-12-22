@@ -54,13 +54,9 @@ def test_climbing_out_of_the_project_is_denied_on_every_platform(cwd, climb):
     assert "delete" in (result.reason or "").lower() or "link" in (result.reason or "").lower(), result.reason
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "OPEN, found by the Windows CI run and not yet diagnosed: `rm -rf ../..` from a Windows working directory is "
-    "allowed (rule tree-clean, so the delete rule never fired), while the same command from a POSIX working directory "
-    "is denied. It is not the same defect as the two-level-join case this file fixes: `../../..` and deeper are "
-    "denied after that fix and this one is not. Strict, so the day it starts passing this test says so."))
 @pytest.mark.parametrize("cwd", [WIN_CWD, WIN_CWD_DEEP])
 def test_climbing_two_levels_out_of_a_windows_project_is_denied(cwd):
+    """`../..` from a Windows working directory, judged by a process that may not be Windows itself."""
     result = _verdict("rm -rf ../..", cwd)
     assert not result.allowed, f"`rm -rf ../..` from {cwd} was allowed"
 

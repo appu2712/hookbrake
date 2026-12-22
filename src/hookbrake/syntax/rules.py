@@ -1561,11 +1561,14 @@ def _check_find_delete(command: Command, cwd: str, variables, protected) -> Opti
             if payload and not any("{}" in word for word in payload):
                 bounded = True
     if not bounded and not any(w in narrowing for w in words_all):
-        tree = (resolved.path or "").rstrip("/")
-        cwd_root = (cwd or "").rstrip("/")
-        home_root = canonical("~", cwd, resolve_links=False).rstrip("/") or "/"
-        in_tree = bool(tree) and bool(cwd_root) and (tree == cwd_root or tree.startswith(cwd_root + "/"))
-        in_home = bool(tree) and (tree == home_root or tree.startswith(home_root + "/"))
+        tree = resolved.path or ""
+        cwd_root = cwd or ""
+        home_root = canonical("~", cwd, resolve_links=False).rstrip("/\\") or "/"
+        # The same two-sides problem as delete-traversal: the root comes from a word, the working directory from the
+        # event, and on Windows they arrive in different separator and case forms. `find . -delete` in the project was
+        # caught on Linux and allowed on Windows for that reason alone.
+        in_tree = _under(tree, cwd_root)
+        in_home = _under(tree, home_root)
         if in_tree or in_home:
             return Finding("find-delete-unbounded", DENY,
                            f"find deletes every match under {tree or '.'} with no name or path predicate, so it "

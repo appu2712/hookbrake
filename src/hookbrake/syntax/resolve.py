@@ -98,7 +98,12 @@ def canonical(path: str, cwd: str, resolve_links: bool = True) -> str:
         # A Windows path is compared as written: the hook may run anywhere, and normcase + normpath
         # is the whole identity rule on that platform.
         return os.path.normcase(os.path.normpath(text))
-    if os.name == "nt":
+    if os.name == "nt" or is_windows_path(cwd or ""):
+        # The Windows branch runs when the platform is Windows OR when the working directory in the payload is a
+        # Windows path. The second case is not hypothetical: a hook can be asked to judge a Windows payload from a
+        # POSIX process (WSL, a remote runner, a test), and before this the join below used os.path.join with
+        # posixpath.normpath, which treats a whole `C:\x\y` as one segment - `../..` then collapsed to `..` and the
+        # delete rules saw a target of `..` instead of the directory above the project.
         # On Windows a POSIX-style absolute path names a POSIX system path - `/etc/passwd` is not `D:\etc\passwd`.
         # Resolving it with os.path turned it into a drive path, which then matched no system root and no protected
         # pattern: that is how `rm -rf /usr/*` and the protected-path cases passed on Windows. Keep the POSIX shape
