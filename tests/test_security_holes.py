@@ -143,7 +143,13 @@ class WindowsPathsArePaths(unittest.TestCase):
 
 
 class SymlinkedProtectedPath(Base):
-    """A symlink pointing into a protected folder was a way around protected_paths."""
+    r"""A symlink pointing into a protected folder was a way around protected_paths.
+
+    Every command here quotes the path it interpolates. On Windows the temporary directory is
+    `C:\Users\...\Temp\tmpXXXX`, and in a POSIX command line an unquoted backslash is an escape: `rm -rf
+    C:\Users\...` asks bash to delete `C:Users...`, which is a different path and does not exist. Quoting is how
+    the same folder is named in a shell on both platforms, so it is what these cases have to send.
+    """
 
     def _link(self, name, target):
         link = Path(self.tmp.name) / name
@@ -156,7 +162,7 @@ class SymlinkedProtectedPath(Base):
 
     def test_delete_and_write_through_a_symlink_are_denied(self):
         link = self._link("link", self.protected)
-        for cmd in ("rm -rf %s/x" % link, "echo x > %s/f" % link, "mv %s/f /tmp/f" % link):
+        for cmd in ('rm -rf "%s/x"' % link, 'echo x > "%s/f"' % link, 'mv "%s/f" /tmp/f' % link):
             with self.subTest(cmd=cmd):
                 code, out, err = _run(self.home, _pre(cmd, str(self.cwd)))
                 self.assertTrue(_denied(code, out), f"{cmd} was allowed")
@@ -177,11 +183,11 @@ class SymlinkedProtectedPath(Base):
         alias = self._link("alias", real)
         link = self._link("deep", real / "protected")
         self._write_protected(alias / "protected")
-        code, out, err = _run(self.home, _pre("rm -rf %s/x" % link, str(self.cwd)))
+        code, out, err = _run(self.home, _pre('rm -rf "%s/x"' % link, str(self.cwd)))
         self.assertTrue(_denied(code, out), out)
 
     def test_the_direct_path_is_still_denied(self):
-        code, out, err = _run(self.home, _pre("rm -rf %s/x" % self.protected, str(self.cwd)))
+        code, out, err = _run(self.home, _pre('rm -rf "%s/x"' % self.protected, str(self.cwd)))
         self.assertTrue(_denied(code, out))
 
     def test_an_unprotected_symlink_is_not_denied(self):
@@ -190,7 +196,7 @@ class SymlinkedProtectedPath(Base):
         link = self._link("oklink", other)
         # A write, not a recursive delete: Windows denies any recursive delete under a temp path by its own
         # drive-root rule, which would hide what this case is testing.
-        code, out, err = _run(self.home, _pre("echo x > %s/f" % link, str(self.cwd)))
+        code, out, err = _run(self.home, _pre('echo x > "%s/f"' % link, str(self.cwd)))
         self.assertFalse(_denied(code, out), out)
 
 
