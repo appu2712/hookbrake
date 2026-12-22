@@ -84,3 +84,15 @@ def test_a_decoded_payload_naming_a_climb_is_denied_on_a_windows_path():
 
 
 
+
+
+def test_a_line_continuation_is_not_read_as_a_delete_target():
+    """The corpus case AUD-9fbcb742e352: `del \\` + newline + `/q \\` + newline + `.\\build\\*.obj`.
+
+    The payload is one command written over three lines with backslash continuations, which is how the shell that
+    produced it reads it. The cmd lexer kept the trailing backslash as a word of its own; that word resolved to the
+    directory the command runs in, and delete-traversal refused an ordinary build clean-up.
+    """
+    command = "del \\\n/q \\\n.\\build\\*.obj"
+    result = _verdict(command, POSIX_CWD)
+    assert result.allowed, f"`{command!r}` was refused: {result.reason}"

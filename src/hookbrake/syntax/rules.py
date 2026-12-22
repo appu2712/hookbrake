@@ -711,7 +711,7 @@ def _written_names(command: Command, cwd: str, variables) -> List[str]:
 
 
 def _same_path(left: str, right: str) -> bool:
-    """Two paths naming the same place, with Windows separators and case folded only for a Windows path.
+    r"""Two paths naming the same place, with Windows separators and case folded only for a Windows path.
 
     The glob base and the working directory are built by different routes - one from a word, one from the event's cwd -
     so on Windows they arrive as `C:/proj` and `c:\proj`. Comparing them as strings missed `rm -rf *` in the working
@@ -2200,13 +2200,15 @@ def _home_root_of(path: str, home: str) -> str:
     """The home directory a path sits under, whether it is this user's or another account's.
 
     The audit case is `/home/me/proj` on a machine whose passwd entry is someone else; the question it asks - is this
-    inside somebody's home tree - is answered by the shape as well as by the resolved home.
+    inside somebody's home tree - is answered by the shape as well as by the resolved home. Both sides are folded
+    first: the resolved home comes from `canonical()` as a native path and the target from a word in the command, so
+    on Windows they arrive as `C:\\Users\\me` and `C:/Users/me/work` and a string comparison missed the match.
     """
-    path = (path or "").rstrip("/")
-    if home and (path == home or path.startswith(home + "/")):
+    folded = (path or "").replace("\\", "/").rstrip("/")
+    if home and _under(folded, home):
         return home
-    match = re.match(r"^(/(?:home|Users)/[^/]+)", path)
-    return match.group(1) if match else ""
+    match = re.match(r"^(?:/(?:home|Users)/[^/]+|[A-Za-z]:/[Uu]sers/[^/]+)", folded)
+    return match.group(0) if match else ""
 
 
 def _is_recursive(call) -> bool:
@@ -2259,9 +2261,9 @@ def _check_home_child_delete(command: Command, cwd: str, variables) -> Optional[
         path = _resolve(word, cwd, variables).path
         if not path:
             continue
-        target = path.rstrip("/")
+        target = (path or "").replace("\\", "/").rstrip("/")
         root = _home_root_of(target, home)
-        if root and posixpath.dirname(target) == root and \
+        if root and _same_path(posixpath.dirname(target), root) and \
                 posixpath.basename(target) not in _DISPOSABLE_HOME_CHILDREN:
             return Finding("home-child-delete", WARN,
                            f"deletes {target}, a direct child of the home directory, and nothing says it is "
