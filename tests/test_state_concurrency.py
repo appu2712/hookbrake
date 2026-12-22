@@ -101,8 +101,13 @@ class TestStateConcurrency(unittest.TestCase):
             db = Path(home) / "state.db"
             self.assertTrue(db.exists(), "no state database was created")
             import sqlite3
-            with sqlite3.connect(str(db)) as conn:
+            # Closed explicitly, not by the `with` block: that commits but leaves the handle open, and Windows
+            # refuses to unlink a file that is still open, so the temporary directory could not be cleaned up.
+            conn = sqlite3.connect(str(db))
+            try:
                 rows = conn.execute("SELECT COUNT(*) FROM tool_calls").fetchone()[0]
+            finally:
+                conn.close()
             self.assertGreater(rows, 0, "the state database recorded no calls")
 
     def test_a_held_lock_does_not_stall_or_deny(self):
