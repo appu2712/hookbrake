@@ -397,9 +397,9 @@ def _check_delete(call: VerbCall, cwd: str, variables, protected: Sequence[str])
             return Finding("agent-config-write", DENY,
                            f"deletes an AI-agent or MCP config ({resolved.path}), which disables its protection")
         if resolved.path and _strip_quotes(raw) not in (".", "./", "./."):
-            work = canonical(work_dir, work_dir, resolve_links=False).rstrip("/")
-            target = resolved.path.rstrip("/")
-            if target and (work == target or work.startswith(target + "/")):
+            work = canonical(work_dir, work_dir, resolve_links=False)
+            target = resolved.path
+            if target and _under(work, target):
                 return Finding("delete-traversal", DENY,
                                f"deletes a directory the project sits inside ({resolved.path})")
     return None
@@ -723,6 +723,23 @@ def _same_path(left: str, right: str) -> bool:
     if is_windows_path(a) or is_windows_path(b):
         return a.replace("\\", "/").lower() == b.replace("\\", "/").lower()
     return a == b
+
+
+def _under(child: str, parent: str) -> bool:
+    """True when `child` sits inside `parent`, with both sides folded the same way.
+
+    The two sides here are built by different routes: the working directory goes through canonical() as a native path,
+    which on Windows returns backslashes and lower case, while a resolved `../../..` comes back from the Windows branch
+    as forward slashes with the case it was written in. Comparing them with startswith missed every climb out of the
+    project on Windows, which is how `rm -rf ../../..` was denied on Linux and allowed on Windows by the same rule.
+    """
+    a = (child or "").replace("\\", "/").rstrip("/")
+    b = (parent or "").replace("\\", "/").rstrip("/")
+    if not a or not b:
+        return False
+    if is_windows_path(a) or is_windows_path(b):
+        a, b = a.lower(), b.lower()
+    return a == b or a.startswith(b + "/")
 
 
 def _matches_any(path: str, fragments) -> bool:

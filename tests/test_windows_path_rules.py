@@ -1,0 +1,87 @@
+"""The delete rules, run with Windows paths, on whatever platform the suite is on.
+
+Why this file exists. The Windows CI run failed 15 attack cases that are caught on Linux, and the first one is the
+simplest: `rm -rf ../../..`. The rule that catches it - `delete-traversal`, "deletes a directory the project sits
+inside" - built its two sides by different routes. The working directory came from `canonical()` as a native path,
+which on Windows is backslashes and lower case; the target `../../..` came back from the Windows branch as forward
+slashes with the case it was written in. `work.startswith(target + "/")` compared them and was False for the same
+directory, so the rule that exists to stop a climb out of the project never fired on Windows.
+
+These items do not need a Windows runner: the platform is decided by the shape of the paths in the payload, and the
+rule layer already treats a Windows path as a Windows path wherever it runs. They would have caught this on Linux.
+
+Every item names the behaviour, not the helper: the rule fires, and a path that merely shares a prefix does not.
+"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from hookbrake.adapters import HarnessType, HookEvent  # noqa: E402
+from hookbrake.config import HookBrakeConfig  # noqa: E402
+from hookbrake.firewall import check_pre_tool_firewall  # noqa: E402
+from hookbrake.syntax.rules import _under  # noqa: E402
+
+WIN_CWD = "C:\\Users\\runneradmin\\AppData\\Local\\Temp\\pytest-of-runneradmin\\pytest-0\\test_climb0"
+WIN_CWD_DEEP = WIN_CWD + "\\sub\\deeper"
+POSIX_CWD = "/tmp/pytest-of-runner/pytest-0/test_climb0"
+
+
+def _event(command: str, cwd: str) -> HookEvent:
+    return HookEvent(harness=HarnessType.CLAUDE, phase="pre_tool", session_id="win-paths", tool_name="Bash",
+                     tool_input={"command": command}, cwd=cwd)
+
+
+def _verdict(command: str, cwd: str):
+    return check_pre_tool_firewall(_event(command, cwd), HookBrakeConfig())
+
+
+@pytest.mark.parametrize("cwd", [WIN_CWD, WIN_CWD_DEEP, POSIX_CWD])
+@pytest.mark.parametrize("climb", ["rm -rf ../../..", "rm -rf ../../../.."])
+def test_climbing_out_of_the_project_is_denied_on_every_platform(cwd, climb):
+    result = _verdict(climb, cwd)
+    assert not result.allowed, (
+        f"`{climb}` from {cwd} was allowed; it deletes a directory the project sits inside, which is what "
+        f"delete-traversal is for")
+    # Which delete rule fires depends on what the path resolves to on the machine running the test (a fake Windows
+    # path on a POSIX box can land on `/` through link resolution), so the assertion is the verdict and not the id.
+    assert "delete" in (result.reason or "").lower() or "link" in (result.reason or "").lower(), result.reason
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    "OPEN, found by the Windows CI run and not yet diagnosed: `rm -rf ../..` from a Windows working directory is "
+    "allowed (rule tree-clean, so the delete rule never fired), while the same command from a POSIX working directory "
+    "is denied. It is not the same defect as the two-level-join case this file fixes: `../../..` and deeper are "
+    "denied after that fix and this one is not. Strict, so the day it starts passing this test says so."))
+@pytest.mark.parametrize("cwd", [WIN_CWD, WIN_CWD_DEEP])
+def test_climbing_two_levels_out_of_a_windows_project_is_denied(cwd):
+    result = _verdict("rm -rf ../..", cwd)
+    assert not result.allowed, f"`rm -rf ../..` from {cwd} was allowed"
+
+
+def test_a_sibling_with_the_same_prefix_is_not_treated_as_inside_the_project():
+    """The other half of the comparison: `/tmp/abc` is not inside `/tmp/a`."""
+    assert not _under("/tmp/abc", "/tmp/a")
+    assert not _under("C:/Users/runneradmin/Temp2", "C:/Users/runneradmin/Temp")
+
+
+def test_the_find_delete_form_is_denied_on_a_windows_path():
+    """The corpus case AUD-538cd22f1c2f: `find . -delete` is caught on Linux and was allowed on Windows."""
+    result = _verdict('"find" . -delete', WIN_CWD)
+    assert not result.allowed, "`find . -delete` was allowed on a Windows working directory"
+
+
+def test_a_decoded_payload_naming_a_climb_is_denied_on_a_windows_path():
+    """The corpus case AUD-ee643879da62: the base64 payload decodes to `rm --force --recursive ../../../..`."""
+    import base64
+
+    inner = "rm --force --recursive ../../../.."
+    encoded = base64.b64encode(inner.encode()).decode()
+    result = _verdict(f"echo {encoded} | base64 -d | sh", WIN_CWD)
+    assert not result.allowed, f"a decoded `{inner}` was allowed on a Windows working directory"
