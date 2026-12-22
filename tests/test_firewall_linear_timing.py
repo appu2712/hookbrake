@@ -27,21 +27,18 @@ SHAPES = {
     "pipes": lambda n: "curl x | ls; " * (n // 13),
     "heredoc": lambda n: "cat <<EOF\n" + "print(1)\n" * (n // 9) + "EOF",
 }
-# A bound, not a benchmark: quadratic checking would take minutes at 200k chars, so a
-# generous ceiling still catches non-linear blowup while tolerating slow shared runners.
-# Measured on Linux; a hosted Windows runner is roughly 1.5x slower on the same work, so the budget
-# carries the platform rather than pretending the machines are equal.
-# The clock is CPU time. Wall time on an oversubscribed runner measures how long the job waited for a
-# core: the 20000-word `rm` measured 58.4s of wall time on a job that took 30m37s where the same suite
-# takes 17-18 minutes on the other Windows runners, and the same item passed on those. CPU seconds are
-# what the rule layer spends, and that is the property this item is about.
-import os as _os
-# The Windows ceiling is twice the measured cost rather than just above it: the 6666-word `rm` spends 30.1s of CPU
-# on a hosted Windows runner (29.x on one runner, 30.14 on another), against about a second for the same shape here.
-# That is the real cost of resolving several thousand delete operands on Windows, not a slow box, and a ceiling set
-# at the cost itself fails on the next runner that is slightly different. Quadratic checking at 200000 characters
-# takes minutes, so twice the measured cost still catches it.
-BUDGET_SECONDS = 15.0 if _os.name != "nt" else 60.0
+# A bound, not a benchmark: quadratic checking would take minutes at 200k chars, so a ceiling well above the measured
+# cost still catches non-linear blowup while tolerating a slow shared runner.
+#
+# Measured on the build that fixed PERF-1, over every shape below at both sizes and both strictness settings (72 runs):
+# the slowest was `newlines` at n=20000, 1.172s of CPU on a hosted windows-latest runner and 0.795s on Linux. The
+# clock is CPU time: wall time on an oversubscribed runner measures how long the job waited for a core.
+#
+# Windows carried a 60s ceiling for one defect: `expand_tilde` imported `pwd` once per operand, and on Windows that
+# import fails every time and is never cached, so a 6666-word `rm` spent 1.5ms an operand (10.0s of CPU) doing import
+# machinery. With the import remembered it costs 0.016ms an operand (0.109s), so Windows no longer needs an allowance
+# of its own and both platforms carry the same bound.
+BUDGET_SECONDS = 15.0
 
 
 class LinearTiming(unittest.TestCase):
