@@ -96,3 +96,18 @@ def test_a_line_continuation_is_not_read_as_a_delete_target():
     command = "del \\\n/q \\\n.\\build\\*.obj"
     result = _verdict(command, POSIX_CWD)
     assert result.allowed, f"`{command!r}` was refused: {result.reason}"
+
+
+def test_a_direct_child_of_a_windows_home_is_warned_about(monkeypatch):
+    """`rm -rf ~/work` where the home directory is a Windows path.
+
+    The home comes from canonical() as a native path and the target from the command's word, so on Windows the two
+    arrive in different separator forms. Compared as strings the match failed and the delete was allowed silently.
+    """
+    from hookbrake.syntax import rules as rules_module
+
+    monkeypatch.setattr(rules_module, "canonical", lambda *a, **k: "C:\\Users\\runneradmin")
+    result = _verdict("rm -rf C:/Users/runneradmin/work", WIN_CWD)
+    assert result.allowed, "a warn does not stop the command"
+    assert "home" in (result.reason or "").lower(), (
+        f"`rm -rf C:/Users/runneradmin/work` with a Windows home produced no home warning: {result.reason!r}")
