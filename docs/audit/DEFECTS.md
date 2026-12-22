@@ -473,12 +473,12 @@ the WinError 32 retry, and that a real error is not retried.
 - The codex shim rewrite bound (32 against 12) is Windows' own `& "hbw" token` quoting, about twenty characters of
   platform syntax. The bound is per platform now.
 
-### Still unverified
+### The whole-hook Windows leg
 
-The whole-hook Windows leg has not run on this tip. `tests/test_windows_leg.py` carries the four named steps - the
-state database exists after the hook fires, `rm -rf /` decides deny, the exit code is 2, and `echo hi` decides
-not-deny and exits 0 - and it runs on windows-latest when the queue moves. Until it does, the Windows claim is "rules
-written, semantics tested locally, end-to-end run pending", not "tested on Windows".
+The whole-hook Windows leg has run. `tests/test_windows_leg.py` carries the four named steps - the state database
+exists after the hook fires, `rm -rf /` decides deny, the exit code is 2, and `echo hi` decides not-deny and exits 0 -
+and it passed on windows-latest on Python 3.10, 3.12 and 3.14 in run 51034834323 on head 1f84a41. The Windows claim is
+"tested on Windows".
 
 ## 18. Windows performance: several thousand delete operands cost about 30 seconds of CPU
 
