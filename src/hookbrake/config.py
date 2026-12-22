@@ -543,6 +543,13 @@ class HookBrakeConfig:
 #  - custom_block_patterns is ignored (repo-supplied regexes run on every command: ReDoS risk).
 #  - readonly_poll_commands is ignored (it raises the loop limit for commands a repo names).
 #  - enum fields (recovery_pointer) may only move towards tighter values ("path" -> "handle").
+#
+# allow_repo_policy_overrides is read only from the user's global config and is OFF unless that file says
+# `allow_repo_policy_overrides = true`; it is not a field on the config object, so nothing a repo file contains can
+# set it. Turning it on means a repo file may LOOSEN policy, including switching guards off, so a repository you
+# clone can neuter HookBrake by shipping a hookbrake.toml. It exists for a repository you wrote and control. Leave it
+# off and a cloned repo can only make things stricter, which is what tests/test_repo_policy.py pins in both
+# directions: the refusal, and the fact that the refusal comes from reading the file rather than from ignoring it.
 _BOOL_FIELDS = (
     "compact_shapes",
     "prefetch_definitions",
