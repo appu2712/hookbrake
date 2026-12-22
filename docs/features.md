@@ -6,8 +6,8 @@ All of it ships, all of it is switchable, and nothing on this page is a claim th
 Off by default unless stated. Turn one on with `hookbrake features enable <name>`; each is skipped if it errors, and
 `HOOKBRAKE_DISABLE=<name>` turns one off for a single run.
 
-On by default: the command firewall, secret redaction, the loop breaker, the edit guard, config-write protection and
-output compaction.
+On by default: the command firewall (including the extended database, cloud and Windows rules), secret redaction, the
+loop breaker, the edit guard, config-write protection, output compaction and package-name detection.
 
 ## Budgets and spend
 
@@ -20,11 +20,13 @@ output compaction.
 - `injection` - warn when tool output looks like instructions aimed at the model. It matches English phrasings plus
   one rule covering German, French, Spanish and Italian, and nothing else. A warning, not a filter.
 - `secret-scan` - warn on secrets with no known prefix.
-- `package` - detect an install or `npx` naming a package that does not exist on PyPI or npm. Catches names that were
-  never registered; does not catch a registered typosquat. The only feature that makes a network request, and the
-  answer is cached.
+- `package` - **on by default**; detect an install or `npx` naming a package that does not exist on PyPI or npm.
+  Catches names that were never registered; does not catch a registered typosquat. The only feature that makes a
+  network request: one `HEAD` carrying the package name and nothing else, only on install commands, cached, inside a
+  500 ms budget for the whole command, and skipped when a private index is configured. `hookbrake features disable
+  package` turns it off.
 - `log` - tamper-evident record of what was blocked.
-- `firewall-ext` - extra rules for Windows, cloud and databases.
+- `firewall-ext` - **on by default**; extra rules for Windows, cloud and databases.
 - `protected-paths` - folders the agent may never delete or overwrite.
 - `mcp-vet` - scan an MCP server's tool text for injection-style content (the same phrasings the injection notice
   matches, and nothing else).
