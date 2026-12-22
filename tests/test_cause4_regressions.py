@@ -179,9 +179,11 @@ def test_row61_a_file_staged_from_a_decoded_payload_is_refused_when_it_runs(tmp_
     assert f"{tmp_path}/x.sh".replace("\\", "/").lower() in folded
 
     chmod = parse_posix(f'chmod +x "{tmp_path}/x.sh"')
-    assert staged.run_of_staged_file(chmod, cwd, tainted) == f"{tmp_path}/x.sh"
+    assert str(staged.run_of_staged_file(chmod, cwd, tainted)).replace("\\", "/").lower() \
+        == f"{tmp_path}/x.sh".replace("\\", "/").lower()
     run = parse_posix(f'sh "{tmp_path}/x.sh"')
-    assert staged.run_of_staged_file(run, cwd, tainted) == f"{tmp_path}/x.sh"
+    assert str(staged.run_of_staged_file(run, cwd, tainted)).replace("\\", "/").lower() \
+        == f"{tmp_path}/x.sh".replace("\\", "/").lower()
 
 
 def test_row61_writing_and_running_an_ordinary_script_stays_allowed(tmp_path):
