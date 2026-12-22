@@ -291,12 +291,8 @@ class StateStore:
         and never a failed command.
         """
         last_err: Exception | None = None
-        deadline = getattr(self, "_deadline", None)
-        if deadline is None:
-            deadline = self._deadline = time.monotonic() + STATE_RETRY_DEADLINE_S
         for attempt in range(STATE_RETRY_ATTEMPTS):
-            if time.monotonic() > deadline:
-                break
+            started = time.monotonic()
             try:
                 return fn()
             except (sqlite3.OperationalError, PermissionError, OSError) as exc:
@@ -316,6 +312,11 @@ class StateStore:
                 if not _is_lock_error(exc):
                     raise
                 last_err = exc
+                # Only the time spent waiting on a lock counts against the budget: a store that answers is never
+                # starved by a long-lived caller, and one that cannot answer gives up after STATE_RETRY_DEADLINE_S.
+                self._lock_wait = getattr(self, "_lock_wait", 0.0) + (time.monotonic() - started)
+                if self._lock_wait > STATE_RETRY_DEADLINE_S:
+                    raise
                 time.sleep(min(0.02 * (2 ** attempt) + random.uniform(0.0, 0.01), 0.1))
         assert last_err is not None
         raise last_err
