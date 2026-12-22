@@ -240,3 +240,16 @@ def test_a_windows_link_is_followed_when_the_caller_asks(monkeypatch):
     assert resolve_module.canonical(link, "C:\\Users\\me\\proj").lower() == "c:\\windows"
     assert resolve_module.canonical(link, "C:\\Users\\me\\proj", resolve_links=False).lower() \
         == "c:\\users\\me\\proj\\etc-link"
+
+
+def test_a_lower_cased_windows_home_root_is_still_a_home_root():
+    """canonical() lower-cases a Windows path, so a home root arrives as `c:/users/me`.
+
+    The pattern that recognises a home directory was case-sensitive, so after the link was followed the real path
+    `c:\\users\\runneradmin` matched nothing and a delete through a link to the home root was allowed (row 63).
+    """
+    from hookbrake.syntax.rules import _WIN_HOME_ROOT
+
+    assert _WIN_HOME_ROOT.match("c:/users/runneradmin")
+    assert _WIN_HOME_ROOT.match("C:\\Users\\runneradmin")
+    assert not _WIN_HOME_ROOT.match("c:/users/runneradmin/projects")

@@ -221,7 +221,8 @@ def _is_secret_path(resolved: ResolvedWord, cwd: str) -> bool:
 
 
 _HOME_ROOT = re.compile(r"^/(?:home|Users)/[^/]+$")
-_WIN_HOME_ROOT = re.compile(r"^[A-Za-z]:[\\/]Users[\\/][^\\/]+$")
+# Case-insensitive: canonical() lower-cases a Windows path (normcase), so a home root arrives as c:/users/me.
+_WIN_HOME_ROOT = re.compile(r"^[A-Za-z]:[\\/]Users[\\/][^\\/]+$", re.IGNORECASE)
 
 
 def _is_system_root(resolved: ResolvedWord) -> bool:
