@@ -141,7 +141,7 @@ def test_row10_one_redaction_is_counted_once(tmp_path):
 
 
 def test_row59_a_link_made_in_an_earlier_call_is_resolved_at_delete_time(tmp_path):
-    """The symlink exists on disk when the delete is evaluated, so no session state is needed for this one.
+    r"""The symlink exists on disk when the delete is evaluated, so no session state is needed for this one.
 
     The paths in rows 59, 61 and 63 are quoted. On Windows they are `C:\Users\...` and an unquoted backslash in a
     POSIX command line is an escape, so the unquoted form asked bash about a path that does not exist.
