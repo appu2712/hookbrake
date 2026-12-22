@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass
 from typing import List, Tuple
 
-from .adapters import HookEvent
+from .adapters import SHELL_TOOLS, HookEvent
 from .config import HookBrakeConfig
 from .syntax.parse import ParseError, parse_posix
 from .syntax.cmd import parse_cmd
@@ -30,7 +30,7 @@ def redact_secrets(*args, **kwargs):
     return _impl(*args, **kwargs)
 
 
-_SHELL_TOOLS = {"bash", "run_command", "run_shell_command", "shell", "execute_command", "terminal"}
+_SHELL_TOOLS = SHELL_TOOLS  # defined in adapters.py: one list, imported by everything that judges a shell call
 _WRITE_TOOLS = {"write", "edit", "edit_file", "multiedit", "replace", "write_file", "write_to_file", "replace_file_content", "multi_replace_file_content"}
 _READ_TOOLS = {"read", "read_file", "view_file"}
 

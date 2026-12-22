@@ -15,7 +15,7 @@ from .localquery import OPERATIONS as _LQ_OPERATIONS
 from typing import List, Optional
 
 from . import __version__
-from .adapters import (HOST_SUPPORT, HarnessType, format_hook_decision, parse_hook_event,
+from .adapters import (HOST_SUPPORT, SHELL_TOOLS, HarnessType, format_hook_decision, parse_hook_event,
                       replacement_channel, replacement_evidence, replacement_observed)
 from .ceiling import CeilingReport, analyze_transcript
 from .circuit_breaker import _hash_args, check_loop_breaker
@@ -263,8 +263,7 @@ def _host_disabled(harness: Optional[str]) -> bool:
     return (harness or "") in {str(h).strip().lower() for h in (getattr(cfg, "disabled_hosts", None) or [])}
 
 
-_SHELL_TOOL_NAMES = frozenset({"bash", "run_command", "run_shell_command", "shell", "execute_command",
-                                "terminal", "bash_command"})
+_SHELL_TOOL_NAMES = SHELL_TOOLS  # one list, owned by firewall.py: see the comment there
 
 
 def _judgeable(event) -> bool:
