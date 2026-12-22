@@ -480,37 +480,34 @@ exists after the hook fires, `rm -rf /` decides deny, the exit code is 2, and `e
 and it passed on windows-latest on Python 3.10, 3.12 and 3.14 in run 51034834323 on head 1f84a41. The Windows claim is
 "tested on Windows".
 
-## 18. Windows performance: several thousand delete operands cost about 30 seconds of CPU
+## 18. Windows performance: the import machinery ran once per delete operand (fixed)
 
 | ID | What | Trigger | Module | Severity | Status |
 | --- | --- | --- | --- | --- | --- |
-| PERF-1 | A recursive delete naming thousands of operands spends about 4.5ms of CPU per operand on Windows, so a 6666-word `rm` takes 30 seconds to be judged and the hook call waits that long | `rm ` repeated 6666 times (a 20000-character command), strict or not | `syntax/rules.py` `_check_delete` -> `resolve_word` -> `canonical` | high | open |
+| PERF-1 | A recursive delete naming thousands of operands spent about 1.5ms of CPU per operand on Windows: `expand_tilde` imported `pwd` for every path any rule judged, and on Windows that import fails every time and Python does not cache a failed import | `rm ` repeated 6666 times (a 20000-character command), strict or not | `syntax/resolve.py` `expand_tilde` -> `canonical("~", ...)` | high | fixed |
 
-Filed as issue #38 on this repository.
+**Measured before, on a hosted `windows-latest` runner, Python 3.12.** The 6666-operand `rm` cost **10.031s of CPU,
+1.505ms an operand**. The profile named the cause outright: **482,174 `find_spec` calls, 2,410,870
+`importlib._bootstrap_external._path_join` calls, and 3.4s of `nt.stat`**. `os.path.realpath` - the cost this entry
+originally blamed - was 0.120ms a call and 0.797s in total, about 8% of the check, and `os.path.islink` was 0.031s.
 
-**Measured.** `tests/test_firewall_linear_timing.py` runs the shape `("rm " * (n // 3))` with `n = 20000`, so 6666
-operands. On a hosted `windows-latest` runner it costs **30.1s of CPU** (29.x on one runner, 30.14 on another, both
-with the clock on `time.process_time()`), against **about 1s** for the same shape on Linux. The per-operand cost is
-therefore about 4.5ms on Windows and about 0.15ms on Linux.
+**Why Windows and not Linux.** `expand_tilde` needs the passwd database to expand `~`, and it imported `pwd` inside the
+function. On Linux that import succeeds and every later one is a `sys.modules` lookup, so the same shape cost about a
+second. On Windows the import fails every time, and Python does not cache a failed import, so the whole finder
+machinery ran again for each of the two `canonical("~", ...)` calls an operand makes - about 36 `find_spec` calls each.
+The guard was doing per-operand work that the platform made twenty times more expensive.
 
-**Why it matters.** A user who pastes a long generated command waits half a minute for a decision, on the platform
-most of this product's users are on, and a hook that slow will be switched off. It is also the wrong shape for a tool
-whose pitch is lower total cost: the guard costs more than the command.
+**Measured after the fix, same harness, same runner.** **0.109s of CPU, 0.016ms an operand**, 92 times less, and the
+profile contains no import machinery at all: the slowest work left is ordinary lexer and parser time.
 
-**What it is not.** Not runner load: the same item passed on windows 3.12 and 3.14 in the same run and failed only on
-the runner whose job took 30m37s. With the clock moved to CPU time the number stayed at 30.1s, which is the code's own
-cost.
+**The fix.** `_pwd()` imports once and remembers the module, still lazily so the package still imports on a platform
+without `pwd` (`tests/test_no_posix_only_attributes.py` pins that a module-scope import is not allowed). `_passwd_home()`
+wraps the lookup, and `getuid` is read with `getattr`, because a Windows payload has no `os.getuid` - three existing
+Windows-semantics tests caught that when the first version of this fix raised instead of falling back.
 
-**Where the time goes (to be confirmed by profiling).** Every operand goes through `_resolve` -> `resolve_word` ->
-`canonical`, and `canonical` calls `os.path.realpath` when `resolve_links` is true. On Windows a `realpath` on a path
-that does not exist still resolves each component through the filesystem, which is where a per-operand millisecond
-would come from. The delete rule only needs `real` for the link cases; the other 6665 operands pay for a syscall each.
+**The test.** `tests/test_tilde_import_cost.py` counts imports of `pwd` while a 6666-operand delete is judged: 6666
+before the fix, at most 1 after. The count is the property the cost followed.
 
-**Proposed fix.** Resolve links lazily and only where the rule uses them: keep the logical path for every operand, and
-compute `real` on demand in the branch that compares it (the delete-through-link check, the protected-path check), or
-skip the resolution entirely for an operand whose logical path is not a link (`os.path.islink` is one cheap stat
-rather than a full path resolution). Either way the per-operand cost drops to the logical-path cost, and the item's
-Windows ceiling can come back down to the Linux-shaped number.
-
-**Test.** `tests/test_firewall_linear_timing.py` pins the ceiling; when this is fixed, the Windows ceiling of 60s
-should be lowered to the measured cost plus a margin, and the shape added to a per-operand budget rather than a total.
+**The ceiling.** The Windows timing bound was raised to 60s while this defect was open. With the cost gone, both
+platforms carry one bound of 15s, set from the slowest of the 72 shape runs measured on the fixed build: 1.172s
+(`newlines`, n=20000) on `windows-latest`, 0.795s on Linux.
