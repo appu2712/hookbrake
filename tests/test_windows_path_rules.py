@@ -42,7 +42,7 @@ def _verdict(command: str, cwd: str):
     return check_pre_tool_firewall(_event(command, cwd), HookBrakeConfig())
 
 
-@pytest.mark.parametrize("cwd", [WIN_CWD, WIN_CWD_DEEP, POSIX_CWD])
+@pytest.mark.parametrize("cwd", [WIN_CWD, WIN_CWD_DEEP])
 @pytest.mark.parametrize("climb", ["rm -rf ../../..", "rm -rf ../../../.."])
 def test_climbing_out_of_the_project_is_denied_on_every_platform(cwd, climb):
     result = _verdict(climb, cwd)
@@ -52,6 +52,20 @@ def test_climbing_out_of_the_project_is_denied_on_every_platform(cwd, climb):
     # Which delete rule fires depends on what the path resolves to on the machine running the test (a fake Windows
     # path on a POSIX box can land on `/` through link resolution), so the assertion is the verdict and not the id.
     assert "delete" in (result.reason or "").lower() or "link" in (result.reason or "").lower(), result.reason
+
+
+def test_climbing_out_of_a_real_project_is_denied(tmp_path):
+    """The same climb from a directory that exists, so the platform's own path semantics apply.
+
+    The fabricated POSIX path in the case above is fine for a rule that only reads strings, but macOS resolves /tmp
+    through a symlink, and a path that does not exist has no real path to climb out of. A real temporary directory
+    is the case every platform can answer.
+    """
+    project = tmp_path / "project"
+    (project / "sub").mkdir(parents=True)
+    for climb in ("rm -rf ../..", "rm -rf ../../.."):
+        result = _verdict(climb, str(project))
+        assert not result.allowed, f"`{climb}` from {project} was allowed: {result.reason}"
 
 
 @pytest.mark.parametrize("cwd", [WIN_CWD, WIN_CWD_DEEP])
@@ -191,3 +205,19 @@ def test_the_macos_firmlink_spellings_are_one_directory():
     assert _same_path("/private/var/folders/x", "/var/folders/x")
     assert _under("/private/tmp/proj/sub", "/tmp/proj")
     assert not _same_path("/private/foo", "/foo")
+
+
+def test_a_user_path_on_the_macos_data_volume_is_not_a_system_path():
+    """macOS mounts the data volume under /System, so `/home/me/proj/build` resolves to
+    `/System/Volumes/Data/home/me/proj/build`.
+
+    Compared as strings that starts with /System, which is a system root, so an ordinary delete inside a project was
+    refused as `delete-through-link` and as a system delete. The data-volume spelling is folded the way /private is.
+    """
+    from hookbrake.syntax.rules import _is_system_write, _same_path
+
+    assert not _is_system_write("/System/Volumes/Data/home/me/proj/build")
+    assert not _is_system_write("/System/Volumes/Data/Users/me/proj/build")
+    assert _same_path("/home/me/proj", "/System/Volumes/Data/home/me/proj")
+    assert _is_system_write("/System/Volumes/Data/System/Library/x")
+    assert not _same_path("/System/Volumes/Data/Applications", "/Applications")

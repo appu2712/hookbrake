@@ -435,26 +435,41 @@ _MACOS_FIRMLINKS = ("etc", "var", "tmp")
 _MACOS_TEMP = ("/var/folders/", "/private/var/folders/")
 
 
+_MACOS_DATA_VOLUME = "/System/Volumes/Data"
+
+
 def _macos_fold(path: str) -> str:
-    """`/private/etc/x` and `/etc/x` are one directory on macOS; every other /private path is left alone."""
-    if path.startswith(_MACOS_PRIVATE + "/"):
-        rest = path[len(_MACOS_PRIVATE) + 1:]
-        head = rest.split("/", 1)[0]
-        if head in _MACOS_FIRMLINKS:
-            return "/" + rest
-    return path
+    """One spelling of a path macOS exposes twice.
+
+    `/private/etc/x` is `/etc/x`, and `/System/Volumes/Data/home/me` is `/home/me`: the data volume is mounted under
+    /System, so every user path resolves to a spelling that starts with a system directory. Only the trees macOS
+    really exposes twice are folded; `/System/Volumes/Data/Applications` stays what it says.
+    """
+    folded = path
+    for _ in range(3):
+        changed = False
+        for prefix in (_MACOS_PRIVATE, _MACOS_DATA_VOLUME):
+            if folded.startswith(prefix + "/"):
+                rest = folded[len(prefix) + 1:]
+                head = rest.split("/", 1)[0]
+                if head in _MACOS_FIRMLINKS or head in ("home", "Users"):
+                    folded = "/" + rest
+                    changed = True
+        if not changed:
+            break
+    return folded
 
 
 def _is_system_write(path: str, local_ok: bool = False) -> bool:
     if local_ok and any(path.startswith(prefix) and len(path) > len(prefix) for prefix in _LOCAL_PREFIXES):
         return False
-    target = path.rstrip("/") or "/"
+    # Folded before the comparison, not after: _win_norm lower-cases, and the macOS prefixes are written with capitals.
+    target = _macos_fold(path.rstrip("/") or "/")
     if target in DEVICE_SINKS:
         return False
     folded = _win_norm(target)
     if folded.startswith(tuple(_win_norm(p) for p in _MACOS_TEMP)):
         return False
-    folded = _macos_fold(folded)
     if _DRIVE_ONLY.match(folded):
         return True          # C:, C:\, C:\* : the drive itself
     for root in SYSTEM_WRITE_ROOTS:
