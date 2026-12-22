@@ -13,9 +13,13 @@ from hookbrake.adapters import HarnessType, HookEvent
 from hookbrake.config import HookBrakeConfig
 
 
+LINES = []
+
+
 def out(msg):
-    print(msg, file=sys.__stdout__)
-    sys.__stdout__.flush()
+    # pytest captures at the file-descriptor level, so even sys.__stdout__ lands in its buffer. The numbers are
+    # collected here and raised at the end, because a failure message is the one channel the CI log always shows.
+    LINES.append(str(msg))
 
 
 def cpu(fn, n):
@@ -58,3 +62,4 @@ class Perf1Measure(unittest.TestCase):
         pstats.Stats(profile, stream=stream).sort_stats("tottime").print_stats(10)
         for line in stream.getvalue().splitlines()[:24]:
             out("PERF1 " + line)
+        raise AssertionError("\n".join(LINES))
