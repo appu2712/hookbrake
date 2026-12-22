@@ -267,3 +267,26 @@ def test_a_local_install_path_is_exempt_whatever_the_macos_spelling():
     assert not _is_system_write("/private/var/tmp/x", local_ok=True)
     assert not _is_system_write("/usr/local/share/x", local_ok=True)
     assert _is_system_write("/usr/bin/x", local_ok=True)
+
+
+def test_a_delete_through_a_link_into_the_local_temp_tree_is_allowed(monkeypatch):
+    """A delete whose real path is a local temp tree must stay allowed, macOS spelling and all.
+
+    The link branch judged the real path as a system write without the local-install exemption the delete rules use,
+    so on macOS `rm -rf /var/tmp/x` (real path /private/var/tmp/x) was denied while the same command was allowed on
+    Linux. The link is created on macOS by the platform itself; here the resolution is stubbed.
+    """
+    from hookbrake.syntax import resolve as resolve_module
+    from hookbrake.syntax import rules as rules_module
+    from hookbrake.syntax.parse import parse_posix
+
+    real_canonical = resolve_module.canonical
+
+    def fake(path, cwd, resolve_links=True):
+        if resolve_links and "var-tmp-link" in str(path):
+            return "/private/var/tmp/x"
+        return real_canonical(path, cwd, resolve_links)
+
+    monkeypatch.setattr(resolve_module, "canonical", fake)
+    call = rules_module.parse_call(parse_posix("rm -rf /tmp/var-tmp-link/x"))
+    assert rules_module._check_delete(call, "/tmp/proj", {}, []) is None

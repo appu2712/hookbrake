@@ -347,8 +347,10 @@ def _check_delete(call: VerbCall, cwd: str, variables, protected: Sequence[str])
                         and not is_protected(link_path, protected, cwd):
                     continue
             real = resolved.real.replace("\\", "/").rstrip("/") or "/"
+            # local_ok: this is a delete, and the delete rules treat a local install or temp tree as deletable, so
+            # the real spelling of one (/private/var/tmp/x on macOS) must not be judged a system path here.
             real_is_root = (real in SYSTEM_ROOTS or _HOME_ROOT.match(real) or _WIN_HOME_ROOT.match(real)
-                            or _is_system_write(real) or bool(is_protected(real, protected, cwd)))
+                            or _is_system_write(real, local_ok=True) or bool(is_protected(real, protected, cwd)))
             if real_is_root:
                 return Finding("delete-through-link", DENY,
                                f"deletes {resolved.path}, which is a link to {resolved.real}")
