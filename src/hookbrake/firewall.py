@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass
 from typing import List, Tuple
 
-from .adapters import HookEvent
+from .adapters import SHELL_TOOLS, HookEvent
 from .config import HookBrakeConfig
 from .syntax.parse import ParseError, parse_posix
 from .syntax.cmd import parse_cmd
@@ -30,7 +30,7 @@ def redact_secrets(*args, **kwargs):
     return _impl(*args, **kwargs)
 
 
-_SHELL_TOOLS = {"bash", "run_command", "run_shell_command", "shell", "execute_command", "terminal"}
+_SHELL_TOOLS = SHELL_TOOLS  # defined in adapters.py: one list, imported by everything that judges a shell call
 _WRITE_TOOLS = {"write", "edit", "edit_file", "multiedit", "replace", "write_file", "write_to_file", "replace_file_content", "multi_replace_file_content"}
 _READ_TOOLS = {"read", "read_file", "view_file"}
 
@@ -510,7 +510,10 @@ def check_mcp_tool_input(tool_name: str, tool_input, config=None) -> Tuple[str, 
     destructive_tool = bool(_MCP_DESTRUCTIVE_TOOL.search(tool_low))
     for text in flat.get("path", []) + flat.get("file", []) + flat.get("filepath", []):
         target = text.strip()
-        norm = os.path.normpath(target)
+        # Forward slashes: os.path.normpath returns backslashes on Windows, so `/home/me` arrived as `\home\me`
+        # and neither the root list nor the home-root pattern matched it - a home-directory delete through an MCP
+        # tool was allowed on Windows and denied everywhere else.
+        norm = os.path.normpath(target).replace("\\", "/")
         if destructive_tool and (norm in ("/", "/home", "/Users", "/root", "/etc", "/usr", "/var")
                                  or re.match(r"^/(?:home|Users)/[^/]+$", norm)):
             return "mcp-destructive-path", f"the call deletes {target}"

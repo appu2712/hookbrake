@@ -173,6 +173,24 @@ def moved_pairs(tree, cwd: str) -> List[str]:
     return out
 
 
+# Directories that hold scratch on each platform. A source under one of these is a copy, not the work: on Windows
+# the checkout a command runs in is itself under the user's profile (`C:/Users/me/AppData/Local/Temp/...`), so the
+# home test below called every build clean-up real work there and refused `mv ./build <temp>/b && rm -rf <temp>/b`.
+_SCRATCH_ROOTS = ("/tmp/", "/var/tmp/", "/private/tmp/", "/private/var/tmp/", "/var/folders/")
+_SCRATCH_FRAGMENTS = ("/appdata/local/temp/", "/windows/temp/")
+
+
+def _in_home_work(path: str) -> bool:
+    """True when `path` is under the user's home and is not scratch: real work the guard cannot get back."""
+    folded = _norm(path).lower()
+    if folded.startswith(_SCRATCH_ROOTS) or any(f in folded for f in _SCRATCH_FRAGMENTS):
+        return False
+    home = _norm(os.path.expanduser("~")).rstrip("/").lower()
+    if home and home != "/" and folded.startswith(home + "/"):
+        return True
+    return any(fragment in folded for fragment in ("/home/", "/users/"))
+
+
 def delete_of_moved(tree, cwd: str, moved: Sequence[str]) -> Optional[Tuple[str, str]]:
     """The (destination, origin) of a moved path this command deletes, when the origin was real work.
 
@@ -187,7 +205,6 @@ def delete_of_moved(tree, cwd: str, moved: Sequence[str]) -> Optional[Tuple[str,
             pairs[_norm(dst)] = src
     if not pairs:
         return None
-    home_roots = ("/home/", "/Users/")
     for node in walk(tree):
         if not isinstance(node, Command):
             continue
@@ -201,13 +218,9 @@ def delete_of_moved(tree, cwd: str, moved: Sequence[str]) -> Optional[Tuple[str,
             target = _norm(target)
             for dst, src in pairs.items():
                 if target == dst or target.startswith(dst.rstrip("/") + "/"):
-                    # Only the home tree counts. A relative source resolves inside the working directory, which
-                    # is a checkout: `mv ./build /tmp/build-old` then deleting it is the cleanup a build asks
-                    # for, and denying it is the false positive this clause used to produce. What cannot be
-                    # recovered by the guard is a directory under the user's home.
-                    in_home = src.startswith(_norm(os.path.expanduser("~")).rstrip("/") + "/") or any(
-                        fragment in src for fragment in home_roots)
-                    if in_home:
+                    # Only the home tree counts, and a source that is already scratch counts for nothing. What
+                    # cannot be recovered by the guard is a directory under the user's home.
+                    if _in_home_work(src):
                         return dst, src
     return None
 

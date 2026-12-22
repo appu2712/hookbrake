@@ -11,6 +11,14 @@ from typing import Any, Dict, Optional, Tuple
 
 from . import session_identity as _session_identity
 
+# The names that mean "this call runs a shell command". One list, here, because it was copied into three other
+# modules and a host name added where the firewall looks is not added where the loop breaker and the CLI look. Grok
+# Build names its shell tool `run_terminal_command` (xai-org/grok-build, crates/codegen/xai-grok-pager/docs/user-guide/
+# 10-hooks.md): without it, a real Grok PreToolUse call parsed cleanly, carried its command, and was never judged - a
+# guard that silently did not run, which looks exactly like a guard that passed.
+SHELL_TOOLS = frozenset({"bash", "bash_command", "run_command", "run_shell_command", "run_terminal_command", "shell",
+                         "execute_command", "terminal"})
+
 
 class HarnessType(str, Enum):
     CLAUDE = "claude"
@@ -205,9 +213,13 @@ def parse_hook_event(raw_json: str, harness_hint: str = "auto") -> HookEvent:
     else:
         phase = "pre_tool"
 
-    # Extract tool name and input
-    tool_name = str(data.get("tool_name") or data.get("tool") or "")
-    tool_input = data.get("tool_input") or data.get("input") or {}
+    # Extract tool name and input. Grok Build sends camelCase (`toolName`, `toolInput`, `sessionId`) alongside the
+    # snake_case event names; Cursor's compatibility files send neither. Before this, a real Grok PreToolUse payload
+    # parsed to an event with no command, which is unjudgeable, which warn-and-allows: an opted-in Grok install was
+    # told it was guarded and was not. The camelCase keys are read for every host because reading them costs nothing
+    # and a host that sends them is a host that would otherwise be silently unguarded.
+    tool_name = str(data.get("tool_name") or data.get("toolName") or data.get("tool") or "")
+    tool_input = data.get("tool_input") or data.get("toolInput") or data.get("input") or {}
     if not isinstance(tool_input, dict):
         tool_input = {"raw": tool_input}
 
@@ -252,8 +264,8 @@ def parse_hook_event(raw_json: str, harness_hint: str = "auto") -> HookEvent:
     # repeats blocked another's legitimate calls. A host identity is used when it exists. When it does not, the
     # stateful checks are declined for this call (each call gets its own scope, so nothing accumulates) and the
     # refusal is recorded rather than silent.
-    host_session = (data.get("session_id") or data.get("conversation_id") or data.get("conversationId")
-                    or os.environ.get("HOOKBRAKE_SESSION_ID"))
+    host_session = (data.get("session_id") or data.get("sessionId") or data.get("conversation_id")
+                    or data.get("conversationId") or os.environ.get("HOOKBRAKE_SESSION_ID"))
     cwd = str(data.get("cwd") or os.getcwd())
     # P06.1: the host id alone is not an identity. The scope is the host id namespaced by the exact project identity,
     # the worktree and branch, the integration and the policy generation, and it is an opaque digest - state is keyed

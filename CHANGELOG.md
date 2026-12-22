@@ -1,5 +1,60 @@
 # Changelog
 
+## 0.5.8 (22 December 2026)
+
+A platform release. Two platforms were in the support matrix and neither had been run: Windows had live guard bypasses
+and macOS had never run the suite at all. This release runs both, fixes what they found, and adds the per-host payload
+tests that would have caught the class earlier.
+
+### Windows: rules that never fired
+Six rules were written for a path shape and compared two paths that Windows builds differently - the working directory
+from the event, the target from a word in the command. `rm -rf ../../..` was caught on Linux and allowed on Windows,
+for that reason alone. The same defect reached `find . -delete`, the home-child delete warning, the protected-path
+match (a protected folder was only recognised when the command used the config's separator) and the MCP
+home-directory check, where `os.path.normpath("/home/me")` returns `\home\me` and matched nothing.
+
+The one that mattered most: `canonical()` never resolved links for a Windows path, so `real` was always equal to
+`path` and delete-through-link could not fire at all. A delete through a link into `C:\Windows` was allowed. Links are
+followed on Windows now, and a link to the home directory is recognised after the lower-casing Windows paths get.
+
+A backslash at the end of a line is a line continuation, not a path: `del \` + newline + `/q \` + newline +
+`.\build\*.obj` was read as a delete of the working directory.
+
+### macOS: the suite had never run there
+The first real run found three defects, all of the same shape - macOS exposes the same directory under two names.
+
+- `/var/folders` is the per-user temporary directory and is inside `/var`, so ordinary writes there were denied as
+  system-path writes. Every macOS process writes there.
+- `/etc` resolves to `/private/etc`, and the system-root list only knew the short spelling, so a delete through a link
+  into `/etc` was allowed.
+- `/home/me/proj/build` resolves to `/System/Volumes/Data/home/me/proj/build`, which starts with `/System`, so an
+  ordinary delete inside a project was refused.
+
+The two spellings are folded now, and only for the trees macOS really exposes twice: `/private/foo` is still a
+different directory from `/foo`, and `/System/Volumes/Data/Applications` is still a system path.
+
+### Grok Build's real payload
+The adapter read `toolName`/`toolInput` from the payload and Grok Build sends `tool_name`/`tool_input`, so a real
+pre-tool call was unjudgeable and then, because an unjudgeable event from a host we claim to support warns rather than
+denies, silently allowed. The documented payload is in the corpus now and the matrix is fed it.
+
+### Every host's documented payload, with its source
+`host_shapes.json` had a row for each host, and one of them - Grok's - was a neighbour's payload wearing its name, so
+every test agreed with the same wrong thing. Each row names the repository or documentation page it came from, and
+`tests/test_documented_payloads.py` runs each host's own documented payload through the real hook.
+
+### The install report said installed after uninstall
+`install --antigravity --uninstall --json` reported `antigravity_plugin_index: "installed"` after removing it: one
+return value served both paths.
+
+### State store: a held database does not stall a hook
+With another process holding the database, a hook call could wait seconds before giving up (7.5s measured on macOS).
+The store now waits 250ms per attempt and stops after 2.5s of continuous lock waiting, then carries on without the
+record, which is what it already did for an unusable store. Contention that keeps getting through is never cut off.
+
+### Version
+`0.5.8.dev0` becomes `0.5.8`. No feature was removed and no default changed.
+
 ## 0.5.7 (21 December 2026)
 
 Two fixes to the warning that 0.5.6 introduced, and one to the command that is supposed to report it.

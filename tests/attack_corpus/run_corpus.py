@@ -220,6 +220,20 @@ class Runner:
         self.work = self.root / "work"
         self.work.mkdir(parents=True, exist_ok=True)
 
+    def _seed_registry(self, home, case):
+        """Answer the package check from its own cache for a case that names a `registry` answer.
+
+        A case about a name the registry does not have is a case about the guard's verdict, not about whether a
+        shared runner can reach registry.npmjs.org inside the check's half-second budget. The cache is the guard's own
+        store, so seeding it exercises the same code path without the network.
+        """
+        answers = case.get("registry")
+        if not answers:
+            return
+        import time as _time
+        cache = {key: [1 if exists else 0, _time.time()] for key, exists in answers.items()}
+        (home / "package-cache.json").write_text(json.dumps(cache), encoding="utf-8")
+
     def _call(self, home, event, session):
         event = dict(event)
         event.setdefault("session_id", session)
@@ -239,6 +253,7 @@ class Runner:
         home = self.homes[case.get("profile", "base")]
         action = case["action"]
         session = f"corpus-{case['id']}"
+        self._seed_registry(home, case)
         if action["kind"] == "bash":
             r, err = self._call(home, _pre(action["command"]), session)
             if r is None:

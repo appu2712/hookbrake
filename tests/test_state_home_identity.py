@@ -19,10 +19,17 @@ from hookbrake.repoindex import index_path
 
 
 def _fresh_home(tmp_path, monkeypatch, *, env_home=None, legacy=None):
-    """A HOME of its own, so _state_home() gives this test its own /var/tmp directory."""
+    """A HOME of its own, so _state_home() gives this test its own /var/tmp directory.
+
+    USERPROFILE is set as well: `Path.home()` reads USERPROFILE on Windows and HOME everywhere else, and
+    _default_home() looks for the legacy install under `Path.home()`. With only HOME set, a Windows run put
+    `~/.hookbrake` at C:/Users/runneradmin/.hookbrake - outside the test - never found the legacy install it had
+    just created, and fell through to the AppData state directory.
+    """
     home = tmp_path / "user-home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.delenv("HOOKBRAKE_HOME", raising=False)
     if env_home is not None:
         monkeypatch.setenv("HOOKBRAKE_HOME", str(env_home))

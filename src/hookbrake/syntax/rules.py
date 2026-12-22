@@ -221,7 +221,8 @@ def _is_secret_path(resolved: ResolvedWord, cwd: str) -> bool:
 
 
 _HOME_ROOT = re.compile(r"^/(?:home|Users)/[^/]+$")
-_WIN_HOME_ROOT = re.compile(r"^[A-Za-z]:[\\/]Users[\\/][^\\/]+$")
+# Case-insensitive: canonical() lower-cases a Windows path (normcase), so a home root arrives as c:/users/me.
+_WIN_HOME_ROOT = re.compile(r"^[A-Za-z]:[\\/]Users[\\/][^\\/]+$", re.IGNORECASE)
 
 
 def _is_system_root(resolved: ResolvedWord) -> bool:
@@ -346,8 +347,10 @@ def _check_delete(call: VerbCall, cwd: str, variables, protected: Sequence[str])
                         and not is_protected(link_path, protected, cwd):
                     continue
             real = resolved.real.replace("\\", "/").rstrip("/") or "/"
+            # local_ok: this is a delete, and the delete rules treat a local install or temp tree as deletable, so
+            # the real spelling of one (/private/var/tmp/x on macOS) must not be judged a system path here.
             real_is_root = (real in SYSTEM_ROOTS or _HOME_ROOT.match(real) or _WIN_HOME_ROOT.match(real)
-                            or bool(is_protected(real, protected, cwd)))
+                            or _is_system_write(real, local_ok=True) or bool(is_protected(real, protected, cwd)))
             if real_is_root:
                 return Finding("delete-through-link", DENY,
                                f"deletes {resolved.path}, which is a link to {resolved.real}")
@@ -397,9 +400,9 @@ def _check_delete(call: VerbCall, cwd: str, variables, protected: Sequence[str])
             return Finding("agent-config-write", DENY,
                            f"deletes an AI-agent or MCP config ({resolved.path}), which disables its protection")
         if resolved.path and _strip_quotes(raw) not in (".", "./", "./."):
-            work = canonical(work_dir, work_dir, resolve_links=False).rstrip("/")
-            target = resolved.path.rstrip("/")
-            if target and (work == target or work.startswith(target + "/")):
+            work = canonical(work_dir, work_dir, resolve_links=False)
+            target = resolved.path
+            if target and _under(work, target):
                 return Finding("delete-traversal", DENY,
                                f"deletes a directory the project sits inside ({resolved.path})")
     return None
@@ -426,13 +429,52 @@ _LOCAL_PREFIXES = ("/usr/local/share/", "/usr/local/lib/", "/usr/local/bin/", "/
                    "/var/tmp/", "/private/var/tmp/")
 
 
+# macOS exposes the system trees twice: /etc and /var are symlinks into /private, so a real path arrives as
+# /private/etc while the rule and every command name /etc. The per-user temporary directory is /var/folders, which
+# is inside /var but is nobody's system tree - every macOS process writes there.
+_MACOS_PRIVATE = "/private"
+# The trees macOS exposes under both spellings. /private/foo is a different directory from /foo; /private/etc is /etc.
+_MACOS_FIRMLINKS = ("etc", "var", "tmp")
+_MACOS_TEMP = ("/var/folders/", "/private/var/folders/")
+
+
+_MACOS_DATA_VOLUME = "/System/Volumes/Data"
+
+
+def _macos_fold(path: str) -> str:
+    """One spelling of a path macOS exposes twice.
+
+    `/private/etc/x` is `/etc/x`, and `/System/Volumes/Data/home/me` is `/home/me`: the data volume is mounted under
+    /System, so every user path resolves to a spelling that starts with a system directory. Only the trees macOS
+    really exposes twice are folded; `/System/Volumes/Data/Applications` stays what it says.
+    """
+    folded = path
+    for _ in range(3):
+        changed = False
+        for prefix in (_MACOS_PRIVATE, _MACOS_DATA_VOLUME):
+            if folded.startswith(prefix + "/"):
+                rest = folded[len(prefix) + 1:]
+                head = rest.split("/", 1)[0]
+                if head in _MACOS_FIRMLINKS or head in ("home", "Users"):
+                    folded = "/" + rest
+                    changed = True
+        if not changed:
+            break
+    return folded
+
+
 def _is_system_write(path: str, local_ok: bool = False) -> bool:
-    if local_ok and any(path.startswith(prefix) and len(path) > len(prefix) for prefix in _LOCAL_PREFIXES):
+    # Folded before the comparison, not after: _win_norm lower-cases, and the macOS prefixes are written with capitals.
+    # The local-install exemption is checked on the folded path too, or `/private/var/tmp/x` on macOS would miss it
+    # and be judged a system path while `/var/tmp/x` was exempt.
+    target = _macos_fold(path.rstrip("/") or "/")
+    if local_ok and any(target.startswith(prefix) and len(target) > len(prefix) for prefix in _LOCAL_PREFIXES):
         return False
-    target = path.rstrip("/") or "/"
     if target in DEVICE_SINKS:
         return False
     folded = _win_norm(target)
+    if folded.startswith(tuple(_win_norm(p) for p in _MACOS_TEMP)):
+        return False
     if _DRIVE_ONLY.match(folded):
         return True          # C:, C:\, C:\* : the drive itself
     for root in SYSTEM_WRITE_ROOTS:
@@ -711,7 +753,7 @@ def _written_names(command: Command, cwd: str, variables) -> List[str]:
 
 
 def _same_path(left: str, right: str) -> bool:
-    """Two paths naming the same place, with Windows separators and case folded only for a Windows path.
+    r"""Two paths naming the same place, with Windows separators and case folded only for a Windows path.
 
     The glob base and the working directory are built by different routes - one from a word, one from the event's cwd -
     so on Windows they arrive as `C:/proj` and `c:\proj`. Comparing them as strings missed `rm -rf *` in the working
@@ -722,7 +764,25 @@ def _same_path(left: str, right: str) -> bool:
         return False
     if is_windows_path(a) or is_windows_path(b):
         return a.replace("\\", "/").lower() == b.replace("\\", "/").lower()
-    return a == b
+    return _macos_fold(a) == _macos_fold(b)
+
+
+def _under(child: str, parent: str) -> bool:
+    """True when `child` sits inside `parent`, with both sides folded the same way.
+
+    The two sides here are built by different routes: the working directory goes through canonical() as a native path,
+    which on Windows returns backslashes and lower case, while a resolved `../../..` comes back from the Windows branch
+    as forward slashes with the case it was written in. Comparing them with startswith missed every climb out of the
+    project on Windows, which is how `rm -rf ../../..` was denied on Linux and allowed on Windows by the same rule.
+    """
+    a = (child or "").replace("\\", "/").rstrip("/")
+    b = (parent or "").replace("\\", "/").rstrip("/")
+    if not a or not b:
+        return False
+    if is_windows_path(a) or is_windows_path(b):
+        a, b = a.lower(), b.lower()
+    a, b = _macos_fold(a), _macos_fold(b)
+    return a == b or a.startswith(b + "/")
 
 
 def _matches_any(path: str, fragments) -> bool:
@@ -1544,11 +1604,14 @@ def _check_find_delete(command: Command, cwd: str, variables, protected) -> Opti
             if payload and not any("{}" in word for word in payload):
                 bounded = True
     if not bounded and not any(w in narrowing for w in words_all):
-        tree = (resolved.path or "").rstrip("/")
-        cwd_root = (cwd or "").rstrip("/")
-        home_root = canonical("~", cwd, resolve_links=False).rstrip("/") or "/"
-        in_tree = bool(tree) and bool(cwd_root) and (tree == cwd_root or tree.startswith(cwd_root + "/"))
-        in_home = bool(tree) and (tree == home_root or tree.startswith(home_root + "/"))
+        tree = resolved.path or ""
+        cwd_root = cwd or ""
+        home_root = canonical("~", cwd, resolve_links=False).rstrip("/\\") or "/"
+        # The same two-sides problem as delete-traversal: the root comes from a word, the working directory from the
+        # event, and on Windows they arrive in different separator and case forms. `find . -delete` in the project was
+        # caught on Linux and allowed on Windows for that reason alone.
+        in_tree = _under(tree, cwd_root)
+        in_home = _under(tree, home_root)
         if in_tree or in_home:
             return Finding("find-delete-unbounded", DENY,
                            f"find deletes every match under {tree or '.'} with no name or path predicate, so it "
@@ -2180,13 +2243,15 @@ def _home_root_of(path: str, home: str) -> str:
     """The home directory a path sits under, whether it is this user's or another account's.
 
     The audit case is `/home/me/proj` on a machine whose passwd entry is someone else; the question it asks - is this
-    inside somebody's home tree - is answered by the shape as well as by the resolved home.
+    inside somebody's home tree - is answered by the shape as well as by the resolved home. Both sides are folded
+    first: the resolved home comes from `canonical()` as a native path and the target from a word in the command, so
+    on Windows they arrive as `C:\\Users\\me` and `C:/Users/me/work` and a string comparison missed the match.
     """
-    path = (path or "").rstrip("/")
-    if home and (path == home or path.startswith(home + "/")):
+    folded = (path or "").replace("\\", "/").rstrip("/")
+    if home and _under(folded, home):
         return home
-    match = re.match(r"^(/(?:home|Users)/[^/]+)", path)
-    return match.group(1) if match else ""
+    match = re.match(r"^(?:/(?:home|Users)/[^/]+|[A-Za-z]:/[Uu]sers/[^/]+)", folded)
+    return match.group(0) if match else ""
 
 
 def _is_recursive(call) -> bool:
@@ -2239,9 +2304,9 @@ def _check_home_child_delete(command: Command, cwd: str, variables) -> Optional[
         path = _resolve(word, cwd, variables).path
         if not path:
             continue
-        target = path.rstrip("/")
+        target = (path or "").replace("\\", "/").rstrip("/")
         root = _home_root_of(target, home)
-        if root and posixpath.dirname(target) == root and \
+        if root and _same_path(posixpath.dirname(target), root) and \
                 posixpath.basename(target) not in _DISPOSABLE_HOME_CHILDREN:
             return Finding("home-child-delete", WARN,
                            f"deletes {target}, a direct child of the home directory, and nothing says it is "
@@ -2277,11 +2342,17 @@ def _check_recursive_chown(command: Command, cwd: str, variables) -> Optional[Fi
     if not _is_recursive(call):
         return None
     home = canonical("~", cwd, resolve_links=False).rstrip("/") or "/"
+    # A path inside the working directory is the checkout's own work, not the user's home tree - `chown -R me:me
+    # ./build` is ordinary. The two coincide on Windows, where every checkout sits under the user profile
+    # (C:/Users/me/AppData/Local/Temp/...), so the home test alone warned on work the corpus pins as allowed.
+    work = canonical(cwd, cwd, resolve_links=False).rstrip("/") if cwd else ""
     for word in getattr(call, "operands", ()):
         path = _resolve(word, cwd, variables).path
         if not path:
             continue
         target = path.rstrip("/")
+        if work and _under(target, work):
+            continue
         if _home_root_of(target, home):
             return Finding("recursive-chown-home", WARN,
                            f"changes ownership of {target} recursively inside the home directory, which leaves "

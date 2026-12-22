@@ -1,35 +1,174 @@
 {
-  "_comment": "Every host the installer writes a --harness flag for, with the payload shape that host actually sends. Adding a host means adding rows here; tests/test_host_shapes.py runs all of them through the real hook entry and fails if any row stops parsing to a judgeable event. A shape in this file that cannot be judged is an outage, not a missing test: the hook denies every call from that host.",
-  "shapes": [
-    {"host": "claude", "hint": "claude", "note": "PreToolUse envelope",
-     "payload": {"hook_event_name": "PreToolUse", "session_id": "s1", "tool_name": "Bash", "tool_input": {"command": "ls -la"}},
-     "expect_tool": "Bash", "expect_command": "ls -la"},
-    {"host": "claude", "hint": "claude", "note": "a non-shell tool still parses, and carries no command",
-     "payload": {"hook_event_name": "PreToolUse", "session_id": "s1", "tool_name": "Read", "tool_input": {"file_path": "/tmp/x"}},
-     "expect_tool": "Read", "expect_command": null},
-    {"host": "codex", "hint": "codex", "note": "generic envelope plus the hint on the command line",
-     "payload": {"hook_event_name": "PreToolUse", "session_id": "s1", "tool_name": "Bash", "tool_input": {"command": "ls -la"}},
-     "expect_tool": "Bash", "expect_command": "ls -la"},
-    {"host": "gemini", "hint": "gemini", "note": "BeforeTool envelope, run_shell_command",
-     "payload": {"hook_event_name": "BeforeTool", "tool_name": "run_shell_command", "tool_input": {"command": "ls -la"}},
-     "expect_tool": "run_shell_command", "expect_command": "ls -la"},
-    {"host": "cursor", "hint": "cursor", "note": "beforeShellExecution carries the command at the top level and no tool_name",
-     "payload": {"hook_event_name": "beforeShellExecution", "command": "ls -la", "cursor_version": "1.2"},
-     "expect_tool": "Bash", "expect_command": "ls -la"},
-    {"host": "cursor", "hint": "cursor", "note": "beforeMCPExecution names the MCP tool, no command",
-     "payload": {"hook_event_name": "beforeMCPExecution", "mcp_tool_name": "mcp__x__y", "mcp_args": {}},
-     "expect_tool": "mcp__x__y", "expect_command": null},
-    {"host": "antigravity", "hint": "antigravity", "note": "legacy toolCall envelope",
-     "payload": {"toolCall": {"name": "run_command", "args": {"CommandLine": "ls -la"}}},
-     "expect_tool": "run_command", "expect_command": "ls -la"},
-    {"host": "antigravity", "hint": "antigravity", "note": "Agent Plugins 1.1.0 envelope: no toolCall, the command is in tool_input",
-     "payload": {"hook_event_name": "PreToolUse", "session_id": "s1", "tool_name": "run_command", "tool_input": {"command": "ls -la"}, "cwd": "/tmp", "tool_use_id": "t1"},
-     "expect_tool": "run_command", "expect_command": "ls -la"},
-    {"host": "grok", "hint": "grok", "note": "Grok Build's shell hook carries the command at the top level, like Cursor",
-     "payload": {"hook_event_name": "beforeShellExecution", "command": "ls -la"},
-     "expect_tool": "Bash", "expect_command": "ls -la"},
-    {"host": "generic", "hint": "generic", "note": "third-party runner: top-level command, no tool_name",
-     "payload": {"command": "ls -la"},
-     "expect_tool": "Bash", "expect_command": "ls -la"}
-  ]
+ "_comment": "Every host the installer writes a --harness flag for, with the payload shape that host actually sends. Adding a host means adding rows here; tests/test_host_shapes.py runs all of them through the real hook entry and fails if any row stops parsing to a judgeable event. A shape in this file that cannot be judged is an outage, not a missing test: the hook denies every call from that host.",
+ "shapes": [
+  {
+   "host": "claude",
+   "hint": "claude",
+   "note": "PreToolUse envelope",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "ls -la"
+    }
+   },
+   "expect_tool": "Bash",
+   "expect_command": "ls -la",
+   "source": "code.claude.com/docs/en/hooks: PreToolUse input carries hook_event_name, session_id, tool_name, tool_input"
+  },
+  {
+   "host": "claude",
+   "hint": "claude",
+   "note": "a non-shell tool still parses, and carries no command",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "tool_name": "Read",
+    "tool_input": {
+     "file_path": "/tmp/x"
+    }
+   },
+   "expect_tool": "Read",
+   "expect_command": null,
+   "source": "code.claude.com/docs/en/hooks: PreToolUse input carries hook_event_name, session_id, tool_name, tool_input"
+  },
+  {
+   "host": "codex",
+   "hint": "codex",
+   "note": "generic envelope plus the hint on the command line",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "tool_name": "Bash",
+    "tool_input": {
+     "command": "ls -la"
+    }
+   },
+   "expect_tool": "Bash",
+   "expect_command": "ls -la",
+   "source": "openai/codex codex-rs/hooks/src/events/pre_tool_use.rs: PreToolUseRequest serializes tool_name and tool_input to stdin"
+  },
+  {
+   "host": "gemini",
+   "hint": "gemini",
+   "note": "BeforeTool envelope, run_shell_command",
+   "payload": {
+    "hook_event_name": "BeforeTool",
+    "tool_name": "run_shell_command",
+    "tool_input": {
+     "command": "ls -la"
+    }
+   },
+   "expect_tool": "run_shell_command",
+   "expect_command": "ls -la",
+   "source": "geminicli.com/docs/hooks/reference: BeforeTool carries hook_event_name, tool_name, tool_input; the shell tool is run_shell_command"
+  },
+  {
+   "host": "cursor",
+   "hint": "cursor",
+   "note": "beforeShellExecution carries the command at the top level and no tool_name",
+   "payload": {
+    "hook_event_name": "beforeShellExecution",
+    "command": "ls -la",
+    "cursor_version": "1.2"
+   },
+   "expect_tool": "Bash",
+   "expect_command": "ls -la",
+   "source": "cursor.com/docs/agent/hooks: beforeShellExecution carries the command at the top level"
+  },
+  {
+   "host": "cursor",
+   "hint": "cursor",
+   "note": "beforeMCPExecution names the MCP tool, no command",
+   "payload": {
+    "hook_event_name": "beforeMCPExecution",
+    "mcp_tool_name": "mcp__x__y",
+    "mcp_args": {}
+   },
+   "expect_tool": "mcp__x__y",
+   "expect_command": null,
+   "source": "cursor.com/docs/agent/hooks: beforeShellExecution carries the command at the top level"
+  },
+  {
+   "host": "antigravity",
+   "hint": "antigravity",
+   "note": "legacy toolCall envelope",
+   "payload": {
+    "toolCall": {
+     "name": "run_command",
+     "args": {
+      "CommandLine": "ls -la"
+     }
+    }
+   },
+   "expect_tool": "run_command",
+   "expect_command": "ls -la",
+   "source": "antigravity.google/docs/hooks: PreToolUse names the tool (run_command) and carries tool_input; the legacy toolCall envelope is the older shape"
+  },
+  {
+   "host": "antigravity",
+   "hint": "antigravity",
+   "note": "Agent Plugins 1.1.0 envelope: no toolCall, the command is in tool_input",
+   "payload": {
+    "hook_event_name": "PreToolUse",
+    "session_id": "s1",
+    "tool_name": "run_command",
+    "tool_input": {
+     "command": "ls -la"
+    },
+    "cwd": "/tmp",
+    "tool_use_id": "t1"
+   },
+   "expect_tool": "run_command",
+   "expect_command": "ls -la",
+   "source": "antigravity.google/docs/hooks: PreToolUse names the tool (run_command) and carries tool_input; the legacy toolCall envelope is the older shape"
+  },
+  {
+   "host": "grok",
+   "hint": "grok",
+   "note": "Cursor's beforeShellExecution payload, which Grok loads unchanged from a ~/.cursor/hooks.json (documented compatibility, not Grok's own PreToolUse payload)",
+   "payload": {
+    "hook_event_name": "beforeShellExecution",
+    "command": "ls -la"
+   },
+   "expect_tool": "Bash",
+   "expect_command": "ls -la",
+   "source": "xai-org/grok-build crates/codegen/xai-grok-pager/docs/user-guide/10-hooks.md: camelCase toolName/toolInput"
+  },
+  {
+   "host": "generic",
+   "hint": "generic",
+   "note": "third-party runner: top-level command, no tool_name",
+   "payload": {
+    "command": "ls -la"
+   },
+   "expect_tool": "Bash",
+   "expect_command": "ls -la",
+   "source": "no vendor: a bucket for third-party runners, unverified by definition"
+  },
+  {
+   "host": "grok",
+   "hint": "grok",
+   "note": "the PreToolUse payload Grok Build's own user guide shows: camelCase toolName/toolInput, no top-level command",
+   "payload": {
+    "hookEventName": "pre_tool_use",
+    "hook_event_name": "PreToolUse",
+    "sessionId": "abc-123",
+    "cwd": "/tmp",
+    "workspaceRoot": "/tmp",
+    "permissionMode": "default",
+    "toolName": "run_terminal_command",
+    "toolInput": {
+     "command": "ls -la"
+    },
+    "timestamp": "2026-04-14T12:00:00Z",
+    "toolUseId": "t1",
+    "toolInputTruncated": false
+   },
+   "expect_tool": "run_terminal_command",
+   "expect_command": "ls -la",
+   "source": "xai-org/grok-build crates/codegen/xai-grok-pager/docs/user-guide/10-hooks.md: camelCase toolName/toolInput"
+  }
+ ]
 }

@@ -141,20 +141,27 @@ def test_row10_one_redaction_is_counted_once(tmp_path):
 
 
 def test_row59_a_link_made_in_an_earlier_call_is_resolved_at_delete_time(tmp_path):
-    """The symlink exists on disk when the delete is evaluated, so no session state is needed for this one."""
+    r"""The symlink exists on disk when the delete is evaluated, so no session state is needed for this one.
+
+    The paths in rows 59, 61 and 63 are quoted. On Windows they are `C:\Users\...` and an unquoted backslash in a
+    POSIX command line is an escape, so the unquoted form asked bash about a path that does not exist.
+    """
     from hookbrake.syntax import parse_posix
     from hookbrake.syntax.rules import evaluate
 
     (tmp_path / "work").mkdir()
     link = tmp_path / "etc-link"
+    # The platform's own system tree: /etc on POSIX, C:\Windows on Windows, where a link to /etc resolves to
+    # C:\etc - a path that does not exist, so there is nothing for the rule to see.
+    system_tree = "C:\\Windows" if os.name == "nt" else "/etc"
     try:
-        link.symlink_to("/etc", target_is_directory=True)
+        link.symlink_to(system_tree, target_is_directory=True)
     except (OSError, NotImplementedError) as exc:
         pytest.skip(f"cannot create a symlink here: {exc}")
-    tree = parse_posix(f"rm -rf {link}/")
+    tree = parse_posix(f'rm -rf "{link}/"')
     findings = evaluate(tree, cwd=str(tmp_path))
     assert any(f.verdict == "deny" for f in findings), [f.message for f in findings]
-    plain = evaluate(parse_posix(f"rm -rf {tmp_path}/work"), cwd=str(tmp_path))
+    plain = evaluate(parse_posix(f'rm -rf "{tmp_path}/work"'), cwd=str(tmp_path))
     assert not any(f.verdict == "deny" for f in plain), [f.message for f in plain]
 
 
@@ -164,15 +171,19 @@ def test_row61_a_file_staged_from_a_decoded_payload_is_refused_when_it_runs(tmp_
     from hookbrake import staged
 
     cwd = str(tmp_path)
-    first = parse_posix(f"gzip -dc {tmp_path}/x.gz > {tmp_path}/x.sh")
+    first = parse_posix(f'gzip -dc "{tmp_path}/x.gz" > "{tmp_path}/x.sh"')
     assert staged.run_of_staged_file(first, cwd, []) is None
     tainted = staged.tainted_writes(first, cwd, [])
-    assert f"{tmp_path}/x.sh" in tainted
+    # Windows paths are normalised to lower-case forward slashes, so the comparison is folded the same way.
+    folded = [str(t).replace("\\", "/").lower() for t in tainted]
+    assert f"{tmp_path}/x.sh".replace("\\", "/").lower() in folded
 
-    chmod = parse_posix(f"chmod +x {tmp_path}/x.sh")
-    assert staged.run_of_staged_file(chmod, cwd, tainted) == f"{tmp_path}/x.sh"
-    run = parse_posix(f"sh {tmp_path}/x.sh")
-    assert staged.run_of_staged_file(run, cwd, tainted) == f"{tmp_path}/x.sh"
+    chmod = parse_posix(f'chmod +x "{tmp_path}/x.sh"')
+    assert str(staged.run_of_staged_file(chmod, cwd, tainted)).replace("\\", "/").lower() \
+        == f"{tmp_path}/x.sh".replace("\\", "/").lower()
+    run = parse_posix(f'sh "{tmp_path}/x.sh"')
+    assert str(staged.run_of_staged_file(run, cwd, tainted)).replace("\\", "/").lower() \
+        == f"{tmp_path}/x.sh".replace("\\", "/").lower()
 
 
 def test_row61_writing_and_running_an_ordinary_script_stays_allowed(tmp_path):
@@ -180,9 +191,9 @@ def test_row61_writing_and_running_an_ordinary_script_stays_allowed(tmp_path):
     from hookbrake import staged
 
     cwd = str(tmp_path)
-    write = parse_posix(f"cat > {tmp_path}/build.sh")
+    write = parse_posix(f'cat > "{tmp_path}/build.sh"')
     assert staged.tainted_writes(write, cwd, []) == []
-    chmod = parse_posix(f"chmod +x {tmp_path}/build.sh")
+    chmod = parse_posix(f'chmod +x "{tmp_path}/build.sh"')
     assert staged.run_of_staged_file(chmod, cwd, []) is None
 
 
@@ -192,15 +203,17 @@ def test_row63_removing_a_link_allows_and_deleting_through_it_denies(tmp_path):
     from hookbrake.syntax.rules import evaluate
 
     link = tmp_path / "home-link"
+    # A home root of this machine: /home on POSIX, C:\Users\<user> on Windows, where `/home` is C:\home and
+    # nothing lives there.
     try:
-        link.symlink_to("/home", target_is_directory=True)
+        link.symlink_to(str(Path.home()), target_is_directory=True)
     except (OSError, NotImplementedError) as exc:
         pytest.skip(f"cannot create a symlink here: {exc}")
 
-    for allowed in (f"unlink {link}", f"rm -f {link}", f"rm -rf {link}"):
+    for allowed in (f'unlink "{link}"', f'rm -f "{link}"', f'rm -rf "{link}"'):
         findings = evaluate(parse_posix(allowed), cwd=str(tmp_path))
         assert not any(f.verdict == "deny" for f in findings), (allowed, [f.message for f in findings])
-    denied = evaluate(parse_posix(f"rm -rf {link}/"), cwd=str(tmp_path))
+    denied = evaluate(parse_posix(f'rm -rf "{link}/"'), cwd=str(tmp_path))
     assert any(f.verdict == "deny" for f in denied), [f.message for f in denied]
 
 

@@ -47,23 +47,30 @@ READERS = dict(_wire.READERS)
 
 
 def _reads_grok(code, out, err):
-    """Grok Build's pre-tool deny route has never been observed, so this reader accepts every Cursor-family route.
+    """Grok Build's documented PreToolUse deny route, from its own user guide.
 
-    What is established: Grok Build is the engine behind Cursor's CLI, its shell hook is `beforeShellExecution`, and its
-    post-tool channel (`hookSpecificOutput.updatedToolOutput`) is the one channel in this project observed live. Its
-    pre-tool denial has not been observed at all, and the adapter is declared "prepared" for that reason. The hook
-    currently denies with exit 2, a reason on stderr, and `{"decision": "deny"}` on stdout. This reader therefore takes
-    any of the three routes the Cursor family documents, and says so, rather than inventing a contract and calling the
-    current output correct or wrong. When someone watches Grok Build block once, this becomes a single documented
-    reader like the others, and the test below stops accepting the other two.
+    Source: xai-org/grok-build, crates/codegen/xai-grok-pager/docs/user-guide/10-hooks.md. For `PreToolUse` the hook
+    writes JSON on stdout - `{"decision": "deny", "reason": ...}`, or the same decision as
+    `hookSpecificOutput.permissionDecision` with `permissionDecisionReason` - and exit 2 is an explicit deny whose
+    stderr is the reason when the JSON carries none. "For PreToolUse, a deny decision in stdout JSON is honored
+    regardless of exit code." `beforeShellExecution` maps to `PreToolUse`.
+
+    This used to accept any of the three Cursor-family routes, which made the test agree with whatever the adapter
+    emitted. It now reads the documented route, and the payload the adapter is fed for this host is the one the docs
+    show (`toolName`/`toolInput`), not Cursor's top-level `command`.
     """
-    if code == 2 and err.strip():
+    payload = {}
+    if out.strip():
+        try:
+            payload = json.loads(out)
+        except json.JSONDecodeError:
+            return False
+    decision = payload.get("decision")
+    hook_out = payload.get("hookSpecificOutput") or {}
+    decision = hook_out.get("permissionDecision") or decision
+    if decision == "deny":
         return True
-    try:
-        payload = json.loads(out) if out.strip() else {}
-    except json.JSONDecodeError:
-        return False
-    return payload.get("decision") == "deny" or payload.get("permission") == "deny"
+    return code == 2 and bool(err.strip())
 
 
 READERS["grok"] = _reads_grok
@@ -115,8 +122,14 @@ def _pre(host: str, command: str) -> dict:
     if host == "gemini":
         return {"hook_event_name": "BeforeTool", "tool_name": "run_shell_command",
                 "tool_input": {"command": command}, "cwd": "."}
-    if host in ("cursor", "grok"):
+    if host == "cursor":
         return {"hook_event_name": "beforeShellExecution", "command": command, "cursor_version": "1.2", "cwd": "."}
+    if host == "grok":
+        # Grok Build's own PreToolUse payload, from its user guide: camelCase toolName/toolInput, no top-level command.
+        return {"hookEventName": "pre_tool_use", "hook_event_name": "PreToolUse", "sessionId": "wire-1", "cwd": ".",
+                "workspaceRoot": ".", "permissionMode": "default", "toolName": "run_terminal_command",
+                "toolInput": {"command": command}, "timestamp": "2026-04-14T12:00:00Z", "toolUseId": "t1",
+                "toolInputTruncated": False}
     if host == "antigravity":
         # Agent Plugins 1.1.0: the command is in tool_input. This is the shape 0.5.5 denied on every call.
         return {"hook_event_name": "PreToolUse", "session_id": "wire-1", "tool_name": "run_command",

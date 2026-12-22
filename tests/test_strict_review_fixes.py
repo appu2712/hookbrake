@@ -54,26 +54,33 @@ class TestStrictPerformance(unittest.TestCase):
         """Scaling against itself, not an absolute wall clock: a loaded machine is not a regression.
 
         An absolute 1.0s budget measured the box's load rather than the rule layer's behaviour - the case passes in
-        0.47s alone and tripped under a parallel runner. Each long command is now compared with its own short form
-        through the same strict path, in the same process, one line apart, so machine speed and load cancel out.
-        100x the short cost plus a 200ms floor is far above what linear matching needs and far below what an
-        exponential rule would take. The clock is CPU time, not wall time: wall time measures how busy the box is,
-        and an oversubscribed runner starves a correct implementation until any absolute bound trips.
+        0.47s alone and tripped under a parallel runner. The comparison then became "100x the short form plus 200ms",
+        and that turned into a flat 200ms bound, because the short form costs about 0.2ms - below what the timer can
+        resolve. A correct implementation spends 0.23s on the longest of these on macOS and Windows, which is over a
+        bound that was never measuring what it claimed.
+
+        Each command is compared with the same command at half the size, in the same process, one line apart. Doubling
+        the input should roughly double the work; four times the half-size cost plus a small floor is far above what
+        linear matching needs and far below what an exponential rule would take, and it is a property of the code
+        rather than of the machine. The clock is CPU time: wall time measures how busy the box is.
         """
         pairs = [
-            ("git " + "-C " * 2000 + "x", "git -C x"),
-            ("git " + "-c a=b " * 700 + "reset", "git -c a=b reset"),
-            ("env " * 1200, "env"),
-            ("DROP " * 900, "DROP"),
+            ("git " + "-C " * 2000 + "x", "git " + "-C " * 1000 + "x"),
+            ("git " + "-c a=b " * 700 + "reset", "git " + "-c a=b " * 350 + "reset"),
+            ("env " * 1200, "env " * 600),
+            ("DROP " * 900, "DROP " * 450),
         ]
-        for long_cmd, short_cmd in pairs:
-            # CPU time, not wall time: wall time measures how busy the box is, and an oversubscribed runner starves
-            # a correct implementation until any absolute bound trips. CPU seconds are what the rule layer spends.
-            start = time.process_time()
-            allowed(short_cmd, strict=True)
-            t_short = time.process_time() - start
-            start = time.process_time()
-            allowed(long_cmd, strict=True)
-            t_long = time.process_time() - start
-            self.assertLess(t_long, 100 * t_short + 0.2,
-                            f"{long_cmd[:24]!r}: {t_long:.3f}s against {t_short:.4f}s for its short form")
+        def best_of(cmd: str, runs: int = 3) -> float:
+            """The cheapest of a few runs: interference (a GC pause, another job on the box) only ever adds time."""
+            times = []
+            for _ in range(runs):
+                start = time.process_time()
+                allowed(cmd, strict=True)
+                times.append(time.process_time() - start)
+            return min(times)
+
+        for long_cmd, half_cmd in pairs:
+            t_half = best_of(half_cmd)
+            t_long = best_of(long_cmd)
+            self.assertLess(t_long, 4 * t_half + 0.05,
+                            f"{long_cmd[:24]!r}: {t_long:.3f}s against {t_half:.3f}s at half the size")

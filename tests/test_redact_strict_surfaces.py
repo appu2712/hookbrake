@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 SRC = str(Path(__file__).resolve().parent.parent / "src")
@@ -93,8 +94,12 @@ class RedactCLIStrict(unittest.TestCase):
 
 class RedactMCPStrict(unittest.TestCase):
     def _mcp(self, home):
-        os.environ["HOOKBRAKE_HOME"] = str(home)
-        self.addCleanup(os.environ.pop, "HOOKBRAKE_HOME", None)
+        # A patch context, started for the rest of the test and stopped by addCleanup: it restores whatever was there
+        # before, including the case where HOOKBRAKE_HOME was unset, and it survives an interrupted test where a bare
+        # set plus a pop in cleanup does not.
+        patcher = mock.patch.dict(os.environ, {"HOOKBRAKE_HOME": str(home)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
         from hookbrake import mcp_server
         return mcp_server
 
@@ -142,8 +147,9 @@ class AuditSecretScanStrict(unittest.TestCase):
     site 4). Exercises the real audit path on a codex-style session file."""
 
     def _audit(self, home, session):
-        os.environ["HOOKBRAKE_HOME"] = str(home)
-        self.addCleanup(os.environ.pop, "HOOKBRAKE_HOME", None)
+        patcher = mock.patch.dict(os.environ, {"HOOKBRAKE_HOME": str(home)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
         from hookbrake import audit, config
         return audit.audit_sessions(agent="codex", target_path=session,
                                     config=config.load_config())

@@ -9,7 +9,7 @@ import shlex
 from dataclasses import dataclass
 from typing import List, Tuple
 
-from .adapters import HookEvent
+from .adapters import SHELL_TOOLS, HookEvent
 from .config import HookBrakeConfig
 from .state import StateStore, compute_git_state_hash
 
@@ -132,7 +132,7 @@ def _matches_user_poll_prefix(cmd: str, prefixes: list) -> bool:
 
 
 def _is_readonly_poll(event: HookEvent, config: HookBrakeConfig | None = None) -> bool:
-    if event.tool_name.strip().lower() not in {"bash", "run_command", "run_shell_command", "shell", "execute_command", "terminal"}:
+    if event.tool_name.strip().lower() not in SHELL_TOOLS:
         return False
     cmd = str(event.tool_input.get("command") or event.tool_input.get("CommandLine") or "").strip()
     if not cmd or len(cmd) > 300 or re.search(r"[;&|<>`$()\n\\]", cmd):
@@ -178,7 +178,7 @@ def _canonical_input(tool_name: str, tool_input: dict) -> dict:
 
     Only the command string of shell tools changes. Tokens are compared after shell parsing, so `git 'log'` and
     `git log` match, while `echo "a b"` and `echo a b` stay different. Unparseable commands keep their raw text."""
-    if tool_name.strip().lower() not in {"bash", "run_command", "run_shell_command", "shell", "execute_command", "terminal"}:
+    if tool_name.strip().lower() not in SHELL_TOOLS:
         return tool_input
     out = dict(tool_input)
     for key in _SHELL_COMMAND_KEYS:

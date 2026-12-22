@@ -212,12 +212,21 @@ def _add_column(conn: sqlite3.Connection, sql: str) -> None:
 # A hook call must never wait long on a contended database: the record is worth less than the wait.
 # Windows holds a write lock longer than POSIX for the same work, and ten concurrent hook writers is
 # an ordinary case in a busy session: 250 ms produced "database is locked" there and nowhere else.
-STATE_BUSY_TIMEOUT_MS = 1000
+# Short, because the store is created per hook call and a held lock must not become a stalled hook: macOS spends the
+# whole busy timeout before it reports the lock (7.5s measured for one hook call there, against 0.2s on Linux for the
+# same call). Contention is answered by the retry budget below rather than by one long wait.
+STATE_BUSY_TIMEOUT_MS = 250
 # Three bounded attempts: a lock may cost a few hundred milliseconds, never a stalled hook. Windows reports a held
 # file as WinError 32 (PermissionError) rather than as a busy database; that arrives at open, where a retry costs
 # nothing, so it does not need a larger attempt count - and a larger one stalled the hook for 5.6s in the test that
 # holds the database open on purpose.
-STATE_RETRY_ATTEMPTS = 3
+# Enough attempts that contention gets many chances inside the lock-wait budget; the budget, not this number, is what
+# bounds a held lock. Ten threads on a slow Windows runner exhausted eight.
+STATE_RETRY_ATTEMPTS = 40
+# The budget for one store, which lives for one hook call: contention retries inside it until the budget is spent,
+# and a lock that is really held exhausts it once and the hook carries on without the record. Ten threads contending
+# for a moment still get their writes; a database held exclusive for twenty seconds costs this much and no more.
+STATE_RETRY_DEADLINE_S = 2.5
 
 
 def _is_lock_error(exc: BaseException) -> bool:
@@ -285,8 +294,14 @@ class StateStore:
         """
         last_err: Exception | None = None
         for attempt in range(STATE_RETRY_ATTEMPTS):
+            started = time.monotonic()
             try:
-                return fn()
+                result = fn()
+                # A store that answers is never starved: the budget is for continuous failure, so it resets on
+                # success. Sustained contention that keeps getting through therefore never trips it, and a database
+                # that is really held - where nothing ever succeeds - still stops after the budget.
+                self._lock_wait = 0.0
+                return result
             except (sqlite3.OperationalError, PermissionError, OSError) as exc:
                 if not _is_lock_error(exc) and isinstance(exc, sqlite3.OperationalError):
                     message = str(exc).lower()
@@ -304,6 +319,11 @@ class StateStore:
                 if not _is_lock_error(exc):
                     raise
                 last_err = exc
+                # Only the time spent waiting on a lock counts against the budget: a store that answers is never
+                # starved by a long-lived caller, and one that cannot answer gives up after STATE_RETRY_DEADLINE_S.
+                self._lock_wait = getattr(self, "_lock_wait", 0.0) + (time.monotonic() - started)
+                if self._lock_wait > STATE_RETRY_DEADLINE_S:
+                    raise
                 time.sleep(min(0.02 * (2 ** attempt) + random.uniform(0.0, 0.01), 0.1))
         assert last_err is not None
         raise last_err
