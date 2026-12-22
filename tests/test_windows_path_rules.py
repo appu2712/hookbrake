@@ -221,3 +221,22 @@ def test_a_user_path_on_the_macos_data_volume_is_not_a_system_path():
     assert _same_path("/home/me/proj", "/System/Volumes/Data/home/me/proj")
     assert _is_system_write("/System/Volumes/Data/System/Library/x")
     assert not _same_path("/System/Volumes/Data/Applications", "/Applications")
+
+
+def test_a_windows_link_is_followed_when_the_caller_asks(monkeypatch):
+    """`real` for a Windows target was always equal to `path`, so delete-through-link could never fire there.
+
+    canonical() returned `normcase(normpath(...))` for every Windows path and never resolved links, whatever the
+    caller asked for. The link only exists on Windows, so the host check is the seam and the resolution is stubbed.
+    """
+    from hookbrake.syntax import resolve as resolve_module
+
+    monkeypatch.setattr(resolve_module, "_is_windows_host", lambda: True)
+    monkeypatch.setattr(resolve_module.os.path, "realpath",
+                        lambda p: "C:\\Windows" if "etc-link" in p else p)
+
+    link = "C:\\Users\\me\\proj\\etc-link"
+    # normcase only lower-cases on Windows, so the comparison folds case rather than assuming it.
+    assert resolve_module.canonical(link, "C:\\Users\\me\\proj").lower() == "c:\\windows"
+    assert resolve_module.canonical(link, "C:\\Users\\me\\proj", resolve_links=False).lower() \
+        == "c:\\users\\me\\proj\\etc-link"

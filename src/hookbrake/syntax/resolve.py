@@ -91,13 +91,26 @@ def expand_tilde(text: str) -> str:
     return text
 
 
+def _is_windows_host() -> bool:
+    """A seam for the one place the platform decides behaviour, so a test can ask what Windows would do."""
+    return os.name == "nt"
+
+
 def canonical(path: str, cwd: str, resolve_links: bool = True) -> str:
     """Absolute, normalised, and with symlinks resolved on both sides."""
     text = expand_tilde(path)
     if is_windows_path(text):
         # A Windows path is compared as written: the hook may run anywhere, and normcase + normpath
-        # is the whole identity rule on that platform.
-        return os.path.normcase(os.path.normpath(text))
+        # is the whole identity rule on that platform. Links are followed only on Windows itself, and only when
+        # the caller asked: without this, `real` was always equal to `path` for a Windows target, so a delete
+        # through a link into a system tree could never be seen there.
+        folded = os.path.normcase(os.path.normpath(text))
+        if resolve_links and _is_windows_host():
+            try:
+                return os.path.normcase(os.path.normpath(os.path.realpath(folded)))
+            except OSError:
+                return folded
+        return folded
     if os.name == "nt" or is_windows_path(cwd or ""):
         # The Windows branch runs when the platform is Windows OR when the working directory in the payload is a
         # Windows path. The second case is not hypothetical: a hook can be asked to judge a Windows payload from a
