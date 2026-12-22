@@ -475,9 +475,10 @@ def test_the_arm_proof_refuses_a_session_where_the_hook_did_not_run():
     ar = _ar()
     with tempfile.TemporaryDirectory() as d:
         store = Path(d) / "session-deliveries.json"
-        saved = os.environ.get("HOOKBRAKE_HOME")
-        os.environ["HOOKBRAKE_HOME"] = d
-        try:
+        # One patch context for the whole block: it restores whatever HOOKBRAKE_HOME was, including unset,
+        # and it does that even if the test fails inside, where the save-and-restore it replaces only did so on a
+        # clean exit through the finally.
+        with mock.patch.dict(os.environ, {"HOOKBRAKE_HOME": d}):
             # No new session id: the hookbrake arm measured nothing.
             try:
                 ar.assert_arm_ran(Path(d), "hookbrake", set())
@@ -514,11 +515,6 @@ def test_the_arm_proof_refuses_a_session_where_the_hook_did_not_run():
                 assert "arms were not separated" in str(stop)
             else:
                 raise AssertionError("a native session that ran the hook was accepted")
-        finally:
-            if saved is None:
-                os.environ.pop("HOOKBRAKE_HOME", None)
-            else:
-                os.environ["HOOKBRAKE_HOME"] = saved
 
 
 def test_the_antigravity_install_writes_a_valid_agent_plugins_plugin():
