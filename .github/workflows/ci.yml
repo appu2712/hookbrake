@@ -25,6 +25,32 @@ jobs:
       matrix:
         os: [ ubuntu-latest, windows-latest, macos-latest ]
         python-version: [ "3.10", "3.12", "3.14" ]
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ "v*" ]
+  pull_request:
+    branches: [ main ]
+
+# A new push to the same ref cancels the run it superseded. Without this, a dozen pushes in one evening queued a
+# dozen fifteen-job runs and the oldest took four and a half hours to finish: the queue was not blocked, it was full
+# of our own abandoned work.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  full:
+    # The full matrix runs where it earns its cost: on a pull request, and on a tag, so a release still requires it.
+    # Not on every push to main, which is what filled the queue.
+    if: github.event_name == 'pull_request' || startsWith(github.ref, 'refs/tags/')
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, windows-latest, macos-latest ]
+        python-version: [ "3.10", "3.12", "3.14" ]
         # The odd versions are covered, on one OS rather than every OS: a version-specific break is almost always
         # language-level, and it shows up on Linux first.
         include:
@@ -57,30 +83,24 @@ jobs:
           hookbrake compact --help
           hookbrake audit --help
 
-  quick:
-    # A push to main gets one job: it answers "did the last commit break something" in minutes, not hours.
-    if: github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')
+  # A job cancelled because no runner was ever assigned is not a code failure, and it must not read as one in a matrix
+  # people read as green. GitHub has no retry for that state, so this job asks for another attempt: it re-runs only the
+  # jobs that were cancelled, at most three attempts, and writes the matrix state into the run summary so nobody has to
+  # open a job log to tell "cancelled" from "failed".
+  retry-cancelled:
+    if: always() && (github.event_name == 'pull_request' || startsWith(github.ref, 'refs/tags/'))
+    needs: [ full ]
     runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Python 3.12
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install package
+      - name: Report the matrix, then re-run only what a runner never picked up
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
         run: |
-          python -m pip install --upgrade pip
-          pip install .
-          pip install pytest
-
-      - name: Run unit test suite
-        run: |
-          python -m pytest -q
-
-      - name: CLI smoke check
-        run: |
-          hookbrake --version
-          hookbrake compact --help
-          hookbrake audit --help
+          set -euo pipefail
+          gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" > jobs.json
