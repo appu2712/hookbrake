@@ -31,6 +31,10 @@ SHAPES = {
 # generous ceiling still catches non-linear blowup while tolerating slow shared runners.
 # Measured on Linux; a hosted Windows runner is roughly 1.5x slower on the same work, so the budget
 # carries the platform rather than pretending the machines are equal.
+# The clock is CPU time. Wall time on an oversubscribed runner measures how long the job waited for a
+# core: the 20000-word `rm` measured 58.4s of wall time on a job that took 30m37s where the same suite
+# takes 17-18 minutes on the other Windows runners, and the same item passed on those. CPU seconds are
+# what the rule layer spends, and that is the property this item is about.
 import os as _os
 BUDGET_SECONDS = 15.0 if _os.name != "nt" else 30.0
 
@@ -45,9 +49,9 @@ class LinearTiming(unittest.TestCase):
                     ev = HookEvent(harness=HarnessType.CLAUDE, phase="pre_tool", session_id="s", tool_name="Bash",
                                    tool_input={"command": cmd})
                     with mock.patch.object(firewall, "MAX_CHECKED_COMMAND_CHARS", 10 ** 9):
-                        t = time.time()
+                        t = time.process_time()
                         firewall.check_pre_tool_firewall(ev, cfg)
-                        took = time.time() - t
+                        took = time.process_time() - t
                     self.assertLess(took, BUDGET_SECONDS, (name, n, strict, took))
 
 
