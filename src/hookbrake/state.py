@@ -212,12 +212,19 @@ def _add_column(conn: sqlite3.Connection, sql: str) -> None:
 # A hook call must never wait long on a contended database: the record is worth less than the wait.
 # Windows holds a write lock longer than POSIX for the same work, and ten concurrent hook writers is
 # an ordinary case in a busy session: 250 ms produced "database is locked" there and nowhere else.
-STATE_BUSY_TIMEOUT_MS = 1000
+# A quarter of a second, not a whole one: the hook runs on every tool call, and macOS spends the full busy timeout
+# before it reports the lock (measured 7.5s for one held lock against 0.2s on Linux for the same call). Waiting is
+# the wrong answer to contention - dropping the record and carrying on is the right one - so the wait is short and
+# the attempts are bounded.
+STATE_BUSY_TIMEOUT_MS = 250
 # Three bounded attempts: a lock may cost a few hundred milliseconds, never a stalled hook. Windows reports a held
 # file as WinError 32 (PermissionError) rather than as a busy database; that arrives at open, where a retry costs
 # nothing, so it does not need a larger attempt count - and a larger one stalled the hook for 5.6s in the test that
 # holds the database open on purpose.
 STATE_RETRY_ATTEMPTS = 3
+# And a total for the whole call: three attempts that each wait the busy timeout is a stalled hook, whatever the
+# platform does with the lock.
+STATE_RETRY_DEADLINE_S = 1.0
 
 
 def _is_lock_error(exc: BaseException) -> bool:
@@ -284,7 +291,10 @@ class StateStore:
         and never a failed command.
         """
         last_err: Exception | None = None
+        deadline = time.monotonic() + STATE_RETRY_DEADLINE_S
         for attempt in range(STATE_RETRY_ATTEMPTS):
+            if time.monotonic() > deadline:
+                break
             try:
                 return fn()
             except (sqlite3.OperationalError, PermissionError, OSError) as exc:
