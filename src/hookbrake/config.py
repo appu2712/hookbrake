@@ -648,7 +648,10 @@ def _restrict_repo(repo: Dict[str, Any], baseline: Dict[str, Any], path: Path) -
     out: Dict[str, Any] = {}
     # The settings file is not always ~/.hookbrake/config.toml: on a fresh install the state lives under
     # /var/tmp/hookbrake-<uid>/<hash>. Name the file the user actually has.
-    hint = (f"Set allow_repo_policy_overrides = true in {_default_home() / 'config.toml'} to allow it.")
+    # The consequence, not a caution: this message appears at the moment a user is most likely to flip the switch,
+    # and a warning that names only the upside is an advertisement. Both halves, in one sentence.
+    hint = (f"Set allow_repo_policy_overrides = true in {_default_home() / 'config.toml'} to allow this, which also "
+            f"lets any repository you open switch guards off.")
     known = set(_BOOL_FIELDS) | set(_INT_FIELDS) | set(_LIST_FIELDS) | set(_ENUM_FIELDS) | {"allow_repo_policy_overrides"}
     for k, v in repo.items():
         if k == "allow_repo_policy_overrides":

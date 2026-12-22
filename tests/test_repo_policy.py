@@ -121,6 +121,20 @@ def test_a_repo_cannot_turn_on_the_override_for_itself(tmp_path):
     assert "Redacted" in proc.stdout, f"the secret was neither redacted nor reported: {proc.stdout[:300]!r}"
 
 
+def test_the_refusal_names_the_escape_and_what_it_costs(tmp_path):
+    """The message is read at the moment a user is most likely to flip the switch, so it has to carry both halves.
+
+    A warning that names only the way to allow it is an advertisement for turning the guard off, which is the same
+    defect as the README row that said "off by default" about a feature that was on.
+    """
+    repo, home = _project(tmp_path, "block_destructive_commands = false\n")
+    proc = _pre("rm -rf /", repo, home)
+    message = proc.stderr
+    assert "allow_repo_policy_overrides = true" in message, f"the refusal does not say how to allow it: {message[:400]!r}"
+    assert "switch guards off" in message and "repository" in message, (
+        f"the refusal names the escape without its cost, so it advertises turning the guard off: {message[:400]!r}")
+
+
 # --- the two controls that prove the refusals came from reading the file --------------------------------------
 
 def test_control_a_repo_may_tighten_and_that_takes_effect(tmp_path):
