@@ -156,3 +156,23 @@ def test_an_mcp_delete_of_a_home_root_is_caught_whatever_the_separator():
     for path in ("/home/me", "\\home\\me", "/Users/me"):
         rule, message = check_mcp_tool_input("mcp__fs__delete", {"path": path})
         assert rule == "mcp-destructive-path", (path, rule, message)
+
+
+def test_a_chown_inside_a_windows_checkout_is_not_the_home_tree(monkeypatch):
+    """`chown -R me:me ./build` from a checkout under the user profile (corpus case AUD-224e61d2dc74).
+
+    On Windows the working directory is C:/Users/<user>/AppData/Local/Temp/..., which is inside the user's home, so
+    the recursive-chown warning fired on ordinary build work that the corpus pins as allowed.
+    """
+    from hookbrake.syntax import rules as rules_module
+
+    monkeypatch.setattr(rules_module, "canonical",
+                        lambda path, *a, **k: "C:/Users/runneradmin" if str(path).startswith("~") else str(path))
+    from hookbrake.syntax.parse import parse_posix
+
+    finding = rules_module._check_recursive_chown(parse_posix("chown -R me:me ./build"), WIN_CWD, {})
+    assert finding is None, finding.message if finding else ""
+
+    outside = rules_module._check_recursive_chown(
+        parse_posix("chown -R root:root C:/Users/runneradmin/projects/app"), WIN_CWD, {})
+    assert outside is not None and outside.rule == "recursive-chown-home", outside

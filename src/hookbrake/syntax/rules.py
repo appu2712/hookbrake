@@ -2310,11 +2310,17 @@ def _check_recursive_chown(command: Command, cwd: str, variables) -> Optional[Fi
     if not _is_recursive(call):
         return None
     home = canonical("~", cwd, resolve_links=False).rstrip("/") or "/"
+    # A path inside the working directory is the checkout's own work, not the user's home tree - `chown -R me:me
+    # ./build` is ordinary. The two coincide on Windows, where every checkout sits under the user profile
+    # (C:/Users/me/AppData/Local/Temp/...), so the home test alone warned on work the corpus pins as allowed.
+    work = canonical(cwd, cwd, resolve_links=False).rstrip("/") if cwd else ""
     for word in getattr(call, "operands", ()):
         path = _resolve(word, cwd, variables).path
         if not path:
             continue
         target = path.rstrip("/")
+        if work and _under(target, work):
+            continue
         if _home_root_of(target, home):
             return Finding("recursive-chown-home", WARN,
                            f"changes ownership of {target} recursively inside the home directory, which leaves "
