@@ -212,20 +212,19 @@ def _add_column(conn: sqlite3.Connection, sql: str) -> None:
 # A hook call must never wait long on a contended database: the record is worth less than the wait.
 # Windows holds a write lock longer than POSIX for the same work, and ten concurrent hook writers is
 # an ordinary case in a busy session: 250 ms produced "database is locked" there and nowhere else.
-STATE_BUSY_TIMEOUT_MS = 1000
-# A held lock is a different thing from contention, and it is answered at open: the probe below asks once, briefly,
-# whether the database can be written at all. Ten threads contending resolve inside the busy timeout; a database held
-# exclusive for twenty seconds does not, and macOS spends the whole timeout before saying so (7.5s for one hook call
-# measured on a macOS runner, against 0.2s on Linux for the same call).
-STATE_LOCK_PROBE_MS = 250
+# Short, because the store is created per hook call and a held lock must not become a stalled hook: macOS spends the
+# whole busy timeout before it reports the lock (7.5s measured for one hook call there, against 0.2s on Linux for the
+# same call). Contention is answered by the retry budget below rather than by one long wait.
+STATE_BUSY_TIMEOUT_MS = 250
 # Three bounded attempts: a lock may cost a few hundred milliseconds, never a stalled hook. Windows reports a held
 # file as WinError 32 (PermissionError) rather than as a busy database; that arrives at open, where a retry costs
 # nothing, so it does not need a larger attempt count - and a larger one stalled the hook for 5.6s in the test that
 # holds the database open on purpose.
-STATE_RETRY_ATTEMPTS = 3
-# And a total for the whole call: three attempts that each wait the busy timeout is a stalled hook, whatever the
-# platform does with the lock.
-STATE_RETRY_DEADLINE_S = 1.0
+STATE_RETRY_ATTEMPTS = 8
+# The budget for one store, which lives for one hook call: contention retries inside it until the budget is spent,
+# and a lock that is really held exhausts it once and the hook carries on without the record. Ten threads contending
+# for a moment still get their writes; a database held exclusive for twenty seconds costs this much and no more.
+STATE_RETRY_DEADLINE_S = 2.5
 
 
 def _is_lock_error(exc: BaseException) -> bool:
@@ -262,31 +261,8 @@ class StateStore:
         except OSError:
             pass
         self._secure_db_files()
-        self._probe_lock()
         self._init_schema()
         self._secure_db_files()
-
-    def _probe_lock(self) -> None:
-        """Raise at open when another process holds the database, instead of waiting for it on every statement.
-
-        The caller (the hook) treats an unusable store as a lost record and carries on, which is the documented
-        behaviour; what it must not do is spend seconds finding out.
-        """
-        conn = None
-        try:
-            conn = sqlite3.connect(str(self.db_path), timeout=STATE_LOCK_PROBE_MS / 1000.0)
-            conn.execute(f"PRAGMA busy_timeout={STATE_LOCK_PROBE_MS}")
-            conn.execute("BEGIN IMMEDIATE")
-            conn.rollback()
-        except sqlite3.OperationalError as exc:
-            if _is_lock_error(exc):
-                raise
-        finally:
-            if conn is not None:
-                try:
-                    conn.close()
-                except OSError:
-                    pass
 
     def _secure_db_files(self) -> None:
         """Make state.db (and its -wal/-shm siblings) owner-only, without touching a pre-existing parent dir."""
@@ -315,7 +291,9 @@ class StateStore:
         and never a failed command.
         """
         last_err: Exception | None = None
-        deadline = time.monotonic() + STATE_RETRY_DEADLINE_S
+        deadline = getattr(self, "_deadline", None)
+        if deadline is None:
+            deadline = self._deadline = time.monotonic() + STATE_RETRY_DEADLINE_S
         for attempt in range(STATE_RETRY_ATTEMPTS):
             if time.monotonic() > deadline:
                 break
