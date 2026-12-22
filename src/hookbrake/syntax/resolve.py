@@ -194,6 +194,18 @@ def _substitute_known(word: Word, variables: Dict[str, str]) -> Optional[str]:
     return "".join(out)
 
 
+def _fold_path(path: str) -> str:
+    """One spelling of a path for comparison: forward slashes, no trailing slash, case folded for a Windows path.
+
+    A protected entry and the command's target are built by different routes - the entry from the config, the target
+    from a word - and on Windows the entry is often written with backslashes while the command uses either. Compared
+    as strings, `C:\\Users\\me\\data\\x` did not start with `C:\\Users\\me\\data` and a delete inside a protected folder was
+    allowed; the same delete written with a forward slash was denied.
+    """
+    folded = (path or "").replace("\\", "/").rstrip("/")
+    return folded.lower() if is_windows_path(folded) else folded
+
+
 def is_protected(path: str, patterns: Sequence[str], cwd: str = "") -> Optional[str]:
     """True when `path` is inside one of the protected patterns. Both sides are resolved first."""
     if not path:
@@ -212,8 +224,9 @@ def is_protected(path: str, patterns: Sequence[str], cwd: str = "") -> Optional[
         expanded = expand_tilde(raw)
         if any(ch in expanded for ch in "*?["):
             base = canonical(_glob_base(expanded) or ".", cwd, resolve_links=False)
-            if fnmatch.fnmatch(target, canonical(expanded, cwd, resolve_links=False)) or target == base \
-                    or target.startswith(base.rstrip("/") + "/"):
+            if fnmatch.fnmatch(target, canonical(expanded, cwd, resolve_links=False)) \
+                    or _fold_path(target) == _fold_path(base) \
+                    or _fold_path(target).startswith(_fold_path(base) + "/"):
                 return raw
             continue
         root = canonical(expanded, cwd, resolve_links=False)
@@ -222,6 +235,7 @@ def is_protected(path: str, patterns: Sequence[str], cwd: str = "") -> Optional[
         except OSError:
             real_root = root
         for candidate, base in ((target, root), (real_target, real_root), (real_target, root), (target, real_root)):
-            if candidate == base or candidate.startswith(base.rstrip("/") + "/"):
+            if _fold_path(candidate) == _fold_path(base) \
+                    or _fold_path(candidate).startswith(_fold_path(base) + "/"):
                 return raw
     return None

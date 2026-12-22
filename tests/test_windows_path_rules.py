@@ -111,3 +111,18 @@ def test_a_direct_child_of_a_windows_home_is_warned_about(monkeypatch):
     assert result.allowed, "a warn does not stop the command"
     assert "home" in (result.reason or "").lower(), (
         f"`rm -rf C:/Users/runneradmin/work` with a Windows home produced no home warning: {result.reason!r}")
+
+
+def test_a_protected_path_is_matched_whatever_the_separator():
+    """A protected entry written with backslashes against a target written with either.
+
+    The entry comes from the config and the target from the command's word, so on Windows the two spellings differ.
+    Compared as strings, `C:\\Users\\me\\data\\x` did not start with `C:\\Users\\me\\data`, and a delete inside a
+    protected folder was allowed while the same delete written with a forward slash was denied.
+    """
+    from hookbrake.syntax.resolve import is_protected
+
+    entry = "C:\\Users\\me\\data"
+    for target in ("C:\\Users\\me\\data\\x", "C:\\Users\\me\\data/x", "C:/Users/me/data/x", "c:/users/me/DATA/x"):
+        assert is_protected(target, [entry], "C:\\Users\\me\\proj") == entry, target
+    assert is_protected("/tmp/me/data/x", ["/tmp/me/data"], "/tmp/me/proj") == "/tmp/me/data"
