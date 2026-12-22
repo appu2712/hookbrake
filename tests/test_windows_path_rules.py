@@ -176,3 +176,18 @@ def test_a_chown_inside_a_windows_checkout_is_not_the_home_tree(monkeypatch):
     outside = rules_module._check_recursive_chown(
         parse_posix("chown -R root:root C:/Users/runneradmin/projects/app"), WIN_CWD, {})
     assert outside is not None and outside.rule == "recursive-chown-home", outside
+
+
+def test_the_macos_firmlink_spellings_are_one_directory():
+    """macOS: /tmp, /etc and /var are also reachable as /private/tmp, /private/etc and /private/var.
+
+    A fabricated `/tmp/proj` working directory and a resolved `/private/tmp/proj` are the same place, and comparing
+    them as strings is how `rm -fr *` stopped being caught on macOS. `/private/foo` is a different directory from
+    `/foo`, so the fold is only for the three trees macOS exposes twice.
+    """
+    from hookbrake.syntax.rules import _same_path, _under
+
+    assert _same_path("/tmp/proj", "/private/tmp/proj")
+    assert _same_path("/private/var/folders/x", "/var/folders/x")
+    assert _under("/private/tmp/proj/sub", "/tmp/proj")
+    assert not _same_path("/private/foo", "/foo")

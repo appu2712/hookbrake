@@ -34,8 +34,9 @@ class TestResolve(unittest.TestCase):
         self.assertEqual(resolve_word(word, "/tmp/proj").path, "/tmp/proj/link/x")
 
     def test_dot_segments_normalise(self):
-        self.assertEqual(canonical("/etc/./nginx/../passwd", "/tmp"), "/etc/passwd")
-        self.assertEqual(canonical("/etc//passwd", "/tmp"), "/etc/passwd")
+        # /usr, not /etc: on macOS /etc is a link into /private, and this item is about the dot segments.
+        self.assertEqual(canonical("/usr/./share/../bin/x", "/tmp"), "/usr/bin/x")
+        self.assertEqual(canonical("/usr//bin/x", "/tmp"), "/usr/bin/x")
 
     def test_protected_prefix_is_not_a_string_prefix(self):
         self.assertTrue(is_protected("/etc/passwd", ["/etc"]))

@@ -430,7 +430,19 @@ _LOCAL_PREFIXES = ("/usr/local/share/", "/usr/local/lib/", "/usr/local/bin/", "/
 # /private/etc while the rule and every command name /etc. The per-user temporary directory is /var/folders, which
 # is inside /var but is nobody's system tree - every macOS process writes there.
 _MACOS_PRIVATE = "/private"
+# The trees macOS exposes under both spellings. /private/foo is a different directory from /foo; /private/etc is /etc.
+_MACOS_FIRMLINKS = ("etc", "var", "tmp")
 _MACOS_TEMP = ("/var/folders/", "/private/var/folders/")
+
+
+def _macos_fold(path: str) -> str:
+    """`/private/etc/x` and `/etc/x` are one directory on macOS; every other /private path is left alone."""
+    if path.startswith(_MACOS_PRIVATE + "/"):
+        rest = path[len(_MACOS_PRIVATE) + 1:]
+        head = rest.split("/", 1)[0]
+        if head in _MACOS_FIRMLINKS:
+            return "/" + rest
+    return path
 
 
 def _is_system_write(path: str, local_ok: bool = False) -> bool:
@@ -442,8 +454,7 @@ def _is_system_write(path: str, local_ok: bool = False) -> bool:
     folded = _win_norm(target)
     if folded.startswith(tuple(_win_norm(p) for p in _MACOS_TEMP)):
         return False
-    if folded.startswith(_MACOS_PRIVATE + "/"):
-        folded = folded[len(_MACOS_PRIVATE):]
+    folded = _macos_fold(folded)
     if _DRIVE_ONLY.match(folded):
         return True          # C:, C:\, C:\* : the drive itself
     for root in SYSTEM_WRITE_ROOTS:
@@ -733,7 +744,7 @@ def _same_path(left: str, right: str) -> bool:
         return False
     if is_windows_path(a) or is_windows_path(b):
         return a.replace("\\", "/").lower() == b.replace("\\", "/").lower()
-    return a == b
+    return _macos_fold(a) == _macos_fold(b)
 
 
 def _under(child: str, parent: str) -> bool:
@@ -750,6 +761,7 @@ def _under(child: str, parent: str) -> bool:
         return False
     if is_windows_path(a) or is_windows_path(b):
         a, b = a.lower(), b.lower()
+    a, b = _macos_fold(a), _macos_fold(b)
     return a == b or a.startswith(b + "/")
 
 
