@@ -347,7 +347,7 @@ def _check_delete(call: VerbCall, cwd: str, variables, protected: Sequence[str])
                     continue
             real = resolved.real.replace("\\", "/").rstrip("/") or "/"
             real_is_root = (real in SYSTEM_ROOTS or _HOME_ROOT.match(real) or _WIN_HOME_ROOT.match(real)
-                            or bool(is_protected(real, protected, cwd)))
+                            or _is_system_write(real) or bool(is_protected(real, protected, cwd)))
             if real_is_root:
                 return Finding("delete-through-link", DENY,
                                f"deletes {resolved.path}, which is a link to {resolved.real}")
@@ -426,6 +426,13 @@ _LOCAL_PREFIXES = ("/usr/local/share/", "/usr/local/lib/", "/usr/local/bin/", "/
                    "/var/tmp/", "/private/var/tmp/")
 
 
+# macOS exposes the system trees twice: /etc and /var are symlinks into /private, so a real path arrives as
+# /private/etc while the rule and every command name /etc. The per-user temporary directory is /var/folders, which
+# is inside /var but is nobody's system tree - every macOS process writes there.
+_MACOS_PRIVATE = "/private"
+_MACOS_TEMP = ("/var/folders/", "/private/var/folders/")
+
+
 def _is_system_write(path: str, local_ok: bool = False) -> bool:
     if local_ok and any(path.startswith(prefix) and len(path) > len(prefix) for prefix in _LOCAL_PREFIXES):
         return False
@@ -433,6 +440,10 @@ def _is_system_write(path: str, local_ok: bool = False) -> bool:
     if target in DEVICE_SINKS:
         return False
     folded = _win_norm(target)
+    if folded.startswith(tuple(_win_norm(p) for p in _MACOS_TEMP)):
+        return False
+    if folded.startswith(_MACOS_PRIVATE + "/"):
+        folded = folded[len(_MACOS_PRIVATE):]
     if _DRIVE_ONLY.match(folded):
         return True          # C:, C:\, C:\* : the drive itself
     for root in SYSTEM_WRITE_ROOTS:

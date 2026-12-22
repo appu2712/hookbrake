@@ -126,3 +126,33 @@ def test_a_protected_path_is_matched_whatever_the_separator():
     for target in ("C:\\Users\\me\\data\\x", "C:\\Users\\me\\data/x", "C:/Users/me/data/x", "c:/users/me/DATA/x"):
         assert is_protected(target, [entry], "C:\\Users\\me\\proj") == entry, target
     assert is_protected("/tmp/me/data/x", ["/tmp/me/data"], "/tmp/me/proj") == "/tmp/me/data"
+
+
+def test_the_macos_private_prefix_is_the_system_tree_it_names():
+    """macOS: /etc and /var are links into /private, so a real path arrives as /private/etc."""
+    from hookbrake.syntax.rules import _is_system_write
+
+    assert _is_system_write("/private/etc/passwd")
+    assert _is_system_write("/private/var/log/system.log")
+    assert _is_system_write("/etc/passwd")
+
+
+def test_the_macos_per_user_temp_directory_is_not_a_system_path():
+    """`/var/folders/...` is inside /var and is where every macOS process writes its own files."""
+    from hookbrake.syntax.rules import _is_system_write
+
+    assert not _is_system_write("/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmpabc/q dir/log.txt")
+    assert not _is_system_write("/private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmpabc/log.txt")
+
+
+def test_an_mcp_delete_of_a_home_root_is_caught_whatever_the_separator():
+    """The MCP path check normalised with os.path.normpath, which returns backslashes on Windows.
+
+    `/home/me` became `\\home\\me`, so neither the root list nor the home-root pattern matched and a home-directory
+    delete through an MCP tool was allowed on Windows while the same call was denied everywhere else.
+    """
+    from hookbrake.firewall import check_mcp_tool_input
+
+    for path in ("/home/me", "\\home\\me", "/Users/me"):
+        rule, message = check_mcp_tool_input("mcp__fs__delete", {"path": path})
+        assert rule == "mcp-destructive-path", (path, rule, message)
