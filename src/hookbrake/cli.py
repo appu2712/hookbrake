@@ -1767,7 +1767,7 @@ def _handle_stats(args: argparse.Namespace) -> int:
     if args.json:
         print(json.dumps(stats, indent=2))
         return 0
-    print("\n=== HookBrake Lifetime Telemetry ===")
+    print("\n=== HookBrake lifetime totals ===")
     for k, v in stats.items():
         print(f"  {k:<25}: {v:,}")
     print()
