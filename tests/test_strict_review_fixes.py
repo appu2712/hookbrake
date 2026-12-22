@@ -70,12 +70,17 @@ class TestStrictPerformance(unittest.TestCase):
             ("env " * 1200, "env " * 600),
             ("DROP " * 900, "DROP " * 450),
         ]
+        def best_of(cmd: str, runs: int = 3) -> float:
+            """The cheapest of a few runs: interference (a GC pause, another job on the box) only ever adds time."""
+            times = []
+            for _ in range(runs):
+                start = time.process_time()
+                allowed(cmd, strict=True)
+                times.append(time.process_time() - start)
+            return min(times)
+
         for long_cmd, half_cmd in pairs:
-            start = time.process_time()
-            allowed(half_cmd, strict=True)
-            t_half = time.process_time() - start
-            start = time.process_time()
-            allowed(long_cmd, strict=True)
-            t_long = time.process_time() - start
+            t_half = best_of(half_cmd)
+            t_long = best_of(long_cmd)
             self.assertLess(t_long, 4 * t_half + 0.05,
                             f"{long_cmd[:24]!r}: {t_long:.3f}s against {t_half:.3f}s at half the size")
