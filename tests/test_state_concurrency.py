@@ -121,9 +121,13 @@ class TestStateConcurrency(unittest.TestCase):
             env["HOOKBRAKE_HOME"] = home
             env["PYTHONPATH"] = str(SRC)
 
-            # one call first, so the database exists
+            # one call first, so the database exists. Its wall time is the baseline: interpreter start and imports
+            # cost seconds on a loaded macOS runner, and an absolute budget on the locked call measured that instead
+            # of the stall the test is about.
+            base_start = time.time()
             subprocess.run([sys.executable, "-c", self._one_call(cwd)], env=env,
                            capture_output=True, text=True, timeout=120)
+            baseline = time.time() - base_start
             db = Path(home) / "state.db"
             self.assertTrue(db.exists())
 
@@ -148,7 +152,9 @@ class TestStateConcurrency(unittest.TestCase):
 
             self.assertEqual(proc.returncode, 0, f"denied while a lock was held: {proc.stdout[:200]}")
             self.assertNotIn("Traceback", proc.stderr, proc.stderr[:300])
-            self.assertLess(elapsed, 5.0, f"a held lock stalled the hook for {elapsed:.1f}s")
+            self.assertLess(elapsed - baseline, 5.0,
+                            f"a held lock stalled the hook: {elapsed:.1f}s with the lock against "
+                            f"{baseline:.1f}s without it")
 
     @staticmethod
     def _one_call(cwd: str) -> str:
