@@ -220,7 +220,9 @@ STATE_BUSY_TIMEOUT_MS = 250
 # file as WinError 32 (PermissionError) rather than as a busy database; that arrives at open, where a retry costs
 # nothing, so it does not need a larger attempt count - and a larger one stalled the hook for 5.6s in the test that
 # holds the database open on purpose.
-STATE_RETRY_ATTEMPTS = 8
+# Enough attempts that contention gets many chances inside the lock-wait budget; the budget, not this number, is what
+# bounds a held lock. Ten threads on a slow Windows runner exhausted eight.
+STATE_RETRY_ATTEMPTS = 40
 # The budget for one store, which lives for one hook call: contention retries inside it until the budget is spent,
 # and a lock that is really held exhausts it once and the hook carries on without the record. Ten threads contending
 # for a moment still get their writes; a database held exclusive for twenty seconds costs this much and no more.
