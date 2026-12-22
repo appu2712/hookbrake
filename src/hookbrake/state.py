@@ -296,7 +296,12 @@ class StateStore:
         for attempt in range(STATE_RETRY_ATTEMPTS):
             started = time.monotonic()
             try:
-                return fn()
+                result = fn()
+                # A store that answers is never starved: the budget is for continuous failure, so it resets on
+                # success. Sustained contention that keeps getting through therefore never trips it, and a database
+                # that is really held - where nothing ever succeeds - still stops after the budget.
+                self._lock_wait = 0.0
+                return result
             except (sqlite3.OperationalError, PermissionError, OSError) as exc:
                 if not _is_lock_error(exc) and isinstance(exc, sqlite3.OperationalError):
                     message = str(exc).lower()
