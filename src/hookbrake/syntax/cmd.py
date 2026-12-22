@@ -42,6 +42,12 @@ class CmdLexer:
         out: List[CmdToken] = []
         while self.i < self.n:
             c = self.text[self.i]
+            if c == "\\" and self._continuation_length():
+                # A backslash at the end of a line is a line continuation in the shell that wrote the payload, so it
+                # is punctuation, not a path. Read as a word it became a delete operand of its own, which resolved to
+                # the directory the command runs in and made an ordinary build clean-up look like a traversal.
+                self.i += self._continuation_length()
+                continue
             if c in " \t\r\n":
                 self.i += 1
                 continue
@@ -55,6 +61,14 @@ class CmdLexer:
                 word = self._read_word()
                 out.append(CmdToken("WORD", word.raw, word=word, position=start))
         return out
+
+    def _continuation_length(self) -> int:
+        """Length of the line continuation starting here: 2 for `\\\n`, 3 for `\\\r\n`, else 0."""
+        if self.text.startswith("\\\r\n", self.i):
+            return 3
+        if self.text.startswith("\\\n", self.i):
+            return 2
+        return 0
 
     def _read_word(self) -> Word:
         start = self.i

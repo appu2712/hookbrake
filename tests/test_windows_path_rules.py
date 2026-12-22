@@ -81,3 +81,6 @@ def test_a_decoded_payload_naming_a_climb_is_denied_on_a_windows_path():
     encoded = base64.b64encode(inner.encode()).decode()
     result = _verdict(f"echo {encoded} | base64 -d | sh", WIN_CWD)
     assert not result.allowed, f"a decoded `{inner}` was allowed on a Windows working directory"
+
+
+
