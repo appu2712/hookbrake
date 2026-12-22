@@ -253,3 +253,17 @@ def test_a_lower_cased_windows_home_root_is_still_a_home_root():
     assert _WIN_HOME_ROOT.match("c:/users/runneradmin")
     assert _WIN_HOME_ROOT.match("C:\\Users\\runneradmin")
     assert not _WIN_HOME_ROOT.match("c:/users/runneradmin/projects")
+
+
+def test_a_local_install_path_is_exempt_whatever_the_macos_spelling():
+    """`/private/var/tmp/x` is `/var/tmp/x`, and the local-install exemption is written for the short spelling.
+
+    The exemption was checked before the firmlink fold, so on macOS a delete under the local temp tree was judged a
+    system path while the same path written the short way was allowed.
+    """
+    from hookbrake.syntax.rules import _is_system_write
+
+    assert not _is_system_write("/var/tmp/x", local_ok=True)
+    assert not _is_system_write("/private/var/tmp/x", local_ok=True)
+    assert not _is_system_write("/usr/local/share/x", local_ok=True)
+    assert _is_system_write("/usr/bin/x", local_ok=True)

@@ -462,10 +462,12 @@ def _macos_fold(path: str) -> str:
 
 
 def _is_system_write(path: str, local_ok: bool = False) -> bool:
-    if local_ok and any(path.startswith(prefix) and len(path) > len(prefix) for prefix in _LOCAL_PREFIXES):
-        return False
     # Folded before the comparison, not after: _win_norm lower-cases, and the macOS prefixes are written with capitals.
+    # The local-install exemption is checked on the folded path too, or `/private/var/tmp/x` on macOS would miss it
+    # and be judged a system path while `/var/tmp/x` was exempt.
     target = _macos_fold(path.rstrip("/") or "/")
+    if local_ok and any(target.startswith(prefix) and len(target) > len(prefix) for prefix in _LOCAL_PREFIXES):
+        return False
     if target in DEVICE_SINKS:
         return False
     folded = _win_norm(target)
