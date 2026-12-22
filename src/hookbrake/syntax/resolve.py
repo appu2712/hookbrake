@@ -19,7 +19,7 @@ import os
 import posixpath
 import re
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Optional, Sequence
+from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 from .lexer import Word
 
@@ -69,23 +69,61 @@ def looks_like_path(text: str) -> bool:
     return False
 
 
+_UNSET = object()
+_pwd_module: Any = _UNSET
+
+
+def _pwd():
+    """The `pwd` module, or None where the platform has no passwd database.
+
+    Imported lazily because a module-scope `import pwd` fails the whole package on Windows, which
+    `tests/test_no_posix_only_attributes.py` pins. Remembered because on Windows that import fails every single time
+    and Python does not cache a failed import: `canonical("~", ...)` runs for every path a rule judges, so a delete
+    that names 6666 operands re-ran the import machinery 13,332 times - 482,174 `find_spec` calls, 3.4s of `stat`, and
+    10s of CPU for one check on a hosted Windows runner (PERF-1). On Linux the import succeeds and is then a
+    `sys.modules` lookup, which is why the same shape cost a second there and ten here.
+    """
+    global _pwd_module
+    if _pwd_module is _UNSET:
+        try:
+            import pwd as module
+        except Exception:       # no passwd database: Windows, and some containers
+            module = None
+        _pwd_module = module
+    return _pwd_module
+
+
+def _passwd_home(user) -> Optional[str]:
+    """The home directory from the passwd database, or None when there is no answer to give."""
+    module = _pwd()
+    if module is None:
+        return None
+    if user is None:
+        return None
+    try:
+        if isinstance(user, int):
+            return module.getpwuid(user).pw_dir
+        return module.getpwnam(user).pw_dir
+    except Exception:           # no such user, or no passwd entry for this one
+        return None
+
+
 def expand_tilde(text: str) -> str:
     """Expand ~ and ~user from the passwd database, not from $HOME, so a hostile HOME cannot move it."""
     if not text.startswith("~"):
         return text
     if text == "~" or text.startswith("~/") or text.startswith("~\\"):
-        try:
-            import pwd
-            home = pwd.getpwuid(os.getuid()).pw_dir
-        except Exception:  # no passwd entry (some containers, Windows)
+        # getattr, not os.getuid(): a Windows payload judged on Windows has no getuid, and a rule that raises while
+        # looking for the home directory is a rule that does not run.
+        getuid = getattr(os, "getuid", None)
+        home = _passwd_home(getuid() if getuid is not None else None)
+        if home is None:
             home = os.path.expanduser("~")
         return home + text[1:].replace("\\", "/")
     m = _TILDE_USER.match(text)
     if m:
-        try:
-            import pwd
-            home = pwd.getpwnam(m.group(1)).pw_dir
-        except Exception:
+        home = _passwd_home(m.group(1))
+        if home is None:
             return text
         return home + text[m.end(1):]
     return text
