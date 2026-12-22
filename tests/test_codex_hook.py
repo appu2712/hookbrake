@@ -53,6 +53,15 @@ def test_codex_hook_rewrites_bash_through_wrap(tmp_path, monkeypatch, capsys):
     assert out["permissionDecision"] == "allow" and "wrap" in out["updatedInput"]["command"]
 
 
+def _token_of(rewrite: str) -> str:
+    """The token is the last word of the rewrite.
+
+    Windows prefixes `& ` and quotes the shim path, so splitting on the first space returns the shim and the
+    token together (`'/usr/local/bin/hbw' 56a79f3b1154`); the last word is the token on every platform.
+    """
+    return rewrite.split()[-1].strip("'\"")
+
+
 def test_the_rewrite_is_short_when_the_shim_is_on_path(tmp_path, monkeypatch, capsys):
     """`hbw <token>` replaces a ~205 character launcher on every guarded call."""
     from hookbrake import autowrap
@@ -67,8 +76,10 @@ def test_the_rewrite_is_short_when_the_shim_is_on_path(tmp_path, monkeypatch, ca
     # parts rather than the exact bytes: the shim is named and the token follows it.
     plain = rewritten.replace("'", "").replace('"', "").lstrip("& ").strip()
     assert plain.startswith("/usr/local/bin/hbw "), rewritten
-    token = rewritten.split(" ", 1)[1].strip().strip("'")
+    token = _token_of(rewritten)
     assert len(token) == 12 and token.isalnum()
+    # The same extraction on the Windows shape, so it is exercised on every platform: `& 'C:\...\hbw' <token>`.
+    assert _token_of("& '/usr/local/bin/hbw' 56a79f3b1154") == "56a79f3b1154"
     # the whole rewrite is the shim plus the token: a couple of dozen characters, not a launcher. Windows adds its
     # own quoting (`& "hbw" token`), which is about twenty characters more, so the bound is per platform rather than
     # one number that fails there for a reason that is not about the product.
