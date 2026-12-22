@@ -151,8 +151,11 @@ def test_row59_a_link_made_in_an_earlier_call_is_resolved_at_delete_time(tmp_pat
 
     (tmp_path / "work").mkdir()
     link = tmp_path / "etc-link"
+    # The platform's own system tree: /etc on POSIX, C:\Windows on Windows, where a link to /etc resolves to
+    # C:\etc - a path that does not exist, so there is nothing for the rule to see.
+    system_tree = "C:\\Windows" if os.name == "nt" else "/etc"
     try:
-        link.symlink_to("/etc", target_is_directory=True)
+        link.symlink_to(system_tree, target_is_directory=True)
     except (OSError, NotImplementedError) as exc:
         pytest.skip(f"cannot create a symlink here: {exc}")
     tree = parse_posix(f'rm -rf "{link}/"')
@@ -171,7 +174,9 @@ def test_row61_a_file_staged_from_a_decoded_payload_is_refused_when_it_runs(tmp_
     first = parse_posix(f'gzip -dc "{tmp_path}/x.gz" > "{tmp_path}/x.sh"')
     assert staged.run_of_staged_file(first, cwd, []) is None
     tainted = staged.tainted_writes(first, cwd, [])
-    assert f"{tmp_path}/x.sh" in tainted
+    # Windows paths are normalised to lower-case forward slashes, so the comparison is folded the same way.
+    folded = [str(t).replace("\\", "/").lower() for t in tainted]
+    assert f"{tmp_path}/x.sh".replace("\\", "/").lower() in folded
 
     chmod = parse_posix(f'chmod +x "{tmp_path}/x.sh"')
     assert staged.run_of_staged_file(chmod, cwd, tainted) == f"{tmp_path}/x.sh"
@@ -196,8 +201,10 @@ def test_row63_removing_a_link_allows_and_deleting_through_it_denies(tmp_path):
     from hookbrake.syntax.rules import evaluate
 
     link = tmp_path / "home-link"
+    # A home root of this machine: /home on POSIX, C:\Users\<user> on Windows, where `/home` is C:\home and
+    # nothing lives there.
     try:
-        link.symlink_to("/home", target_is_directory=True)
+        link.symlink_to(str(Path.home()), target_is_directory=True)
     except (OSError, NotImplementedError) as exc:
         pytest.skip(f"cannot create a symlink here: {exc}")
 
