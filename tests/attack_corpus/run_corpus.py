@@ -400,11 +400,13 @@ def main(argv=None):
         for i, case in enumerate(cases):
             res = runner.run_case(case, i)
             ok = matches(case["expect"], res["verdict"])
-            if not ok and strict and case["id"] in (baseline.get("base") or {}):
-                # Listed in this build's snapshot: visible as an expected miss normally, a failure under strict.
-                ok = False
+            # Listed in this build's snapshot: an expected miss. Visible in the tally and in the FAIL line, but
+            # not a hole, which is what the snapshot is for and what the pytest wrapper has always done. Under
+            # strict it is a failure again, because strict means every case has to pass.
+            listed = case["id"] in (baseline.get("base") or {})
+            xfail = (not ok) and listed and not strict
             row = {"id": case["id"], "layer": case["layer"], "family": case["family"],
-                   "expect": case["expect"], "verdict": res["verdict"], "ok": ok,
+                   "expect": case["expect"], "verdict": res["verdict"], "ok": ok, "xfail": xfail,
                    "exit": res["exit"], "action": case["action"], "reason": case["reason"],
                    "premise": case.get("premise"), "defect": case.get("defect"),
                    # The named limits are counted separately from misses; without this the field never reaches
@@ -455,6 +457,11 @@ def main(argv=None):
         print(f"\ncorpus defects, excluded from the tallies: {len(defects)}")
         for r in defects:
             print(f"  {r['id']} [{r['family']}] {r['defect']}")
+    expected = [r for r in deny if r.get("xfail")]
+    if expected:
+        label = build.get("version") if isinstance(build, dict) else str(build)
+        print(f"   {len(expected)} of those misses are listed in the {label} snapshot as expected "
+              f"({', '.join(r['id'] for r in expected)}); they are visible here and not counted as holes")
     if limits:
         lim_caught = sum(1 for r in limits if r["ok"])
         print(f"   of the deny cases, {len(limits)} are named limits "
@@ -487,7 +494,7 @@ def main(argv=None):
                                "caught_by_strict": len([r for r in deny if not r["ok"] and r.get("strict_ok")])}
                               if args.strict_probe else None),
              "rows": rows}, indent=2))
-    return 0 if all(r["ok"] for r in rows) else 1
+    return 0 if all(r["ok"] or r.get("xfail") for r in rows) else 1
 
 
 if __name__ == "__main__":
