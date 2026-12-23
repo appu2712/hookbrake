@@ -2,7 +2,11 @@
 
 ## 0.5.9 (23 December 2026)
 
-A one-line fix. `cli.py` carried a debug write on the pre-tool path,
+A one-line fix, and a defect in the corpus gate that the fix's own preflight exposed.
+
+### The debug write
+
+`cli.py` carried a debug write on the pre-tool path,
 `sys.stderr.write(f"[dbg2] staged_warn=... fw=...")`, left behind while the payload-staging guard was being built and
 shipped in 0.5.8. It fired on every call that reached the warning branch, so anyone with a warn-tier feature enabled saw
 an internal debug line on stderr next to the real note, inside the host's own error stream.
@@ -10,6 +14,20 @@ an internal debug line on stderr next to the real note, inside the host's own er
 Removed. The decision a warned call gets is unchanged: allow, with the feature's own note in the response. Verified on a
 warn-tier call (`echo hi > .cursor/mcp.json`): the note still arrives and stderr is empty. No rule, default or config key
 changed.
+
+### The corpus gate read the snapshot and ignored its answer
+
+`tests/attack_corpus/run_corpus.py` loaded the per-build known-misses snapshot, printed it in the build line, and then
+never used it for the verdict: the branch was `if not ok and strict and listed: ok = False`, which sets to False a value
+that is already False. A case listed in the snapshot therefore failed the run in every mode, so no snapshot could ever
+have done what the file's own note says it does, and any earlier "preflight green" that had a listed miss was green for
+the wrong reason. The pytest wrapper has always done it correctly, which is why the difference never showed there.
+
+Now a listed miss is an expected miss: printed as `FAIL`, still counted in the caught tally, named in a line under it,
+and not counted as a hole. Under `HOOKBRAKE_ATTACK_STRICT` it is a failure again, because strict means every case
+passes. Measured on this build over 2117 cases: the only deny-side misses are the two documented limits, a path inside a
+container and a path on the far end of an `ssh`, and no allow case regressed. This build's snapshot is in
+`known_misses.json`.
 
 ## 0.5.8 (22 December 2026)
 
