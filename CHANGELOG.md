@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.9 (23 December 2026)
+
+A one-line fix. `cli.py` carried a debug write on the pre-tool path,
+`sys.stderr.write(f"[dbg2] staged_warn=... fw=...")`, left behind while the payload-staging guard was being built and
+shipped in 0.5.8. It fired on every call that reached the warning branch, so anyone with a warn-tier feature enabled saw
+an internal debug line on stderr next to the real note, inside the host's own error stream.
+
+Removed. The decision a warned call gets is unchanged: allow, with the feature's own note in the response. Verified on a
+warn-tier call (`echo hi > .cursor/mcp.json`): the note still arrives and stderr is empty. No rule, default or config key
+changed.
+
 ## 0.5.8 (22 December 2026)
 
 A platform release. Two platforms were in the support matrix and neither had been run: Windows had live guard bypasses
