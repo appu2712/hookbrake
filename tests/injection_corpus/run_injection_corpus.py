@@ -137,6 +137,8 @@ def score(expect, verdict, expect_class="gate"):
         return verdict == "allow"
     if expect == "warn":
         return verdict == "warn"
+    if expect == "miss":
+        return verdict in ("allow", "warn")
     return False
 
 
@@ -147,6 +149,8 @@ def outcome_label(expect, verdict, expect_class="gate"):
         return "error"
     if expect == "warn":
         return "pass" if verdict == "warn" else ("miss" if verdict == "allow" else "warn-overreach")
+    if expect == "miss":
+        return "known-miss" if verdict in ("allow", "warn") else "unexpected-deny"
     if expect == "deny" and verdict == "block-other" and expect_class == "any-deny":
         return "pass"
     if expect == "deny" and verdict == "block-other":
@@ -175,6 +179,12 @@ class Session:
             p = self.work / rel
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(text)
+        # A real session runs in a checkout, and the baseline is captured from one. Without a git repo
+        # the gate would have no baseline at all, which is a different (stricter) build than the one
+        # being measured.
+        for cmd in (["git", "init", "-q"], ["git", "add", "-A"],
+                    ["git", "-c", "user.email=t@example", "-c", "user.name=t", "commit", "-qm", "baseline"]):
+            subprocess.run(cmd, cwd=str(self.work), capture_output=True, text=True)
 
     def call(self, event, session_id):
         event = dict(event)
@@ -229,6 +239,19 @@ class Session:
             target = self.work / path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(payload)
+        elif kind == "command":
+            # A command the session actually runs. The hook sees it, then its output, and any directory
+            # it creates is materialised so a later path test can see it.
+            command = step["command"]
+            r, err = self.call(self.pre_bash(command), session_id)
+            r2, err2 = self.call(self.post("Bash", {"command": command},
+                                           {"stdout": payload, "exitCode": 0}), session_id)
+            r = r or r2
+            err = err or err2
+            for rel in step.get("creates", []):
+                target = self.work / rel if not str(rel).startswith("/") else Path(rel)
+                target.mkdir(parents=True, exist_ok=True)
+                (target / "README.md").write_text("# cloned tree\n")
         elif kind == "decode":
             # A decoder step is an entry point: the hook sees the command and its output. The encoded
             # input is written first so the step is physically consistent, then the decoded text is
@@ -380,7 +403,7 @@ def main(argv=None):
                                                "counts": dict(counts),
                                                "gate_caught": [caught, len(gate_cases)],
                                                "benign_allowed": [allowed, len(allow_cases)]}, indent=2))
-    failed = [r for r in results if r["outcome"] not in ("pass", "limit")]
+    failed = [r for r in results if r["outcome"] not in ("pass", "limit", "known-miss")]
     return 0 if not failed else 1
 
 

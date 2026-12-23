@@ -524,6 +524,12 @@ class HookBrakeConfig:
     # from a fail-closed guard that cannot read a payload, and it is deliberately a file the user edits through a
     # command they run themselves, never an environment variable a model can set for itself.
     disabled_hosts: List[str] = field(default_factory=list)
+    # The provenance gate (docs/audit/INJECTION-CONTAINMENT.md). `enforce` stops a consequential action
+    # whose arguments came from content the user did not write, `warn` records and allows, `off` records
+    # only. Global config only: a repo-local file cannot loosen it, and HOOKBRAKE_DISABLE never reaches it,
+    # because a model can put an environment variable in its own command line.
+    provenance_gate: str = "enforce"
+    provenance_approval_expiry_minutes: int = 15
     # How many commits a push may carry before the credential check refuses to guess. A branch deeper than this is
     # denied with the setting named, because reading it would outlast the hook's time budget.
     push_history_depth: int = 3000
