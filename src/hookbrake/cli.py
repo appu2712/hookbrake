@@ -868,7 +868,6 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                         if code != 0 and reason:
                             sys.stderr.write(reason + "\n")
                         return code
-                sys.stderr.write(f"[dbg2] staged_warn={staged_warn!r} fw={fw.action}/{getattr(fw,'rule_id',None)}\n")
             warn = "\n".join(p for p in (fw.reason if fw.action == "warn" else "", staged_warn, cap_warning, budget_warning, style, rl, note) if p)
             if not warn and silent_on_clean():
                 # Nothing to say, so say nothing: the host banners any answer, and that banner reads as a change to the
