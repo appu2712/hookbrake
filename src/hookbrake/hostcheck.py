@@ -340,9 +340,43 @@ def offline_check(host: str, home: Path, project_dir: Optional[Path] = None,
     return record
 
 
+def environment(host: str, home: Path, project_dir: Optional[Path] = None) -> Dict[str, str]:
+    """What a proof was made against: the build, and the hook command the host's settings carry now.
+
+    A proof is about a pair of things, not about a host name. Upgrade HookBrake, or let an installer rewrite the hook
+    command, and the old proof says nothing about what is installed: the same word `guarded` would be a claim about a
+    command that is no longer there. This is the fingerprint that lets a verdict notice.
+    """
+    import hashlib
+
+    from . import __version__
+
+    command = ""
+    try:
+        command = hook_command_from_settings(host, home, project_dir) or ""
+    except Exception:  # noqa: BLE001 - no readable settings means no command, which is itself a change
+        command = ""
+    digest = hashlib.sha256(("\0".join([str(__version__), host, command])).encode("utf-8")).hexdigest()[:16]
+    return {"hookbrake": str(__version__), "command_sha": hashlib.sha256(command.encode()).hexdigest()[:16],
+            "fingerprint": digest, "command": command[:200]}
+
+
+def _changed(stored: Optional[Dict[str, Any]], current: Dict[str, str]) -> str:
+    """What changed between the proof and now, in words a user can act on. Empty when nothing did."""
+    if not isinstance(stored, dict) or not stored:
+        return ""
+    if stored.get("fingerprint") == current.get("fingerprint"):
+        return ""
+    if stored.get("hookbrake") != current.get("hookbrake"):
+        return (f"proven on HookBrake {stored.get('hookbrake')}, this is {current.get('hookbrake')}")
+    return "the installed hook command changed since it was proven"
+
+
 def record_offline(host: str, home: Path, result: Dict[str, Any]) -> None:
     data = load(home)
     entry = _host_entry(data, host)
+    result = dict(result)
+    result["environment"] = environment(host, home)
     entry["offline"] = result
     _save(home, data)
 
@@ -476,6 +510,8 @@ def live_check(host: str, home: Path, project_dir: Optional[Path] = None, runner
 def record_live(host: str, home: Path, result: Dict[str, Any]) -> None:
     data = load(home)
     entry = _host_entry(data, host)
+    result = dict(result)
+    result["environment"] = environment(host, home)
     entry["live"] = result
     _save(home, data)
 
@@ -485,6 +521,7 @@ def record_live(host: str, home: Path, result: Dict[str, Any]) -> None:
 # ----------------------------------------------------------------------------------------------------------------
 
 GUARDED = "guarded"
+STALE = "stale"
 OFFLINE_ONLY = "unproven"
 UNGUARDED = "unguarded"
 UNCHECKED = "unchecked"
@@ -502,6 +539,16 @@ def verdict(host: str, home: Path) -> Dict[str, Any]:
     offline = entry.get("offline") or {}
     live = entry.get("live") or {}
     seen = str(entry.get("hook_seen_at") or "")
+    current = environment(host, home)
+
+    # A proof is about the build and the installed command, so a proof that no longer matches is not evidence about
+    # what is installed now. Reported as its own state rather than as `unproven`, because the user needs to know the
+    # difference between "never checked" and "checked, then something changed".
+    changed = _changed(live.get("environment") if live.get("proven") else None, current) or \
+        _changed(offline.get("environment") if offline else None, current)
+    if changed and (live.get("proven") or offline.get("proven")):
+        return {"state": STALE, "reason": f"{changed}; run `hookbrake selfcheck --live --host {host}` again"}
+
 
     if live.get("verdict") == "not-blocked":
         return {"state": UNGUARDED, "reason": "a host session ran the probe command and it was not blocked"}
@@ -537,7 +584,8 @@ def format_report(rows: Sequence[Dict[str, Any]]) -> str:
         label = row["host"]
         state = row["state"]
         word = {GUARDED: "GUARDED", OFFLINE_ONLY: "NOT PROVEN", UNGUARDED: "NOT GUARDING",
-                NOT_INSTALLED: "NOT INSTALLED", UNCHECKED: "NOT CHECKED"}.get(state, state.upper())
+                NOT_INSTALLED: "NOT INSTALLED", UNCHECKED: "NOT CHECKED", STALE: "STALE PROOF"}.get(
+                    state, state.upper())
         lines.append(f"  {label:<12} {word:<13} {row['reason']}")
     checked = [r for r in rows if r["state"] != NOT_INSTALLED]
     if checked and not any(r["state"] == GUARDED for r in checked):
