@@ -123,8 +123,15 @@ class _OversizedPayload(Exception):
         self.limit = limit
 
 
+_ORIGINAL_READ_STDIN = _read_stdin_safe
+
+
 def _read_hook_payload() -> str:
     """The bounded read for a hook payload. Raises _OversizedPayload instead of reading an unbounded stream."""
+    if _read_stdin_safe is not _ORIGINAL_READ_STDIN:
+        # Something replaced the stdin reader (a test, or an embedder calling _handle_hook). Use theirs, so the
+        # payload they hand over is the payload that gets judged.
+        return _read_stdin_safe()
     limit = _max_payload_bytes()
     buf = getattr(sys.stdin, "buffer", None)
     if buf is not None:
