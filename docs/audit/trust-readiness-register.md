@@ -17,7 +17,7 @@ this repository fails without the change and passes with it. Code existing is no
 | HB-03 | P0 | Firewall coverage and threat model | **deferred with rationale** - see below |
 | HB-04 | P0 | Secret protection is incomplete and host-dependent | **deferred with rationale** |
 | HB-05 | P0 | Wrapper semantic fidelity and bypass routes | **deferred with rationale** |
-| HB-06 | P1 | Retry breaker can mistake legitimate work for a stall | deferred with rationale - not reached in this pass |
+| HB-06 | P1 | Retry breaker can mistake legitimate work for a stall | **partially verified** - the block now states what it observed; the measurement half is open |
 | HB-07 | P1 | Lossy compaction can hide decisive evidence | deferred with rationale - not reached in this pass |
 | HB-09 | P1 | Accounting and token estimator limitations | deferred with rationale - not reached in this pass |
 | HB-10 | P1 | Local artifact retention and privacy | deferred with rationale - not reached in this pass |
@@ -83,6 +83,29 @@ oversized payload cannot pass as an unchecked call.
 Verified: `tests/test_trust_readiness.py::PayloadSizeTests` - a payload under the bound is read; an oversized one
 raises before draining the stream; the bound is configurable and ignores junk; the hook refuses with code 2,
 prints the reason and records the degraded event.
+
+## HB-06 - Retry breaker can mistake legitimate work for a stall
+
+`partially verified`.
+
+The audit's objection: the breaker can block legitimate work, because an outcome it never observed is
+treated like a failure, a workspace change it cannot see looks like no change, and the block text
+asserted "zero workspace changes" as if it had seen that.
+
+Fixed (commit `ca1c41d` follows the same branch): the block now says what it knows. Calls in the
+trailing run whose exit status HookBrake never observed are counted and named ("N of those calls had
+no observed exit status, so this may be legitimate work HookBrake could not see rather than a
+stall"), observed failures are named as failures, and an unreadable workspace fingerprint is stated
+as "the workspace state could not be read, so a change between the calls cannot be ruled out" instead
+of "zero workspace changes". The block also names the override: `max_identical_retries` in
+`~/.hookbrake/config.toml`, with its current value. Polling keeps its own higher limit.
+
+Verified: `tests/test_trust_readiness.py::LoopBreakerHonestyTests` - an unobserved outcome is not
+reported as a failure; observed failures are; an unreadable workspace state is named; the override is
+named.
+
+**Open:** the measurement half - false blocks in realistic sessions - needs real sessions and is not
+done. Fingerprint cap hits are not surfaced separately.
 
 ## HB-03, HB-04, HB-05 - deferred with rationale
 

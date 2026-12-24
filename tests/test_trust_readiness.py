@@ -142,3 +142,75 @@ class PayloadSizeTests(unittest.TestCase):
         self.assertEqual(code, 2, "an unchecked call is refused, not allowed")
         self.assertIn("payload-too-large", out.getvalue() + err.getvalue())
         self.assertIn("degraded", hostcheck.load(tmp_home)["hosts"]["claude"])
+
+
+class LoopBreakerHonestyTests(unittest.TestCase):
+    """HB-06: a block says whether it saw failures or saw nothing, and names the override."""
+
+    def _store(self):
+        import tempfile
+        from hookbrake.state import StateStore
+
+        aux = tempfile.TemporaryDirectory()
+        self.addCleanup(aux.cleanup)
+        return StateStore(Path(aux.name) / "state.db")
+
+    def _block(self, store, outcome=None):
+        from hookbrake.adapters import HookEvent
+        from hookbrake.circuit_breaker import evaluate_pre_tool_loop
+        from hookbrake.config import HookBrakeConfig
+
+        import tempfile
+
+        aux = tempfile.TemporaryDirectory()
+        self.addCleanup(aux.cleanup)
+        cfg = HookBrakeConfig(home_dir=Path(aux.name), max_identical_retries=3)
+        from hookbrake.adapters import HarnessType
+
+        event = HookEvent(harness=HarnessType.CLAUDE, phase="pre_tool", session_id="s", tool_name="Bash",
+                          tool_input={"command": "pytest -q"}, cwd=".")
+        decision = None
+        for _ in range(3):
+            d, a, g, t = evaluate_pre_tool_loop(event, store, cfg, git_hash="sha-fixed")
+            decision = d
+            if d.allowed:
+                store.record_call("s", "Bash", a, g, target_key=t)
+                store.attach_post_result("s", "Bash", output_hash="h", is_error=(outcome == "failure"),
+                                         git_hash=g, outcome=outcome, args_hash=a)
+        return decision
+
+    def test_an_unobserved_outcome_is_not_reported_as_a_failure(self):
+        d = self._block(self._store())
+        self.assertFalse(d.allowed)
+        self.assertIn("no observed exit status", d.reason)
+        self.assertNotIn("ended in a failure", d.reason)
+        self.assertIn("max_identical_retries", d.reason)
+
+    def test_observed_failures_are_reported_as_failures(self):
+        d = self._block(self._store(), outcome="failure")
+        self.assertFalse(d.allowed)
+        self.assertIn("ended in a failure", d.reason)
+        self.assertNotIn("no observed exit status", d.reason)
+
+    def test_an_unreadable_workspace_state_is_named(self):
+        from hookbrake.adapters import HookEvent
+        from hookbrake.circuit_breaker import evaluate_pre_tool_loop
+        from hookbrake.config import HookBrakeConfig
+
+        import tempfile
+
+        aux = tempfile.TemporaryDirectory()
+        self.addCleanup(aux.cleanup)
+        cfg = HookBrakeConfig(home_dir=Path(aux.name), max_identical_retries=3)
+        store = self._store()
+        from hookbrake.adapters import HarnessType
+
+        event = HookEvent(harness=HarnessType.CLAUDE, phase="pre_tool", session_id="s", tool_name="Bash",
+                          tool_input={"command": "pytest -q"}, cwd=".")
+        d = None
+        for _ in range(3):
+            d, a, g, t = evaluate_pre_tool_loop(event, store, cfg, git_hash="unknown-abc123")
+            if d.allowed:
+                store.record_call("s", "Bash", a, g, target_key=t)
+        self.assertFalse(d.allowed)
+        self.assertIn("could not be read", d.reason)
