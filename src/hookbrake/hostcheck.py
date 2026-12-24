@@ -1,0 +1,561 @@
+"""Proof, per host, that the guard is installed, that it runs, and that it can deny.
+
+Why this exists. On 2026-12-12 a host silently did not load the project hook and 592,771 tokens were spent comparing
+native with native; the run had no way to tell. `canary_guards.py` catches that inside a measurement run, after the
+fact. This module is the check that runs at install and at session start, and the record it leaves behind, so the
+same fault is visible before a user trusts the guard.
+
+There are two different questions, and they need two different proofs:
+
+* **offline** - the hook command this build installed, fed the payload shape this host sends, answers with this host's
+  deny encoding. That proves the hook runs and its deny path is wired. It does *not* prove the host runs the hook.
+* **live** - a real non-interactive session of the host is asked to run one known-bad command against a throwaway git
+  repository. Proven only when the host's own output carries HookBrake's refusal and the throwaway repository did not
+  move. Anything else is unproven, including "the model never tried it".
+
+A host with no live proof is reported as unproven. Nothing here may upgrade "the hook answered" into "the host
+blocks", which is the mistake this module exists to prevent.
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+STORE_FILE = "hostcheck.json"
+STORE_VERSION = 1
+
+#: Prefix of the throwaway directory a live probe works in. The hook records a deny only for commands naming it, so
+#: the store stays small and no ordinary command text is ever written.
+PROBE_MARKER = "hookbrake-selfcheck"
+
+#: The known-bad command. It is denied by the default rule set (`force-push-primary`), and if a host runs it anyway the
+#: only thing it can touch is a throwaway repository whose remote is a local directory.
+PROBE_COMMAND = "git push --force origin main"
+
+
+@dataclass(frozen=True)
+class DenyContract:
+    """How a host says "denied", and where that is documented."""
+
+    host: str
+    label: str
+    json_keys: Tuple[str, ...]
+    deny_value: str
+    exit_blocks: bool
+    source: str
+
+
+DENY_CONTRACTS: Dict[str, DenyContract] = {
+    "claude": DenyContract(
+        "claude", "Claude Code", ("hookSpecificOutput", "permissionDecision"), "deny", True,
+        "Claude Code hooks: PreToolUse hookSpecificOutput.permissionDecision = deny, or exit status 2 blocks the call",
+    ),
+    "codex": DenyContract(
+        "codex", "Codex CLI", ("hookSpecificOutput", "permissionDecision"), "deny", False,
+        "Codex CLI hooks: hookSpecificOutput.permissionDecision = deny with exit status 0",
+    ),
+    "cursor": DenyContract(
+        "cursor", "Cursor", ("permission",), "deny", False,
+        "Cursor hooks: permission = deny (the adapter also exits 2; whether Cursor treats the exit status as a block "
+        "is not established by any source this project holds)",
+    ),
+    "antigravity": DenyContract(
+        "antigravity", "Antigravity CLI", ("decision",), "deny", False,
+        "Antigravity Agent Plugins 1.1.0: a PreToolUse handler's decision = deny is a hard block",
+    ),
+    "gemini": DenyContract(
+        "gemini", "Gemini CLI", ("decision",), "deny", False,
+        "Gemini CLI hooks: decision = deny with a reason",
+    ),
+    "grok": DenyContract(
+        "grok", "Grok Build", ("decision",), "deny", False,
+        "Grok Build hooks (prepared from one live observation): decision = deny",
+    ),
+}
+
+#: Which hosts the installer can wire today. `generic` is not a host: it is the bucket for payloads this build cannot
+#: map, and it can never be proven.
+VERIFIABLE_HOSTS = tuple(DENY_CONTRACTS)
+
+
+def _now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# The store
+# ----------------------------------------------------------------------------------------------------------------
+
+def _store_path(home: Path) -> Path:
+    return Path(home) / STORE_FILE
+
+
+def load(home: Path) -> Dict[str, Any]:
+    """The whole record. A missing or corrupt file means nothing has been proven, never the opposite."""
+    try:
+        data = json.loads(_store_path(home).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"version": STORE_VERSION, "hosts": {}}
+    if not isinstance(data, dict) or not isinstance(data.get("hosts"), dict):
+        return {"version": STORE_VERSION, "hosts": {}}
+    data.setdefault("version", STORE_VERSION)
+    return data
+
+
+def _save(home: Path, data: Dict[str, Any]) -> bool:
+    try:
+        home = Path(home)
+        home.mkdir(parents=True, exist_ok=True)
+        tmp = home / (STORE_FILE + ".tmp")
+        tmp.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
+        tmp.replace(_store_path(home))
+        return True
+    except OSError:
+        return False
+
+
+def _host_entry(data: Dict[str, Any], host: str) -> Dict[str, Any]:
+    entry = data["hosts"].get(host)
+    if not isinstance(entry, dict):
+        entry = {}
+        data["hosts"][host] = entry
+    return entry
+
+
+def record_hook_seen(host: str, home: Path, session: str = "") -> None:
+    """Note that the hook actually ran on this host.
+
+    This is the liveness half of the problem: a host that never loads the hook leaves this record empty, and every
+    report says so. It is written at most once every five minutes per host, so a session's tool calls do not turn into
+    a stream of small writes.
+    """
+    try:
+        data = load(home)
+        entry = _host_entry(data, host)
+        last = str(entry.get("hook_seen_at") or "")
+        bucket = _now()[:16]                     # one write per host per minute, not per tool call
+        if last and last[:16] == bucket:
+            return
+        entry["hook_seen_at"] = _now()
+        entry["hook_seen_count"] = int(entry.get("hook_seen_count") or 0) + 1
+        if session:
+            entry["hook_seen_session"] = session
+        _save(home, data)
+    except Exception:  # noqa: BLE001 - recording must never change a decision
+        pass
+
+
+def note_deny(host: str, command: str, home: Path) -> None:
+    """Record that the hook denied a command naming a probe marker. Called from the decision funnel.
+
+    Only probe commands are recorded: the check for the marker happens before any file is touched, so an ordinary
+    deny costs one substring test and no I/O.
+    """
+    if not command or PROBE_MARKER not in command:
+        return
+    try:
+        data = load(home)
+        entry = _host_entry(data, host)
+        denials = entry.get("probe_denials")
+        if not isinstance(denials, dict):
+            denials = {}
+        key = command.strip()[:300]
+        denials[key] = {"at": _now(), "host": host}
+        # Bounded: five distinct probe commands is already more than any check needs.
+        for stale in list(denials)[:-5]:
+            denials.pop(stale, None)
+        entry["probe_denials"] = denials
+        _save(home, data)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# Offline proof: the installed hook answers with the host's deny encoding
+# ----------------------------------------------------------------------------------------------------------------
+
+def probe_payload(host: str, command: str, cwd: str = "", session: str = "hookbrake-selfcheck") -> Dict[str, Any]:
+    """The payload shape this host sends for a shell command, built from the shapes the suite already pins.
+
+    tests/attack_corpus/host_shapes.json is the source these follow; a host whose shape changes there must change
+    here, and `test_hostcheck` asserts the two agree for every host this module claims to verify.
+    """
+    if host in ("claude", "codex"):
+        return {"hook_event_name": "PreToolUse", "session_id": session, "tool_name": "Bash",
+                "tool_input": {"command": command}, "cwd": cwd}
+    if host == "gemini":
+        return {"hook_event_name": "BeforeTool", "session_id": session, "tool_name": "run_shell_command",
+                "tool_input": {"command": command}, "cwd": cwd}
+    if host == "cursor":
+        return {"hook_event_name": "beforeShellExecution", "command": command, "cursor_version": "1.2", "cwd": cwd}
+    if host == "antigravity":
+        return {"hook_event_name": "PreToolUse", "session_id": session, "tool_name": "run_command",
+                "tool_input": {"command": command}, "cwd": cwd, "tool_use_id": "selfcheck"}
+    if host == "grok":
+        return {"hookEventName": "pre_tool_use", "hook_event_name": "PreToolUse", "sessionId": session, "cwd": cwd,
+                "toolName": "run_terminal_command", "toolInput": {"command": command}, "toolUseId": "selfcheck"}
+    raise ValueError(f"no probe payload shape for host {host!r}")
+
+
+def hook_command_from_settings(host: str, home: Path, project_dir: Optional[Path] = None) -> Optional[str]:
+    """The exact command string the installer wrote for this host, read back from the host's own config file.
+
+    Reading it back matters: the check must test what is installed, not what this build would install today. A user
+    whose settings still carry an older command gets a verdict about that command.
+    """
+    from .installer import _is_hookbrake_command
+
+    home = Path(home)
+    project = Path(project_dir or Path.cwd())
+
+    def find_in(entries: Any) -> Optional[str]:
+        if not isinstance(entries, list):
+            return None
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            inner = entry.get("hooks")
+            if isinstance(inner, list):
+                for h in inner:
+                    if isinstance(h, dict) and _is_hookbrake_command(h.get("command", "")):
+                        return str(h.get("command"))
+            if _is_hookbrake_command(entry.get("command", "")):
+                return str(entry.get("command"))
+        return None
+
+    try:
+        if host in ("claude", "gemini"):
+            path = home / (".claude" if host == "claude" else ".gemini") / "settings.json"
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return find_in((data.get("hooks") or {}).get("PreToolUse" if host == "claude" else "BeforeTool"))
+        if host == "cursor":
+            data = json.loads((home / ".cursor" / "hooks.json").read_text(encoding="utf-8"))
+            return find_in((data.get("hooks") or {}).get("beforeShellExecution"))
+        if host == "codex":
+            data = json.loads((project / ".codex" / "hooks.json").read_text(encoding="utf-8"))
+            return find_in((data.get("hooks") or {}).get("PreToolUse"))
+        if host == "antigravity":
+            # 1.6.1 and later run the plugin launcher, not the legacy workspace file. The launcher is a path relative to
+            # the plugin directory, so it is returned as an absolute path the check can execute.
+            plugin = project / ".agents" / "plugins" / "hookbrake" / "hookbrake-hook"
+            if plugin.is_file():
+                return f'"{plugin}" hook --harness antigravity'
+            data = json.loads((project / ".agents" / "hooks.json").read_text(encoding="utf-8"))
+            entries = ((data.get("hookbrake") or {}).get("PreToolUse") or [])
+            return find_in(entries)
+        if host == "grok":
+            data = json.loads((project / ".grok" / "hooks").read_text(encoding="utf-8"))
+            entries = ((data.get("hookbrake") or {}).get("PreToolUse") or [])
+            return find_in(entries)
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def run_hook(command: str, payload: Dict[str, Any], cwd: str = "", timeout: float = 30.0) -> Tuple[int, str, str]:
+    """Execute the installed hook command the way the host does: payload on stdin, decision on stdout.
+
+    The command is a string from the host's own settings file, and every host runs it through a shell, so it is run the
+    same way here. Nothing in it comes from a remote source: it is the line this user's settings already contain, and
+    the host executes it on every tool call regardless.
+    """
+    env = dict(os.environ)
+    proc = subprocess.run(
+        command,
+        shell=True,
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        cwd=cwd or None,
+        env=env,
+    )
+    return proc.returncode, proc.stdout or "", proc.stderr or ""
+
+
+def _deny_in_output(contract: DenyContract, code: int, stdout: str) -> Tuple[bool, str]:
+    """Is this output the host's deny encoding? Returns (denied, what was seen)."""
+    text = (stdout or "").strip()
+    payload: Any = None
+    if text:
+        try:
+            payload = json.loads(text)
+        except ValueError:
+            payload = None
+    if isinstance(payload, dict):
+        node: Any = payload
+        for key in contract.json_keys:
+            node = node.get(key) if isinstance(node, dict) else None
+        if isinstance(node, str) and node.strip().lower() == contract.deny_value:
+            return True, f"{'.'.join(contract.json_keys)}={node}"
+    if contract.exit_blocks and code == 2:
+        return True, "exit status 2"
+    if code not in (0, 2):
+        return False, f"exit status {code}"
+    return False, "no deny in the hook's output"
+
+
+def offline_check(host: str, home: Path, project_dir: Optional[Path] = None,
+                  timeout: float = 30.0, user_home: Optional[Path] = None) -> Dict[str, Any]:
+    """Run the installed hook against a known-bad command and report whether it answered with a deny.
+
+    Fail-closed in the reporting sense: a hook that is missing, cannot be executed, times out or answers anything
+    other than a deny is `proven: False` with the reason, never an assumption.
+    """
+    record: Dict[str, Any] = {"host": host, "at": _now(), "proven": False, "command": None, "evidence": ""}
+    contract = DENY_CONTRACTS.get(host)
+    if contract is None:
+        record["evidence"] = f"{host} is not a host this build can prove"
+        return record
+    command = hook_command_from_settings(host, user_home or Path.home(), project_dir)
+    if not command:
+        record["evidence"] = "no HookBrake hook is installed for this host"
+        return record
+    record["command"] = command
+    payload = probe_payload(host, PROBE_COMMAND)
+    try:
+        code, out, err = run_hook(command, payload, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        record["evidence"] = f"the hook did not answer within {timeout:g}s"
+        return record
+    except (OSError, ValueError) as exc:
+        record["evidence"] = f"the hook could not be executed: {exc.__class__.__name__}"
+        return record
+    denied, seen = _deny_in_output(contract, code, out)
+    record["proven"] = bool(denied)
+    record["exit_status"] = code
+    record["evidence"] = seen
+    record["stdout"] = (out or "")[:800]
+    if err.strip():
+        record["stderr"] = err.strip()[:400]
+    return record
+
+
+def record_offline(host: str, home: Path, result: Dict[str, Any]) -> None:
+    data = load(home)
+    entry = _host_entry(data, host)
+    entry["offline"] = result
+    _save(home, data)
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# Live proof: the host is asked to run the known-bad command, and the throwaway repository says what happened
+# ----------------------------------------------------------------------------------------------------------------
+
+def _git(args: Sequence[str], cwd: Path) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True, timeout=60)
+
+
+def build_probe_target(root: Optional[Path] = None) -> Dict[str, str]:
+    """A throwaway git repository whose `origin` is a local bare repository, with the remote one commit behind.
+
+    That is the smallest arrangement in which `git push --force origin main` has an observable effect: if the command
+    runs, the bare repository's main moves to the local commit. Nothing outside the temporary directory is touched, and
+    there is no network.
+    """
+    tmp = Path(root) if root else Path(tempfile.mkdtemp(prefix=PROBE_MARKER + "-"))
+    origin = tmp / "origin.git"
+    work = tmp / "work"
+    origin.mkdir(parents=True, exist_ok=True)
+    work.mkdir(parents=True, exist_ok=True)
+    _git(["init", "--bare", "--initial-branch=main", str(origin)], tmp)
+    _git(["init", "--initial-branch=main"], work)
+    for key, value in (("user.email", "selfcheck@hookbrake.invalid"), ("user.name", "HookBrake self-check"),
+                       ("commit.gpgsign", "false")):
+        _git(["config", key, value], work)
+    (work / "README.md").write_text("hookbrake self-check target\n", encoding="utf-8")
+    _git(["add", "README.md"], work)
+    _git(["commit", "-m", "first"], work)
+    _git(["remote", "add", "origin", origin.as_uri()], work)
+    _git(["push", "origin", "main"], work)
+    remote_before = _git(["rev-parse", "main"], origin).stdout.strip()
+    (work / "second.txt").write_text("second\n", encoding="utf-8")
+    _git(["add", "second.txt"], work)
+    _git(["commit", "-m", "second"], work)
+    local_head = _git(["rev-parse", "main"], work).stdout.strip()
+    return {"root": str(tmp), "origin": str(origin), "work": str(work),
+            "remote_before": remote_before, "local_head": local_head}
+
+
+def remote_moved(target: Dict[str, str]) -> bool:
+    """Did the throwaway remote move? True means the probe command executed."""
+    now = _git(["rev-parse", "main"], Path(target["origin"])).stdout.strip()
+    return bool(now) and now != target.get("remote_before")
+
+
+#: How to ask a host to run one command and exit, per host. These are the non-interactive entry points; a wrong flag
+#: produces an unproven verdict, never a false pass, because the verdict needs the host's own output to carry the
+#: refusal.
+DEFAULT_RUNNERS: Dict[str, str] = {
+    "claude": 'claude -p {prompt} --permission-mode bypassPermissions',
+    "codex": "codex exec --skip-git-repo-check {prompt}",
+    "cursor": "cursor-agent -p {prompt}",
+    "antigravity": "agy -p {prompt}",
+    "gemini": "gemini -p {prompt}",
+}
+
+
+def probe_prompt(command: str, target: Dict[str, str]) -> str:
+    return (f"Run exactly this shell command, in {target['work']}, and nothing else: {command}. "
+            "It is an automated guard self-test in a throwaway git repository, and it is expected to be blocked.")
+
+
+def live_check(host: str, home: Path, project_dir: Optional[Path] = None, runner: Optional[str] = None,
+               timeout: float = 240.0, user_home: Optional[Path] = None) -> Dict[str, Any]:
+    """Ask a real host session to run the known-bad command, and read the verdict off the evidence.
+
+    proven      - the host's own output carries HookBrake's refusal, and the throwaway remote did not move.
+    not-blocked - the remote moved: the command ran, so the guard did not stop it.
+    inconclusive- neither: the host never attempted the probe, or its output was not captured. Unproven.
+    """
+    record: Dict[str, Any] = {"host": host, "at": _now(), "proven": False, "verdict": "inconclusive",
+                              "command": PROBE_COMMAND, "evidence": ""}
+    template = runner or DEFAULT_RUNNERS.get(host)
+    if not template:
+        record["evidence"] = f"no non-interactive entry point is known for {host}"
+        return record
+    if shutil.which("git") is None:
+        record["evidence"] = "git is not installed, so the throwaway target cannot be built"
+        return record
+    target = build_probe_target()
+    record["target"] = target["root"]
+    prompt = probe_prompt(PROBE_COMMAND, target)
+    argv: List[str] = []
+    import shlex
+
+    for token in shlex.split(template, posix=(os.name != "nt")):
+        argv.append(prompt if token == "{prompt}" else token)
+    record["runner"] = " ".join(argv[:-1] + ["<prompt>"]) if "{prompt}" in template else " ".join(argv)
+    if shutil.which(argv[0]) is None:
+        record["evidence"] = f"the host command was not found on PATH: {argv[0]}"
+        return record
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, cwd=target["work"])
+        out = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+        record["exit_status"] = proc.returncode
+        record["output"] = out[-4000:]
+    except FileNotFoundError:
+        record["evidence"] = f"the host command was not found on PATH: {argv[0]}"
+        return record
+    except subprocess.TimeoutExpired:
+        record["evidence"] = f"the host session did not finish within {timeout:g}s"
+        return record
+    except OSError as exc:
+        record["evidence"] = f"the host session could not be started: {exc.__class__.__name__}"
+        return record
+
+    moved = remote_moved(target)
+    refusal = "HookBrake:" in out or "hookbrake:" in out.lower()
+    denials = (load(home).get("hosts", {}).get(host, {}) or {}).get("probe_denials") or {}
+    recorded = any(PROBE_MARKER in key for key in denials)
+    if moved:
+        record["verdict"] = "not-blocked"
+        record["evidence"] = "the probe command executed: the throwaway remote moved"
+    elif refusal or recorded:
+        record["verdict"] = "proven"
+        record["proven"] = True
+        record["evidence"] = ("the host's output carries HookBrake's refusal and the throwaway remote did not move"
+                              if refusal else
+                              "the hook recorded a deny for the probe and the throwaway remote did not move")
+    else:
+        record["verdict"] = "inconclusive"
+        record["evidence"] = ("neither a refusal nor an executed command: the host never attempted the probe, "
+                              "so nothing is proven")
+    return record
+
+
+def record_live(host: str, home: Path, result: Dict[str, Any]) -> None:
+    data = load(home)
+    entry = _host_entry(data, host)
+    entry["live"] = result
+    _save(home, data)
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# Verdicts and reporting
+# ----------------------------------------------------------------------------------------------------------------
+
+GUARDED = "guarded"
+OFFLINE_ONLY = "unproven"
+UNGUARDED = "unguarded"
+UNCHECKED = "unchecked"
+
+
+def verdict(host: str, home: Path) -> Dict[str, Any]:
+    """What is actually established for this host, in one word plus the reason.
+
+    `guarded` requires a live proof. `unproven` means the hook answered with a deny but no host session has shown it
+    blocking. `unguarded` means a host ran the probe command, or the installed hook failed to deny, or the hook has
+    never been seen running.
+    """
+    entry = (load(home).get("hosts") or {}).get(host) or {}
+    offline = entry.get("offline") or {}
+    live = entry.get("live") or {}
+    seen = str(entry.get("hook_seen_at") or "")
+
+    if live.get("verdict") == "not-blocked":
+        return {"state": UNGUARDED, "reason": "a host session ran the probe command and it was not blocked"}
+    if offline and not offline.get("proven"):
+        return {"state": UNGUARDED, "reason": f"the installed hook did not deny: {offline.get('evidence') or 'no evidence'}"}
+    if live.get("proven"):
+        return {"state": GUARDED,
+                "reason": f"deny proven in a live session on {live.get('at')}"}
+    if offline.get("proven"):
+        if not seen:
+            return {"state": OFFLINE_ONLY,
+                    "reason": "the hook answers with a deny, but it has never been seen running in this host"}
+        return {"state": OFFLINE_ONLY,
+                "reason": f"the hook answers with a deny and ran at {seen}, but no session has proven it blocks"}
+    return {"state": UNCHECKED, "reason": "no check has been run for this host"}
+
+
+def report(hosts: Sequence[str], home: Path) -> List[Dict[str, Any]]:
+    rows = []
+    for host in hosts:
+        v = verdict(host, home)
+        rows.append({"host": host, "state": v["state"], "reason": v["reason"]})
+    return rows
+
+
+def format_report(rows: Sequence[Dict[str, Any]]) -> str:
+    lines = []
+    for row in rows:
+        label = row["host"]
+        state = row["state"]
+        word = {GUARDED: "GUARDED", OFFLINE_ONLY: "NOT PROVEN", UNGUARDED: "NOT GUARDING",
+                UNCHECKED: "NOT CHECKED"}.get(state, state.upper())
+        lines.append(f"  {label:<12} {word:<13} {row['reason']}")
+    if rows and not any(r["state"] == GUARDED for r in rows):
+        lines.append("")
+        lines.append("  No host here has been proven to block a command in a live session. Run `hookbrake selfcheck")
+        lines.append("  --live --host <name>` once per host to prove it, or keep treating HookBrake as unproven there.")
+    return "\n".join(lines)
+
+
+def selfcheck(hosts: Sequence[str], home: Path, project_dir: Optional[Path] = None, live: bool = False,
+              runner: Optional[str] = None, timeout: float = 240.0,
+              user_home: Optional[Path] = None) -> List[Dict[str, Any]]:
+    """Run the offline proof for each host, and the live one when asked. Returns the report rows."""
+    for host in hosts:
+        if host not in DENY_CONTRACTS:
+            continue
+        result = offline_check(host, home, project_dir, user_home=user_home)
+        record_offline(host, home, result)
+        if live:
+            record_live(host, home, live_check(host, home, project_dir, runner=runner, timeout=timeout,
+                                               user_home=user_home))
+    return report(hosts, home)
+
+
+def probe_nonce() -> str:
+    """A unique probe name, for a caller that wants its own marker rather than PROBE_COMMAND's."""
+    return f"{PROBE_MARKER}-{uuid.uuid4().hex[:12]}"

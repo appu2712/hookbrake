@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Dict, Optional, Tuple
 
+from . import hostcheck as _hostcheck
 from . import session_identity as _session_identity
 
 # The names that mean "this call runs a shell command". One list, here, because it was copied into three other
@@ -428,6 +429,17 @@ def format_hook_decision(
     """
     if decision == "deny" and reason:
         reason = deny_reason_with_allow_hint(reason)
+    if decision == "deny":
+        # One funnel for every deny this build emits, so the host self-check can see that the deny path actually fired
+        # for its probe. `note_deny` returns before touching the disk unless the command names a probe marker.
+        try:
+            command = str((event.tool_input or {}).get("command") or "")
+            if _hostcheck.PROBE_MARKER in command:
+                from .config import _default_home
+
+                _hostcheck.note_deny(event.harness.value, command, _default_home())
+        except Exception:  # noqa: BLE001 - recording must never change the decision
+            pass
     if event.phase == "pre_tool":
         if event.harness == HarnessType.CODEX:
             # Codex PreToolUse: exit 0 with hookSpecificOutput. A rewrite needs permissionDecision "allow" plus updatedInput.
