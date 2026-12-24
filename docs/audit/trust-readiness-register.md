@@ -13,7 +13,7 @@ this repository fails without the change and passes with it. Code existing is no
 | ID | P | Finding | Status |
 | --- | --- | --- | --- |
 | HB-01 | P0 | Live host enforcement not established | **partially verified** - offline half fixed and verified; live half **blocked by unavailable host** |
-| HB-02 | P0 | Malformed or unexpected hook input fails open | **fixed and verified** (unreadable and unmapped paths); input size bound not done |
+| HB-02 | P0 | Malformed or unexpected hook input fails open | **fixed and verified** (unreadable, unmapped and oversized payloads) |
 | HB-03 | P0 | Firewall coverage and threat model | **deferred with rationale** - see below |
 | HB-04 | P0 | Secret protection is incomplete and host-dependent | **deferred with rationale** |
 | HB-05 | P0 | Wrapper semantic fidelity and bypass routes | **deferred with rationale** |
@@ -75,8 +75,14 @@ anything.
 
 Verified: `tests/test_trust_readiness.py::DegradedPayloadTests`.
 
-**Not done:** the payload read is not size-bounded, so an oversized payload is read in full before
-being judged. Named here rather than closed.
+The payload read is also bounded now (`MAX_HOOK_PAYLOAD_BYTES`, 8 MiB, overridable with
+`HOOKBRAKE_MAX_PAYLOAD_BYTES`). A payload over the bound is not read in full: the call is refused with
+`[hookbrake:payload-too-large]` naming the bound and the variable, and the degraded event is recorded, so an
+oversized payload cannot pass as an unchecked call.
+
+Verified: `tests/test_trust_readiness.py::PayloadSizeTests` - a payload under the bound is read; an oversized one
+raises before draining the stream; the bound is configurable and ignores junk; the hook refuses with code 2,
+prints the reason and records the degraded event.
 
 ## HB-03, HB-04, HB-05 - deferred with rationale
 

@@ -68,3 +68,77 @@ class DegradedPayloadTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PayloadSizeTests(unittest.TestCase):
+    """HB-02 residue: the payload read is bounded, and an oversized payload is refused and recorded."""
+
+    def setUp(self):
+        import io
+        import sys as _sys
+        from hookbrake import cli
+
+        self.cli = cli
+        self.old_stdin = _sys.stdin
+        self.old_env = __import__("os").environ.get("HOOKBRAKE_MAX_PAYLOAD_BYTES")
+        __import__("os").environ["HOOKBRAKE_MAX_PAYLOAD_BYTES"] = "64"
+
+    def tearDown(self):
+        import os
+        import sys as _sys
+
+        _sys.stdin = self.old_stdin
+        if self.old_env is None:
+            os.environ.pop("HOOKBRAKE_MAX_PAYLOAD_BYTES", None)
+        else:
+            os.environ["HOOKBRAKE_MAX_PAYLOAD_BYTES"] = self.old_env
+
+    def _stdin(self, data: bytes):
+        import io
+        import sys as _sys
+
+        stream = io.BytesIO(data)
+        fake = type("S", (), {"buffer": stream, "read": lambda self, n=-1: data.decode("utf-8")})
+        _sys.stdin = fake()
+        return stream
+
+    def test_a_payload_under_the_bound_is_read(self):
+        self._stdin(b'{"tool_name": "Bash"}')
+        self.assertIn("tool_name", self.cli._read_hook_payload())
+
+    def test_an_oversized_payload_is_refused_without_reading_it_all(self):
+        stream = self._stdin(b"x" * 4096)
+        with self.assertRaises(self.cli._OversizedPayload):
+            self.cli._read_hook_payload()
+        self.assertEqual(stream.tell(), 65, "the read must stop at the bound, not drain the stream")
+
+    def test_the_bound_is_configurable_and_ignores_junk(self):
+        import os
+
+        os.environ["HOOKBRAKE_MAX_PAYLOAD_BYTES"] = "1234"
+        self.assertEqual(self.cli._max_payload_bytes(), 1234)
+        os.environ["HOOKBRAKE_MAX_PAYLOAD_BYTES"] = "not-a-number"
+        self.assertEqual(self.cli._max_payload_bytes(), self.cli.MAX_HOOK_PAYLOAD_BYTES)
+        os.environ.pop("HOOKBRAKE_MAX_PAYLOAD_BYTES", None)
+        self.assertEqual(self.cli._max_payload_bytes(), self.cli.MAX_HOOK_PAYLOAD_BYTES)
+
+    def test_the_hook_refuses_an_oversized_payload_and_records_it(self):
+        import argparse
+        import contextlib
+        import io
+        import os
+
+        tmp_home = home()
+        self._stdin(b"x" * 4096)
+        out = io.StringIO()
+        err = io.StringIO()
+        old_home = self.cli._default_home
+        self.cli._default_home = lambda: tmp_home
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = self.cli._handle_hook(argparse.Namespace(harness="claude"))
+        finally:
+            self.cli._default_home = old_home
+        self.assertEqual(code, 2, "an unchecked call is refused, not allowed")
+        self.assertIn("payload-too-large", out.getvalue() + err.getvalue())
+        self.assertIn("degraded", hostcheck.load(tmp_home)["hosts"]["claude"])
