@@ -12,7 +12,7 @@ this repository fails without the change and passes with it. Code existing is no
 
 | ID | P | Finding | Status |
 | --- | --- | --- | --- |
-| HB-01 | P0 | Live host enforcement not established | **partially verified** - offline half fixed and verified; live half **blocked by unavailable host** |
+| HB-01 | P0 | Live host enforcement not established | **partially verified** - offline half fixed and verified; live half fixed and verified as a contract (`8e43b2f`), **blocked by unavailable host** to exercise |
 | HB-02 | P0 | Malformed or unexpected hook input fails open | **fixed and verified** (unreadable, unmapped and oversized payloads) |
 | HB-03 | P0 | Firewall coverage and threat model | **deferred with rationale** - see below |
 | HB-04 | P0 | Secret protection is incomplete and host-dependent | **deferred with rationale** |
@@ -47,6 +47,34 @@ changed`). A stale proof is never rendered as guarded.
 Verified: `tests/test_trust_readiness.py::StaleProofTests` - a fresh proof is not stale; a proof
 from another build is stale and says which; a changed hook command is stale; the report prints
 `STALE PROOF`.
+
+### P0 follow-up: the live proof could be satisfied without this run's evidence
+
+`fixed and verified`, commit `8e43b2f`.
+
+Reproduction, as read from the source before the fix: `live_check` set `proven` when the host's output contained
+the text `HookBrake:` **or** when any stored `probe_denials` entry mentioned the probe marker, provided the
+throwaway remote had not moved. A host that printed that string without running anything, or a denial left over
+from an earlier probe, therefore produced a guarded verdict with no working enforcement in this run.
+
+Before: `proven` from `refusal or recorded`. After: a guarded verdict requires all three of
+(a) the host's own output from this run carrying the exact probe command, which now includes a per-run nonce in
+the throwaway branch name (`hookbrake-selfcheck-<nonce>`), so a host must have attempted this probe;
+(b) HookBrake's own refusal record carrying that same nonce, so HookBrake is what stopped it;
+(c) an unchanged throwaway remote, so nothing got through.
+An earlier run's denial cannot satisfy (b) because the nonce differs, and text mentioning HookBrake satisfies
+nothing on its own. Each missing piece is named in the evidence, and the verdict is `inconclusive` - never
+guarded.
+
+Tests: `tests/test_hostcheck.py` - `test_evidence_from_this_run_is_guarded`,
+`test_a_host_that_only_echoes_the_refusal_is_not_guarded`,
+`test_a_stale_recorded_denial_is_not_evidence_for_this_run`,
+`test_a_host_that_never_attempts_the_probe_proves_nothing`, `test_a_host_that_runs_the_command_is_not_blocked`.
+The two tests that previously asserted the weak contract were rewritten, not deleted.
+
+The offline path was checked for the same mistake: `offline_check` runs the installed hook against a probe
+payload and reads the deny out of that run's own output and exit status. It uses no recorded state, so it cannot
+be satisfied by a stored proof.
 
 **Blocked by unavailable host:** the other half of the finding is whether a host actually denies a
 call when HookBrake tells it to. That needs a real host session. A user closes it by running, in a
