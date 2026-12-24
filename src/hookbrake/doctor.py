@@ -44,6 +44,28 @@ def run_doctor(home: Path, config: HookBrakeConfig) -> List[Dict[str, str]]:
         rows.append({"check": f"{name} hook", "status": status, "detail": f"{path}: {note}"})
     rows.append({"check": "codex cli hook", "status": "project-level", "detail": "written per project by `hookbrake install --codex` (.codex/hooks.json); run it in the project you want guarded"})
     rows.append({"check": "antigravity hook", "status": "project-level", "detail": "written per project by `hookbrake install --antigravity` (.agents/hooks.json); run it in the project you want guarded"})
+    # The guard proof. A settings file that mentions hookbrake says nothing about whether the hook runs or whether the
+    # host honours its deny, and that gap is what cost 592,771 tokens once. This row reports only what was proven, and
+    # an empty store is reported as unchecked rather than green.
+    try:
+        from . import hostcheck
+
+        for host in hostcheck.VERIFIABLE_HOSTS:
+            state = hostcheck.verdict(host, state_home)
+            if state["state"] == hostcheck.UNCHECKED:
+                continue
+            rows.append({"check": f"guard proof ({host})",
+                         "status": {hostcheck.GUARDED: "proven live",
+                                    hostcheck.OFFLINE_ONLY: "offline only",
+                                    hostcheck.UNGUARDED: "not guarding"}.get(state["state"], state["state"]),
+                         "detail": state["reason"] + " (see `hookbrake selfcheck`)"})
+        if not any(r["check"].startswith("guard proof") for r in rows):
+            rows.append({"check": "guard proof", "status": "never checked",
+                         "detail": "run `hookbrake selfcheck` to prove the installed hook denies, and "
+                                   "`hookbrake selfcheck --live --host <name>` to prove a host blocks it"})
+    except Exception as exc:  # noqa: BLE001 - doctor reports, it never fails
+        rows.append({"check": "guard proof", "status": "unknown",
+                     "detail": f"could not read the self-check record: {exc.__class__.__name__}"})
     # The fail-closed state, reported specifically so the one command in the deny message actually explains it.
     try:
         from .cli import blocked_unreadable_hosts

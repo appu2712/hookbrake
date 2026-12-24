@@ -529,6 +529,14 @@ def _handle_hook(args: argparse.Namespace) -> int:
     raw = _read_stdin_safe()
     _LAST_PHASE.clear()
     try:
+        # Liveness: the host loaded the hook and it ran. Recorded at most once every five minutes per host, so the
+        # file write does not land on every tool call.
+        try:
+            from . import hostcheck
+
+            hostcheck.record_hook_seen(getattr(args, "harness", "auto"), _default_home())
+        except Exception:  # noqa: BLE001 - a record that fails must not fail the guard
+            pass
         try:
             code = _handle_hook_inner(args, raw)
             return code
@@ -1594,6 +1602,29 @@ def _handle_install(args: argparse.Namespace) -> int:
     if args.uninstall:
         tail = ["Removed. Your own settings in those files were left alone."]
     else:
+        # Prove the guard before claiming it. The offline check runs the command this build just wrote, fed the payload
+        # shape the host sends, and the verdict is printed either way: "installed" is not "guarding", and the difference
+        # is the whole point of the check.
+        from . import hostcheck
+
+        proven, failed = [], []
+        for harness, status in res.items():
+            if harness not in hostcheck.DENY_CONTRACTS or "not installed" in status:
+                continue
+            result = hostcheck.offline_check(harness, _default_home(), user_home=Path.home())
+            hostcheck.record_offline(harness, _default_home(), result)
+            (proven if result.get("proven") else failed).append((harness, result))
+        if proven or failed:
+            print()
+            for harness, result in proven:
+                print(f"  guard proof {harness:<10} the installed hook answers a known-bad command with a deny "
+                      f"({result.get('evidence')})")
+            for harness, result in failed:
+                print(f"  guard proof {harness:<10} NOT GUARDING: the installed hook did not deny "
+                      f"({result.get('evidence')})")
+            if proven and not failed:
+                print("  The deny path is proven. Whether the host loads it is not: run `hookbrake selfcheck --live` "
+                      "once per host to prove that half.")
         tail = [
             "Next: restart the tool so it loads the hook, then run `hookbrake doctor` to check what it found.",
             "No hooks? Guard one command instead: `hookbrake wrap -- <command>`.",
@@ -1955,6 +1986,54 @@ def _handle_doctor(args: argparse.Namespace) -> int:
     return 0
 
 
+def _handle_session_start(args: argparse.Namespace) -> int:
+    """SessionStart hook: prove the hook is loaded, and say so when the deny path has never been proven.
+
+    The host runs this only if it loads HookBrake's hooks at all, so the record it writes is evidence the 592,771-token
+    failure would have had. The warning goes to stderr, which every host this build wires keeps in its transcript; the
+    exit status is always 0, because a session-start note must never be able to stop a session.
+    """
+    from . import hostcheck
+
+    try:
+        _read_stdin_safe()
+    except Exception:  # noqa: BLE001
+        pass
+    host = getattr(args, "harness", "auto")
+    home = _default_home()
+    try:
+        hostcheck.record_hook_seen(host, home, session="session-start")
+        state = hostcheck.verdict(host, home)
+    except Exception:  # noqa: BLE001
+        return 0
+    if state["state"] != hostcheck.GUARDED:
+        sys.stderr.write(
+            f"HookBrake: the hook loaded, but blocking is not proven on {host}. {state['reason']}. "
+            "Run `hookbrake selfcheck --live --host %s` once to prove it.\n" % host
+        )
+    return 0
+
+
+def _handle_selfcheck(args: argparse.Namespace) -> int:
+    from . import hostcheck
+
+    home = _default_home()
+    hosts = list(args.host or [])
+    if not hosts:
+        installed = [h for h in hostcheck.VERIFIABLE_HOSTS
+                     if hostcheck.hook_command_from_settings(h, Path.home())]
+        hosts = installed or list(hostcheck.VERIFIABLE_HOSTS)
+    rows = hostcheck.selfcheck(hosts, home, live=args.live, runner=args.runner, timeout=args.timeout)
+    if args.json:
+        print(json.dumps({"rows": rows, "store": str(home / hostcheck.STORE_FILE)}, indent=2))
+        return 0
+    if not any(hostcheck.hook_command_from_settings(h, Path.home()) for h in hosts):
+        print("No HookBrake hook is installed for the hosts checked. Install one first: `hookbrake install --claude`.")
+        print()
+    print(hostcheck.format_report(rows))
+    return 0
+
+
 def _handle_reasoning(args: argparse.Namespace) -> int:
     from .features import feature_disabled
     from . import reasoning
@@ -2167,6 +2246,8 @@ def _handle_mcp_cost(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    from .hostcheck import VERIFIABLE_HOSTS as _VERIFIABLE_HOSTS
+
     parser = argparse.ArgumentParser(
         prog="hookbrake",
         description=(
@@ -2193,6 +2274,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_hook.add_argument("--harness", default="auto",
                         choices=["auto"] + [h.value for h in HarnessType])
     p_hook.add_argument("--strict-tests", action="store_true", help="Hard-block suspected test-skip/assertion tampering.")
+
+    p_sess = sub.add_parser("session-start", help="SessionStart hook: record that the host loaded the hook, and warn when blocking is unproven.",
+                            description="SessionStart hook: record that the host loaded the hook, and warn when blocking is unproven.")
+    p_sess.add_argument("--harness", default="auto", choices=["auto"] + [h.value for h in HarnessType])
+
+    p_self = sub.add_parser("selfcheck", help="Prove the guard: does the installed hook deny, and has a host session ever been blocked?",
+                            description="Prove the guard: does the installed hook deny, and has a host session ever been blocked?")
+    p_self.add_argument("--host", action="append", choices=list(_VERIFIABLE_HOSTS),
+                        help="Host to check (repeatable). Default: every host with an installed hook.")
+    p_self.add_argument("--live", action="store_true",
+                        help="Also ask a real host session to run a known-bad command (costs one model call per host).")
+    p_self.add_argument("--runner", default=None,
+                        help="Command template for the live check, with {prompt} where the instruction goes.")
+    p_self.add_argument("--timeout", type=float, default=240.0, help="Seconds to allow a live host session.")
+    p_self.add_argument("--json", action="store_true")
 
     p_audit = sub.add_parser("audit", help="Scan historical Claude/Codex/Gemini JSONL logs for waste, loops, secrets, and cache breaks.", description="Scan historical Claude/Codex/Gemini JSONL logs for waste, loops, secrets, and cache breaks.")
     p_audit.add_argument("path", nargs="?", help="Optional session file or directory.")
@@ -2420,6 +2516,8 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     handlers = {
         "hook": _handle_hook,
+        "session-start": _handle_session_start,
+        "selfcheck": _handle_selfcheck,
         "audit": _handle_audit,
         "ceiling": _handle_ceiling,
         "compact": _handle_compact,

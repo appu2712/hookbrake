@@ -20,15 +20,30 @@ from typing import Any, Dict, List
 # working directory does not matter.
 _LAUNCH_CODE = "import sys;sys.path[:]=[p for p in sys.path if p];from hookbrake.cli import main;sys.exit(main())"
 
+#: The subcommands the installer wires. Both are HookBrake's own entry points and both must be recognised when a
+#: settings file is rewritten, or a second install appends a duplicate and an uninstall leaves one behind.
+_ENTRY_SUBCOMMANDS = ("hook", "session-start")
+
 
 def _hook_command(harness: str) -> str:
     exe = sys.executable or "python"
     return f'"{exe}" -c "{_LAUNCH_CODE}" hook --harness {harness}'
 
 
+def _session_command(harness: str) -> str:
+    """The SessionStart entry point.
+
+    A separate command because it does a different job: it records that the host loaded the hook at all, and says one
+    plain line when the deny path has never been proven on this host. That is the half of the 592,771-token failure a
+    pre-tool check cannot catch: a hook that never loads never denies, and never looks wrong.
+    """
+    exe = sys.executable or "python"
+    return f'"{exe}" -c "{_LAUNCH_CODE}" session-start --harness {harness}'
+
+
 def _is_hookbrake_command(command: object) -> bool:
-    """True only for commands that ARE HookBrake's hook entry point:
-    `<python> -m hookbrake[.cli] hook ...` or `hookbrake[.exe] hook ...`.
+    """True only for commands that ARE HookBrake's own entry points:
+    `<python> -m hookbrake[.cli] <hook|session-start> ...` or `hookbrake[.exe] <hook|session-start> ...`.
     Not `hookbrake audit/stats`, not other programs or text that merely mention hookbrake."""
     import os
     import shlex
@@ -39,13 +54,13 @@ def _is_hookbrake_command(command: object) -> bool:
     except ValueError:
         return False
     tokens = [t.strip('"\'') for t in tokens]
-    if len(tokens) >= 4 and tokens[1] == "-m" and tokens[2] in ("hookbrake", "hookbrake.cli") and tokens[3] == "hook":
+    if len(tokens) >= 4 and tokens[1] == "-m" and tokens[2] in ("hookbrake", "hookbrake.cli") and tokens[3] in _ENTRY_SUBCOMMANDS:
         return True
-    if len(tokens) >= 4 and tokens[1] == "-c" and "from hookbrake.cli import main" in tokens[2] and tokens[3] == "hook":
+    if len(tokens) >= 4 and tokens[1] == "-c" and "from hookbrake.cli import main" in tokens[2] and tokens[3] in _ENTRY_SUBCOMMANDS:
         return True
     if len(tokens) >= 2:
         base = re.split(r"[\\/]", tokens[0])[-1].lower()
-        if base in ("hookbrake", "hookbrake.exe") and tokens[1] == "hook":
+        if base in ("hookbrake", "hookbrake.exe") and tokens[1] in _ENTRY_SUBCOMMANDS:
             return True
     return False
 
@@ -143,10 +158,11 @@ def _upsert_claude_or_gemini(
             cleaned.append(entry)
 
         if not uninstall:
+            ev_cmd = _session_command(harness) if ev == "SessionStart" else cmd
             cleaned.append(
                 {
                     "matcher": ".*",
-                    "hooks": [{"type": "command", "command": cmd, "timeout": _HOOK_TIMEOUT[harness]}],
+                    "hooks": [{"type": "command", "command": ev_cmd, "timeout": _HOOK_TIMEOUT[harness]}],
                 }
             )
         if cleaned:
@@ -385,6 +401,18 @@ def _upsert_codex(hooks_path: Path, uninstall: bool = False) -> str:
         hooks["PreToolUse"] = cleaned
     elif "PreToolUse" in hooks:
         del hooks["PreToolUse"]
+    # SessionStart: the liveness record. Codex loads hooks for trusted projects only, which is exactly the condition
+    # that once failed silently; a session-start record is the earliest evidence that the file is being read at all.
+    session_entries = hooks.get("SessionStart", [])
+    if not isinstance(session_entries, list):
+        raise ValueError(f"Expected hooks.SessionStart in '{hooks_path}' to be a JSON list. File not changed; fix it first.")
+    session_cleaned = [e for e in session_entries if not _ours(e)]
+    if not uninstall:
+        session_cleaned.append({"hooks": [{"type": "command", "command": _session_command("codex"), "timeout": 30}]})
+    if session_cleaned:
+        hooks["SessionStart"] = session_cleaned
+    elif "SessionStart" in hooks:
+        del hooks["SessionStart"]
     _write_json(hooks_path, data)
     _exclude_from_git_status(hooks_path)
     return "uninstalled" if uninstall else "installed"
@@ -469,7 +497,7 @@ def install_hooks(
         status = _upsert_claude_or_gemini(
             home / ".claude" / "settings.json",
             "claude",
-            ["PreToolUse", "PostToolUse"],
+            ["PreToolUse", "PostToolUse", "SessionStart"],
             uninstall=uninstall,
         )
         results["claude"] = status
