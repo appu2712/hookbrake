@@ -448,6 +448,17 @@ def _run_stream(
                 with open(_rp, encoding="utf-8", errors="replace") as _fh:
                     _rc = _fh.read()
                 if _rc:
+                    # SEC-02: a redirected file is tool output too. Its raw text was compacted and written to
+                    # artifacts before anything redacted it, so a token in a redirected log landed on disk and in
+                    # the model's context. The file's text is redacted first, and everything built from it after
+                    # that - the inline copy, the digest, the artifact behind the pointer - is the redacted text.
+                    if redact and cfg.redact_secrets:
+                        _red_file = redact_secrets(_rc, strict=_strict_redaction(cfg))
+                        if _red_file.count:
+                            _rc = _red_file.text
+                            secrets_count += _red_file.count
+                            sys.stderr.write(f"[hookbrake] Redacted {_red_file.count} secret(s) "
+                                             f"({', '.join(_red_file.types_found)}) from redirected output.\n")
                     _red_min = max(cfg.compact_threshold_chars, 1)
                     _how = "digesting" if len(_rc) > _red_min else "showing"
                     tail_emit += (f"[hookbrake: output was redirected to {_rt} ({len(_rc):,} chars); "
@@ -457,10 +468,6 @@ def _run_stream(
                         compact_redirect = False
                     else:
                         compact_redirect = True
-                    if redact and cfg.redact_secrets:
-                        red = redact_secrets(tail_emit, strict=_strict_redaction(cfg))
-                        tail_emit = red.text
-                        secrets_count += red.count
                     if compact_redirect:
                         from .compactor import compact_output as _co
                         _comp = _co(_rc, threshold_chars=cfg.compact_threshold_chars,

@@ -58,5 +58,54 @@ class Sec01EncodedPayloadDoesNotAllowTheOuterCommand(unittest.TestCase):
         self.assertEqual(r.rule_id, "delete-system-root")
 
 
+class Sec02RedirectedOutputIsRedactedBeforeItIsStored(unittest.TestCase):
+    """SEC-02: a redirected log was compacted and written to artifacts before anything redacted it.
+
+    Runs the real `hookbrake wrap --cmd-file` in a subprocess, because the artifact is written by the CLI
+    path with its own home directory: an in-process call with only `home_dir` set writes no artifact on
+    this branch, and a test that cannot reach the artifact cannot prove anything about it. The mode is
+    stream: the redirect digest lives in _run_stream, and the default (hold) path has its own, redacting,
+    redirect handling, so a hold-mode test would pass without the fix.
+    """
+
+    def test_a_token_in_a_redirected_log_reaches_neither_stdout_nor_artifacts(self):
+        import os
+        import shlex
+        import subprocess
+        import sys
+        import tempfile
+        from pathlib import Path
+
+        src = str(Path(__file__).resolve().parent.parent / "src")
+        token = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+        filler = "".join(f"line {i} of a redirected build log\n" for i in range(200))
+        body = filler + "GITHUB_TOKEN=" + token + "\n"
+        with tempfile.TemporaryDirectory() as d:
+            home = Path(d) / "hb-home"
+            home.mkdir()
+            log = Path(d) / "build.log"
+            cmdfile = Path(d) / "cmd.sh"
+            # The command prints nothing and writes the log itself: that is the shape the wrapper's redirect
+            # digest handles (small output, big redirected file), and the path the audit exercised.
+            cmdfile.write_text("printf '%s' " + shlex.quote(body) + " > " + shlex.quote(str(log)) + "\n",
+                               encoding="utf-8")
+            env = dict(os.environ, PYTHONPATH=src, HOOKBRAKE_HOME=str(home),
+                       **{"HOOKBRAKE_DIGEST_MIN_CHARS": "0", "HOOKBRAKE_WRAP_MODE": "stream"})
+            p = subprocess.run(
+                [sys.executable, "-c", "import sys; from hookbrake.cli import main; sys.exit(main())",
+                 "wrap", "--cmd-file", str(cmdfile)],
+                capture_output=True, text=True, env=env, timeout=120,
+            )
+            self.assertEqual(p.returncode, 0, p.stderr[-800:])
+            # The digest has to have run for the absence of the token to mean anything.
+            self.assertIn("redirected to", p.stdout, "the redirect digest did not run, so nothing was tested")
+            self.assertNotIn(token, p.stdout, "the token reached the model-visible output")
+            artifacts = [q for q in (home / "artifacts").glob("**/*") if q.is_file()] \
+                if (home / "artifacts").exists() else []
+            self.assertTrue(artifacts, "no artifact was written, so the stored copy was not tested")
+            saved = "\n".join(q.read_text(encoding="utf-8", errors="replace") for q in artifacts)
+            self.assertNotIn(token, saved, "the token was written to an artifact")
+            self.assertIn("<REDACTED:GITHUB_PAT:", saved, "the artifact was stored without redaction")
+
 if __name__ == "__main__":
     unittest.main()
