@@ -18,7 +18,7 @@ from .syntax.parse import ParseError, parse_posix
 from .syntax.cmd import parse_cmd
 from .syntax.ps import parse_powershell
 from .syntax.decode import encoded_payloads
-from .syntax.rules import (CONTENTIOUS_RULES, data_only as _data_only, evaluate as _evaluate_tree,
+from .syntax.rules import (CONTENTIOUS_RULES, Finding, data_only as _data_only, evaluate as _evaluate_tree,
                            judged_clean as _judged_clean, worst as _worst_finding)
 from .features import feature_disabled
 
@@ -951,8 +951,13 @@ def _parse_gate(event: HookEvent, config: HookBrakeConfig):
     protected = getattr(config, "protected_paths", ()) or ()
     cwd = str(getattr(event, "cwd", "") or "")
     _strict = bool(getattr(config, "strict_policy", False))
-    # An encoded payload is code: decode it and judge what it says, not what it looks like.
+    # An encoded payload is code: decode it and judge what it says, not what it looks like. A payload that
+    # is clean is not the whole story, though: `rm -rf / && echo aGVsbG8= | base64 -d` carries one harmless
+    # payload and one destructive command, and returning on the payload let the whole line through. The
+    # payload's verdict is one input to the strictest-verdict comparison below, never an early exit.
     payloads = encoded_payloads(tree)
+    payload_finding = None
+    payload_text = ""
     for payload in payloads:
         inner, inner_dialect = _read_payload(payload, dialect)
         if inner is None:
@@ -961,16 +966,10 @@ def _parse_gate(event: HookEvent, config: HookBrakeConfig):
                                   f"({payload[:80]!r}), so it was not run. [hookbrake:encoded-payload]",
                                   "encoded-payload")
         inner_finding = _worst_finding(_evaluate_tree(inner, cwd, protected, inner_dialect, _strict))
-        if inner_finding is not None and inner_finding.verdict == "deny":
-            return FirewallResult(False, "deny",
-                                  f"HookBrake: the command decodes to {payload.strip()[:120]!r}, which "
-                                  f"{inner_finding.message}. [hookbrake:{inner_finding.rule}]",
-                                  inner_finding.rule)
-
-    if payloads:
-        # Every payload was decoded and judged clean, and the payload is what runs: the text of the
-        # outer command is not the command.
-        return FirewallResult(True, "allow", "", "encoded-payload-clean")
+        if inner_finding is not None and (
+                payload_finding is None
+                or _VERDICT_RANK.get(inner_finding.verdict, 0) > _VERDICT_RANK.get(payload_finding.verdict, 0)):
+            payload_finding, payload_text = inner_finding, payload
 
     finding = None
     for name, candidate_tree in parsed:
@@ -979,6 +978,13 @@ def _parse_gate(event: HookEvent, config: HookBrakeConfig):
             continue
         if finding is None or _VERDICT_RANK.get(candidate.verdict, 0) > _VERDICT_RANK.get(finding.verdict, 0):
             finding = candidate
+    if payload_finding is not None and (finding is None
+                                        or _VERDICT_RANK.get(payload_finding.verdict, 0)
+                                        > _VERDICT_RANK.get(finding.verdict, 0)):
+        # The strictest reading wins, and a payload's verdict is expressed in the terms of the payload: the
+        # message says what the command decodes to, so a denial names the code that was actually hidden.
+        finding = Finding(payload_finding.rule, payload_finding.verdict,
+                          f"the command decodes to {payload_text.strip()[:120]!r}, which {payload_finding.message}")
     if finding is not None and finding.verdict == "deny" and finding.rule in CONTENTIOUS_RULES and not _strict:
         # The middle tier. Three tiers, one line each: DENY by default for the catastrophic (root and
         # home deletes, a force-push to a protected ref, credential exfiltration, agent and CI config
