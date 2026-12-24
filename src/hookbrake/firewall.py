@@ -875,7 +875,10 @@ def _read_payload(payload: str, dialect: str):
     if _looks_cmd(payload):
         order.append("cmd")
     if _looks_powershell(payload):
-        order.append("powershell")
+        # A payload that names a PowerShell verb is read as PowerShell first. The dialect of the wrapper that
+        # carried it says nothing about the payload's own language: `powershell -enc <base64>` carries a
+        # Remove-Item line, and read as POSIX it is an unknown verb that breaks no rule.
+        order.insert(0, "powershell")
     for name in ("posix", "cmd", "powershell"):
         if name not in order:
             order.append(name)

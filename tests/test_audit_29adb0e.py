@@ -167,5 +167,46 @@ class Acc01TheHookPathCountsItsSavingOnce(unittest.TestCase):
             self.assertGreater(rows.get("hook_accounting", 0), 0)
 
 
+class Sec03WindowsEvasions(unittest.TestCase):
+    """SEC-03: PowerShell backtick evasion, system roots on other drives, and -enc payloads."""
+
+    def _ps(self, cmd: str):
+        # A PowerShell host names its command field CommandLine; that is what makes the reading PowerShell.
+        return _check(cmd, field="CommandLine")
+
+    def test_an_escaped_first_letter_does_not_hide_a_delete(self):
+        r = self._ps("`Remove-Item -Recurse -Force C:\\Windows")
+        self.assertFalse(r.allowed, "a backtick before the verb hid the delete")
+        self.assertEqual(r.rule_id, "delete-system-root")
+
+    def test_the_same_delete_without_the_backtick_is_unchanged(self):
+        r = self._ps("Remove-Item -Recurse -Force C:\\Windows")
+        self.assertFalse(r.allowed)
+
+    def test_a_delete_inside_a_project_folder_is_still_allowed(self):
+        r = self._ps("`Remove-Item -Recurse -Force C:\\temp\\x")
+        self.assertTrue(r.allowed, "the lexer fix must not refuse an ordinary tree cleanup")
+
+    def test_a_system_tree_on_another_drive_is_a_system_tree(self):
+        for cmd in ("Remove-Item -Recurse -Force D:\\Windows\\System32",
+                    "Remove-Item -Recurse -Force D:\\Program Files",
+                    "Remove-Item -Recurse -Force d:\\Windows"):
+            with self.subTest(cmd=cmd):
+                r = self._ps(cmd)
+                self.assertFalse(r.allowed, f"{cmd} was treated as an ordinary folder")
+                self.assertEqual(r.rule_id, "delete-system-root")
+
+    def test_an_ordinary_folder_on_another_drive_is_allowed(self):
+        self.assertTrue(self._ps("Remove-Item -Recurse -Force D:\\build\\obj").allowed)
+
+    def test_an_encoded_command_payload_is_judged_in_its_own_dialect(self):
+        payload = base64.b64encode("Remove-Item -Recurse -Force C:\\*".encode("utf-16-le")).decode()
+        for cmd in (f"powershell -enc {payload}", f"powershell -EncodedCommand {payload}"):
+            with self.subTest(cmd=cmd[:40]):
+                r = _check(cmd)
+                self.assertFalse(r.allowed, "the encoded delete was read as an unknown POSIX verb")
+                self.assertEqual(r.rule_id, "delete-system-root")
+
+
 if __name__ == "__main__":
     unittest.main()
