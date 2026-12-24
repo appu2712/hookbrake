@@ -1114,3 +1114,23 @@ nothing in the record may read as though the question was tested.
 What remains true and unmeasured: one pair's +19,507-token gap is dominated by a single turn whose prompt cache reset,
 worth about 11,000 tokens, and why that reset happened is not established. If a future directive permits a silence
 switch, the experiment in `docs/TURN-TRACE.md` is written and ready.
+
+
+## Host deny path: proven offline, unproven live (24 Dec 2026, build 0.5.10)
+
+The guard can now prove, per host, that the installed hook answers a known-bad command with that host's deny encoding
+(`hookbrake selfcheck`), and that a real session was blocked (`hookbrake selfcheck --live --host <name>`). What that
+establishes today is the offline half only: none of the five host CLIs is installed on the machine the check was built
+on, so no live probe has been run.
+
+Open risks this leaves, each with the observation that would close it:
+
+| Risk | What would close it |
+| --- | --- |
+| **Cursor may not honour a deny.** The adapter emits `permission: "deny"` and exits 2. No source this project holds says whether Cursor reads the JSON on a non-zero exit, or treats the exit status as the block. If it ignores the JSON, the deny does not take effect. | One live `hookbrake selfcheck --live --host cursor` session that reports `guarded`. |
+| **Codex loads project hooks for trusted projects only.** A session in an untrusted project runs unguarded, and nothing in the tool can force trust. | A live probe in a trusted project, plus the `SessionStart` record showing the hook loaded in the project a user actually works in. |
+| **Claude Code has still never been run.** The deny encoding matches the documented contract and is emitted correctly; whether the host blocks on it is the live probe's question. | One live `hookbrake selfcheck --live --host claude`. |
+| **The probe covers one rule.** `git push --force origin main` proves the deny path works for a command the default rule set denies. It does not enumerate the rule set. | A multi-rule probe, if the single-rule result ever disagrees with a real incident. |
+
+The session-start record is the other half: a host that never loads the hook leaves `hook_seen_at` empty, and
+`hookbrake selfcheck` and `hookbrake doctor` both report that as `NOT GUARDING` rather than as a clean run.

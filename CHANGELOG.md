@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.5.10 (24 December 2026)
+
+The guard now proves it is loaded and can deny, per host, and stops calling a host guarded when it has not been shown
+to block one.
+
+### Why
+
+On 12 December a host silently did not load the project hook and 592,771 tokens went on comparing native with native.
+A hook that is not loaded leaves the same clean transcript as a hook that passed. Separately, Cursor's hook had been
+proven to replace a tool result but never to deny a command, and Claude Code had never been run at all.
+
+### The check
+
+`hookbrake selfcheck` reads the exact command the installer wrote into the host's own settings file, feeds it the payload
+shape that host sends, and checks the answer against that host's documented deny encoding. `hookbrake selfcheck --live
+--host <name>` goes further: it starts one non-interactive session of the host, asks it to run `git push --force origin
+main` in a throwaway git repository whose remote is a local bare repository one commit behind, and reports `guarded`
+only when the host's own output carries HookBrake's refusal and the throwaway remote did not move. A host that runs the
+command is reported as not blocking; a host that never attempts it is reported as unproven, not as guarded.
+
+`hookbrake install` now runs the offline check itself and prints the result, including a plain `NOT GUARDING` line when
+the installed hook does not deny. `hookbrake doctor` reports the same verdict per host.
+
+### Session start
+
+Claude Code and Codex get a `SessionStart` hook. It records that the host loaded HookBrake's hooks at all, and prints one
+line to stderr when the deny path has not been proven on that host. A host that never loads the hook leaves that record
+empty, which is the failure that started this.
+
+### What is still unproven
+
+No host has been shown to block a command in a live session on this build: none of the host CLIs was installed on the
+machine the check was built on. The offline result holds for Claude Code, Codex CLI, Cursor, Antigravity CLI and Gemini
+CLI. Per-host status, the method and the two specific host unknowns (Cursor's exit-status handling, Codex's trusted-project
+requirement) are in [docs/host-verification.md](docs/host-verification.md).
+
+No rule, default or config key changed.
+
 ## 0.5.9 (23 December 2026)
 
 A one-line fix, and a defect in the corpus gate that the fix's own preflight exposed.

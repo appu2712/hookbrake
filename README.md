@@ -207,6 +207,25 @@ Gemini CLI note: Google ended "Login with Google" for consumer Gemini CLI accoun
 
 *(Backups are automatically saved to `*.hookbrake.bak`. Remove cleanly anytime with `hookbrake install --claude --uninstall`.)*
 
+### Prove it is actually guarding
+
+A hook that is installed is not a hook that runs, and a hook that runs is not a hook the tool obeys. On 12 December a
+host silently did not load the project hook and a whole comparison run was wasted before anyone noticed.
+
+```bash
+hookbrake selfcheck                     # does the installed hook deny a known-bad command?
+hookbrake selfcheck --live --host claude  # does the host actually block it? one model call
+```
+
+`install` runs the first check itself and prints the result: either the installed hook answered a known-bad command
+with a deny, or it did not and the line says **NOT GUARDING**. The second check asks one real session of the host to run
+`git push --force origin main` in a throwaway git repository, and calls the host guarded only when the host's own output
+shows HookBrake refusing it and the throwaway repository did not move. Anything else, including the model simply
+declining to run it, is reported as **NOT PROVEN**, never as guarded.
+
+Nothing is marked guarded by default. Per-host status, what each verdict means and what is still unproven:
+[docs/host-verification.md](https://github.com/appu2712/hookbrake/blob/main/docs/host-verification.md).
+
 ---
 
 ## Supported tools
@@ -221,7 +240,7 @@ Gemini CLI note: Google ended "Login with Google" for consumer Gemini CLI accoun
 | Grok Build | `hookbrake install --grok` | Project-level `.grok/hooks` in the project you run it in, in Cursor's shell-hook format. Off by default: the adapter is prepared from Cursor's format and its payload shape has not been verified, so the installer writes it only with `HOOKBRAKE_GROK_EXPERIMENTAL=1`. |
 | Generic / other hosts | not a supported host | There is no installer flag, and nothing is guarded. A third-party runner that sends payloads through `hook --harness generic` gets the command checked when it sits at the top level; any payload HookBrake cannot read is allowed with a warning, once per session, that the call ran unguarded. For a host without native hooks, use `hookbrake wrap`. |
 
-The adapters follow each tool's documented hook format. Which ones have been run in a live session, and what that did and did not cover, is in [docs/support-matrix.md](https://github.com/appu2712/hookbrake/blob/main/docs/support-matrix.md).
+The adapters follow each tool's documented hook format. Which ones have been run in a live session, and what that did and did not cover, is in [docs/support-matrix.md](https://github.com/appu2712/hookbrake/blob/main/docs/support-matrix.md). Whether the host actually blocks a command it is told to deny is a separate question, and it is answered per host, with evidence, in [docs/host-verification.md](https://github.com/appu2712/hookbrake/blob/main/docs/host-verification.md). On 24 December 2026 the deny path was proven offline on all five hosts, and no host had been shown blocking in a live session.
 
 ## What the install writes
 
