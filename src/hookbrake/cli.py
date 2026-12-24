@@ -1178,7 +1178,11 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                 store.record_metric(
                     session_id=event.session_id,
                     event_type="post_processed",
-                    chars_saved=comp.chars_saved,
+                    # ACC-01: this row is the record that a compaction happened, not a second copy of the saving.
+                    # The saving is recorded once, on the hook_accounting row below, which measures what the model
+                    # actually received; carrying it here as well made every total count the same characters twice
+                    # (a 15,319-char output read as 29,974 characters saved, 196% of the input).
+                    chars_saved=0,
                     # The count lives on the accounting row; see the note there. Recording it on both rows made
                     # every total double it.
                     secrets_redacted=0,

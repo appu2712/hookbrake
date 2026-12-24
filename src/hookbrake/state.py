@@ -634,7 +634,10 @@ class StateStore:
                     """
                     SELECT strftime('%Y-%m-%d', ts, 'unixepoch', 'localtime') AS day,
                            COUNT(*),
-                           COALESCE(SUM(chars_saved), 0),
+                           -- loop_blocked carries the size of the output a blocked repeat would have produced: it
+                           -- is an avoided cost, not a saving this run delivered, and get_lifetime_stats already
+                           -- keeps it out of chars_saved. One definition, so `stats` and `ledger` cannot disagree.
+                           COALESCE(SUM(CASE WHEN event_type != 'loop_blocked' THEN chars_saved ELSE 0 END), 0),
                            COALESCE(SUM(CASE WHEN event_type = 'post_processed' THEN 1 ELSE 0 END), 0),
                            COALESCE(SUM(CASE WHEN event_type = 'loop_blocked' THEN 1 ELSE 0 END), 0),
                            COALESCE(SUM(CASE WHEN event_type = 'cap_blocked' THEN 1 ELSE 0 END), 0),

@@ -107,5 +107,65 @@ class Sec02RedirectedOutputIsRedactedBeforeItIsStored(unittest.TestCase):
             self.assertNotIn(token, saved, "the token was written to an artifact")
             self.assertIn("<REDACTED:GITHUB_PAT:", saved, "the artifact was stored without redaction")
 
+class Acc01TheHookPathCountsItsSavingOnce(unittest.TestCase):
+    """ACC-01: post_processed and hook_accounting both carried the saving, so every total was about double."""
+
+    def _run(self, home, output):
+        import io
+        import json
+        import os
+        import sys
+        from contextlib import redirect_stderr, redirect_stdout
+        from unittest import mock
+
+        from hookbrake import cli
+
+        event = {"hook_event_name": "PostToolUse", "session_id": "s-acc01", "tool_name": "Bash",
+                 "tool_input": {"command": "pytest -q"}, "tool_response": {"stdout": output, "exitCode": 1},
+                 "cwd": "."}
+        out, err = io.StringIO(), io.StringIO()
+        stdin = io.TextIOWrapper(io.BytesIO(json.dumps(event).encode()), encoding="utf-8")
+        with mock.patch.dict(os.environ, {"HOOKBRAKE_HOME": str(home), "HOOKBRAKE_DISABLE": ""}), \
+                mock.patch.object(sys, "stdin", stdin), redirect_stdout(out), redirect_stderr(err):
+            code = cli.main(["hook"])
+        return code, out.getvalue()
+
+    def test_lifetime_saving_is_not_double_the_input(self):
+        import tempfile
+        from pathlib import Path
+
+        from hookbrake.state import StateStore
+
+        log = "\n".join([f"tests/test_mod.py::{i} FAILED" for i in range(300)]
+                        + ["E   assert 0 == 1" for _ in range(300)]) + "\n"
+        with tempfile.TemporaryDirectory() as d:
+            home = Path(d) / "hb"
+            home.mkdir()
+            code, _ = self._run(home, log)
+            self.assertEqual(code, 0)
+            stats = StateStore(home / "state.db").get_lifetime_stats()
+            self.assertGreater(stats["chars_saved"], 0, "nothing was saved, so the check would be vacuous")
+            self.assertLessEqual(stats["chars_saved"], len(log),
+                                 "the saving is larger than the whole input: the same characters were counted twice")
+
+    def test_the_saving_is_recorded_once_on_the_accounting_row(self):
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+
+        log = "\n".join([f"tests/test_mod.py::{i} FAILED" for i in range(300)]
+                        + ["E   assert 0 == 1" for _ in range(300)]) + "\n"
+        with tempfile.TemporaryDirectory() as d:
+            home = Path(d) / "hb"
+            home.mkdir()
+            self._run(home, log)
+            with sqlite3.connect(str(home / "state.db")) as conn:
+                rows = dict(conn.execute(
+                    "SELECT event_type, SUM(chars_saved) FROM metrics GROUP BY event_type").fetchall())
+            self.assertEqual(rows.get("post_processed", 0), 0,
+                             "the compaction record is carrying the saving as well as the accounting row")
+            self.assertGreater(rows.get("hook_accounting", 0), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
