@@ -17,6 +17,15 @@ the same words the front page used to carry, so nothing is claimed beyond what w
 sessions by the maintainers. The Cursor row records the one live toy test that was run; it is not evidence for
 other versions or for the IDE.
 
+## Deny proof, per host
+
+Live-testing an adapter and proving that the host blocks a command are different questions. The second one is answered
+by `hookbrake selfcheck`, and the results, the method and what is still unproven are in
+[host-verification.md](host-verification.md). On 24 December 2026, on build 0.5.10: the installed hook answered a
+known-bad command with that host's documented deny encoding for Claude Code, Codex CLI, Cursor, Antigravity CLI and
+Gemini CLI, and **no host had been shown blocking in a live session**, because no host CLI was installed on the machine
+the check was built on. `hookbrake selfcheck --live --host <name>` is the command that closes each row.
+
 ## Per-tool detail
 
 **Claude Code.** Native hooks: `hookbrake install --claude`. Not run in a live session by the maintainers.

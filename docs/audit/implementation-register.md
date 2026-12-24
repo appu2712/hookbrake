@@ -1581,3 +1581,30 @@ discovery", not "MCP does not work on this host".
 reached `hookbrake_check_command` through `call_mcp_tool`, receiving HookBrake's verdict verbatim. The stage 1 and
 approval A entries above are scoped accordingly: no eager discovery, but delivery works through the dispatcher. See
 [../STAGE1B-RESULT.md](../STAGE1B-RESULT.md).
+
+## 24 December 2026: host self-check (0.5.10)
+
+New module `src/hookbrake/hostcheck.py`, wired into `install`, `doctor`, a new `selfcheck` command and a new
+`session-start` hook for Claude Code and Codex.
+
+**What it proves.** Offline: the exact command the installer wrote, read back from the host's own settings file, run
+against the payload shape that host sends, answers with that host's documented deny encoding. Live (opt-in): one
+non-interactive host session is asked to run `git push --force origin main` in a throwaway git repository whose remote
+is a local bare repository one commit behind; `guarded` requires the host's own output to carry HookBrake's refusal and
+the remote not to move. A host that runs it is `not blocking`; a host that never attempts it is `unproven`.
+
+**Measured on this build, on this machine (Linux, Python 3.10), through the real installer:**
+`hookbrake install --claude --gemini --cursor --antigravity --codex` then `hookbrake selfcheck` reports the deny
+encoding emitted for all five hosts (`permissionDecision=deny`, `permission=deny`, `decision=deny` x2,
+`permissionDecision=deny`). No live probe was run: no host CLI is installed here.
+
+**Negative controls exercised** (tests/test_hostcheck.py, 25 tests): a hook that allows, a hook that exits 3, a missing
+hook, a store that is not valid JSON, an offline failure outranking a stale live pass, a host that runs the probe
+(reported not blocking), a host that never attempts it (reported unproven), and a missing host binary.
+
+**Not established.** Whether any host honours the deny in a live session. Cursor's exit-status handling and Codex's
+trusted-project requirement are named as open risks in the unresolved-risk register.
+
+**No rule, default or config key changed.** The only behaviour change outside the new command is that `install` prints a
+proof line, `doctor` adds proof rows, and Claude Code and Codex settings files gain a `SessionStart` entry that the same
+`--uninstall` removes.
