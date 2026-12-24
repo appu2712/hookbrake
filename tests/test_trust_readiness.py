@@ -48,6 +48,22 @@ class StaleProofTests(unittest.TestCase):
         self.assertIn("STALE PROOF", text)
 
 
+class DegradedPayloadTests(unittest.TestCase):
+    """HB-02: a payload the guard could not judge is recorded, and outranks an older proof."""
+
+    def test_degraded_after_a_proof_makes_it_not_proven(self):
+        h = home()
+        hostcheck.record_offline("codex", h, {"proven": True, "at": "2026-12-24T10:00:00Z", "evidence": "deny"})
+        self.assertEqual(hostcheck.verdict("codex", h)["state"], hostcheck.OFFLINE_ONLY)
+        hostcheck.record_degraded("codex", h, "a hook payload could not be read")
+        v = hostcheck.verdict("codex", h)
+        self.assertEqual(v["state"], hostcheck.OFFLINE_ONLY)
+        self.assertIn("could not be judged", v["reason"])
+
+    def test_degraded_never_upgrades_anything(self):
+        h = home()
+        hostcheck.record_degraded("codex", h, "unmapped shape")
+        self.assertEqual(hostcheck.verdict("codex", h)["state"], hostcheck.OFFLINE_ONLY)
 
 
 if __name__ == "__main__":

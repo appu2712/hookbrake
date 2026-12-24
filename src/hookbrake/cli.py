@@ -410,6 +410,14 @@ def _unmapped_payload(args: argparse.Namespace, raw: str, event) -> int:
                                or parsed.get("conversationId") or "")
     except Exception:  # noqa: BLE001 - no session id just means one warning for this host
         host_session = ""
+    # An unmapped shape is a call the guard could not judge. It runs, because denying every call from a host whose
+    # shape changed is an outage, but it is recorded: a proof made before this happened does not cover it.
+    try:
+        from . import hostcheck as _hostcheck
+
+        _hostcheck.record_degraded(host, _default_home(), "a hook payload shape could not be judged")
+    except Exception:  # noqa: BLE001 - recording must never change the verdict
+        pass
     first = _warn_once(host, host_session)
     if first:
         try:
@@ -450,6 +458,12 @@ def _unreadable_payload(args: argparse.Namespace, raw: str) -> int:
     except Exception:  # noqa: BLE001 - the payload is unreadable; that is the whole point
         shape = ""
     reason = _UNREADABLE_REASON.format(host=host, shape=shape)
+    try:
+        from . import hostcheck as _hostcheck
+
+        _hostcheck.record_degraded(host, _default_home(), "a hook payload could not be read")
+    except Exception:  # noqa: BLE001 - recording must never change the verdict
+        pass
     _LAST_PHASE.update(decision="blocked-unreadable-payload", rule="unreadable-payload", phase="pre_tool")
     # Always recorded, whatever the action log setting says: doctor's row and the deny message both point here.
     _record_blocked(host)

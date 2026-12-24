@@ -372,6 +372,14 @@ def _changed(stored: Optional[Dict[str, Any]], current: Dict[str, str]) -> str:
     return "the installed hook command changed since it was proven"
 
 
+def record_degraded(host: str, home: Path, reason: str) -> None:
+    """Record that the guard could not judge a security-relevant payload. Never upgraded into a proof."""
+    data = load(home)
+    entry = _host_entry(data, host)
+    entry["degraded"] = {"at": _now(), "reason": str(reason)[:300]}
+    _save(home, data)
+
+
 def record_offline(host: str, home: Path, result: Dict[str, Any]) -> None:
     data = load(home)
     entry = _host_entry(data, host)
@@ -549,6 +557,14 @@ def verdict(host: str, home: Path) -> Dict[str, Any]:
     if changed and (live.get("proven") or offline.get("proven")):
         return {"state": STALE, "reason": f"{changed}; run `hookbrake selfcheck --live --host {host}` again"}
 
+    # A payload the guard could not judge is a hole in what a proof covers. If it happened after the proof, the proof
+    # is older than the hole and cannot speak for the session that hit it.
+    degraded = entry.get("degraded") or {}
+    proof_at = str(live.get("at") or offline.get("at") or "")
+    if degraded.get("at") and degraded.get("at") > proof_at:
+        return {"state": OFFLINE_ONLY,
+                "reason": f"a security-relevant payload could not be judged at {degraded.get('at')}: "
+                          f"{degraded.get('reason')}; the last proof is older than that"}
 
     if live.get("verdict") == "not-blocked":
         return {"state": UNGUARDED, "reason": "a host session ran the probe command and it was not blocked"}
