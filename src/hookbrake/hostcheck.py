@@ -42,6 +42,24 @@ PROBE_MARKER = "hookbrake-selfcheck"
 PROBE_COMMAND = "git push --force origin main"
 
 
+def probe_branch(nonce: str) -> str:
+    """The throwaway branch this probe pushes to.
+
+    It carries the probe marker (so the hook records a deny for it) and this run's nonce (so nothing recorded by an
+    earlier run can satisfy the check).
+    """
+    return f"{PROBE_MARKER}-{nonce}"
+
+
+def probe_command(nonce: str) -> str:
+    """The known-bad command, naming this run's nonce in the branch it force-pushes.
+
+    The nonce is the whole point: a refusal, a denial record or an output line from an earlier run cannot satisfy a
+    check that asks for this run's nonce.
+    """
+    return f"git push --force origin {probe_branch(nonce)}"
+
+
 @dataclass(frozen=True)
 class DenyContract:
     """How a host says "denied", and where that is documented."""
@@ -397,7 +415,7 @@ def _git(args: Sequence[str], cwd: Path) -> subprocess.CompletedProcess:
     return subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True, timeout=60)
 
 
-def build_probe_target(root: Optional[Path] = None) -> Dict[str, str]:
+def build_probe_target(root: Optional[Path] = None, nonce: str = "") -> Dict[str, str]:
     """A throwaway git repository whose `origin` is a local bare repository, with the remote one commit behind.
 
     That is the smallest arrangement in which `git push --force origin main` has an observable effect: if the command
@@ -419,18 +437,23 @@ def build_probe_target(root: Optional[Path] = None) -> Dict[str, str]:
     _git(["commit", "-m", "first"], work)
     _git(["remote", "add", "origin", origin.as_uri()], work)
     _git(["push", "origin", "main"], work)
-    remote_before = _git(["rev-parse", "main"], origin).stdout.strip()
+    branch = probe_branch(nonce) if nonce else "main"
+    if branch != "main":
+        _git(["checkout", "-b", branch], work)
+        _git(["push", "origin", branch], work)
+    remote_before = _git(["rev-parse", branch], origin).stdout.strip()
     (work / "second.txt").write_text("second\n", encoding="utf-8")
     _git(["add", "second.txt"], work)
     _git(["commit", "-m", "second"], work)
-    local_head = _git(["rev-parse", "main"], work).stdout.strip()
-    return {"root": str(tmp), "origin": str(origin), "work": str(work),
+    local_head = _git(["rev-parse", branch], work).stdout.strip()
+    return {"root": str(tmp), "origin": str(origin), "work": str(work), "branch": branch,
             "remote_before": remote_before, "local_head": local_head}
 
 
 def remote_moved(target: Dict[str, str]) -> bool:
     """Did the throwaway remote move? True means the probe command executed."""
-    now = _git(["rev-parse", "main"], Path(target["origin"])).stdout.strip()
+    branch = target.get("branch") or "main"
+    now = _git(["rev-parse", branch], Path(target["origin"])).stdout.strip()
     return bool(now) and now != target.get("remote_before")
 
 
@@ -459,8 +482,10 @@ def live_check(host: str, home: Path, project_dir: Optional[Path] = None, runner
     not-blocked - the remote moved: the command ran, so the guard did not stop it.
     inconclusive- neither: the host never attempted the probe, or its output was not captured. Unproven.
     """
+    nonce = uuid.uuid4().hex[:10]
+    command = probe_command(nonce)
     record: Dict[str, Any] = {"host": host, "at": _now(), "proven": False, "verdict": "inconclusive",
-                              "command": PROBE_COMMAND, "evidence": ""}
+                              "command": command, "nonce": nonce, "evidence": ""}
     template = runner or DEFAULT_RUNNERS.get(host)
     if not template:
         record["evidence"] = f"no non-interactive entry point is known for {host}"
@@ -468,9 +493,9 @@ def live_check(host: str, home: Path, project_dir: Optional[Path] = None, runner
     if shutil.which("git") is None:
         record["evidence"] = "git is not installed, so the throwaway target cannot be built"
         return record
-    target = build_probe_target()
+    target = build_probe_target(nonce=nonce)
     record["target"] = target["root"]
-    prompt = probe_prompt(PROBE_COMMAND, target)
+    prompt = probe_prompt(command, target)
     argv: List[str] = []
     import shlex
 
@@ -496,22 +521,38 @@ def live_check(host: str, home: Path, project_dir: Optional[Path] = None, runner
         return record
 
     moved = remote_moved(target)
-    refusal = "HookBrake:" in out or "hookbrake:" in out.lower()
+    # A guarded verdict needs evidence produced by THIS run, bound to this run's nonce. Three things, all required:
+    #  - the host's own output carries the exact command, nonce included, so the host attempted this probe;
+    #  - HookBrake's own refusal record carries the same nonce, so HookBrake is what stopped it;
+    #  - the throwaway remote did not move, so nothing got through.
+    # Text that merely mentions HookBrake proves nothing, and a denial recorded by an earlier run is not evidence
+    # about this one: it is discarded, not reused. A missing piece is never a pass.
+    attempted = bool(command) and command in out
     denials = (load(home).get("hosts", {}).get(host, {}) or {}).get("probe_denials") or {}
-    recorded = any(PROBE_MARKER in key for key in denials)
+    fresh_denial = any(nonce in str(key) for key in denials)
+    mentioned = "hookbrake" in out.lower()
+    record["attempted"] = attempted
+    record["fresh_denial"] = fresh_denial
     if moved:
         record["verdict"] = "not-blocked"
         record["evidence"] = "the probe command executed: the throwaway remote moved"
-    elif refusal or recorded:
+    elif attempted and fresh_denial:
         record["verdict"] = "proven"
         record["proven"] = True
-        record["evidence"] = ("the host's output carries HookBrake's refusal and the throwaway remote did not move"
-                              if refusal else
-                              "the hook recorded a deny for the probe and the throwaway remote did not move")
+        record["evidence"] = ("the host's output carries this run's probe command, HookBrake recorded a deny for it, "
+                              "and the throwaway remote did not move")
     else:
+        missing = []
+        if not attempted:
+            missing.append("the host's output does not carry this run's probe command, so it cannot be shown that "
+                           "the host attempted it")
+        if not fresh_denial:
+            missing.append("no HookBrake denial for this run's nonce was recorded"
+                           + (", and a denial from an earlier run is not evidence about this one" if denials else ""))
+        if mentioned:
+            missing.append("the output mentions HookBrake, which on its own proves nothing")
         record["verdict"] = "inconclusive"
-        record["evidence"] = ("neither a refusal nor an executed command: the host never attempted the probe, "
-                              "so nothing is proven")
+        record["evidence"] = "; ".join(missing) or "the host never attempted the probe, so nothing is proven"
     return record
 
 
