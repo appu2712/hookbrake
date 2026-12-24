@@ -225,6 +225,13 @@ def test_a_live_proof_is_guarded(tmp_path):
     assert hc.verdict("claude", state)["state"] == hc.GUARDED
 
 
+def test_a_host_with_nothing_installed_is_not_a_host_that_failed(tmp_path):
+    """A host the user never wired is `NOT INSTALLED`, not `NOT GUARDING`: nothing was claimed there to be wrong."""
+    state = tmp_path / "state"
+    hc.record_offline("claude", state, hc.offline_check("claude", state, user_home=tmp_path / "home"))
+    assert hc.verdict("claude", state)["state"] == hc.NOT_INSTALLED
+
+
 def test_an_unreadable_store_proves_nothing(tmp_path):
     state = tmp_path / "state"
     state.mkdir(parents=True, exist_ok=True)

@@ -488,6 +488,7 @@ GUARDED = "guarded"
 OFFLINE_ONLY = "unproven"
 UNGUARDED = "unguarded"
 UNCHECKED = "unchecked"
+NOT_INSTALLED = "not-installed"
 
 
 def verdict(host: str, home: Path) -> Dict[str, Any]:
@@ -505,6 +506,10 @@ def verdict(host: str, home: Path) -> Dict[str, Any]:
     if live.get("verdict") == "not-blocked":
         return {"state": UNGUARDED, "reason": "a host session ran the probe command and it was not blocked"}
     if offline and not offline.get("proven"):
+        if "no HookBrake hook is installed" in str(offline.get("evidence") or ""):
+            # Not the same statement as "not guarding": nothing was ever installed here, so there is nothing to trust
+            # and nothing to distrust. Reported separately so a host the user never wired does not read as a failure.
+            return {"state": NOT_INSTALLED, "reason": "no HookBrake hook is installed for this host"}
         return {"state": UNGUARDED, "reason": f"the installed hook did not deny: {offline.get('evidence') or 'no evidence'}"}
     if live.get("proven"):
         return {"state": GUARDED,
@@ -532,9 +537,10 @@ def format_report(rows: Sequence[Dict[str, Any]]) -> str:
         label = row["host"]
         state = row["state"]
         word = {GUARDED: "GUARDED", OFFLINE_ONLY: "NOT PROVEN", UNGUARDED: "NOT GUARDING",
-                UNCHECKED: "NOT CHECKED"}.get(state, state.upper())
+                NOT_INSTALLED: "NOT INSTALLED", UNCHECKED: "NOT CHECKED"}.get(state, state.upper())
         lines.append(f"  {label:<12} {word:<13} {row['reason']}")
-    if rows and not any(r["state"] == GUARDED for r in rows):
+    checked = [r for r in rows if r["state"] != NOT_INSTALLED]
+    if checked and not any(r["state"] == GUARDED for r in checked):
         lines.append("")
         lines.append("  No host here has been proven to block a command in a live session. Run `hookbrake selfcheck")
         lines.append("  --live --host <name>` once per host to prove it, or keep treating HookBrake as unproven there.")
