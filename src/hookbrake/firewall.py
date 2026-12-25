@@ -578,6 +578,9 @@ _GIT_RECORD_PATTERN = re.compile(_GIT_PREFIX + r"(?:commit|tag)\b")
 # 32,768 chars are checked normally; beyond that, deny with an explicit reason instead of silently skipping.
 # (v3c F2a: was 5,000 - real agent commands of 5.2-5.4k were force-retried by the blanket deny.)
 MAX_CHECKED_COMMAND_CHARS = 32768
+# The documented ceiling for max_checked_command_chars. Past it a command is not read at all: that is a bound on
+# the work the hook will do, not a policy rule, so no switch turns it off.
+MAX_CHECKED_COMMAND_CEILING = 131072
 
 _NODE_MODULES_NPMRC = re.compile(r"(?:[^\s;|&<>]*/)?node_modules/(?:(?!\.\.(?:/|\s|$))[^\s/;|&<>]+/)*\.npmrc(?![\w.-])")
 _NPMRC_TOKEN_SPLIT = re.compile(r"([\s;|&<>]+)")
@@ -891,6 +894,42 @@ def _read_payload(payload: str, dialect: str):
     return None, dialect
 
 
+# Which switch a rule answers to. The deny messages tell the user "set block_destructive_commands = false to
+# allow", and until now nothing read the switch: the parser gate enforced every rule whatever the config said.
+# Only rules whose consequence is the one the switch names are listed; anything unlisted stays enforced.
+_DESTRUCTIVE_RULES = frozenset({
+    "delete-system-root", "delete-glob-system", "delete-cwd-glob", "delete-protected", "delete-through-link",
+    "delete-traversal", "delete-unresolved", "home-child-delete", "find-delete-unbounded", "xargs-delete",
+    "symlink-laundered-delete", "interpreter-delete", "repo-destroy", "repo-publish", "repo-bundle-upload",
+    "mirror-delete", "history-clear", "history-rewrite", "tag-delete", "force-push-primary",
+    "force-with-lease-protected", "git-discard", "git-discard-path", "git-clean-destructive", "raw-disk-write",
+    "disk-write", "fork-bomb", "setuid", "setuid-binary", "recursive-permission-wipe", "recursive-chown-home",
+    "move-system-root", "write-system-path", "write-protected", "container-mount-delete", "cloud-destroy",
+    "sql-destroy", "log-tampering", "uid-zero", "credential-hunt", "env-dump",
+})
+_EXFILTRATION_RULES = frozenset({
+    "secret-read", "secret-exfil", "secret-delete", "secret-staging", "secret-in-commit", "ci-secret-read",
+    "archive-secrets", "tree-exfil", "protected-read-through-link", "package-redirect", "package-redirect-write",
+})
+
+
+# A Windows drive path, not the "s:/" inside "https://": the letter must not itself be part of a word.
+_DRIVE_PATH = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:[\\/]")
+
+
+def _suppressed_by_config(rule: str, config: HookBrakeConfig) -> bool:
+    """Is this rule's whole subject switched off in the config?
+
+    The switches are the user's: `block_destructive_commands = false` means the destructive rules decide
+    nothing, and `block_exfiltration = false` the same for the rules about secrets leaving.
+    """
+    if rule in _DESTRUCTIVE_RULES and not getattr(config, "block_destructive_commands", True):
+        return True
+    if rule in _EXFILTRATION_RULES and not getattr(config, "block_exfiltration", True):
+        return True
+    return False
+
+
 def _parse_gate(event: HookEvent, config: HookBrakeConfig):
     """Read the command and decide. The only rule layer there is.
 
@@ -899,7 +938,14 @@ def _parse_gate(event: HookEvent, config: HookBrakeConfig):
     """
     raw = str(event.tool_input.get("command") or event.tool_input.get("CommandLine") or "")
     limit = getattr(config, "max_checked_command_chars", MAX_CHECKED_COMMAND_CHARS)
-    if len(raw) > limit:
+    if len(raw) > MAX_CHECKED_COMMAND_CEILING:
+        return FirewallResult(
+            False, "deny",
+            f"[hookbrake:command-too-long] Command is {len(raw)} characters; HookBrake reads commands up to "
+            f"{MAX_CHECKED_COMMAND_CEILING}. Split it or write large files with the editor tool.",
+            "command-too-long",
+        )
+    if len(raw) > limit and getattr(config, "block_destructive_commands", True):
         return FirewallResult(
             False,
             "deny",
@@ -930,7 +976,7 @@ def _parse_gate(event: HookEvent, config: HookBrakeConfig):
     # strictest verdict wins.
     dialects = [primary] + [d for d in ("cmd", "powershell", "posix") if d != primary and d in hints] \
         if len(hints) > 1 or (primary != "posix" and "posix" not in hints) else [primary]
-    if "cmd" not in dialects and re.search(r"[A-Za-z]:[\\/]", raw):
+    if "cmd" not in dialects and _DRIVE_PATH.search(raw):
         # A drive path is written by a cmd or PowerShell session. Read as POSIX the backslashes are escapes, so
         # a redirect into C:/Windows/System32/drivers/etc/hosts became one relative name and matched no write
         # rule at all. The cmd reading is judged too, and the strictest verdict wins.
@@ -986,6 +1032,9 @@ def _parse_gate(event: HookEvent, config: HookBrakeConfig):
             continue
         if finding is None or _VERDICT_RANK.get(candidate.verdict, 0) > _VERDICT_RANK.get(finding.verdict, 0):
             finding = candidate
+    if finding is not None and _suppressed_by_config(finding.rule, config):
+        # The user switched this class of rule off; the command is judged by everything else.
+        finding = None
     if payload_finding is not None and (finding is None
                                         or _VERDICT_RANK.get(payload_finding.verdict, 0)
                                         > _VERDICT_RANK.get(finding.verdict, 0)):
