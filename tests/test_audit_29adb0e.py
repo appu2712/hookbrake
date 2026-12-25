@@ -87,8 +87,20 @@ class Sec02RedirectedOutputIsRedactedBeforeItIsStored(unittest.TestCase):
             cmdfile = Path(d) / "cmd.sh"
             # The command prints nothing and writes the log itself: that is the shape the wrapper's redirect
             # digest handles (small output, big redirected file), and the path the audit exercised.
-            cmdfile.write_text("printf '%s' " + shlex.quote(body) + " > " + shlex.quote(str(log)) + "\n",
-                               encoding="utf-8")
+            # The command has to run on the shell this platform actually has. `printf` is a POSIX builtin, so a
+            # cmd.exe or PowerShell host never wrote the log and the test then failed for the wrong reason ("the
+            # redirect digest did not run"). A Python writer script is portable and keeps the same shape: the
+            # command prints nothing and writes a large redirected file itself.
+            body_file = Path(d) / "body.txt"
+            body_file.write_text(body, encoding="utf-8")
+            writer = Path(d) / "write_log.py"
+            writer.write_text(
+                "import sys\n"
+                "sys.stdout.write(open(sys.argv[1], encoding='utf-8').read())\n",
+                encoding="utf-8")
+            # A real shell redirect, so the wrapper sees the same shape as `... > build.log`; `>` exists in cmd.exe
+            # and in a POSIX shell, `printf` does not.
+            cmdfile.write_text(f'"{sys.executable}" "{writer}" "{body_file}" > "{log}"\n', encoding="utf-8")
             env = dict(os.environ, PYTHONPATH=src, HOOKBRAKE_HOME=str(home),
                        **{"HOOKBRAKE_DIGEST_MIN_CHARS": "0", "HOOKBRAKE_WRAP_MODE": "stream"})
             p = subprocess.run(
