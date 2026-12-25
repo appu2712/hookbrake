@@ -13,7 +13,7 @@ from typing import Any, Callable, Optional, TypeVar
 
 T = TypeVar("T")
 
-FEATURES = ("caps", "package", "mcp-cost", "latency", "style", "agent-tools", "injection", "mcp-vet", "log", "firewall-ext", "reasoning", "project-report", "secret-scan", "budget", "ratelimit", "shapes")
+FEATURES = ("caps", "package", "mcp-cost", "latency", "style", "agent-tools", "injection", "mcp-vet", "log", "firewall-ext", "reasoning", "project-report", "secret-scan", "budget", "ratelimit", "shapes", "shim")
 
 
 def feature_disabled(name: str) -> bool:

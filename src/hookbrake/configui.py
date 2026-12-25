@@ -43,6 +43,9 @@ FEATURE_INFO: List[Tuple[str, str, Optional[str]]] = [
     ("budget", "Warn at 80% and block at 100% of a project's token budget", "project_budget_enabled"),
     ("ratelimit", "Warn when a tool output says the API is rate limiting, or one call repeats fast", "rate_limit_warning"),
     ("shapes", "Shrink large JSON, diffs and aligned tables, with a line saying what was elided", "compact_shapes"),
+    ("shim", "Involuntary mode: run a host through `hookbrake shim run` so the shells it spawns resolve through the "
+             "guard. Covers a shell spawned by name; not an absolute path, a shebang, a container or a host that "
+             "rebuilds PATH", "shim_enabled"),
     ("protected-paths", "Folders the agent may never delete or overwrite (set: hookbrake config set protected_paths /data,/backups)", None),
 ]
 

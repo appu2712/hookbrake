@@ -13,6 +13,19 @@ _TOOLS = {
 }
 
 
+
+def _shim_row(state_home: Path, config: HookBrakeConfig) -> Dict[str, str]:
+    """Involuntary mode, as its own row: a different claim about a different mechanism, never merged with the hook's."""
+    from . import shimcheck
+
+    if not getattr(config, "shim_enabled", False):
+        return {"check": "involuntary mode", "status": "off",
+                "detail": "off by default; `hookbrake features enable shim`, then `hookbrake shim run -- <host>`"}
+    row = shimcheck.verdict(state_home)
+    return {"check": "involuntary mode", "status": shimcheck.WORDS.get(row["state"], row["state"]),
+            "detail": row["reason"]}
+
+
 def run_doctor(home: Path, config: HookBrakeConfig) -> List[Dict[str, str]]:
     """Report what HookBrake can and cannot verify.
 
@@ -42,6 +55,7 @@ def run_doctor(home: Path, config: HookBrakeConfig) -> List[Dict[str, str]]:
             except UnicodeDecodeError:
                 status, note = "unknown", "unreadable: not valid UTF-8"
         rows.append({"check": f"{name} hook", "status": status, "detail": f"{path}: {note}"})
+    rows.append(_shim_row(state_home, config))
     rows.append({"check": "codex cli hook", "status": "project-level", "detail": "written per project by `hookbrake install --codex` (.codex/hooks.json); run it in the project you want guarded"})
     rows.append({"check": "antigravity hook", "status": "project-level", "detail": "written per project by `hookbrake install --antigravity` (.agents/hooks.json); run it in the project you want guarded"})
     # The guard proof. A settings file that mentions hookbrake says nothing about whether the hook runs or whether the
