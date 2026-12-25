@@ -354,11 +354,15 @@ of the four tests fail before the fix.
 
 ## What this pass did not do
 
-- The full suite has not been run to completion at the final head on the machine this work was done on
-  (one CPU; `tests/` takes hours there). It is being run in chunks; the counts and the commit each chunk
-  ran at belong in this section when they exist, and until then no claim is made about a full green run.
-- The attack corpus was run in chunks at `5ce4727`: AUD 1347/1347, and L2+L3 710 cases with two expected
-  xfails (known misses) and the three tightened cases passing.
+- The full suite was run in file-group chunks on the machine this work was done on (one CPU), not as one
+  invocation. At `f9fbdb2`, `tests/` excluding `tests/attack_corpus.py` gives 2,992 passed, 10 skipped and
+  5,319 subtests passed across 280 files, in eight groups; the one failure seen in the first pass
+  (`test_new_features.py::test_windows_paths_still_work`) was the SEC-04 correction landing, and that file
+  is green at the final head (123 passed). No claim is made that this equals one `pytest tests/` run: it
+  is the same files, run in groups.
+- The attack corpus was run in five chunks at `f9fbdb2`: AUD 1347/1347, L2+L3 708 passed with 2 expected
+  xfails (known misses), and the remaining 102 cases 102 passed with 1 skipped. That is 2,157 cases, all
+  green.
 - No host enforcement was exercised, on any host. No release was cut. Nothing was pushed from this
   machine: the branch is delivered as a git bundle for an agent that holds the credential.
 
