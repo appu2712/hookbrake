@@ -51,6 +51,12 @@ jobs:
         run: |
           python -m pytest -q
 
+      - name: Security benchmark (the repository's own 8 adversarial cases)
+        # SEC-04: the benchmark failed 6 of 8 while the README said 8 of 8. It runs in CI now, so the claim
+        # cannot drift from the code again.
+        run: |
+          python benchmarks/run_benchmarks.py
+
       - name: CLI smoke check
         run: |
           hookbrake --version
@@ -78,6 +84,12 @@ jobs:
       - name: Run unit test suite
         run: |
           python -m pytest -q
+
+      - name: Security benchmark (the repository's own 8 adversarial cases)
+        # SEC-04: the benchmark failed 6 of 8 while the README said 8 of 8. It runs in CI now, so the claim
+        # cannot drift from the code again.
+        run: |
+          python benchmarks/run_benchmarks.py
 
       - name: CLI smoke check
         run: |
