@@ -452,7 +452,7 @@ A synthetic pytest log (148 passed, 2 failed; 8,023 chars) was shortened to **1,
 
 ## Status, evidence and methodology
 
-What is established and what is not, in 0.5.10. The probe session below was run on 0.5.3 (2026-11-28) and has not been re-run since; where a limit has been closed since then, [docs/audit/trust-readiness-register.md](https://github.com/appu2712/hookbrake/blob/main/docs/audit/trust-readiness-register.md) says which finding closed it and at which commit:
+What is established and what is not, in 0.5.11. The probe session below was run on 0.5.3 (2026-11-28) and has not been re-run since; where a limit has been closed since then, [docs/audit/trust-readiness-register.md](https://github.com/appu2712/hookbrake/blob/main/docs/audit/trust-readiness-register.md) says which finding closed it and at which commit:
 
 * **Retry control, secret redaction and the command firewall** are covered by unit tests and small offline fixtures. Under the default setting, retry control blocks a 3rd identical call when the 2 earlier runs failed or had an unknown result and the working tree did not change. None of this is measured on real agent sessions.
 * **The retrieve store is local and unpruned.** Saved originals live in `~/.hookbrake/artifacts/` (mode 0600, named after the content hash) and nothing deletes them, so the directory grows with use; delete old files when you need the space, and any handle pointing at a deleted file stops working (`hookbrake retrieve` says so and exits 1). Handles resolve only inside that directory and never through a symbolic link. The saved text is what HookBrake received after redaction, not the original bytes of the tool's output.
