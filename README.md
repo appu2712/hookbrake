@@ -165,7 +165,8 @@ pip install hookbrake
 hookbrake audit
 ```
 
-Illustrative output (an excerpt; numbers are an example, not a measurement):
+Illustrative output (an excerpt; the numbers are an example, not a measurement, and they are computed by
+`hookbrake audit` from the transcripts it scans, not read from HookBrake's own counters):
 
 ```text
 === HookBrake Session Waste Audit ===
