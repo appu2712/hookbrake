@@ -255,7 +255,10 @@ class WindowsLauncherTests(unittest.TestCase):
 
         from hookbrake import installer
 
-        self.assertEqual(installer._launcher_name(), installer.PLUGIN_LAUNCHER)
+        import os as _os
+
+        self.assertEqual(installer._launcher_name(),
+                         installer.WINDOWS_LAUNCHER if _os.name == "nt" else installer.PLUGIN_LAUNCHER)
         with mock.patch.object(installer.os, "name", "nt"):
             self.assertEqual(installer._launcher_name(), installer.WINDOWS_LAUNCHER)
             command, args = installer._hook_tokens("antigravity")
@@ -272,3 +275,19 @@ class WindowsLauncherTests(unittest.TestCase):
         self.assertIn("%~dp0" + installer.PLUGIN_LAUNCHER, text)
         self.assertIn("%*", text)
         self.assertTrue(text.startswith("@echo off"))
+
+
+class RedirectEncodingTests(unittest.TestCase):
+    """SEC-02 on Windows: PowerShell writes a `>` redirect as UTF-16, so a UTF-8 read never saw the token."""
+
+    def test_a_utf16_redirect_is_decoded_and_its_token_is_redacted(self):
+        from hookbrake.wrapper import _decode_redirected
+        from hookbrake.redactor import redact_secrets
+
+        token = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+        body = ("line of a redirected build log\n" * 50) + "GITHUB_TOKEN=" + token + "\n"
+        for encoding in ("utf-16", "utf-16-le", "utf-8-sig", "utf-8"):
+            with self.subTest(encoding=encoding):
+                decoded = _decode_redirected(body.encode(encoding))
+                self.assertIn(token, decoded, "the text was not decoded, so nothing could be redacted")
+                self.assertNotIn(token, redact_secrets(decoded).text)

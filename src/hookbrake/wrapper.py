@@ -97,6 +97,24 @@ _REDIRECT_DIGEST_MIN_CHARS = 0  # v3c-r: no size floor (PREDICTION-V3C F3 digest
 _REDIRECT_RX = _re.compile(r"(?:^|\s)(?:\d+>|&>|>)\s*(?:\"([^\"]+)\"|'([^']+)'|([^\s;|&<>\"']+))")
 
 
+def _decode_redirected(data: bytes) -> str:
+    """Decode a redirected file the way the platform wrote it.
+
+    PowerShell writes a `>` redirect as UTF-16 with a byte-order mark. Reading that as UTF-8 produced replacement
+    characters, so a token in a PowerShell-written log never matched a redaction pattern and was stored in the
+    artifact unredacted - the SEC-02 hole, still open on Windows. A BOM decides the encoding; UTF-16 without a BOM
+    is recognised by its interleaved NUL bytes, which no UTF-8 build log has.
+    """
+    if data.startswith(b"\xff\xfe") or data.startswith(b"\xfe\xff"):
+        return data.decode("utf-16", errors="replace")
+    if data.startswith(b"\xef\xbb\xbf"):
+        return data.decode("utf-8-sig", errors="replace")
+    head = data[:4096]
+    if head and head.count(b"\x00") > len(head) // 4:
+        return data.decode("utf-16-le", errors="replace")
+    return data.decode("utf-8", errors="replace")
+
+
 def _redirect_target(cmd_str: str) -> Optional[str]:
     """The file a command redirects output to (`>`, `2>`, `&>`; quoted or bare), else None."""
     m = None
@@ -445,8 +463,8 @@ def _run_stream(
             except OSError:
                 _rok = False
             if _rok:
-                with open(_rp, encoding="utf-8", errors="replace") as _fh:
-                    _rc = _fh.read()
+                with open(_rp, "rb") as _fh:
+                    _rc = _decode_redirected(_fh.read())
                 if _rc:
                     # SEC-02: a redirected file is tool output too. Its raw text was compacted and written to
                     # artifacts before anything redacted it, so a token in a redirected log landed on disk and in
