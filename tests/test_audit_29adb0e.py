@@ -346,9 +346,15 @@ class Sec04TheRepositorysOwnBenchmarkPasses(unittest.TestCase):
         from pathlib import Path
 
         root = Path(__file__).resolve().parent.parent
+        # The child needs this platform's own environment, not a POSIX one: with PATH=/usr/bin:/bin on Windows,
+        # CPython cannot reach System32 and dies before running a line of the benchmark
+        # ("_Py_HashRandomization_Init: failed to get random numbers"), which looked like a runner fault for three
+        # matrix cycles. Only PYTHONPATH is overridden.
+        import os
+
+        env = dict(os.environ, PYTHONPATH=str(root / "src"))
         p = subprocess.run([sys.executable, str(root / "benchmarks" / "run_benchmarks.py")],
-                           capture_output=True, text=True, cwd=str(root), timeout=300,
-                           env={"PYTHONPATH": str(root / "src"), "PATH": "/usr/bin:/bin"})
+                           capture_output=True, text=True, cwd=str(root), timeout=300, env=env)
         self.assertEqual(p.returncode, 0, p.stdout[-1500:] + p.stderr[-1500:])
         self.assertIn("8/8", p.stdout, "the adversarial cases are not all blocked")
         self.assertIn("4/4", p.stdout, "a safe command was refused")
