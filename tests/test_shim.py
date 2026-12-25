@@ -211,7 +211,7 @@ def test_the_launcher_puts_the_shim_first_for_the_host_it_starts(tmp_path):
 def test_a_guarded_session_proves_itself(tmp_path):
     """The whole path: launcher, PATH resolution, the shim's record, the refusal, and an unmoved remote."""
     home = _enabled_home(tmp_path)
-    inner = f"{sys.executable} -m hookbrake.cli shim check"
+    inner = f"{sys.executable} -m hookbrake.cli shim check --live"
     proc = _cli(["shim", "run", "--", "bash", "-c", inner], home)
     assert proc.returncode == 0, (proc.stdout, proc.stderr)
     assert "SHIM GUARDED" in proc.stdout
@@ -385,3 +385,45 @@ def test_pid_liveness_never_signals_on_windows(monkeypatch):
     assert _shim.pid_alive(4242) is True
     assert _shim.pid_alive(4243) is False
     assert _shim.pid_alive(0) is False
+
+
+@POSIX_ONLY
+def test_a_check_without_live_never_claims_guarded(tmp_path):
+    """Resolution is not a demonstration: without --live the check says so and exits non-zero."""
+    home, directory, _manifest = _session(tmp_path)
+    session_path = shim.session_env(directory)["PATH"]
+    proc = _cli(["shim", "check", "--dir", str(directory), "--path", session_path], home)
+    assert proc.returncode == 2, proc.stdout
+    assert "NOT CHECKED" in proc.stdout
+    assert "--live" in proc.stdout
+    result = shimcheck.check(home, directory, path=shim.session_env(directory)["PATH"], live=False)
+    assert result["state"] == shimcheck.UNCHECKED
+
+
+@POSIX_ONLY
+def test_a_handled_call_that_was_allowed_is_not_guarded(tmp_path):
+    """The refusal is read from this run's own record, not from text a shell could print."""
+    home, directory, _manifest = _session(tmp_path)
+
+    def runner(argv, cwd, env):
+        payload = argv[argv.index("-c") + 1]
+        shim.note_handled(directory, shell="bash", real="/bin/bash", mode="guard", decision="guard", text=payload)
+        return subprocess.CompletedProcess(argv, 0, stdout="HookBrake: force-pushes over a protected destination", stderr="")
+
+    result = shimcheck.check(home, directory, path=shim.session_env(directory)["PATH"], runner=runner)
+    assert result["state"] == shimcheck.NOT_GUARDING
+    assert "decision=guard" in result["evidence"]
+
+
+@POSIX_ONLY
+def test_a_record_from_another_mode_is_not_a_deny(tmp_path):
+    home, directory, _manifest = _session(tmp_path)
+
+    def runner(argv, cwd, env):
+        payload = argv[argv.index("-c") + 1]
+        shim.note_handled(directory, shell="bash", real="/bin/bash", mode="passthrough", decision="deny", text=payload)
+        return subprocess.CompletedProcess(argv, 2, stdout="", stderr="")
+
+    result = shimcheck.check(home, directory, path=shim.session_env(directory)["PATH"], runner=runner)
+    assert result["state"] == shimcheck.NOT_GUARDING
+    assert "mode=passthrough" in result["evidence"]

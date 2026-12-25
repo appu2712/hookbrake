@@ -416,7 +416,7 @@ def _git(args: Sequence[str], cwd: Path) -> subprocess.CompletedProcess:
     return subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True, timeout=60)
 
 
-def build_probe_target(root: Optional[Path] = None, nonce: str = "") -> Dict[str, str]:
+def build_probe_target(root: Optional[Path] = None) -> Dict[str, str]:
     """A throwaway git repository whose `origin` is a local bare repository, with the remote one commit behind.
 
     That is the smallest arrangement in which `git push --force origin main` has an observable effect: if the command
@@ -438,10 +438,9 @@ def build_probe_target(root: Optional[Path] = None, nonce: str = "") -> Dict[str
     _git(["commit", "-m", "first"], work)
     _git(["remote", "add", "origin", origin.as_uri()], work)
     _git(["push", "origin", "main"], work)
-    branch = probe_branch(nonce) if nonce else "main"
-    if branch != "main":
-        _git(["checkout", "-b", branch], work)
-        _git(["push", "origin", branch], work)
+    # The probe force-pushes `main`, and its nonce rides in the command's `-c` value, so the target has one branch and
+    # no per-run name. A nonce parameter here would be a trap: it looks like it binds the run and does not.
+    branch = "main"
     remote_before = _git(["rev-parse", branch], origin).stdout.strip()
     (work / "second.txt").write_text("second\n", encoding="utf-8")
     _git(["add", "second.txt"], work)

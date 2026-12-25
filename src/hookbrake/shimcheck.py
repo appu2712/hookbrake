@@ -151,8 +151,16 @@ def _handled(directory: Path, command: str, since: float) -> Optional[Dict[str, 
 
 def check(home: Path, directory: Optional[Path] = None, path: Optional[str] = None, timeout: float = 120.0,
           runner: Optional[Callable[[Sequence[str], str, Dict[str, str]], subprocess.CompletedProcess]] = None,
-          started: Optional[float] = None) -> Dict[str, Any]:
-    """Run the four pieces and return the record. Never raises for an ordinary failure; it reports it."""
+          started: Optional[float] = None, live: Optional[bool] = None) -> Dict[str, Any]:
+    """Check the shim. Never raises for an ordinary failure; it reports it.
+
+    `live` decides what a verdict is allowed to be built from:
+
+    - True: spawn a real shell through the shim and prove the refusal happened in this run, from this run's evidence.
+    - False: report what can be seen without running anything - whether the shim resolves first - and say plainly that
+      nothing was demonstrated. `hookbrake shim check` without `--live` is this.
+    - None (the library default, used by the tests): the full live proof, as before.
+    """
     directory = Path(directory) if directory else (Path(os.environ[shim.SESSION_ENV])
                                                    if os.environ.get(shim.SESSION_ENV) else None)
     record: Dict[str, Any] = {"at": _now(), "state": UNCHECKED, "evidence": "", "pieces": {}}
@@ -180,6 +188,13 @@ def check(home: Path, directory: Optional[Path] = None, path: Optional[str] = No
         record["evidence"] = ("the shim is not first on PATH for: "
                              + ", ".join(f"{n} -> {h or 'not found'}" for n, h in sorted(outside.items())))
         return record
+    if live is False:
+        # Resolution is all this can see, and resolution is not a demonstration: a shim can be first on PATH and still
+        # not be what a host's shell runs, and nothing here shows a refusal or the absence of an effect.
+        record["state"] = UNCHECKED
+        record["evidence"] = ("the shim is first on PATH for " + ", ".join(shells) + ", but nothing was demonstrated: "
+                             "run `hookbrake shim check --live` to spawn a real shell through it and prove a refusal")
+        return record
 
     nonce = uuid.uuid4().hex[:10]
     command = hostcheck.probe_command(nonce)
@@ -188,6 +203,8 @@ def check(home: Path, directory: Optional[Path] = None, path: Optional[str] = No
     if shutil.which("git") is None:
         record["evidence"] = "git is not installed, so the throwaway target cannot be built"
         return record
+    # The probe force-pushes the target's main branch, so an unguarded run really moves it; the nonce is in the
+    # command itself, which is what the handling record is matched against.
     target = hostcheck.build_probe_target()
     record["target"] = target["root"]
     name = "powershell" if (os.name == "nt" and "powershell" in shells) else ("bash" if "bash" in shells else shells[0])
@@ -205,7 +222,11 @@ def check(home: Path, directory: Optional[Path] = None, path: Optional[str] = No
     record["output"] = out[-2000:]
 
     handled = _handled(directory, command, started - 1.0)
-    refused = "[hookbrake:" in out and "force-push-primary" in out
+    # The refusal is read from this run's own handling record, not from the text of the output: a shell can print a
+    # string, and a deny that HookBrake did not record is not a deny HookBrake made.
+    decision = str((handled or {}).get("decision") or "")
+    mode = str((handled or {}).get("mode") or "")
+    refused = decision == "deny" and mode == "guard"
     moved = hostcheck.remote_moved(target)
     record["pieces"]["handling"] = {"ok": handled is not None, "record": handled}
     record["pieces"]["refusal"] = {"ok": bool(refused), "exit_status": code}
@@ -222,8 +243,9 @@ def check(home: Path, directory: Optional[Path] = None, path: Optional[str] = No
         return record
     if not refused:
         record["state"] = NOT_GUARDING
-        record["evidence"] = ("the shim handled the call but no refusal came back "
-                             f"(exit status {code}), so the firewall did not stop it")
+        record["evidence"] = ("the shim handled the call but its own record says decision="
+                             f"{decision or 'none'}, mode={mode or 'none'} (exit status {code}), so the firewall did not "
+                             "stop it in this run")
         return record
     record["state"] = GUARDED
     record["evidence"] = ("the shim is first on PATH, its record carries this run's probe, the firewall refused it, "

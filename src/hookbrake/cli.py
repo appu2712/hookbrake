@@ -2137,7 +2137,7 @@ def _handle_shim(args: argparse.Namespace) -> int:
 
     if sub == "check":
         result = shimcheck.check(home, Path(args.dir) if args.dir else None, path=args.path,
-                                 timeout=args.timeout)
+                                 timeout=args.timeout, live=bool(getattr(args, "live", False)))
         if result.get("directory"):
             shimcheck.record(home, result)
         if args.json:
@@ -2484,6 +2484,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_shim_check.add_argument("--dir", default=None, help="Session directory to check (default: the armed session).")
     p_shim_check.add_argument("--path", default=None, help="PATH to check (default: this process's PATH).")
     p_shim_check.add_argument("--timeout", type=float, default=120.0, help="Seconds to allow the spawned shell.")
+    p_shim_check.add_argument("--live", action="store_true",
+                              help="Spawn a real shell through the shim and prove a refusal in this run. Without it "
+                                   "the check reports only whether the shim resolves first, and never claims guarded.")
     p_shim_check.add_argument("--json", action="store_true")
     p_shim_list = shim_sub.add_parser("list", help="Show armed and leftover shim sessions.")
     p_shim_list.add_argument("--json", action="store_true")
