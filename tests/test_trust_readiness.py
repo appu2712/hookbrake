@@ -214,3 +214,34 @@ class LoopBreakerHonestyTests(unittest.TestCase):
                 store.record_call("s", "Bash", a, g, target_key=t)
         self.assertFalse(d.allowed)
         self.assertIn("could not be read", d.reason)
+
+
+class HomeDirectoryTests(unittest.TestCase):
+    """A guard that cannot find a home directory must still answer: Path.home() raises on a Windows runner."""
+
+    def test_a_missing_home_falls_back_instead_of_raising(self):
+        from unittest import mock
+
+        from hookbrake import config
+
+        env = {k: v for k, v in __import__("os").environ.items()
+               if k not in ("HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "HOOKBRAKE_HOME")}
+        with mock.patch.object(config.Path, "home", side_effect=RuntimeError("Could not determine home directory")), \
+                mock.patch.dict(__import__("os").environ, env, clear=True):
+            home = config._default_home()
+        self.assertIsInstance(home, Path)
+        self.assertTrue(str(home))
+        self.assertNotIn("~", str(home))
+
+    def test_a_set_home_variable_is_used_when_the_platform_cannot_name_one(self):
+        from unittest import mock
+
+        from hookbrake import config
+
+        env = {k: v for k, v in __import__("os").environ.items() if k not in ("HOOKBRAKE_HOME",)}
+        env["HOME"] = "/tmp/hb-home-test"
+        with mock.patch.object(config.Path, "home", side_effect=RuntimeError("no home")), \
+                mock.patch.dict(__import__("os").environ, env, clear=True):
+            home = config._default_home()
+        self.assertIn("hookbrake", str(home))
+        self.assertNotIn("~", str(home))

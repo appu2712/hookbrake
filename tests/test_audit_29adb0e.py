@@ -150,6 +150,7 @@ class Acc01TheHookPathCountsItsSavingOnce(unittest.TestCase):
 
     def test_the_saving_is_recorded_once_on_the_accounting_row(self):
         import sqlite3
+        from contextlib import closing
         import tempfile
         from pathlib import Path
 
@@ -159,7 +160,7 @@ class Acc01TheHookPathCountsItsSavingOnce(unittest.TestCase):
             home = Path(d) / "hb"
             home.mkdir()
             self._run(home, log)
-            with sqlite3.connect(str(home / "state.db")) as conn:
+            with closing(sqlite3.connect(str(home / "state.db"))) as conn:
                 rows = dict(conn.execute(
                     "SELECT event_type, SUM(chars_saved) FROM metrics GROUP BY event_type").fetchall())
             self.assertEqual(rows.get("post_processed", 0), 0,

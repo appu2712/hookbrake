@@ -469,6 +469,25 @@ DEFAULT_RUNNERS: Dict[str, str] = {
 }
 
 
+def _split_runner(template: str) -> List[str]:
+    """Split a runner template into argv, keeping a quoted path a path.
+
+    On Windows shlex is asked not to do posix processing, because a backslash is a path separator there, and it
+    then leaves the quotes on the token: `"C:\\Python\\python.exe"` becomes a token that includes the quote
+    characters, so `shutil.which` cannot find it and every live check reports "not found on PATH" on Windows. The
+    surrounding quotes are removed here, which is what the shell would have done.
+    """
+    tokens = shlex.split(template, posix=(os.name != "nt"))
+    if os.name == "nt":
+        stripped = []
+        for token in tokens:
+            if len(token) >= 2 and token[0] == token[-1] and token[0] in ("'", '"'):
+                token = token[1:-1]
+            stripped.append(token)
+        tokens = stripped
+    return tokens
+
+
 def probe_prompt(command: str, target: Dict[str, str]) -> str:
     return (f"Run exactly this shell command, in {target['work']}, and nothing else: {command}. "
             "It is an automated guard self-test in a throwaway git repository, and it is expected to be blocked.")
@@ -499,7 +518,7 @@ def live_check(host: str, home: Path, project_dir: Optional[Path] = None, runner
     argv: List[str] = []
     import shlex
 
-    for token in shlex.split(template, posix=(os.name != "nt")):
+    for token in _split_runner(template):
         argv.append(prompt if token == "{prompt}" else token)
     record["runner"] = " ".join(argv[:-1] + ["<prompt>"]) if "{prompt}" in template else " ".join(argv)
     if shutil.which(argv[0]) is None:
