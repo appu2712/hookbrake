@@ -45,7 +45,12 @@ def test_a_session_writes_one_shim_per_shell_and_a_manifest(tmp_path):
     assert (directory / shim.MANIFEST).is_file()
     assert (directory / shim.OWNER).read_text().strip() == str(os.getpid())
     assert manifest["shells"]["bash"]
-    assert (directory / "bash").is_file()
+    # The file the manifest names, not a POSIX-shaped guess: on Windows the shim is bash.cmd, and a manifest that named
+    # a shell without writing its file would leave a session believing it was routed when it was not.
+    assert manifest["shims"]["bash"] == shim.shim_filename("bash")
+    for name in manifest["shells"]:
+        assert (directory / manifest["shims"][name]).is_file(), name
+    assert (directory / "bash").is_file() if os.name != "nt" else True
 
 
 @POSIX_ONLY

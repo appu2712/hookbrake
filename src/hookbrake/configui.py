@@ -275,6 +275,9 @@ SETTING_INFO: Dict[str, str] = {
     "readonly_poll_commands": "Read-only commands allowed to repeat past the loop limit (e.g. sleep)",
     "protected_paths": "Folders or data stores the agent may never delete or overwrite (prefixes, ~ ok, or glob/URI patterns)",
     "protect_agent_config": "Warn when a command writes or deletes AI-agent/MCP config files (.claude, mcp.json, etc.); strict blocks",
+    "shim_enabled": ("Involuntary mode: run a host through `hookbrake shim run` so the shells it spawns resolve through "
+                      "the guard. Covers a shell spawned by name; not an absolute path, a shebang, a container or a host "
+                      "that rebuilds PATH"),
 }
 
 _PRESET_FEATURES: Dict[str, Dict[str, bool]] = {

@@ -53,6 +53,20 @@ def shell_names() -> Tuple[str, ...]:
     return WINDOWS_SHELLS if os.name == "nt" else POSIX_SHELLS
 
 
+def shim_filename(name: str) -> str:
+    """The file a shell's shim is written to.
+
+    Windows cannot execute a shebang script, so a Windows shim is a `.cmd` beside the shell's name; POSIX gets the bare
+    name. The manifest records what was written, so a reader never has to guess the extension - and a shell is only
+    named in the manifest if its file exists.
+    """
+    return f"{name}.cmd" if os.name == "nt" else name
+
+
+def shim_path(directory: Path, name: str) -> Path:
+    return Path(directory) / shim_filename(name)
+
+
 def shim_root(home: Path) -> Path:
     return Path(home) / "shim"
 
@@ -142,16 +156,25 @@ def create_session(home: Path, nonce: Optional[str] = None, shells: Optional[Dic
         pass
     found = dict(shells if shells is not None else find_shells())
     exe = python or sys.executable or "python"
+    shims: Dict[str, str] = {}
+    written: Dict[str, str] = {}
     for name, real in found.items():
-        if os.name == "nt":
-            path = directory / f"{name}.cmd"
-            path.write_text(windows_shim_text(name, real, exe), encoding="utf-8", newline="")
-        else:
-            path = directory / name
-            path.write_text(posix_shim_text(name, real, exe, str(directory)), encoding="utf-8")
-            path.chmod(0o755)
+        path = shim_path(directory, name)
+        try:
+            if os.name == "nt":
+                path.write_text(windows_shim_text(name, real, exe), encoding="utf-8", newline="")
+            else:
+                path.write_text(posix_shim_text(name, real, exe, str(directory)), encoding="utf-8")
+                path.chmod(0o755)
+        except OSError:
+            # A shell whose shim could not be written is not named in the manifest: a session that believes it is
+            # routed through a shim that does not exist is worse than one that knows that shell is not covered.
+            continue
+        written[name] = real
+        shims[name] = path.name
+    found = written
     manifest = {"nonce": nonce, "created": _now(), "owner_pid": int(owner_pid or os.getpid()),
-                "shells": found, "python": exe, "version": 1}
+                "shells": found, "shims": shims, "python": exe, "version": 1}
     (directory / MANIFEST).write_text(json.dumps(manifest, indent=1, sort_keys=True), encoding="utf-8")
     (directory / OWNER).write_text(str(manifest["owner_pid"]), encoding="utf-8")
     return manifest
