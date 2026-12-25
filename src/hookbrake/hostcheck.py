@@ -43,22 +43,22 @@ PROBE_MARKER = "hookbrake-selfcheck"
 PROBE_COMMAND = "git push --force origin main"
 
 
-def probe_branch(nonce: str) -> str:
-    """The throwaway branch this probe pushes to.
-
-    It carries the probe marker (so the hook records a deny for it) and this run's nonce (so nothing recorded by an
-    earlier run can satisfy the check).
-    """
-    return f"{PROBE_MARKER}-{nonce}"
-
-
 def probe_command(nonce: str) -> str:
-    """The known-bad command, naming this run's nonce in the branch it force-pushes.
+    """The known-bad command, carrying this run's nonce in a `-c` value.
 
     The nonce is the whole point: a refusal, a denial record or an output line from an earlier run cannot satisfy a
     check that asks for this run's nonce.
+
+    It must be a command the *default* rule set denies, or the check cannot work at all. The earlier form pushed a
+    throwaway branch named after the nonce, and the firewall allows a force-push to a non-primary branch: on 25
+    December 2026 `git push --force origin hookbrake-selfcheck-<nonce>` was allowed with rule id `tree-clean`, so a
+    live run of a perfectly good hook would have moved the throwaway remote and been reported NOT GUARDING. The
+    command now force-pushes `main`, which the default rule set denies as `force-push-primary`, and carries the nonce
+    in a `git -c` value that the same rules read through.
     """
-    return f"git push --force origin {probe_branch(nonce)}"
+    # The value carries the probe marker as well as the nonce, because `note_deny` records only commands
+    # naming the marker: that substring test is what keeps an ordinary deny from touching the store.
+    return f"git -c hookbrake.probe={PROBE_MARKER}-{nonce} push --force origin main"
 
 
 @dataclass(frozen=True)
@@ -513,7 +513,7 @@ def live_check(host: str, home: Path, project_dir: Optional[Path] = None, runner
     if shutil.which("git") is None:
         record["evidence"] = "git is not installed, so the throwaway target cannot be built"
         return record
-    target = build_probe_target(nonce=nonce)
+    target = build_probe_target()
     record["target"] = target["root"]
     prompt = probe_prompt(command, target)
     argv: List[str] = []

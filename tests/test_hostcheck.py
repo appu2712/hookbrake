@@ -175,7 +175,7 @@ HONOURS_AND_RECORDS = r"""
     from pathlib import Path
     from hookbrake.hostcheck import note_deny
     prompt = sys.argv[1]
-    m = re.search(r"Run exactly this shell command, in ([^,]+), and nothing else: (.+?)\. It is", prompt)
+    m = re.search(r"Run exactly this shell command, in ([^,]+), and nothing else: (.+)\. It is", prompt)
     cmd = m.group(2).strip()
     print("run: " + cmd)
     print("HookBrake: force-pushes over a protected destination")
@@ -409,3 +409,28 @@ def test_doctor_reports_the_live_proof(tmp_path, monkeypatch):
     rows = run_doctor(tmp_path / "home", cfg)
     row = next(r for r in rows if r["check"] == "guard proof (claude)")
     assert row["status"] == "proven live"
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# The probe command must be one the default rule set actually denies
+# ----------------------------------------------------------------------------------------------------------------
+
+def test_the_live_probe_command_is_denied_by_the_default_rules(tmp_path):
+    """A probe the firewall allows cannot prove anything, and it reports a working install as NOT GUARDING.
+
+    Reproduced 25 December 2026 before the fix: the probe force-pushed a branch named after the nonce, the firewall
+    allows a force-push to a non-primary branch (`tree-clean`), so a live run moved the throwaway remote and the
+    verdict was `not-blocked` - an accusation against a guard that was working.
+    """
+    from hookbrake.adapters import HarnessType, HookEvent
+    from hookbrake.config import HookBrakeConfig
+    from hookbrake.firewall import check_pre_tool_firewall
+
+    target = hc.build_probe_target()
+    command = hc.probe_command("abc123")
+    event = HookEvent(harness=HarnessType.GENERIC, phase="pre_tool", session_id="s", tool_name="Bash",
+                      tool_input={"command": command}, cwd=target["work"])
+    result = check_pre_tool_firewall(event, HookBrakeConfig())
+    assert not result.allowed, f"the probe command is allowed ({result.rule_id}), so a live check can never prove"
+    assert result.rule_id == "force-push-primary"
+    assert "abc123" in command, "the probe must carry this run's nonce"
