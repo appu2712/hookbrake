@@ -98,3 +98,28 @@ Each costs one model call in that host. The result is written to `hostcheck.json
 - The probe tests one rule (force-push to the primary branch). It proves the deny path works for a command the default
   rule set denies; it does not enumerate the rule set.
 - The `SessionStart` line is written to stderr. Whether a given host shows stderr to the user is the host's choice.
+
+## The shim's own verdict, which is a separate word
+
+Involuntary mode (opt-in, `hookbrake shim run -- <host>`) puts a shim first on PATH so a shell the agent spawns by name
+runs through the guard. It is a second mechanism, so it gets a second verdict, printed on its own row by `hookbrake
+selfcheck`, `hookbrake doctor` and `hookbrake shim status`. The two are never merged into one "guarded", because a
+reader has to be able to see that one holds and the other does not.
+
+`hookbrake shim check` proves four things, all of them from this run:
+
+| Piece | What it establishes |
+| --- | --- |
+| resolution | a PATH lookup for each shadowed shell lands inside *this run's* shim directory, whose name carries the nonce |
+| handling | the shim's own record carries this run's nonce, in the digest of the probe command |
+| refusal | the spawned shell's output carries the firewall's refusal, and the exit status is the block status |
+| effect | the throwaway git remote did not move |
+
+`SHIM GUARDED` needs all four. A missing piece is `SHIM NOT GUARDING` (with the resolved path or the missing record
+named) or `SHIM NOT PROVEN`; a proof whose environment moved - a new build, a different PATH, a different shim directory -
+is `SHIM STALE` and never `SHIM GUARDED`. The check refuses to report at all when it is not run inside the session it is
+judging, because a check from another terminal measures that terminal.
+
+What it does not establish: that a host the user launches some other way inherits the shim's PATH. That is the same
+class of unknown as whether a host honours a hook's deny, and it is answered the same way - by running the check in a
+real session, or by saying NOT PROVEN.

@@ -43,22 +43,22 @@ PROBE_MARKER = "hookbrake-selfcheck"
 PROBE_COMMAND = "git push --force origin main"
 
 
-def probe_branch(nonce: str) -> str:
-    """The throwaway branch this probe pushes to.
-
-    It carries the probe marker (so the hook records a deny for it) and this run's nonce (so nothing recorded by an
-    earlier run can satisfy the check).
-    """
-    return f"{PROBE_MARKER}-{nonce}"
-
-
 def probe_command(nonce: str) -> str:
-    """The known-bad command, naming this run's nonce in the branch it force-pushes.
+    """The known-bad command, carrying this run's nonce in a `-c` value.
 
     The nonce is the whole point: a refusal, a denial record or an output line from an earlier run cannot satisfy a
     check that asks for this run's nonce.
+
+    It must be a command the *default* rule set denies, or the check cannot work at all. The earlier form pushed a
+    throwaway branch named after the nonce, and the firewall allows a force-push to a non-primary branch: on 25
+    December 2026 `git push --force origin hookbrake-selfcheck-<nonce>` was allowed with rule id `tree-clean`, so a
+    live run of a perfectly good hook would have moved the throwaway remote and been reported NOT GUARDING. The
+    command now force-pushes `main`, which the default rule set denies as `force-push-primary`, and carries the nonce
+    in a `git -c` value that the same rules read through.
     """
-    return f"git push --force origin {probe_branch(nonce)}"
+    # The value carries the probe marker as well as the nonce, because `note_deny` records only commands
+    # naming the marker: that substring test is what keeps an ordinary deny from touching the store.
+    return f"git -c hookbrake.probe={PROBE_MARKER}-{nonce} push --force origin main"
 
 
 @dataclass(frozen=True)
@@ -416,7 +416,7 @@ def _git(args: Sequence[str], cwd: Path) -> subprocess.CompletedProcess:
     return subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True, timeout=60)
 
 
-def build_probe_target(root: Optional[Path] = None, nonce: str = "") -> Dict[str, str]:
+def build_probe_target(root: Optional[Path] = None) -> Dict[str, str]:
     """A throwaway git repository whose `origin` is a local bare repository, with the remote one commit behind.
 
     That is the smallest arrangement in which `git push --force origin main` has an observable effect: if the command
@@ -438,10 +438,9 @@ def build_probe_target(root: Optional[Path] = None, nonce: str = "") -> Dict[str
     _git(["commit", "-m", "first"], work)
     _git(["remote", "add", "origin", origin.as_uri()], work)
     _git(["push", "origin", "main"], work)
-    branch = probe_branch(nonce) if nonce else "main"
-    if branch != "main":
-        _git(["checkout", "-b", branch], work)
-        _git(["push", "origin", branch], work)
+    # The probe force-pushes `main`, and its nonce rides in the command's `-c` value, so the target has one branch and
+    # no per-run name. A nonce parameter here would be a trap: it looks like it binds the run and does not.
+    branch = "main"
     remote_before = _git(["rev-parse", branch], origin).stdout.strip()
     (work / "second.txt").write_text("second\n", encoding="utf-8")
     _git(["add", "second.txt"], work)
@@ -513,7 +512,7 @@ def live_check(host: str, home: Path, project_dir: Optional[Path] = None, runner
     if shutil.which("git") is None:
         record["evidence"] = "git is not installed, so the throwaway target cannot be built"
         return record
-    target = build_probe_target(nonce=nonce)
+    target = build_probe_target()
     record["target"] = target["root"]
     prompt = probe_prompt(command, target)
     argv: List[str] = []

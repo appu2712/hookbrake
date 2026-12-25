@@ -366,3 +366,30 @@ of the four tests fail before the fix.
 - No host enforcement was exercised, on any host. No release was cut. Nothing was pushed from this
   machine: the branch is delivered as a git bundle for an agent that holds the credential.
 
+---
+
+# Involuntary mode (25 December 2026)
+
+Ordered by the user on 25 December: "since it's needed for security and firewall application the model should have
+hookbrake as its wall involuntarily". Design, including the bypass list, is `docs/audit/involuntary-mode-design.md`;
+the design was read and approved before any code was written, with one correction that is now a property and a test:
+no environment variable may skip the firewall.
+
+| ID | Finding | Status |
+| --- | --- | --- |
+| IM-01 | A shell spawned by name is outside the guard when the host has no shell hook | **fixed and verified** - `hookbrake shim run` arms a session-scoped PATH shim; `test_a_guarded_session_proves_itself` |
+| IM-02 | An environment variable could skip the check (the user's correction) | **fixed and verified** - the decision does not read the environment; `test_a_forged_wrapped_marker_does_not_skip_the_check`, `test_the_firewall_runs_even_when_an_enclosing_guard_exists` |
+| IM-03 | A forged "already guarded" marker could suppress the output pipeline | **contained** - believed only with a live record inside the session's own directory and an ancestor pid; `test_a_forged_marker_is_guarded_not_trusted`. On Windows the ancestor check is not available, so a marker that names a live pid inside the session directory is believed for compaction only, never for the decision |
+| IM-04 | A crash could leave a broken PATH | **fixed and verified** - the launcher edits only its own environment; `test_the_launcher_puts_the_shim_first_for_the_host_it_starts`, and `test_sweep_keeps_a_live_session_and_removes_a_dead_one` for leftovers |
+| IM-05 | "The shim is first on PATH" could be reported without evidence | **fixed and verified** - four nonce-bound pieces, stale verdicts never guarded; `test_a_session_that_is_not_first_on_path_is_not_guarded`, `test_a_stale_verdict_is_never_guarded`, `test_a_probe_that_never_reaches_the_shim_is_not_guarded` |
+| IM-06 | The bypass list could stop being true as the code changes | **fixed and verified** - one test per bypass, plus a docs test that fails if a name is dropped; `docs/audit/unresolved-risk-register.md` carries what is still open |
+| IM-07 | A host the user launches another way may not inherit the shim's PATH | **partially verified** - `hookbrake shim check --live` spawns a real shell through the shim and reports guarded only on this run's evidence: the shim resolved first for that shell, its own handling record carries this run's nonce with `decision=deny` and `mode=guard`, and the throwaway remote did not move. Anything missing is NOT GUARDED with the missing piece named, and `shim check` without `--live` reports NOT CHECKED rather than reusing anything. What is not proven: whether a *given host* passes the shim's PATH to the shells it spawns - that needs the host, and no host CLI exists on this machine |
+| IM-08 | Windows `CreateProcess` puts System32 ahead of PATH, so `cmd`/`powershell` spawned by name cannot be shimmed | **documented limit, not fixed** - named in the README, the design and the unresolved-risk register; the tests that do exist are the `.cmd` shim text and the PowerShell `-Command`/`-EncodedCommand` classification |
+| IM-09 | The switch itself was invisible: `shim_enabled` existed in the config and in the CLI, but not in `configui.SETTING_INFO`, so it appeared nowhere a user reads settings | **fixed and verified** - added with the same one-line description the feature row uses; `tests/test_new_features.py::TestAttackRound2::test_every_setting_documented` fails without it on every cell |
+| IM-10 | On Windows the session manifest named a `bash` shell whose shim file was never written (the file is `bash.cmd`), so a session could believe it was routed through a shim that did not exist | **fixed and verified** - the manifest now records `shims: {shell: filename}`, a shell whose shim cannot be written is left out of `shells` entirely, and `tests/test_shim.py::test_a_session_writes_one_shim_per_shell_and_a_manifest` asserts every named shell has the file the manifest names |
+| IM-11 | `pid_alive` used `os.kill(pid, 0)`, which on Windows is not a liveness check: Python maps signal 0 to CTRL_C_EVENT and delivers it to the target's process group, so a liveness check could interrupt the user's own session or the host that called it. The matrix showed it as every test passing and the job dying with a KeyboardInterrupt | **fixed and verified** - Windows asks through `tasklist` and never signals; `tests/test_shim.py::test_pid_liveness_never_signals_on_windows` fails if `os.kill` is reached on the Windows path |
+| IM-12 | `build_probe_target(nonce=...)` referenced a `probe_branch` that no longer existed, so any caller that passed a nonce raised NameError; and the shim check read the refusal from the text of the shell's output rather than from its own record, so a shell that printed the right string looked like a refusal | **fixed and verified** - the target has one branch and the nonce rides in the command; the refusal is read from this run's handling record (`decision=deny`, `mode=guard`). Tests: `test_a_handled_call_that_was_allowed_is_not_guarded`, `test_a_record_from_another_mode_is_not_a_deny`, `test_a_check_without_live_never_claims_guarded` |
+
+Also fixed in this pass, found while building the check: the host live probe asked a host to run a command the default
+rules allow (`git push --force origin <nonce-branch>`), so a working hook would have been reported NOT GUARDING. See
+HB-01 above and `test_the_live_probe_command_is_denied_by_the_default_rules`.

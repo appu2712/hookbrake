@@ -7,6 +7,7 @@ import os
 import shlex
 import subprocess
 import sys
+import uuid
 import threading
 import time
 from pathlib import Path
@@ -194,6 +195,31 @@ def _wrap_mode() -> str:
 # Both pointer forms count: the path form ("artifacts/...", "hookbrake retrieve") and the handle form
 # ("recover: hookbrake artifact <id>"), which became the default in the sixth directive. Matching only the path
 # form silently dropped every handle-mode session from the P(retrieval) denominator.
+def _child_env() -> dict:
+    """The environment a wrapped command runs in.
+
+    It tells a nested guard - the involuntary-mode PATH shim - that an enclosing guard pass exists and owns this
+    command's output, so the inner pass does not compact a second time or add a second retrieve handle.
+
+    It never lets the inner pass skip the firewall: that decision does not read the environment at all. And the marker
+    is only believed when it names a live record inside the session's own shim directory, so an agent that exports one
+    by hand is guarded, not trusted.
+    """
+    from . import shim
+
+    env = dict(os.environ)
+    env[shim.WRAPPED_ENV] = "1"
+    session = env.get(shim.SESSION_ENV) or ""
+    if session:
+        try:
+            nonce = uuid.uuid4().hex[:12]
+            if shim.write_guard_record(Path(session), nonce):
+                env[shim.GUARD_ENV] = nonce
+        except OSError:
+            pass
+    return env
+
+
 _POINTER_RX = _re.compile(r"artifacts/|hookbrake retrieve|hookbrake artifact")
 
 
@@ -287,6 +313,7 @@ def _run_stream(
             # assert that it was (directive 5.1.1). stderr keeps its own stream, redacted in place, unoptimised.
             stderr=subprocess.PIPE,
             text=False,
+            env=_child_env(),
         )
     except OSError as exc:
         code, message = _launch_failure(cmd[0], resolved_cwd, exc)
@@ -956,6 +983,7 @@ def run_wrapped_command(
             cwd=resolved_cwd,
             capture_output=True,
             text=False,
+            env=_child_env(),
         )
     except OSError as exc:
         code, message = _launch_failure(cmd[0], resolved_cwd, exc)

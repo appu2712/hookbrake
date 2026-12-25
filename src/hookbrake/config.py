@@ -492,6 +492,10 @@ class HookBrakeConfig:
     # blocking those commands by default. `strict_redaction = true` does not imply `strict_policy = true`.
     strict_policy: bool = False
     check_test_tampering: bool = True
+    # Involuntary mode (docs/audit/involuntary-mode-design.md): a session-scoped PATH shim for the shells an agent
+    # spawns. Off by default, and off means nothing about an existing install changes: no directory, no PATH entry, no
+    # behaviour. Turn it on with `hookbrake features enable shim`; the launcher is `hookbrake shim run -- <host>`.
+    shim_enabled: bool = False
     # Model-visible recovery pointer style. "handle" (the default since the sixth directive) prints
     # `hookbrake artifact <id>`, so no local filesystem path reaches model context; "path" prints the
     # artifact's absolute path and is kept for users who set it explicitly. A repo config may tighten
@@ -604,6 +608,7 @@ _BOOL_FIELDS = (
     "compact_shapes",
     "command_aware_compaction",
     "controller_enabled",
+    "shim_enabled",
 )
 _INT_FIELDS = (
     "push_history_depth",

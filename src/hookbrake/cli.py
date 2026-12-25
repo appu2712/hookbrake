@@ -2103,6 +2103,103 @@ def _handle_session_start(args: argparse.Namespace) -> int:
     return 0
 
 
+
+def _handle_shim(args: argparse.Namespace) -> int:
+    """Involuntary mode: the launcher, the shim entry point, the check, and the session bookkeeping."""
+    from . import shim as shimmod
+    from . import shimcheck
+
+    home = _default_home()
+    sub = getattr(args, "shim_cmd", None)
+    if not sub:
+        print("Usage: hookbrake shim run -- <command>   (guard a host session without installing anything)\n"
+              "       hookbrake shim check               (prove the shim is first on PATH and guards)\n"
+              "       hookbrake shim status              (feature state and the last verdict)\n"
+              "       hookbrake shim list | clean        (leftover session directories)\n"
+              "       hookbrake shim install --claude [--uninstall]\n"
+              "Docs: docs/audit/involuntary-mode-design.md")
+        return 0
+
+    if sub == "run":
+        argv = [a for a in (getattr(args, "shim_argv", None) or []) if a != "--"]
+        if not _shim_enabled(home):
+            sys.stderr.write("hookbrake shim: the feature is off. Turn it on with `hookbrake features enable shim`.\n")
+            return 1
+        shimmod.sweep(home)
+        return shimmod.launch(argv, home)
+
+    if sub == "exec":
+        argv = list(getattr(args, "shim_argv", None) or [])
+        if argv and argv[0] == "--":
+            argv = argv[1:]
+        return shimmod.run(getattr(args, "as_name", "bash"), argv,
+                           directory=Path(args.dir) if args.dir else None, real=args.real)
+
+    if sub == "check":
+        result = shimcheck.check(home, Path(args.dir) if args.dir else None, path=args.path,
+                                 timeout=args.timeout, live=bool(getattr(args, "live", False)))
+        if result.get("directory"):
+            shimcheck.record(home, result)
+        if args.json:
+            print(json.dumps(result, indent=2))
+        else:
+            print(shimcheck.format_report([{"state": result["state"], "reason": result.get("evidence", "")}]))
+        return 0 if result["state"] == shimcheck.GUARDED else 2
+
+    if sub == "status":
+        enabled = _shim_enabled(home)
+        row = shimcheck.verdict(home)
+        if args.json:
+            print(json.dumps({"enabled": enabled, **row}, indent=2))
+        else:
+            print(f"  involuntary mode: {'on' if enabled else 'off'}"
+                  f"   (hookbrake features {'disable' if enabled else 'enable'} shim)")
+            print(shimcheck.format_report([row]))
+        return 0
+
+    if sub == "list":
+        rows = shimmod.sessions(home)
+        if args.json:
+            print(json.dumps(rows, indent=2))
+        elif not rows:
+            print("  no shim sessions (armed or leftover)")
+        else:
+            for row in rows:
+                state = "armed" if row["alive"] else "leftover"
+                print(f"  {row['nonce']:<14} {state:<9} pid {row['owner_pid']:<8} {', '.join(row['shells'])}")
+        return 0
+
+    if sub == "clean":
+        removed = shimmod.sweep(home, older_than_secs=0)
+        print(f"  removed {len(removed)} leftover shim director{'y' if len(removed) == 1 else 'ies'}"
+              + (": " + ", ".join(removed) if removed else ""))
+        return 0
+
+    if sub == "install":
+        if not args.claude:
+            sys.stderr.write("hookbrake shim install: name a host (--claude). Nothing else is supported yet.\n")
+            return 1
+        from . import shiminstall
+
+        if args.uninstall:
+            print(shiminstall.uninstall("claude", home))
+        else:
+            print(shiminstall.install("claude", home))
+        return 0
+
+    sys.stderr.write(f"hookbrake shim: unknown subcommand {sub!r}\n")
+    return 1
+
+
+def _shim_enabled(home: Path) -> bool:
+    from .config import load_config
+
+    try:
+        return bool(getattr(load_config(), "shim_enabled", False))
+    except Exception:  # noqa: BLE001 - a broken config is off, not on
+        return False
+
+
 def _handle_selfcheck(args: argparse.Namespace) -> int:
     from . import hostcheck
 
@@ -2120,6 +2217,9 @@ def _handle_selfcheck(args: argparse.Namespace) -> int:
         print("No HookBrake hook is installed for the hosts checked. Install one first: `hookbrake install --claude`.")
         print()
     print(hostcheck.format_report(rows))
+    from . import shimcheck
+
+    print(shimcheck.format_report([shimcheck.verdict(home)]))
     return 0
 
 
@@ -2368,6 +2468,35 @@ def build_parser() -> argparse.ArgumentParser:
                             description="SessionStart hook: record that the host loaded the hook, and warn when blocking is unproven.")
     p_sess.add_argument("--harness", default="auto", choices=["auto"] + [h.value for h in HarnessType])
 
+    p_shim = sub.add_parser("shim", help="Involuntary mode: run a host with a PATH shim so the shells it spawns resolve through the guard.",
+                            description="Involuntary mode: a session-scoped PATH shim for bash, sh, zsh (and on Windows "
+                                        "powershell, pwsh, cmd). Off by default; turn it on with `hookbrake features enable shim`. "
+                                        "Design and the honest bypass list: docs/audit/involuntary-mode-design.md")
+    shim_sub = p_shim.add_subparsers(dest="shim_cmd")
+    p_shim_run = shim_sub.add_parser("run", help="Run a host with the shim first on PATH, for this process tree only.")
+    p_shim_run.add_argument("shim_argv", nargs=argparse.REMAINDER, help="Command to run (use '--' before its flags).")
+    p_shim_exec = shim_sub.add_parser("exec", help="Internal: the entry point a shim script calls.")
+    p_shim_exec.add_argument("--dir", default=None, help="The session's shim directory.")
+    p_shim_exec.add_argument("--as", dest="as_name", default="bash", help="The shell name this shim shadows.")
+    p_shim_exec.add_argument("--real", default=None, help="The absolute path of the real shell to run.")
+    p_shim_exec.add_argument("shim_argv", nargs=argparse.REMAINDER, help="The arguments the shell was given.")
+    p_shim_check = shim_sub.add_parser("check", help="Prove the shim is first on PATH for a spawned shell, and that it guards.")
+    p_shim_check.add_argument("--dir", default=None, help="Session directory to check (default: the armed session).")
+    p_shim_check.add_argument("--path", default=None, help="PATH to check (default: this process's PATH).")
+    p_shim_check.add_argument("--timeout", type=float, default=120.0, help="Seconds to allow the spawned shell.")
+    p_shim_check.add_argument("--live", action="store_true",
+                              help="Spawn a real shell through the shim and prove a refusal in this run. Without it "
+                                   "the check reports only whether the shim resolves first, and never claims guarded.")
+    p_shim_check.add_argument("--json", action="store_true")
+    p_shim_list = shim_sub.add_parser("list", help="Show armed and leftover shim sessions.")
+    p_shim_list.add_argument("--json", action="store_true")
+    shim_sub.add_parser("clean", help="Remove leftover shim directories whose owner is gone.")
+    p_shim_install = shim_sub.add_parser("install", help="Write the shim's PATH into a host's own settings file (persistent).")
+    p_shim_install.add_argument("--claude", action="store_true", help="Claude Code (~/.claude/settings.json).")
+    p_shim_install.add_argument("--uninstall", action="store_true", help="Remove the entry this command wrote.")
+    p_shim_status = shim_sub.add_parser("status", help="Is the feature on, and what is the last verdict?")
+    p_shim_status.add_argument("--json", action="store_true")
+
     p_self = sub.add_parser("selfcheck", help="Prove the guard: does the installed hook deny, and has a host session ever been blocked?",
                             description="Prove the guard: does the installed hook deny, and has a host session ever been blocked?")
     p_self.add_argument("--host", action="append", choices=list(_VERIFIABLE_HOSTS),
@@ -2606,6 +2735,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     handlers = {
         "hook": _handle_hook,
         "session-start": _handle_session_start,
+        "shim": _handle_shim,
         "selfcheck": _handle_selfcheck,
         "audit": _handle_audit,
         "ceiling": _handle_ceiling,
