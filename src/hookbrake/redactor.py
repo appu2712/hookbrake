@@ -8,7 +8,10 @@ from dataclasses import dataclass, field
 from typing import List, Tuple
 
 _SECRET_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
-    ("PEM_PRIVATE_KEY", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:[\s\S]*?)-----END [A-Z0-9 ]*PRIVATE KEY-----")),
+    # A key that is cut off is still a key: a truncated block printed its header and body and was not redacted
+    # at all. PGP blocks are private keys too and were not matched by the RSA/EC spelling.
+    ("PEM_PRIVATE_KEY", re.compile(r"-----BEGIN (?:[A-Z0-9 ]*PRIVATE KEY|PGP PRIVATE KEY BLOCK)-----[\s\S]*?"
+                                   r"(?:-----END (?:[A-Z0-9 ]*PRIVATE KEY|PGP PRIVATE KEY BLOCK)-----|\Z)")),
     ("ANTHROPIC_KEY", re.compile(r"(?<![A-Za-z0-9])sk-ant-(?:api\d+-)?[A-Za-z0-9_-]{20,}(?![A-Za-z0-9])")),
     ("OPENAI_KEY", re.compile(r"(?<![A-Za-z0-9])sk-(?:(?:proj|svcacct|admin)-[A-Za-z0-9_-]{16,}|[A-Za-z0-9]{20,})(?![A-Za-z0-9])")),
     ("GITHUB_PAT", re.compile(r"(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})(?![A-Za-z0-9])")),
@@ -28,14 +31,17 @@ _SECRET_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
     ("HF_TOKEN", re.compile(r"(?<![A-Za-z0-9])hf_(?=[^-\s\d]{0,64}\d[^-\s\d]{0,64}\d)[A-Za-z0-9]{20,}(?![A-Za-z0-9])")),
     ("REPLICATE_TOKEN", re.compile(r"(?<![A-Za-z0-9])r8_(?=[^-\s\d]{0,64}\d[^-\s\d]{0,64}\d)[A-Za-z0-9]{20,}(?![A-Za-z0-9])")),
     ("JWT_TOKEN", re.compile(r"(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{16,}(?![A-Za-z0-9])")),
-    ("DB_URL_PASSWORD", re.compile(r"((?:postgres|postgresql|mysql|mongodb\+srv|mongodb|redis|amqp)://[^:\s/@]*:)(?!<REDACTED:)(.+)(?=@[A-Za-z0-9._-]+)")),
+    # The password runs to the last "@" that starts a host inside the same unbroken token: a password may contain
+    # "@" (p@ssword123), and it may not run across a space into a later email address on the line, which is what
+    # the old `(.+)` did.
+    ("DB_URL_PASSWORD", re.compile(r"((?:postgres|postgresql|mysql|mongodb\+srv|mongodb|redis|amqp)://[^:\s/@]*:)(?!<REDACTED:)([^\s]+)(?=@[A-Za-z0-9._-]+)")),
     # scheme://user:password@host in any URL scheme (git remotes, clone logs, curl -v, JSON logs with "\/" escapes). The
     # scheme is case-insensitive. The password may contain "@" (the last "@" before a host starts the host) but no space,
     # quote, slash or backslash. A host is a name, IPv4 or a bracketed IPv6 address. Token-only userinfo ("https://TOKEN@host")
     # and "user@host" are NOT matched: they cannot be told apart from an ordinary user name.
     ("URL_CREDENTIALS", re.compile(r"(?i)((?<![a-z0-9+.-])[a-z][a-z0-9+.-]{1,15}:(?:\\?/){2}[^:\s/\\@\"'<>]+:)(?!<REDACTED:)([^\s/\\\"?#]+)(?=@(?:[A-Za-z0-9._-]|\[[0-9A-Fa-f:.]+\]))")),
     ("BASIC_AUTH", re.compile(r"(?i)(Authorization\s*:\s*Basic\s+)([A-Za-z0-9+/=]{12,})")),
-    ("BEARER_TOKEN", re.compile(r"(?i)(Bearer\s+)([A-Za-z0-9._-]{14,})\b")),
+    ("BEARER_TOKEN", re.compile(r"(?i)(Bearer\s+)([A-Za-z0-9._+/=-]{14,})")),
 ]
 
 
@@ -197,6 +203,34 @@ def _is_code_context(match: "re.Match[str]") -> bool:
 
 
 _BENIGN_NAME_SUFFIX = re.compile(r"(?i)(?:COUNT|LIMIT|LENGTH|SIZE|TTL|FILE|PATH|DIR|NAME|PREFIX|SUFFIX|LABEL|REF|SECONDS|AUDIENCE)[A-Z0-9_.-]{0,8}\\?[\"']?\s*[=:]\s*\\?[\"']?$")
+# The suffixes that name a pointer rather than a value: MY_SECRET_NAME, PASSWORD_REF, API_KEY_FILE. Their values
+# are kept only when they read like a reference - a path, a slug, a dotted or dashed name, an ALL_CAPS constant.
+# A single lowercase blob assigned to one of these is a secret with a misleading name.
+# A plain variable reference: $NAME, $NAME_2, ${NAME}. Not a literal that happens to start with "$".
+_PLAIN_VAR = re.compile(r"^\$\{?[A-Za-z_][A-Za-z0-9_]*\}?$")
+
+
+def _is_plain_reference(value: str) -> bool:
+    """Is this value a variable reference rather than a literal?
+
+    $DB_PASSWORD and $db_password are references. $ecretPass12345 is a literal that happens to begin with "$":
+    a shell variable named that way would be unusual, and a mixed-case name with digits is what a secret looks
+    like. The cost of getting it wrong one way is an unredacted secret; the other way it is a redacted
+    reference, which the reader can still resolve.
+    """
+    if not _PLAIN_VAR.match(value or ""):
+        return False
+    name = value.lstrip("$").strip("{}")
+    return name == name.lower() or name == name.upper()
+_REFERENCE_SUFFIX = re.compile(r"(?i)(?:NAME|PREFIX|SUFFIX|LABEL|REF)[A-Z0-9_.-]{0,8}\\?[\"']?\s*[=:]\s*\\?[\"']?$")
+_REFERENCE_VALUE = re.compile(r"[/\\:@.-]|^[A-Z0-9_.-]+$")
+
+
+def _benign_assignment(prefix: str, value: str) -> bool:
+    """Is this assignment a setting rather than a secret?"""
+    if not _REFERENCE_SUFFIX.search(prefix):
+        return True
+    return bool(_REFERENCE_VALUE.search(value or ""))
 _GENERIC_SECRET_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
     # Order matters: the quoted-value patterns run before the unquoted one so a quoted value is redacted whole. The unquoted
     # pattern stops at the first character outside its charset and would leave the rest of a quoted value behind.
@@ -263,6 +297,16 @@ _GENERIC_SECRET_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
         "PASSWORD_FLAG",
         re.compile(r"(?i)(\bsshpass\s+-p\s+['\"])(?!<REDACTED:|\$|<)([^'\"\n]{1,200})(['\"])"),
     ),
+    # A value that begins with "$" is normally a variable reference (PASSWORD=$DB_PASSWORD) and is left alone.
+    # A literal that happens to begin with "$" is not: a mixed-case name with digits, or a hash such as a bcrypt
+    # "$2b$12$..." value. Those are values, and they were skipped along with the references.
+    (
+        "GENERIC_ASSIGNMENT",
+        re.compile(
+            r"(?i)(\b[A-Z0-9_.-]{0,40}(?:PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY)(?:[_.-][A-Z0-9_.-]{0,39})?[\"']?\s*[=:]\s*[\"']?)"
+            r"(\$[^\s\"',;}\]]{4,})([\"']?)"
+        ),
+    ),
     (
         "PASSWORD_FLAG",
         re.compile(r"(?i)(\bredis-cli\b[^\n]{0,200}?\s-a\s+)(?!<REDACTED:|\$|<|['\"])(\S+)"),
@@ -321,7 +365,7 @@ def _openai_legacy_needs_digits(match: "re.Match[str]", state: dict) -> bool:
 
 
 def _bearer_needs_marker_char(match: "re.Match[str]", state: dict) -> bool:
-    """A bearer value is only treated as a token when a digit, '.', '_' or '-' appears at or after its start on the
+    """A bearer value is only treated as a token when a digit or a token character ('.', '_', '-', '+', '/', '=') appears at or after its start on the
     same line. The pattern used to check this with `(?=.*[\\d._-])`, which rescanned the rest of the line for every
     candidate (quadratic on long lines). Same result, computed once per line. Returns True when the match is redacted."""
     text = match.string
@@ -335,7 +379,7 @@ def _bearer_needs_marker_char(match: "re.Match[str]", state: dict) -> bool:
         i = le - 1
         while i >= ls:
             c = text[i]
-            if c.isdecimal() or c in "._-":
+            if c.isdecimal() or c in "._-+/=":
                 last = i
                 break
             i -= 1
@@ -347,7 +391,7 @@ _DB_URL_PREFIX = re.compile(r"(?:postgres|postgresql|mysql|mongodb\+srv|mongodb|
 _HOST_CHAR = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")
 
 
-def _last_host_at(text: str, start: int, state: dict) -> int:
+def _token_host_at(text: str, start: int, state: dict) -> int:
     """Index of the last "@" on the line of `start` that is followed by a host character, or -1. The DB URL pattern's
     greedy `(.+)(?=@host)` found it by scanning to the end of the line and backtracking for every candidate (quadratic on
     a long line with many candidates and no "@"). Computed once per line here."""
@@ -356,13 +400,17 @@ def _last_host_at(text: str, start: int, state: dict) -> int:
         le = text.find("\n", start)
         if le < 0:
             le = len(text)
+        # Only the current token: a space ends the password, so the "@" of an email address further along the
+        # line is not a candidate. Inside the token, the last qualifying "@" is where the host starts.
+        run_end = start
+        while run_end < le and not text[run_end].isspace():
+            run_end += 1
         found = -1
-        i = text.rfind("@", ls, le)
+        i = text.find("@", start, run_end)
         while i >= 0:
-            if i + 1 < le and text[i + 1] in _HOST_CHAR:
+            if i + 1 < run_end and text[i + 1] in _HOST_CHAR:
                 found = i
-                break
-            i = text.rfind("@", ls, i)
+            i = text.find("@", i + 1, run_end)
         state.update(text=text, ls=ls, le=le, at=found)
     return state["at"]
 
@@ -378,7 +426,7 @@ def _sub_dburl(pattern: "re.Pattern[str]", replacer, text: str, state: dict) -> 
         if m is None:
             break
         start2 = m.end()
-        at = _last_host_at(text, start2, state)
+        at = _token_host_at(text, start2, state)
         # `.+` needs at least one character before the "@"
         if at < start2 + 1:
             pos = m.start() + 1
@@ -394,8 +442,8 @@ def _sub_dburl(pattern: "re.Pattern[str]", replacer, text: str, state: dict) -> 
     return "".join(out)
 
 
-_PEM_BEGIN = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
-_PEM_END = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY-----")
+_PEM_BEGIN = re.compile(r"-----BEGIN (?:[A-Z0-9 ]*PRIVATE KEY|PGP PRIVATE KEY BLOCK)-----")
+_PEM_END = re.compile(r"-----END (?:[A-Z0-9 ]*PRIVATE KEY|PGP PRIVATE KEY BLOCK)-----")
 
 
 def _sub_pem(pattern: "re.Pattern[str]", replacer, text: str) -> str:
@@ -411,6 +459,14 @@ def _sub_pem(pattern: "re.Pattern[str]", replacer, text: str) -> str:
         if m is None:
             break
         if _PEM_END.search(text, m.end()) is None:
+            # Fail closed: a BEGIN marker with no END is a key whose output was cut off, and the body after it is
+            # the key material. Redact to the end of the text rather than leave it in the clear.
+            full = pattern.match(text, m.start())
+            if full is None:
+                break
+            out.append(text[last:m.start()])
+            out.append(replacer(full))
+            last = full.end()
             break
         full = pattern.match(text, m.start())
         if full is None:  # not expected; keep the old behaviour for this candidate
@@ -468,15 +524,20 @@ def redact_secrets(text: str, strict: bool = False) -> RedactionResult:
             # Avoid false-matching English snake_case identifiers on Bearer unless mixed with digits/JWTs/dots
             if kind == "BEARER_TOKEN" and match.lastindex and match.lastindex >= 2:
                 tok = match.group(2)
-                if not any(ch.isdigit() for ch in tok) and "." not in tok:
+                if not any(ch.isdigit() for ch in tok) and not set(".-+/=") & set(tok):
                     return match.group(0)
 
             if kind == "OPENAI_KEY" and not match.group(0).startswith(("sk-proj-", "sk-svcacct-", "sk-admin-")):
                 if not _openai_legacy_needs_digits(match, openai_state):
                     return match.group(0)
 
+            if kind == "GENERIC_ASSIGNMENT" and match.lastindex and match.lastindex >= 2 \
+                    and _is_plain_reference(match.group(2) or ""):
+                return match.group(0)  # PASSWORD=$DB_PASSWORD is a reference, not a value
             if kind == "GENERIC_ASSIGNMENT" and _BENIGN_NAME_SUFFIX.search(match.group(1)):
-                return match.group(0)  # settings such as TOKEN_COUNT=..., API_KEY_FILE=/path are not secrets
+                value = match.group(2) if match.lastindex and match.lastindex >= 2 else ""
+                if _benign_assignment(match.group(1), value):
+                    return match.group(0)  # settings such as TOKEN_COUNT=..., API_KEY_FILE=/path are not secrets
             if kind == "GENERIC_ASSIGNMENT" and match.lastindex and match.lastindex >= 2 and (_looks_like_code_value(match) or _is_code_context(match)):
                 return match.group(0)  # code that names a secret variable, not a secret value
             total += 1

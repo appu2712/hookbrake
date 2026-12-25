@@ -88,7 +88,7 @@ def append(home: Path, session: str, tool: str, summary: str, decision: str, rul
     home.mkdir(parents=True, exist_ok=True)
     if max_bytes:
         maybe_rotate(home, max_bytes, keep_archives)
-    text = redact_secrets(summary or "").text.replace("\n", " ")[:MAX_SUMMARY]
+    text = redact_secrets(summary or "", strict=True).text.replace("\n", " ")[:MAX_SUMMARY]
     with _Lock(path) as got:
         if not got:
             return False

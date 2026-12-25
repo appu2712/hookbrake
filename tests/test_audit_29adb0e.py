@@ -252,5 +252,73 @@ class Sec05TheConfigSwitchesAreHonoured(unittest.TestCase):
         self.assertFalse(r.allowed, "switching two classes off must not switch off every rule")
 
 
+class Sec06RedactionMisses(unittest.TestCase):
+    """SEC-06: the seven redaction misses, plus the two scope decisions the audit's list did not settle."""
+
+    def _red(self, text):
+        from hookbrake.redactor import redact_secrets
+        return redact_secrets(text, strict=True)
+
+    def test_a_db_url_password_stops_at_the_host_and_does_not_eat_the_line(self):
+        text = "DB_URL=postgres://user:pw123@db.internal:5432/app and mail bob@example.com"
+        out = self._red(text).text
+        self.assertNotIn("pw123", out)
+        self.assertIn("bob@example.com", out, "the password match ran past the host into a later email address")
+
+    def test_a_password_containing_an_at_sign_is_still_redacted_whole(self):
+        out = self._red("postgres://user:p@ssword123@db.example.com:5432/prod").text
+        self.assertNotIn("p@ssword123", out)
+        self.assertNotIn("@ssword123", out)
+
+    def test_a_bearer_token_of_letters_and_hyphens_is_redacted(self):
+        self.assertEqual(self._red("Authorization: Bearer abc-def-GHIJKLmnop").count, 1)
+
+    def test_a_bearer_token_of_base64_characters_is_redacted(self):
+        self.assertEqual(self._red("Authorization: Bearer abcdefgh+ijkl/mnop=").count, 1)
+
+    def test_an_unterminated_private_key_is_redacted_to_the_end(self):
+        out = self._red("-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA1234").text
+        self.assertNotIn("MIIEowIBAAKCAQEA1234", out)
+
+    def test_a_pgp_private_key_block_is_redacted(self):
+        out = self._red("-----BEGIN PGP PRIVATE KEY BLOCK-----\nVersion: x\n\nlQOYBF1234").text
+        self.assertNotIn("lQOYBF1234", out)
+
+    def test_a_literal_that_starts_with_a_dollar_is_redacted(self):
+        self.assertEqual(self._red("API_TOKEN=$ecretPass12345").count, 1)
+        self.assertEqual(self._red("PASSWORD=$2b$12$abcdefghijklmnopqrstuv").count, 1)
+
+    def test_a_variable_reference_is_not_redacted(self):
+        for text in ("API_KEY=$API_KEY", "PASSWORD=$DB_PASSWORD", 'SECRET_KEY="$SECRET"'):
+            with self.subTest(text=text):
+                self.assertEqual(self._red(text).count, 0)
+
+    def test_a_secret_blob_under_a_name_or_ref_key_is_redacted(self):
+        for text in ("MY_SECRET_NAME=supersecretvalue", "PASSWORD_REF=supersecretvalue"):
+            with self.subTest(text=text):
+                self.assertEqual(self._red(text).count, 1)
+
+    def test_a_reference_shaped_value_under_a_name_or_ref_key_is_kept(self):
+        # Scope decision (approved): a pointer is not a secret. A path, a slug, a dashed name or an ALL_CAPS
+        # constant under a *_NAME/_REF/_PREFIX/_LABEL key is a reference and stays readable.
+        for text in ("client_secret_name=my-secret-ref", "CLIENT_SECRET_NAME: db-creds-prod",
+                     "password_ref=vault/db", "access_key_id_prefix=AKIAEXAMPLEPFX"):
+            with self.subTest(text=text):
+                self.assertEqual(self._red(text).count, 0)
+
+    def test_the_action_log_redacts_with_the_strict_rules(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        from hookbrake import actionlog
+
+        with tempfile.TemporaryDirectory() as d:
+            home = Path(d)
+            self.assertTrue(actionlog.append(home, "s1", "Bash", "API_TOKEN=abcdefgh12345678", "allow"))
+            body = actionlog.log_path(home).read_text(encoding="utf-8")
+            self.assertNotIn("abcdefgh12345678", body)
+
+
 if __name__ == "__main__":
     unittest.main()

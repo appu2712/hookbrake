@@ -1,5 +1,9 @@
 """A BEGIN marker with no END marker anywhere after it no longer makes the PEM match rescan to the end of the text for
-every later BEGIN marker (that was quadratic). Matches are unchanged, including that an unterminated key is not redacted."""
+every later BEGIN marker (that was quadratic).
+
+Behaviour change (audit SEC-06, approved): an unterminated key IS redacted now, to the end of the output. A key whose
+print was cut off is still a key, and the old behaviour left its body in the clear. The linear-time property is kept:
+the first unterminated BEGIN consumes the rest of the text, so the scan still visits it once."""
 import time
 import unittest
 
@@ -20,13 +24,16 @@ class TestPemLinear(unittest.TestCase):
             s = "-----BEGIN %sPRIVATE KEY-----\nxyz789\n-----END %sPRIVATE KEY-----" % (kind, kind)
             self.assertNotIn("xyz789", self.red(s), kind)
 
-    def test_unterminated_key_not_redacted(self):
+    def test_unterminated_key_is_redacted_to_the_end(self):
         s = "-----BEGIN PRIVATE KEY-----\nMIIabc123"
-        self.assertEqual(self.red(s), s)
+        out = self.red(s)
+        self.assertNotIn("MIIabc123", out)
+        self.assertIn("<REDACTED:PEM_PRIVATE_KEY:", out)
 
-    def test_end_before_begin_not_a_match(self):
+    def test_a_stray_end_before_a_begin_does_not_stop_the_begin_being_redacted(self):
         s = "-----END PRIVATE KEY-----\n-----BEGIN PRIVATE KEY-----\nMIIabc123"
-        self.assertEqual(self.red(s), s)
+        out = self.red(s)
+        self.assertNotIn("MIIabc123", out)
 
     def test_two_keys_both_redacted(self):
         out = self.red(KEY + "\nmiddle\n" + KEY.replace("MIIabc123", "second99"))
@@ -45,7 +52,8 @@ class TestPemLinear(unittest.TestCase):
     def test_many_begins_without_end_stay_fast(self):
         s = "-----BEGIN PRIVATE KEY-----" * 5000
         t = time.time()
-        self.assertEqual(self.red(s), s)
+        out = self.red(s)
+        self.assertIn("<REDACTED:PEM_PRIVATE_KEY:", out)  # fail closed: no END means redact to the end
         self.assertLess(time.time() - t, 5)
 
     def test_many_begins_then_key_stay_fast(self):
