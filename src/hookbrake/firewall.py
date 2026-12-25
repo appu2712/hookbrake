@@ -930,6 +930,11 @@ def _parse_gate(event: HookEvent, config: HookBrakeConfig):
     # strictest verdict wins.
     dialects = [primary] + [d for d in ("cmd", "powershell", "posix") if d != primary and d in hints] \
         if len(hints) > 1 or (primary != "posix" and "posix" not in hints) else [primary]
+    if "cmd" not in dialects and re.search(r"[A-Za-z]:[\\/]", raw):
+        # A drive path is written by a cmd or PowerShell session. Read as POSIX the backslashes are escapes, so
+        # a redirect into C:/Windows/System32/drivers/etc/hosts became one relative name and matched no write
+        # rule at all. The cmd reading is judged too, and the strictest verdict wins.
+        dialects.append("cmd")
     parsed = []
     first_error = None
     for name in dialects:

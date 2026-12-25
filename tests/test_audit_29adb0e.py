@@ -199,6 +199,21 @@ class Sec03WindowsEvasions(unittest.TestCase):
     def test_an_ordinary_folder_on_another_drive_is_allowed(self):
         self.assertTrue(self._ps("Remove-Item -Recurse -Force D:\\build\\obj").allowed)
 
+
+    def test_a_cmd_redirect_into_a_windows_system_file_is_denied(self):
+        for cmd in ("echo x > C:\\Windows\\System32\\drivers\\etc\\hosts",
+                    "echo x >> C:\\Windows\\System32\\drivers\\etc\\hosts",
+                    "echo x >C:\\Windows\\win.ini"):
+            with self.subTest(cmd=cmd):
+                r = _check(cmd)
+                self.assertFalse(r.allowed, "a redirect into a Windows system file was read as plain text")
+                self.assertEqual(r.rule_id, "write-system-path")
+
+    def test_ordinary_cmd_redirects_are_still_allowed(self):
+        for cmd in ("echo hi > build.log", "dir > nul", "echo hi >> notes.txt", "tool 2>&1 | findstr x"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(_check(cmd).allowed, f"{cmd} was refused")
+
     def test_an_encoded_command_payload_is_judged_in_its_own_dialect(self):
         payload = base64.b64encode("Remove-Item -Recurse -Force C:\\*".encode("utf-16-le")).decode()
         for cmd in (f"powershell -enc {payload}", f"powershell -EncodedCommand {payload}"):
