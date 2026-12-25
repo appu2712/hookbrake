@@ -100,7 +100,11 @@ class Sec02RedirectedOutputIsRedactedBeforeItIsStored(unittest.TestCase):
                 encoding="utf-8")
             # A real shell redirect, so the wrapper sees the same shape as `... > build.log`; `>` exists in cmd.exe
             # and in a POSIX shell, `printf` does not.
-            cmdfile.write_text(f'"{sys.executable}" "{writer}" "{body_file}" > "{log}"\n', encoding="utf-8")
+            # PowerShell, which is the shell the wrapper uses on Windows, reads a line that starts with a quoted
+            # string as an expression and fails; the call operator `&` is what runs it there. cmd.exe and a POSIX
+            # shell take the quoted form directly.
+            prefix = "& " if os.name == "nt" else ""
+            cmdfile.write_text(f'{prefix}"{sys.executable}" "{writer}" "{body_file}" > "{log}"\n', encoding="utf-8")
             env = dict(os.environ, PYTHONPATH=src, HOOKBRAKE_HOME=str(home),
                        **{"HOOKBRAKE_DIGEST_MIN_CHARS": "0", "HOOKBRAKE_WRAP_MODE": "stream"})
             p = subprocess.run(

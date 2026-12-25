@@ -239,9 +239,29 @@ def _launcher_text() -> str:
             "sys.exit(main())\n")
 
 
+WINDOWS_LAUNCHER = PLUGIN_LAUNCHER + ".cmd"
+
+
+def _launcher_name() -> str:
+    """The launcher file this platform can execute.
+
+    The launcher is a Python script with a shebang, which Windows has no way to run: cmd.exe finds no executable
+    there and the host's call fails with "The system cannot find the file specified", so on Windows the hook never
+    ran at all - the guard was absent on that host, silently. Windows gets a .cmd wrapper beside the script, and the
+    plugin's command names the wrapper.
+    """
+    return WINDOWS_LAUNCHER if os.name == "nt" else PLUGIN_LAUNCHER
+
+
+def _windows_launcher_text() -> str:
+    """A .cmd wrapper that runs the pinned interpreter on the script next to it, passing the host's arguments on."""
+    return ('@echo off\r\n'
+            f'"{sys.executable}" "%~dp0{PLUGIN_LAUNCHER}" %*\r\n')
+
+
 def _hook_tokens(harness: str) -> tuple:
     """The hook entry point in the plugin schema's `command` and `args` form, with no shell quoting at all."""
-    return (f"./{PLUGIN_LAUNCHER}", ["hook", "--harness", harness])
+    return (f"./{_launcher_name()}", ["hook", "--harness", harness])
 
 
 def _plugin_manifest() -> Dict[str, Any]:
@@ -343,6 +363,12 @@ def _upsert_antigravity_plugin(root: Path, uninstall: bool = False) -> str:
     launcher = plugin_dir / PLUGIN_LAUNCHER
     launcher.write_text(_launcher_text(), encoding="utf-8")
     launcher.chmod(0o755)
+    if os.name == "nt":
+        wrapper = plugin_dir / WINDOWS_LAUNCHER
+        wrapper.write_text(_windows_launcher_text(), encoding="utf-8", newline="")
+        # The .py script is named without an extension for the POSIX host; the wrapper needs a path it can pass to
+        # the interpreter, which is what "%~dp0hookbrake-hook" already is.
+
     _write_json(plugin_dir / "plugin.json", _plugin_manifest())
     _write_json(plugin_dir / "hooks.json", _plugin_hooks())
     return "installed"

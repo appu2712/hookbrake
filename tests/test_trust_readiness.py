@@ -245,3 +245,30 @@ class HomeDirectoryTests(unittest.TestCase):
             home = config._default_home()
         self.assertIn("hookbrake", str(home))
         self.assertNotIn("~", str(home))
+
+
+class WindowsLauncherTests(unittest.TestCase):
+    """The Antigravity plugin launcher is a shebang script, which Windows cannot execute."""
+
+    def test_the_launcher_name_follows_the_platform(self):
+        from unittest import mock
+
+        from hookbrake import installer
+
+        self.assertEqual(installer._launcher_name(), installer.PLUGIN_LAUNCHER)
+        with mock.patch.object(installer.os, "name", "nt"):
+            self.assertEqual(installer._launcher_name(), installer.WINDOWS_LAUNCHER)
+            command, args = installer._hook_tokens("antigravity")
+        self.assertEqual(command, "./" + installer.WINDOWS_LAUNCHER)
+        self.assertEqual(args, ["hook", "--harness", "antigravity"])
+
+    def test_the_wrapper_runs_the_pinned_interpreter_on_the_script_beside_it(self):
+        import sys
+
+        from hookbrake import installer
+
+        text = installer._windows_launcher_text()
+        self.assertIn(sys.executable, text)
+        self.assertIn("%~dp0" + installer.PLUGIN_LAUNCHER, text)
+        self.assertIn("%*", text)
+        self.assertTrue(text.startswith("@echo off"))

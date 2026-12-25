@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -181,16 +182,22 @@ def bench_concurrency_and_git() -> None:
         print(f"  10 threads x 50 batches: {stats['total_calls_observed']}/500 calls, errors={len(errors)}, wall={wall_ms:.1f} ms")
         assert len(errors) == 0 and stats["total_calls_observed"] == 500
 
-        # Real 100-file git repo hash latency
+        # Real 100-file git repo hash latency. Windows runners do not always put git on PATH for the benchmark
+        # step, and a missing git is not a regression: say it was skipped and why, rather than fail the suite on an
+        # environment difference or print a number that was never measured.
+        git = shutil.which("git")
+        if git is None:
+            print("  100-file git repo hash:  SKIPPED - git is not on PATH in this environment")
+            return
         repo = Path(tmp) / "repo"
         repo.mkdir()
-        subprocess.run(["git", "-C", str(repo), "init"], capture_output=True, check=True)
-        subprocess.run(["git", "-C", str(repo), "config", "user.email", "t@t.local"], capture_output=True, check=True)
-        subprocess.run(["git", "-C", str(repo), "config", "user.name", "Test"], capture_output=True, check=True)
+        subprocess.run([git, "-C", str(repo), "init"], capture_output=True, check=True)
+        subprocess.run([git, "-C", str(repo), "config", "user.email", "t@t.local"], capture_output=True, check=True)
+        subprocess.run([git, "-C", str(repo), "config", "user.name", "Test"], capture_output=True, check=True)
         for i in range(100):
             (repo / f"f_{i:03d}.py").write_text(f"x = {i}\n", encoding="utf-8")
-        subprocess.run(["git", "-C", str(repo), "add", "."], capture_output=True, check=True)
-        subprocess.run(["git", "-C", str(repo), "commit", "-m", "init"], capture_output=True, check=True)
+        subprocess.run([git, "-C", str(repo), "add", "."], capture_output=True, check=True)
+        subprocess.run([git, "-C", str(repo), "commit", "-m", "init"], capture_output=True, check=True)
 
         times = []
         for _ in range(10):
