@@ -200,12 +200,21 @@ def session_env(directory: Path, base: Optional[Dict[str, str]] = None) -> Dict[
 
 
 def pid_alive(pid: int) -> bool:
+    """Is this process still running?
+
+    On Windows this must not use `os.kill(pid, 0)`. That is not a liveness probe there: Python maps signal 0 to
+    CTRL_C_EVENT and delivers it to the target's process group, so a liveness check could interrupt - or kill - the
+    user's own session, or the host that called it. The matrix caught exactly that: every test passed and the job then
+    died with a KeyboardInterrupt. Windows is asked through tasklist instead, which only looks.
+    """
     if pid <= 0:
         return False
+    if os.name == "nt":
+        return _windows_pid_alive(pid)
     try:
         os.kill(pid, 0)
     except (OSError, AttributeError, ValueError):
-        return os.name == "nt" and _windows_pid_alive(pid)
+        return False
     return True
 
 

@@ -364,3 +364,24 @@ def test_the_bypass_list_is_in_the_readme_and_the_design():
     for needle in ("absolute path", "shebang", "container", "ssh", "os.system", "system32"):
         assert needle in readme, f"README no longer names the bypass: {needle}"
         assert needle in design, f"design no longer names the bypass: {needle}"
+
+
+def test_pid_liveness_never_signals_on_windows(monkeypatch):
+    """os.kill(pid, 0) on Windows sends CTRL_C_EVENT to the process group: a liveness check that interrupts its caller.
+
+    Every test in the suite passed on the Windows cells and the job then died with a KeyboardInterrupt, because this
+    check signalled the process group. The Windows path must ask, not signal.
+    """
+    import os as _os
+
+    from hookbrake import shim as _shim
+
+    def _explode(*args, **kwargs):
+        raise AssertionError("os.kill was called: on Windows that signals the process group, it does not check")
+
+    monkeypatch.setattr(_shim.os, "name", "nt")
+    monkeypatch.setattr(_shim.os, "kill", _explode)
+    monkeypatch.setattr(_shim, "_windows_pid_alive", lambda pid: pid == 4242)
+    assert _shim.pid_alive(4242) is True
+    assert _shim.pid_alive(4243) is False
+    assert _shim.pid_alive(0) is False
