@@ -17,7 +17,7 @@ import re
 from typing import List, Optional
 
 from .lexer import DQ, ESC, GLOB, LIT, PARAM, SQ, Part, Word
-from .parse import Chain, Command, ParseError, Pipeline
+from .parse import Chain, Command, ParseError, Pipeline, Redirect
 
 _OPS = ("&&", "||", "&", "|")
 
@@ -41,6 +41,7 @@ class CmdLexer:
     def tokens(self) -> List[CmdToken]:
         out: List[CmdToken] = []
         while self.i < self.n:
+            before = self.i
             c = self.text[self.i]
             if c == "\\" and self._continuation_length():
                 # A backslash at the end of a line is a line continuation in the shell that wrote the payload, so it
@@ -60,6 +61,10 @@ class CmdLexer:
             else:
                 word = self._read_word()
                 out.append(CmdToken("WORD", word.raw, word=word, position=start))
+            if self.i == before:
+                # A lexer that does not advance loops until the process runs out of memory. The PowerShell
+                # lexer already refuses to make no progress; this one did not, and a redirect token did it.
+                raise ParseError(f"no progress at character {before}", before)
         return out
 
     def _continuation_length(self) -> int:
@@ -84,6 +89,13 @@ class CmdLexer:
         while self.i < self.n:
             c = self.text[self.i]
             if not quoted and (c in " \t\r\n" or any(self.text.startswith(op, self.i) for op in _OPS)):
+                break
+            if not quoted and c == ">":
+                # cmd.exe redirects with > and >>, and the target is the file the command writes. Read as part
+                # of a word it was just text, so `echo x > C:\\Windows\\...\\hosts` named no write target
+                # at all and no redirect rule could see it.
+                if self.i == start:
+                    self.i += 2 if self.text.startswith(">>", self.i) else 1
                 break
             if c == '"':
                 flush()
@@ -159,13 +171,44 @@ class CmdParser:
     def _command(self) -> Command:
         cmd = Command()
         while self.i < len(self.toks) and self.toks[self.i].kind == "WORD":
-            cmd.words.append(self.toks[self.i].word)
+            word = self.toks[self.i].word
+            op, inline_target = _redirect_op(word.raw)
+            if op is None:
+                cmd.words.append(word)
+                self.i += 1
+                continue
             self.i += 1
+            target = None
+            if inline_target:
+                target = Word([Part(LIT, inline_target)], inline_target)
+            elif self.i < len(self.toks) and self.toks[self.i].kind == "WORD":
+                target = self.toks[self.i].word
+                self.i += 1
+            elif self.i + 1 < len(self.toks) and self.toks[self.i].kind == "OP" \
+                    and self.toks[self.i].text == "&":
+                # `2>&1` duplicates a handle rather than writing a file: no target, nothing to judge.
+                self.i += 2
+                continue
+            cmd.redirects.append(Redirect(op=op, target=target))
         if not cmd.words:
             tok = self.toks[self.i] if self.i < len(self.toks) else None
             raise ParseError(f"unexpected {tok.text if tok else 'end of input'!r}",
                              tok.position if tok else 0)
         return cmd
+
+
+_REDIRECT_OPS = (">>", ">|", "2>", "1>", "&>", ">")
+
+
+def _redirect_op(raw: str):
+    """(">>" or ">", the target written inline or "") for a redirect word, else (None, "")."""
+    text = raw or ""
+    for op in _REDIRECT_OPS:
+        if text == op:
+            return op, ""
+        if text.startswith(op) and len(text) > len(op):
+            return op, text[len(op):]
+    return None, ""
 
 
 def parse_cmd(text: str):

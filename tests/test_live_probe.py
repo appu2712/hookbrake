@@ -544,10 +544,18 @@ def test_the_antigravity_install_writes_a_valid_agent_plugins_plugin():
         assert hooks["$schema"] == "https://agent-plugins.org/schemas/1.1.0/hooks.schema.json"
         for event in ("PreToolUse", "PostToolUse"):
             handler = hooks["hooks"][event][0]
-            assert handler["command"] == "./hookbrake-hook", handler
+            expected = "./hookbrake-hook.cmd" if os.name == "nt" else "./hookbrake-hook"
+            assert handler["command"] == expected, handler
             assert "matcher" not in handler, "the 1.1.0 schema has no matcher and forbids extra properties"
         launcher = plugin_dir / "hookbrake-hook"
         assert launcher.exists(), launcher
+        if os.name == "nt":
+            # Windows cannot execute the shebang script, so the plugin also carries a .cmd wrapper and the host's
+            # command names it. Assert the wrapper exists and runs the pinned interpreter on the script beside it.
+            wrapper = plugin_dir / "hookbrake-hook.cmd"
+            assert wrapper.exists(), wrapper
+            text = wrapper.read_text(encoding="utf-8")
+            assert "%~dp0hookbrake-hook" in text and "%*" in text, text
         if os.name == "posix":
             # The execute bit is a POSIX property. Windows file modes carry no such bit, so asserting it there
             # would test the platform rather than the installer.

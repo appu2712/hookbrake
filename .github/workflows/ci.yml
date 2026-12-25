@@ -84,3 +84,26 @@ jobs:
           hookbrake --version
           hookbrake compact --help
           hookbrake audit --help
+
+  benchmark:
+    # SEC-04: the repository's own adversarial benchmark, as its own job. It has a check name of its own
+    # ("benchmark"), so it can be a required status check on main: a regression in the 8 cases turns this red
+    # on its own, whatever the test matrix is doing. The suite failed 6 of 8 while the README said 8 of 8,
+    # which is the drift this exists to stop.
+    name: benchmark
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install package
+        run: |
+          python -m pip install --upgrade pip
+          pip install .
+
+      - name: Run the security benchmark
+        run: python benchmarks/run_benchmarks.py

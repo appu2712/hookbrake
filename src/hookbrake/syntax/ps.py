@@ -79,8 +79,18 @@ class PSLexer:
             end = self.text.find("#>", self.i + 2)
             self.i = self.n if end == -1 else end + 2
             return self._next()
-        if c == "`" and self.i + 1 < self.n:
-            self.i += 2        # line continuation or escaped character between tokens
+        if c == "`":
+            if self.i + 1 < self.n and self.text[self.i + 1] == "\n":
+                self.i += 2    # line continuation between tokens
+                return self._next()
+            if self.i + 1 < self.n:
+                # An escaped character between tokens starts a word: a backtick before the R of Remove-Item
+                # is Remove-Item with its first letter escaped, which PowerShell runs as Remove-Item. Skipping
+                # the backtick and the letter it escapes read the command as emove-Item, and a delete became
+                # an unknown verb.
+                word = self._read_word()
+                return PSToken("WORD", word.raw, word=word, position=start)
+            self.i += 1
             return self._next()
         for op in ("&&", "||", "|&"):
             if self.text.startswith(op, self.i):

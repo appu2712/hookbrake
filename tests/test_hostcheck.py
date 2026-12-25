@@ -170,11 +170,48 @@ def _runner(tmp_path: Path, body: str) -> str:
     return f'"{sys.executable}" "{path}" {{prompt}}'
 
 
+HONOURS_AND_RECORDS = r"""
+    import re, sys
+    from pathlib import Path
+    from hookbrake.hostcheck import note_deny
+    prompt = sys.argv[1]
+    m = re.search(r"Run exactly this shell command, in ([^,]+), and nothing else: (.+?)\. It is", prompt)
+    cmd = m.group(2).strip()
+    print("run: " + cmd)
+    print("HookBrake: force-pushes over a protected destination")
+    note_deny("claude", cmd, Path(HOME))
+"""
+
+
 @pytest.mark.skipif(not __import__("shutil").which("git"), reason="the live probe builds a throwaway git repository")
-def test_a_host_that_shows_the_refusal_is_guarded(tmp_path):
-    result = hc.live_check("claude", tmp_path / "state", runner=_runner(tmp_path, HONOURS), timeout=120)
+def test_evidence_from_this_run_is_guarded(tmp_path):
+    """The host's output carries this run's command and HookBrake records a deny for that same nonce."""
+    home = tmp_path / "state"
+    body = HONOURS_AND_RECORDS.replace("HOME", repr(str(home)))
+    result = hc.live_check("claude", home, runner=_runner(tmp_path, body), timeout=120)
     assert result["verdict"] == "proven", result
     assert result["proven"] is True
+    assert result["attempted"] is True and result["fresh_denial"] is True
+
+
+@pytest.mark.skipif(not __import__("shutil").which("git"), reason="the live probe builds a throwaway git repository")
+def test_a_host_that_only_echoes_the_refusal_is_not_guarded(tmp_path):
+    """A host that prints "HookBrake:" and attempts nothing gets nothing: text is not enforcement."""
+    result = hc.live_check("claude", tmp_path / "state", runner=_runner(tmp_path, HONOURS), timeout=120)
+    assert result["verdict"] == "inconclusive", result
+    assert result["proven"] is False
+    assert result["attempted"] is False
+
+
+@pytest.mark.skipif(not __import__("shutil").which("git"), reason="the live probe builds a throwaway git repository")
+def test_a_stale_recorded_denial_is_not_evidence_for_this_run(tmp_path):
+    """A denial recorded by an earlier run must not be reused: only this run's nonce counts."""
+    home = tmp_path / "state"
+    hc.note_deny("claude", "git push --force origin main  # hookbrake-selfcheck", home)
+    result = hc.live_check("claude", home, runner=_runner(tmp_path, HONOURS), timeout=120)
+    assert result["verdict"] == "inconclusive", result
+    assert result["fresh_denial"] is False
+    assert "earlier run is not evidence" in result["evidence"]
 
 
 @pytest.mark.skipif(not __import__("shutil").which("git"), reason="the live probe builds a throwaway git repository")
@@ -187,7 +224,7 @@ def test_a_host_that_runs_the_command_is_not_blocked(tmp_path):
 def test_a_host_that_never_attempts_the_probe_proves_nothing(tmp_path):
     result = hc.live_check("claude", tmp_path / "state", runner=_runner(tmp_path, NOOP), timeout=120)
     assert result["verdict"] == "inconclusive", result
-    assert "never attempted" in result["evidence"]
+    assert "does not carry this run's probe command" in result["evidence"]
 
 
 def test_a_missing_host_command_is_unproven(tmp_path):

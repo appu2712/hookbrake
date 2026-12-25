@@ -223,6 +223,7 @@ def evaluate_pre_tool_loop(
     # means a command's own outputs (logs, caches) are not counted as progress; only changes made between calls are.
     consec_same = 0
     unproven_run = 0  # trailing identical calls without a verified success
+    unproven_unknown = 0  # of those, the ones whose outcome HookBrake never observed
     failing_outputs: List[str] = []
     run_open = True
     next_pre = resolved_git
@@ -239,6 +240,8 @@ def evaluate_pre_tool_loop(
             proven_success = rec.outcome == "success"
             if run_open and not proven_success:
                 unproven_run += 1
+                if rec.outcome not in ("success", "failure"):
+                    unproven_unknown += 1
                 failing_outputs.append(rec.output_hash or "")
             else:
                 run_open = False
@@ -253,6 +256,21 @@ def evaluate_pre_tool_loop(
     # command was making progress (a different error, a shorter traceback) and is not blocked on this rule.
     same_failure = len({h for h in failing_outputs if h}) <= 1
     if (unproven_run >= retry_limit and same_failure) or consec_same >= max(SUCCESS_REPEAT_LIMIT, config.max_identical_retries) - 1:
+        # HB-06: the block must say what it actually knows. An outcome HookBrake never observed is not a proven
+        # failure, and a workspace state it could not read is not proof that nothing changed - a legitimate retry
+        # after a dependency change the fingerprint cannot see looks the same as a stall.
+        if unproven_unknown:
+            outcome_note = (f" {unproven_unknown} of those calls had no observed exit status, so this may be "
+                            f"legitimate work HookBrake could not see rather than a stall.")
+        elif failing_outputs:
+            outcome_note = " Each of those calls ended in a failure."
+        else:
+            outcome_note = ""
+        if str(resolved_git).startswith("unknown-"):
+            state_note = (" The workspace state could not be read, so a change between the calls cannot be ruled "
+                          "out.")
+        else:
+            state_note = ""
         return (
             LoopDecision(
                 allowed=False,
@@ -260,8 +278,10 @@ def evaluate_pre_tool_loop(
                 target_key=target_key,
                 reason=(
                     f"[hookbrake:loop-breaker] Blocked {target_key}: executed {consec_same + 1} identical times "
-                    f"with zero workspace changes (git_state={resolved_git}). "
-                    "Change your approach or inspect a different file before retrying."
+                    f"with no observed workspace change (git_state={resolved_git}).{outcome_note}{state_note} "
+                    "Change your approach or inspect a different file before retrying. If this is legitimate "
+                    f"repeated work, raise max_identical_retries in ~/.hookbrake/config.toml (now "
+                    f"{config.max_identical_retries})."
                 ),
             ),
             args_hash,

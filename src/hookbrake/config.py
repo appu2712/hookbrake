@@ -37,15 +37,15 @@ def _state_home() -> Path:
         base = os.environ.get("LOCALAPPDATA") or os.environ.get("PROGRAMDATA")
         if base:
             return Path(base) / "hookbrake"
-        return Path.home() / ".hookbrake"
+        return _home_dir() / ".hookbrake"
     try:
         uid = os.getuid()
     except AttributeError:                     # pragma: no cover - non-POSIX without getuid
-        return Path.home() / ".hookbrake"
+        return _home_dir() / ".hookbrake"
     root = Path("/var/tmp") / f"hookbrake-{uid}"
     # One state directory per home directory, so two sandboxes on one machine do not share a
     # database, and a test that invents a HOME gets its own state instead of the real one's.
-    tag = hashlib.sha256(str(Path.home()).encode("utf-8", "replace")).hexdigest()[:12]
+    tag = hashlib.sha256(str(_home_dir()).encode("utf-8", "replace")).hexdigest()[:12]
     candidate = root / tag
     try:
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -57,14 +57,39 @@ def _state_home() -> Path:
     xdg = os.environ.get("XDG_STATE_HOME")
     if xdg:
         return Path(xdg) / "hookbrake"
-    return Path.home() / ".local" / "state" / "hookbrake"
+    return _home_dir() / ".local" / "state" / "hookbrake"
+
+
+def _home_dir() -> Path:
+    """The user's home, or a usable stand-in when the platform cannot name one.
+
+    _home_dir() raises RuntimeError on Windows when neither USERPROFILE nor HOMEDRIVE/HOMEPATH is set - a CI
+    runner, a service account - and on Linux when HOME is unset. A guard that cannot find a home still has to
+    answer, so this falls back to the environment and then to a per-user directory under the temp dir instead of
+    letting the exception reach the hook. The benchmark suite caught exactly this on a Windows runner: every
+    command failed with "Could not determine home directory".
+    """
+    try:
+        return Path.home()
+    except (RuntimeError, KeyError):
+        pass
+    for name in ("HOME", "USERPROFILE"):
+        value = os.environ.get(name)
+        if value:
+            return Path(value)
+    drive, tail = os.environ.get("HOMEDRIVE"), os.environ.get("HOMEPATH")
+    if drive and tail:
+        return Path(drive + tail)
+    uid = getattr(os, "getuid", None)
+    tag = str(uid) if uid is not None else (os.environ.get("USERNAME") or "user")
+    return Path(tempfile.gettempdir()) / f"hookbrake-home-{tag}"
 
 
 def _default_home() -> Path:
     env_home = os.environ.get("HOOKBRAKE_HOME")
     if env_home:
         return Path(env_home)
-    legacy = Path.home() / ".hookbrake"
+    legacy = _home_dir() / ".hookbrake"
     # An existing install keeps its config and history where they already are - but only a real one. A bare
     # `exists()` meant anything that ever created the directory captured the install for good: a stray mkdir, a
     # half-finished install, or a component that computed this path differently (repoindex did exactly that).

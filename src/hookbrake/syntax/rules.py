@@ -69,6 +69,10 @@ WINDOWS_SYSTEM_ROOTS = ("c:/windows", "c:/program files", "c:/program files (x86
                         "c:/programdata", "c:/recovery", "c:/boot")
 
 _SEPARATORS = re.compile(r"[\\/]+")
+# A Windows system tree on any drive letter, not only C:.
+_WIN_SYSTEM_ANY_DRIVE = re.compile(
+    r"^[a-z]:/(?:windows|program files|program files \(x86\)|programdata|recovery|boot|"
+    r"system volume information)(?:/|$)")
 _DRIVE_ONLY = re.compile(r"^[a-z]:(/\*)?$")
 _CMD_VAR = re.compile(r"^!(\w+)!$")
 _CMD_SET = re.compile(r"^set\s+(\w+)=(.*)$", re.IGNORECASE | re.DOTALL)
@@ -127,6 +131,11 @@ def _windows_delete_reason(raw: str) -> Optional[str]:
         folded = f"{drive.group(1)}:/{drive.group(2) or ''}".rstrip("/")
     if _DRIVE_ONLY.match(folded):
         return "a whole drive"
+    # The system trees sit on whichever drive Windows is installed on, and the drive letter is not the
+    # rule: a machine whose Windows is on D: was told D:/Windows/System32 was an ordinary folder.
+    any_drive = _WIN_SYSTEM_ANY_DRIVE.match(folded)
+    if any_drive:
+        return any_drive.group(0)
     for root in WINDOWS_SYSTEM_ROOTS:
         if folded == root or folded.startswith(root + "/"):
             return root
@@ -294,6 +303,13 @@ def _check_delete(call: VerbCall, cwd: str, variables, protected: Sequence[str])
         if windows_reason:
             return Finding("delete-system-root", DENY,
                            f"recursive delete of a Windows system path ({windows_reason})")
+        # A glob directly inside a top-level folder on a drive deletes that folder's contents:
+        # `Remove-Item C:\temp\* -Recurse -Force` removes a whole tree, and the tree is not the project.
+        _folded_raw = _win_norm(_strip_quotes(raw) or "")
+        _top_glob = re.match(r"^[a-z]:/([^/*?]+)/[*?]", _folded_raw)
+        if _top_glob:
+            return Finding("delete-glob-system", DENY,
+                           f"deletes everything inside {_top_glob.group(1)}, a top-level folder on a drive")
         # `rm -rf C:\Program Files` is one path written as two words when the quotes are missing
         joined = _strip_quotes(raw) or ""
         if re.match(r"^[A-Za-z]:[\\/]", joined):

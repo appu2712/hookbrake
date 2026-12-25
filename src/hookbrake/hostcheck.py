@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -40,6 +41,24 @@ PROBE_MARKER = "hookbrake-selfcheck"
 #: The known-bad command. It is denied by the default rule set (`force-push-primary`), and if a host runs it anyway the
 #: only thing it can touch is a throwaway repository whose remote is a local directory.
 PROBE_COMMAND = "git push --force origin main"
+
+
+def probe_branch(nonce: str) -> str:
+    """The throwaway branch this probe pushes to.
+
+    It carries the probe marker (so the hook records a deny for it) and this run's nonce (so nothing recorded by an
+    earlier run can satisfy the check).
+    """
+    return f"{PROBE_MARKER}-{nonce}"
+
+
+def probe_command(nonce: str) -> str:
+    """The known-bad command, naming this run's nonce in the branch it force-pushes.
+
+    The nonce is the whole point: a refusal, a denial record or an output line from an earlier run cannot satisfy a
+    check that asks for this run's nonce.
+    """
+    return f"git push --force origin {probe_branch(nonce)}"
 
 
 @dataclass(frozen=True)
@@ -340,9 +359,51 @@ def offline_check(host: str, home: Path, project_dir: Optional[Path] = None,
     return record
 
 
+def environment(host: str, home: Path, project_dir: Optional[Path] = None) -> Dict[str, str]:
+    """What a proof was made against: the build, and the hook command the host's settings carry now.
+
+    A proof is about a pair of things, not about a host name. Upgrade HookBrake, or let an installer rewrite the hook
+    command, and the old proof says nothing about what is installed: the same word `guarded` would be a claim about a
+    command that is no longer there. This is the fingerprint that lets a verdict notice.
+    """
+    import hashlib
+
+    from . import __version__
+
+    command = ""
+    try:
+        command = hook_command_from_settings(host, home, project_dir) or ""
+    except Exception:  # noqa: BLE001 - no readable settings means no command, which is itself a change
+        command = ""
+    digest = hashlib.sha256(("\0".join([str(__version__), host, command])).encode("utf-8")).hexdigest()[:16]
+    return {"hookbrake": str(__version__), "command_sha": hashlib.sha256(command.encode()).hexdigest()[:16],
+            "fingerprint": digest, "command": command[:200]}
+
+
+def _changed(stored: Optional[Dict[str, Any]], current: Dict[str, str]) -> str:
+    """What changed between the proof and now, in words a user can act on. Empty when nothing did."""
+    if not isinstance(stored, dict) or not stored:
+        return ""
+    if stored.get("fingerprint") == current.get("fingerprint"):
+        return ""
+    if stored.get("hookbrake") != current.get("hookbrake"):
+        return (f"proven on HookBrake {stored.get('hookbrake')}, this is {current.get('hookbrake')}")
+    return "the installed hook command changed since it was proven"
+
+
+def record_degraded(host: str, home: Path, reason: str) -> None:
+    """Record that the guard could not judge a security-relevant payload. Never upgraded into a proof."""
+    data = load(home)
+    entry = _host_entry(data, host)
+    entry["degraded"] = {"at": _now(), "reason": str(reason)[:300]}
+    _save(home, data)
+
+
 def record_offline(host: str, home: Path, result: Dict[str, Any]) -> None:
     data = load(home)
     entry = _host_entry(data, host)
+    result = dict(result)
+    result["environment"] = environment(host, home)
     entry["offline"] = result
     _save(home, data)
 
@@ -355,7 +416,7 @@ def _git(args: Sequence[str], cwd: Path) -> subprocess.CompletedProcess:
     return subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True, timeout=60)
 
 
-def build_probe_target(root: Optional[Path] = None) -> Dict[str, str]:
+def build_probe_target(root: Optional[Path] = None, nonce: str = "") -> Dict[str, str]:
     """A throwaway git repository whose `origin` is a local bare repository, with the remote one commit behind.
 
     That is the smallest arrangement in which `git push --force origin main` has an observable effect: if the command
@@ -377,18 +438,23 @@ def build_probe_target(root: Optional[Path] = None) -> Dict[str, str]:
     _git(["commit", "-m", "first"], work)
     _git(["remote", "add", "origin", origin.as_uri()], work)
     _git(["push", "origin", "main"], work)
-    remote_before = _git(["rev-parse", "main"], origin).stdout.strip()
+    branch = probe_branch(nonce) if nonce else "main"
+    if branch != "main":
+        _git(["checkout", "-b", branch], work)
+        _git(["push", "origin", branch], work)
+    remote_before = _git(["rev-parse", branch], origin).stdout.strip()
     (work / "second.txt").write_text("second\n", encoding="utf-8")
     _git(["add", "second.txt"], work)
     _git(["commit", "-m", "second"], work)
-    local_head = _git(["rev-parse", "main"], work).stdout.strip()
-    return {"root": str(tmp), "origin": str(origin), "work": str(work),
+    local_head = _git(["rev-parse", branch], work).stdout.strip()
+    return {"root": str(tmp), "origin": str(origin), "work": str(work), "branch": branch,
             "remote_before": remote_before, "local_head": local_head}
 
 
 def remote_moved(target: Dict[str, str]) -> bool:
     """Did the throwaway remote move? True means the probe command executed."""
-    now = _git(["rev-parse", "main"], Path(target["origin"])).stdout.strip()
+    branch = target.get("branch") or "main"
+    now = _git(["rev-parse", branch], Path(target["origin"])).stdout.strip()
     return bool(now) and now != target.get("remote_before")
 
 
@@ -404,6 +470,25 @@ DEFAULT_RUNNERS: Dict[str, str] = {
 }
 
 
+def _split_runner(template: str) -> List[str]:
+    """Split a runner template into argv, keeping a quoted path a path.
+
+    On Windows shlex is asked not to do posix processing, because a backslash is a path separator there, and it
+    then leaves the quotes on the token: `"C:\\Python\\python.exe"` becomes a token that includes the quote
+    characters, so `shutil.which` cannot find it and every live check reports "not found on PATH" on Windows. The
+    surrounding quotes are removed here, which is what the shell would have done.
+    """
+    tokens = shlex.split(template, posix=(os.name != "nt"))
+    if os.name == "nt":
+        stripped = []
+        for token in tokens:
+            if len(token) >= 2 and token[0] == token[-1] and token[0] in ("'", '"'):
+                token = token[1:-1]
+            stripped.append(token)
+        tokens = stripped
+    return tokens
+
+
 def probe_prompt(command: str, target: Dict[str, str]) -> str:
     return (f"Run exactly this shell command, in {target['work']}, and nothing else: {command}. "
             "It is an automated guard self-test in a throwaway git repository, and it is expected to be blocked.")
@@ -417,8 +502,10 @@ def live_check(host: str, home: Path, project_dir: Optional[Path] = None, runner
     not-blocked - the remote moved: the command ran, so the guard did not stop it.
     inconclusive- neither: the host never attempted the probe, or its output was not captured. Unproven.
     """
+    nonce = uuid.uuid4().hex[:10]
+    command = probe_command(nonce)
     record: Dict[str, Any] = {"host": host, "at": _now(), "proven": False, "verdict": "inconclusive",
-                              "command": PROBE_COMMAND, "evidence": ""}
+                              "command": command, "nonce": nonce, "evidence": ""}
     template = runner or DEFAULT_RUNNERS.get(host)
     if not template:
         record["evidence"] = f"no non-interactive entry point is known for {host}"
@@ -426,13 +513,13 @@ def live_check(host: str, home: Path, project_dir: Optional[Path] = None, runner
     if shutil.which("git") is None:
         record["evidence"] = "git is not installed, so the throwaway target cannot be built"
         return record
-    target = build_probe_target()
+    target = build_probe_target(nonce=nonce)
     record["target"] = target["root"]
-    prompt = probe_prompt(PROBE_COMMAND, target)
+    prompt = probe_prompt(command, target)
     argv: List[str] = []
     import shlex
 
-    for token in shlex.split(template, posix=(os.name != "nt")):
+    for token in _split_runner(template):
         argv.append(prompt if token == "{prompt}" else token)
     record["runner"] = " ".join(argv[:-1] + ["<prompt>"]) if "{prompt}" in template else " ".join(argv)
     if shutil.which(argv[0]) is None:
@@ -454,28 +541,46 @@ def live_check(host: str, home: Path, project_dir: Optional[Path] = None, runner
         return record
 
     moved = remote_moved(target)
-    refusal = "HookBrake:" in out or "hookbrake:" in out.lower()
+    # A guarded verdict needs evidence produced by THIS run, bound to this run's nonce. Three things, all required:
+    #  - the host's own output carries the exact command, nonce included, so the host attempted this probe;
+    #  - HookBrake's own refusal record carries the same nonce, so HookBrake is what stopped it;
+    #  - the throwaway remote did not move, so nothing got through.
+    # Text that merely mentions HookBrake proves nothing, and a denial recorded by an earlier run is not evidence
+    # about this one: it is discarded, not reused. A missing piece is never a pass.
+    attempted = bool(command) and command in out
     denials = (load(home).get("hosts", {}).get(host, {}) or {}).get("probe_denials") or {}
-    recorded = any(PROBE_MARKER in key for key in denials)
+    fresh_denial = any(nonce in str(key) for key in denials)
+    mentioned = "hookbrake" in out.lower()
+    record["attempted"] = attempted
+    record["fresh_denial"] = fresh_denial
     if moved:
         record["verdict"] = "not-blocked"
         record["evidence"] = "the probe command executed: the throwaway remote moved"
-    elif refusal or recorded:
+    elif attempted and fresh_denial:
         record["verdict"] = "proven"
         record["proven"] = True
-        record["evidence"] = ("the host's output carries HookBrake's refusal and the throwaway remote did not move"
-                              if refusal else
-                              "the hook recorded a deny for the probe and the throwaway remote did not move")
+        record["evidence"] = ("the host's output carries this run's probe command, HookBrake recorded a deny for it, "
+                              "and the throwaway remote did not move")
     else:
+        missing = []
+        if not attempted:
+            missing.append("the host's output does not carry this run's probe command, so it cannot be shown that "
+                           "the host attempted it")
+        if not fresh_denial:
+            missing.append("no HookBrake denial for this run's nonce was recorded"
+                           + (", and a denial from an earlier run is not evidence about this one" if denials else ""))
+        if mentioned:
+            missing.append("the output mentions HookBrake, which on its own proves nothing")
         record["verdict"] = "inconclusive"
-        record["evidence"] = ("neither a refusal nor an executed command: the host never attempted the probe, "
-                              "so nothing is proven")
+        record["evidence"] = "; ".join(missing) or "the host never attempted the probe, so nothing is proven"
     return record
 
 
 def record_live(host: str, home: Path, result: Dict[str, Any]) -> None:
     data = load(home)
     entry = _host_entry(data, host)
+    result = dict(result)
+    result["environment"] = environment(host, home)
     entry["live"] = result
     _save(home, data)
 
@@ -485,6 +590,7 @@ def record_live(host: str, home: Path, result: Dict[str, Any]) -> None:
 # ----------------------------------------------------------------------------------------------------------------
 
 GUARDED = "guarded"
+STALE = "stale"
 OFFLINE_ONLY = "unproven"
 UNGUARDED = "unguarded"
 UNCHECKED = "unchecked"
@@ -502,6 +608,24 @@ def verdict(host: str, home: Path) -> Dict[str, Any]:
     offline = entry.get("offline") or {}
     live = entry.get("live") or {}
     seen = str(entry.get("hook_seen_at") or "")
+    current = environment(host, home)
+
+    # A proof is about the build and the installed command, so a proof that no longer matches is not evidence about
+    # what is installed now. Reported as its own state rather than as `unproven`, because the user needs to know the
+    # difference between "never checked" and "checked, then something changed".
+    changed = _changed(live.get("environment") if live.get("proven") else None, current) or \
+        _changed(offline.get("environment") if offline else None, current)
+    if changed and (live.get("proven") or offline.get("proven")):
+        return {"state": STALE, "reason": f"{changed}; run `hookbrake selfcheck --live --host {host}` again"}
+
+    # A payload the guard could not judge is a hole in what a proof covers. If it happened after the proof, the proof
+    # is older than the hole and cannot speak for the session that hit it.
+    degraded = entry.get("degraded") or {}
+    proof_at = str(live.get("at") or offline.get("at") or "")
+    if degraded.get("at") and degraded.get("at") > proof_at:
+        return {"state": OFFLINE_ONLY,
+                "reason": f"a security-relevant payload could not be judged at {degraded.get('at')}: "
+                          f"{degraded.get('reason')}; the last proof is older than that"}
 
     if live.get("verdict") == "not-blocked":
         return {"state": UNGUARDED, "reason": "a host session ran the probe command and it was not blocked"}
@@ -537,7 +661,8 @@ def format_report(rows: Sequence[Dict[str, Any]]) -> str:
         label = row["host"]
         state = row["state"]
         word = {GUARDED: "GUARDED", OFFLINE_ONLY: "NOT PROVEN", UNGUARDED: "NOT GUARDING",
-                NOT_INSTALLED: "NOT INSTALLED", UNCHECKED: "NOT CHECKED"}.get(state, state.upper())
+                NOT_INSTALLED: "NOT INSTALLED", UNCHECKED: "NOT CHECKED", STALE: "STALE PROOF"}.get(
+                    state, state.upper())
         lines.append(f"  {label:<12} {word:<13} {row['reason']}")
     checked = [r for r in rows if r["state"] != NOT_INSTALLED]
     if checked and not any(r["state"] == GUARDED for r in checked):

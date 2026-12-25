@@ -97,6 +97,54 @@ def _read_stdin_safe() -> str:
     return sys.stdin.read()
 
 
+# A hook payload is a small JSON object. A host that streams megabytes is either not a hook payload at all or is
+# something HookBrake cannot judge in the time a tool call waits, so the read is bounded rather than unbounded.
+MAX_HOOK_PAYLOAD_BYTES = 8 * 1024 * 1024
+
+
+def _max_payload_bytes() -> int:
+    raw = os.environ.get("HOOKBRAKE_MAX_PAYLOAD_BYTES", "").strip()
+    if raw:
+        try:
+            value = int(raw)
+        except ValueError:
+            return MAX_HOOK_PAYLOAD_BYTES
+        if value > 0:
+            return value
+    return MAX_HOOK_PAYLOAD_BYTES
+
+
+class _OversizedPayload(Exception):
+    """A payload larger than the bound: refused, and recorded, never read in full."""
+
+    def __init__(self, size: int, limit: int) -> None:
+        super().__init__(f"hook payload is larger than {limit} bytes (at least {size})")
+        self.size = size
+        self.limit = limit
+
+
+_ORIGINAL_READ_STDIN = _read_stdin_safe
+
+
+def _read_hook_payload() -> str:
+    """The bounded read for a hook payload. Raises _OversizedPayload instead of reading an unbounded stream."""
+    if _read_stdin_safe is not _ORIGINAL_READ_STDIN:
+        # Something replaced the stdin reader (a test, or an embedder calling _handle_hook). Use theirs, so the
+        # payload they hand over is the payload that gets judged.
+        return _read_stdin_safe()
+    limit = _max_payload_bytes()
+    buf = getattr(sys.stdin, "buffer", None)
+    if buf is not None:
+        data = buf.read(limit + 1)
+        if len(data) > limit:
+            raise _OversizedPayload(len(data), limit)
+        return data.decode("utf-8", errors="replace")
+    text = sys.stdin.read(limit + 1)
+    if len(text) > limit:
+        raise _OversizedPayload(len(text), limit)
+    return text
+
+
 def _read_text_input(target: str) -> str:
     if target == "-":
         return _read_stdin_safe()
@@ -410,6 +458,14 @@ def _unmapped_payload(args: argparse.Namespace, raw: str, event) -> int:
                                or parsed.get("conversationId") or "")
     except Exception:  # noqa: BLE001 - no session id just means one warning for this host
         host_session = ""
+    # An unmapped shape is a call the guard could not judge. It runs, because denying every call from a host whose
+    # shape changed is an outage, but it is recorded: a proof made before this happened does not cover it.
+    try:
+        from . import hostcheck as _hostcheck
+
+        _hostcheck.record_degraded(host, _default_home(), "a hook payload shape could not be judged")
+    except Exception:  # noqa: BLE001 - recording must never change the verdict
+        pass
     first = _warn_once(host, host_session)
     if first:
         try:
@@ -450,6 +506,12 @@ def _unreadable_payload(args: argparse.Namespace, raw: str) -> int:
     except Exception:  # noqa: BLE001 - the payload is unreadable; that is the whole point
         shape = ""
     reason = _UNREADABLE_REASON.format(host=host, shape=shape)
+    try:
+        from . import hostcheck as _hostcheck
+
+        _hostcheck.record_degraded(host, _default_home(), "a hook payload could not be read")
+    except Exception:  # noqa: BLE001 - recording must never change the verdict
+        pass
     _LAST_PHASE.update(decision="blocked-unreadable-payload", rule="unreadable-payload", phase="pre_tool")
     # Always recorded, whatever the action log setting says: doctor's row and the deny message both point here.
     _record_blocked(host)
@@ -526,7 +588,30 @@ def _handle_hook(args: argparse.Namespace) -> int:
     import time as _time
 
     started = _time.perf_counter()
-    raw = _read_stdin_safe()
+    try:
+        raw = _read_hook_payload()
+    except _OversizedPayload as exc:
+        # Fail closed and say why. An oversized payload is not one this guard can judge, and allowing it silently
+        # would be exactly the hole HB-02 named.
+        try:
+            from . import hostcheck
+
+            hostcheck.record_degraded(getattr(args, "harness", "auto"), _default_home(),
+                                      f"a hook payload was larger than {exc.limit} bytes")
+        except Exception:  # noqa: BLE001 - recording must never change the decision
+            pass
+        reason = (f"[hookbrake:payload-too-large] The hook payload was larger than {exc.limit} bytes, so this call "
+                  f"could not be checked and was refused. Raise HOOKBRAKE_MAX_PAYLOAD_BYTES if this host sends "
+                  f"payloads that large.")
+        try:
+            from .adapters import format_hook_decision
+
+            _code, out = format_hook_decision(getattr(args, "harness", "auto"), "deny", reason=reason)
+            if out:
+                print(out)
+        except Exception:  # noqa: BLE001 - a deny that cannot be formatted is still a deny
+            print(reason, file=sys.stderr)
+        return 2
     _LAST_PHASE.clear()
     try:
         # Liveness: the host loaded the hook and it ran. Recorded at most once every five minutes per host, so the
@@ -1093,7 +1178,11 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                 store.record_metric(
                     session_id=event.session_id,
                     event_type="post_processed",
-                    chars_saved=comp.chars_saved,
+                    # ACC-01: this row is the record that a compaction happened, not a second copy of the saving.
+                    # The saving is recorded once, on the hook_accounting row below, which measures what the model
+                    # actually received; carrying it here as well made every total count the same characters twice
+                    # (a 15,319-char output read as 29,974 characters saved, 196% of the input).
+                    chars_saved=0,
                     # The count lives on the accounting row; see the note there. Recording it on both rows made
                     # every total double it.
                     secrets_redacted=0,

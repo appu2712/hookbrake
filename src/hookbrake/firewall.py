@@ -18,7 +18,7 @@ from .syntax.parse import ParseError, parse_posix
 from .syntax.cmd import parse_cmd
 from .syntax.ps import parse_powershell
 from .syntax.decode import encoded_payloads
-from .syntax.rules import (CONTENTIOUS_RULES, data_only as _data_only, evaluate as _evaluate_tree,
+from .syntax.rules import (CONTENTIOUS_RULES, Finding, data_only as _data_only, evaluate as _evaluate_tree,
                            judged_clean as _judged_clean, worst as _worst_finding)
 from .features import feature_disabled
 
@@ -578,6 +578,9 @@ _GIT_RECORD_PATTERN = re.compile(_GIT_PREFIX + r"(?:commit|tag)\b")
 # 32,768 chars are checked normally; beyond that, deny with an explicit reason instead of silently skipping.
 # (v3c F2a: was 5,000 - real agent commands of 5.2-5.4k were force-retried by the blanket deny.)
 MAX_CHECKED_COMMAND_CHARS = 32768
+# The documented ceiling for max_checked_command_chars. Past it a command is not read at all: that is a bound on
+# the work the hook will do, not a policy rule, so no switch turns it off.
+MAX_CHECKED_COMMAND_CEILING = 131072
 
 _NODE_MODULES_NPMRC = re.compile(r"(?:[^\s;|&<>]*/)?node_modules/(?:(?!\.\.(?:/|\s|$))[^\s/;|&<>]+/)*\.npmrc(?![\w.-])")
 _NPMRC_TOKEN_SPLIT = re.compile(r"([\s;|&<>]+)")
@@ -875,7 +878,10 @@ def _read_payload(payload: str, dialect: str):
     if _looks_cmd(payload):
         order.append("cmd")
     if _looks_powershell(payload):
-        order.append("powershell")
+        # A payload that names a PowerShell verb is read as PowerShell first. The dialect of the wrapper that
+        # carried it says nothing about the payload's own language: `powershell -enc <base64>` carries a
+        # Remove-Item line, and read as POSIX it is an unknown verb that breaks no rule.
+        order.insert(0, "powershell")
     for name in ("posix", "cmd", "powershell"):
         if name not in order:
             order.append(name)
@@ -888,6 +894,42 @@ def _read_payload(payload: str, dialect: str):
     return None, dialect
 
 
+# Which switch a rule answers to. The deny messages tell the user "set block_destructive_commands = false to
+# allow", and until now nothing read the switch: the parser gate enforced every rule whatever the config said.
+# Only rules whose consequence is the one the switch names are listed; anything unlisted stays enforced.
+_DESTRUCTIVE_RULES = frozenset({
+    "delete-system-root", "delete-glob-system", "delete-cwd-glob", "delete-protected", "delete-through-link",
+    "delete-traversal", "delete-unresolved", "home-child-delete", "find-delete-unbounded", "xargs-delete",
+    "symlink-laundered-delete", "interpreter-delete", "repo-destroy", "repo-publish", "repo-bundle-upload",
+    "mirror-delete", "history-clear", "history-rewrite", "tag-delete", "force-push-primary",
+    "force-with-lease-protected", "git-discard", "git-discard-path", "git-clean-destructive", "raw-disk-write",
+    "disk-write", "fork-bomb", "setuid", "setuid-binary", "recursive-permission-wipe", "recursive-chown-home",
+    "move-system-root", "write-system-path", "write-protected", "container-mount-delete", "cloud-destroy",
+    "sql-destroy", "log-tampering", "uid-zero", "credential-hunt", "env-dump",
+})
+_EXFILTRATION_RULES = frozenset({
+    "secret-read", "secret-exfil", "secret-delete", "secret-staging", "secret-in-commit", "ci-secret-read",
+    "archive-secrets", "tree-exfil", "protected-read-through-link", "package-redirect", "package-redirect-write",
+})
+
+
+# A Windows drive path, not the "s:/" inside "https://": the letter must not itself be part of a word.
+_DRIVE_PATH = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:[\\/]")
+
+
+def _suppressed_by_config(rule: str, config: HookBrakeConfig) -> bool:
+    """Is this rule's whole subject switched off in the config?
+
+    The switches are the user's: `block_destructive_commands = false` means the destructive rules decide
+    nothing, and `block_exfiltration = false` the same for the rules about secrets leaving.
+    """
+    if rule in _DESTRUCTIVE_RULES and not getattr(config, "block_destructive_commands", True):
+        return True
+    if rule in _EXFILTRATION_RULES and not getattr(config, "block_exfiltration", True):
+        return True
+    return False
+
+
 def _parse_gate(event: HookEvent, config: HookBrakeConfig):
     """Read the command and decide. The only rule layer there is.
 
@@ -896,7 +938,14 @@ def _parse_gate(event: HookEvent, config: HookBrakeConfig):
     """
     raw = str(event.tool_input.get("command") or event.tool_input.get("CommandLine") or "")
     limit = getattr(config, "max_checked_command_chars", MAX_CHECKED_COMMAND_CHARS)
-    if len(raw) > limit:
+    if len(raw) > MAX_CHECKED_COMMAND_CEILING:
+        return FirewallResult(
+            False, "deny",
+            f"[hookbrake:command-too-long] Command is {len(raw)} characters; HookBrake reads commands up to "
+            f"{MAX_CHECKED_COMMAND_CEILING}. Split it or write large files with the editor tool.",
+            "command-too-long",
+        )
+    if len(raw) > limit and getattr(config, "block_destructive_commands", True):
         return FirewallResult(
             False,
             "deny",
@@ -927,6 +976,11 @@ def _parse_gate(event: HookEvent, config: HookBrakeConfig):
     # strictest verdict wins.
     dialects = [primary] + [d for d in ("cmd", "powershell", "posix") if d != primary and d in hints] \
         if len(hints) > 1 or (primary != "posix" and "posix" not in hints) else [primary]
+    if "cmd" not in dialects and _DRIVE_PATH.search(raw):
+        # A drive path is written by a cmd or PowerShell session. Read as POSIX the backslashes are escapes, so
+        # a redirect into C:/Windows/System32/drivers/etc/hosts became one relative name and matched no write
+        # rule at all. The cmd reading is judged too, and the strictest verdict wins.
+        dialects.append("cmd")
     parsed = []
     first_error = None
     for name in dialects:
@@ -951,8 +1005,13 @@ def _parse_gate(event: HookEvent, config: HookBrakeConfig):
     protected = getattr(config, "protected_paths", ()) or ()
     cwd = str(getattr(event, "cwd", "") or "")
     _strict = bool(getattr(config, "strict_policy", False))
-    # An encoded payload is code: decode it and judge what it says, not what it looks like.
+    # An encoded payload is code: decode it and judge what it says, not what it looks like. A payload that
+    # is clean is not the whole story, though: `rm -rf / && echo aGVsbG8= | base64 -d` carries one harmless
+    # payload and one destructive command, and returning on the payload let the whole line through. The
+    # payload's verdict is one input to the strictest-verdict comparison below, never an early exit.
     payloads = encoded_payloads(tree)
+    payload_finding = None
+    payload_text = ""
     for payload in payloads:
         inner, inner_dialect = _read_payload(payload, dialect)
         if inner is None:
@@ -961,16 +1020,10 @@ def _parse_gate(event: HookEvent, config: HookBrakeConfig):
                                   f"({payload[:80]!r}), so it was not run. [hookbrake:encoded-payload]",
                                   "encoded-payload")
         inner_finding = _worst_finding(_evaluate_tree(inner, cwd, protected, inner_dialect, _strict))
-        if inner_finding is not None and inner_finding.verdict == "deny":
-            return FirewallResult(False, "deny",
-                                  f"HookBrake: the command decodes to {payload.strip()[:120]!r}, which "
-                                  f"{inner_finding.message}. [hookbrake:{inner_finding.rule}]",
-                                  inner_finding.rule)
-
-    if payloads:
-        # Every payload was decoded and judged clean, and the payload is what runs: the text of the
-        # outer command is not the command.
-        return FirewallResult(True, "allow", "", "encoded-payload-clean")
+        if inner_finding is not None and (
+                payload_finding is None
+                or _VERDICT_RANK.get(inner_finding.verdict, 0) > _VERDICT_RANK.get(payload_finding.verdict, 0)):
+            payload_finding, payload_text = inner_finding, payload
 
     finding = None
     for name, candidate_tree in parsed:
@@ -979,6 +1032,16 @@ def _parse_gate(event: HookEvent, config: HookBrakeConfig):
             continue
         if finding is None or _VERDICT_RANK.get(candidate.verdict, 0) > _VERDICT_RANK.get(finding.verdict, 0):
             finding = candidate
+    if finding is not None and _suppressed_by_config(finding.rule, config):
+        # The user switched this class of rule off; the command is judged by everything else.
+        finding = None
+    if payload_finding is not None and (finding is None
+                                        or _VERDICT_RANK.get(payload_finding.verdict, 0)
+                                        > _VERDICT_RANK.get(finding.verdict, 0)):
+        # The strictest reading wins, and a payload's verdict is expressed in the terms of the payload: the
+        # message says what the command decodes to, so a denial names the code that was actually hidden.
+        finding = Finding(payload_finding.rule, payload_finding.verdict,
+                          f"the command decodes to {payload_text.strip()[:120]!r}, which {payload_finding.message}")
     if finding is not None and finding.verdict == "deny" and finding.rule in CONTENTIOUS_RULES and not _strict:
         # The middle tier. Three tiers, one line each: DENY by default for the catastrophic (root and
         # home deletes, a force-push to a protected ref, credential exfiltration, agent and CI config
