@@ -80,10 +80,8 @@ def _home_dir() -> Path:
     drive, tail = os.environ.get("HOMEDRIVE"), os.environ.get("HOMEPATH")
     if drive and tail:
         return Path(drive + tail)
-    try:
-        tag = str(os.getuid())
-    except AttributeError:
-        tag = os.environ.get("USERNAME") or "user"
+    uid = getattr(os, "getuid", None)
+    tag = str(uid) if uid is not None else (os.environ.get("USERNAME") or "user")
     return Path(tempfile.gettempdir()) / f"hookbrake-home-{tag}"
 
 
