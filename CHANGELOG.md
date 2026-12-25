@@ -1,5 +1,37 @@
 # Changelog
 
+## Unreleased
+
+### Involuntary mode: a session-scoped PATH shim (opt-in, off by default)
+
+A hook only sees the tool calls a host routes to it. `hookbrake shim run -- <host>` starts a host with a small shim
+first on PATH for that process tree only, so a shell the agent spawns by name runs through the same firewall, loop
+breaker, redactor and compactor `wrap` uses. Nothing on disk is edited: the launcher changes its own environment and
+execs, so a crash cannot leave a broken PATH behind, and the user's own terminal is untouched.
+
+The firewall runs on every `-c` invocation whatever the environment says. A depth marker, a wrapped marker, a session
+marker that names nothing, or a hand-written guard record buys nothing: the decision does not read the environment, and
+the marker that suppresses double compaction is believed only when it names a live record inside the session's own shim
+directory and that pid is an ancestor of the calling process. There is a test for each of those.
+
+`hookbrake shim check` proves the shim is first on PATH for a spawned shell and that it blocks, with the same
+nonce discipline the host live check uses after 8e43b2f: four pieces (resolution, handling, refusal, effect), all
+required, from this run only, and a stored verdict that no longer matches its environment is SHIM STALE rather than
+guarded.
+
+What it does not cover is printed with the feature: an absolute interpreter path, a shebang script, a host that
+rebuilds PATH, a container or another machine, and a program that execs its own interpreter. On Windows, Microsoft's
+documented CreateProcess search order puts System32 and the current directory ahead of PATH, so a host that spawns cmd
+or powershell by name cannot be reached by a PATH shim at all; there this mode covers Git Bash and command-name
+resolution inside an existing PowerShell session, and says so.
+
+### Fixed: the live self-check's probe was a command the default rules allow
+
+`hookbrake selfcheck --live` asked a host to force-push a throwaway branch named after the run's nonce. The default rule
+set allows a force-push to a non-primary branch, so a working guard would have moved the throwaway remote and been
+reported NOT GUARDING. The probe now force-pushes `main`, which the default rules deny as `force-push-primary`, and
+carries the nonce in a `git -c` value.
+
 ## 0.5.10 (24 December 2026)
 
 The guard now proves it is loaded and can deny, per host, and stops calling a host guarded when it has not been shown

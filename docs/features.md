@@ -28,6 +28,12 @@ loop breaker, the edit guard, config-write protection, output compaction and pac
 - `log` - tamper-evident record of what was blocked.
 - `firewall-ext` - **on by default**; extra rules for Windows, cloud and databases.
 - `protected-paths` - folders the agent may never delete or overwrite.
+- `shim` - **involuntary mode, off by default**: a session-scoped PATH shim so a shell the agent spawns by name
+  (`bash -c`, `sh -c`, `zsh -c`, and on Windows `powershell`, `pwsh`, `cmd`) runs through the same firewall,
+  loop breaker, redactor and compactor `wrap` uses. Arm it with `hookbrake shim run -- <host>`; prove it with
+  `hookbrake shim check` inside that session. Covers a shell spawned by name only - an absolute path, a shebang,
+  a container or another machine, a host that rebuilds PATH, and a program that execs its own interpreter all
+  bypass it. The list is in the README and in docs/audit/involuntary-mode-design.md.
 - `mcp-vet` - scan an MCP server's tool text for injection-style content (the same phrasings the injection notice
   matches, and nothing else).
 

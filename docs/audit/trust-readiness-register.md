@@ -366,3 +366,26 @@ of the four tests fail before the fix.
 - No host enforcement was exercised, on any host. No release was cut. Nothing was pushed from this
   machine: the branch is delivered as a git bundle for an agent that holds the credential.
 
+---
+
+# Involuntary mode (25 December 2026)
+
+Ordered by the user on 25 December: "since it's needed for security and firewall application the model should have
+hookbrake as its wall involuntarily". Design, including the bypass list, is `docs/audit/involuntary-mode-design.md`;
+the design was read and approved before any code was written, with one correction that is now a property and a test:
+no environment variable may skip the firewall.
+
+| ID | Finding | Status |
+| --- | --- | --- |
+| IM-01 | A shell spawned by name is outside the guard when the host has no shell hook | **fixed and verified** - `hookbrake shim run` arms a session-scoped PATH shim; `test_a_guarded_session_proves_itself` |
+| IM-02 | An environment variable could skip the check (the user's correction) | **fixed and verified** - the decision does not read the environment; `test_a_forged_wrapped_marker_does_not_skip_the_check`, `test_the_firewall_runs_even_when_an_enclosing_guard_exists` |
+| IM-03 | A forged "already guarded" marker could suppress the output pipeline | **contained** - believed only with a live record inside the session's own directory and an ancestor pid; `test_a_forged_marker_is_guarded_not_trusted`. On Windows the ancestor check is not available, so a marker that names a live pid inside the session directory is believed for compaction only, never for the decision |
+| IM-04 | A crash could leave a broken PATH | **fixed and verified** - the launcher edits only its own environment; `test_the_launcher_puts_the_shim_first_for_the_host_it_starts`, and `test_sweep_keeps_a_live_session_and_removes_a_dead_one` for leftovers |
+| IM-05 | "The shim is first on PATH" could be reported without evidence | **fixed and verified** - four nonce-bound pieces, stale verdicts never guarded; `test_a_session_that_is_not_first_on_path_is_not_guarded`, `test_a_stale_verdict_is_never_guarded`, `test_a_probe_that_never_reaches_the_shim_is_not_guarded` |
+| IM-06 | The bypass list could stop being true as the code changes | **fixed and verified** - one test per bypass, plus a docs test that fails if a name is dropped; `docs/audit/unresolved-risk-register.md` carries what is still open |
+| IM-07 | A host the user launches another way may not inherit the shim's PATH | **blocked by unavailable host** - no host CLI on this machine; `hookbrake shim check` decides, and `--live` is not implemented for the shim yet |
+| IM-08 | Windows `CreateProcess` puts System32 ahead of PATH, so `cmd`/`powershell` spawned by name cannot be shimmed | **documented limit, not fixed** - named in the README, the design and the unresolved-risk register; the tests that do exist are the `.cmd` shim text and the PowerShell `-Command`/`-EncodedCommand` classification |
+
+Also fixed in this pass, found while building the check: the host live probe asked a host to run a command the default
+rules allow (`git push --force origin <nonce-branch>`), so a working hook would have been reported NOT GUARDING. See
+HB-01 above and `test_the_live_probe_command_is_denied_by_the_default_rules`.

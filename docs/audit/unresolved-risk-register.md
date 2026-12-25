@@ -1134,3 +1134,20 @@ Open risks this leaves, each with the observation that would close it:
 
 The session-start record is the other half: a host that never loads the hook leaves `hook_seen_at` empty, and
 `hookbrake selfcheck` and `hookbrake doctor` both report that as `NOT GUARDING` rather than as a clean run.
+
+## Involuntary mode (25 December 2026): what the shim does not reach
+
+`hookbrake shim run` is a second place for the same rules to run, not containment. Every row below is `REPRODUCED` as a
+bypass by `tests/test_shim.py` or by the platform's own documented behaviour, and none of them is closed by this mode.
+The product text names them (README, `docs/audit/involuntary-mode-design.md`), and
+`test_the_bypass_list_is_in_the_readme_and_the_design` fails if a name is dropped from the docs.
+
+| Bypass | Why it is open | What would close it |
+| --- | --- | --- |
+| Absolute interpreter path (`/bin/bash -c ...`) | the kernel does not consult PATH | nothing at this layer; a sandbox or a restricted account |
+| Shebang script (`#!/bin/bash`) | the kernel reads the interpreter from the file | intercept the file write, or run the agent in a container |
+| Host that rebuilds PATH (IDE, desktop launch, `env -i`, cron, sudo) | the shim is not in the environment the host passes down | the host's own settings route, and `shim check` to prove it landed |
+| Container, VM, `ssh`, devcontainer, CI runner, `wsl.exe` | the command runs where our PATH is not | install inside that environment, or judge it as a remote command (README limit) |
+| Program that execs its own interpreter (`os.system`, `subprocess`, node, `make`, npm) | it names `/bin/sh` itself | the same as the absolute path row |
+| Windows `CreateProcess` of `cmd`/`powershell` by name | Microsoft's search order puts System32, then the current directory, ahead of PATH | a mechanism outside PATH (e.g. `Command Processor\AutoRun`), which is machine-wide and not turned on for a user |
+| Anything that is not a shell (file-write tool, MCP tool) | the shim only shadows shells | the host's tool hooks, or the MCP mediation path |
