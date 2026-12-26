@@ -60,6 +60,12 @@ Reproduction: `tests/test_secret_data_path.py` - before the fix,
 `test_no_file_hookbrake_writes_holds_the_canary` and `test_the_session_record_is_owner_only` fail; after,
 all six pass.
 
+## Retention
+
+The store is written from redacted text, but it is also never pruned: an artifact and its index row live
+for the life of the install. `hookbrake prune` is the explicit route (dry run unless `--apply`), and
+`docs/audit/artifact-retention.md` records the measurement, the bounds and what it does not cover.
+
 ## What is not covered yet
 
 - The MCP artifact store's own files are covered by the same write path as the CLI's artifacts, but no
