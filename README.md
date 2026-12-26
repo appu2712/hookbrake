@@ -291,12 +291,17 @@ Runtime state lives in `~/.hookbrake/` (or wherever `HOOKBRAKE_HOME` points):
 
 | Path | What it holds |
 | :--- | :--- |
-| `config.toml` | your settings, written by `hookbrake setup` and `config set` |
+| `config.toml` | your settings, written by `hookbrake setup` and `config set`; owner-only |
 | `state.db` (plus `-wal` and `-shm`) | the loop-breaker call history and the counters behind `stats` and `ledger`, owner-only |
 | `artifacts/*.log` | the full text of compacted outputs, mode 0600, named after their content hash, never pruned automatically |
 | `actions.log` | the hash-chained action log, only when the `log` feature is on |
 | `latency.log` | one line per hook call, only when `latency` is on (`latency_log = true`); trimmed back to the last 2,000 lines once it passes 512 KB, so it does not grow without bound |
 | `cmds/` | the rewritten command files Antigravity runs, only when its adapter is installed |
+
+Owner-only means the mode bits on POSIX and a protected ACL on Windows, where `chmod` only toggles the
+read-only bit and a file written in your profile would otherwise be readable by other accounts on the
+machine. `config.toml` and the session delivery record use that; the other files in this table rely on
+the modes they are created with, so on Windows read "mode 0600" here as a POSIX statement.
 
 Removing it: `hookbrake install <client> --uninstall` for each client you set up (that removes only HookBrake's own entries), delete the project hook file if you used Antigravity or Codex, then delete `~/.hookbrake` to drop the state, artifacts and config.
 
