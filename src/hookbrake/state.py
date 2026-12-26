@@ -13,6 +13,7 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from .owneronly import restrict_to_owner
 from typing import Any, Callable, Dict, Iterator, List, TypeVar
 
 T = TypeVar("T")
@@ -267,18 +268,25 @@ class StateStore:
         self._secure_db_files()
 
     def _secure_db_files(self) -> None:
-        """Make state.db (and its -wal/-shm siblings) owner-only, without touching a pre-existing parent dir."""
-        if os.name != "posix":
-            return
+        """Make state.db (and its -wal/-shm siblings) owner-only, without touching a pre-existing parent dir.
+
+        Owner-only is not a mode bit on Windows: `chmod` there toggles read-only and the permissions stay
+        whatever the directory grants, so the call below goes through owneronly, which sets a protected
+        DACL on Windows and the mode bits on POSIX, and reads the result back.
+
+        The sidecars are sqlite's: they appear when the database is put in WAL mode, which `_init_schema`
+        does, and this runs again after it, so they are hardened on the first use of the file rather than
+        left inheriting the directory's ACL for the life of the store.
+        """
         try:
             if not self.db_path.exists():
                 os.close(os.open(str(self.db_path), os.O_CREAT | os.O_RDWR, 0o600))
-            for suffix in ("", "-wal", "-shm"):
-                f = Path(str(self.db_path) + suffix)
-                if f.exists():
-                    os.chmod(f, 0o600)
         except OSError:
             pass
+        for suffix in ("", "-wal", "-shm"):
+            candidate = Path(str(self.db_path) + suffix)
+            if candidate.exists():
+                restrict_to_owner(candidate)
 
     def _run_with_retry(self, fn: Callable[[], T]) -> T:
         """Bounded: a lock may cost a few hundred milliseconds, never a stalled hook.
