@@ -104,7 +104,11 @@ def main() -> int:
       "never admitted; its row is a candidate that cannot be selected |\n")
     w("\n## BLOCKED, not claimed\n\n")
     w("- New live host behavior requires a gated benchmark; historical evidence is tracked separately.\n")
-    w("- Windows and macOS execution contracts: Linux only in this environment.\n")
+    w("- Live host behaviour: no host has been shown to enforce a decision, so nothing here claims one does. "
+      "That needs a host binary and a signed-in account, and neither exists in this environment.\n")
+    w("- What is measured is the matrix: thirteen cells, ubuntu, macOS and Windows on every pull request, each running "
+      "the whole suite. A cell that GitHub cancels for runner capacity is re-run, and a cancelled cell is never "
+      "counted as a pass.\n")
     w("- No provider-usage claims are established by this generated inventory.\n")
     print(w.__self__.getvalue())
     return 0
