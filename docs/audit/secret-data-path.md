@@ -26,6 +26,7 @@ defect.** Adding a surface means adding a row and a test.
 | `state.db` metrics | strategy names, counts, sizes | no payload text; `reason` carries strategy/basis strings only | `test_no_file...` |
 | `state.db` decision records | the decision's own JSON | counts and strategy fields; `notes` is the compact note, which names no secret | `test_no_file...` |
 | Retrieval output (`hookbrake retrieve`) | the stored artifact | the artifact is redacted at write time, so retrieval returns the redacted copy | `test_a_retrieved_artifact_is_the_redacted_copy` |
+| MCP tool results (`mcp_server._text_result`) | every tool result: artifact text, an answer built from repository files, a command's output | every string in the payload is redacted at the one surface all tool results pass through (this commit) | `test_an_mcp_tool_result_is_redacted` |
 
 ## Surfaces where protection does not apply
 
@@ -61,7 +62,8 @@ all six pass.
 
 ## What is not covered yet
 
-- The MCP server's own surfaces (`mcp_server._text_result`, the MCP artifact store) are not driven by the
-  canary test. They are the next row to add, and until they are, this document does not claim them.
+- The MCP artifact store's own files are covered by the same write path as the CLI's artifacts, but no
+  canary test drives an MCP `retrieve` call end to end. The result surface is covered (the row above); the
+  store is covered by the artifact tests, not by this file's canary.
 - The canary is one provider token shape. A secret no pattern matches is not redacted on any surface; that
   is the design's boundary, not a bug in a surface.
