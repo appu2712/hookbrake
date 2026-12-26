@@ -3,7 +3,7 @@
 Every compaction that digests a long log writes the raw output under `artifacts/` and a row in
 `artifact-index.sqlite3`. Nothing ever removes either: the directory grows for the life of the
 install, and the index grows with it, including rows for files a user deleted by hand. These tests
-pin the explicit route - `artifacts.prune` and `hookbrake prune` - and the two properties that make
+pin the explicit route - `artifacts.prune` and `hookbrake artifact --prune` - and the two properties that make
 it safe to run: it is a dry run unless told otherwise, and it keeps the index honest.
 """
 
@@ -95,7 +95,7 @@ def test_prune_drops_index_rows_whose_file_is_already_gone(store: Path) -> None:
     assert set(_handles(store)) == {"aaaa00000001", "cccc00000003"}
 
 
-def test_the_prune_command_reports_a_dry_run_and_deletes_only_with_apply(store: Path, tmp_path: Path) -> None:
+def test_the_prune_flag_reports_a_dry_run_and_deletes_only_with_apply(store: Path, tmp_path: Path) -> None:
     """The CLI route exists, reports in text, and needs --apply to delete."""
     from hookbrake import cli
 
@@ -122,9 +122,9 @@ def test_the_prune_command_reports_a_dry_run_and_deletes_only_with_apply(store: 
     old = os.environ.get("HOOKBRAKE_HOME")
     os.environ["HOOKBRAKE_HOME"] = str(home)
     try:
-        assert cli.main(["prune", "--keep-days", "30", "--json"]) == 0
+        assert cli.main(["artifact", "--prune", "--keep-days", "30", "--json"]) == 0
         assert (home / "artifacts" / "aaaa00000001.log").exists()
-        assert cli.main(["prune", "--keep-days", "30", "--apply", "--json"]) == 0
+        assert cli.main(["artifact", "--prune", "--keep-days", "30", "--apply", "--json"]) == 0
         assert not (home / "artifacts" / "aaaa00000001.log").exists()
         assert (home / "artifacts" / "cccc00000003.log").exists()
     finally:

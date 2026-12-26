@@ -63,7 +63,7 @@ all six pass.
 ## Retention
 
 The store is written from redacted text, but it is also never pruned: an artifact and its index row live
-for the life of the install. `hookbrake prune` is the explicit route (dry run unless `--apply`), and
+for the life of the install. `hookbrake artifact --prune` is the explicit route (dry run unless `--apply`), and
 `docs/audit/artifact-retention.md` records the measurement, the bounds and what it does not cover.
 
 ## What is not covered yet
