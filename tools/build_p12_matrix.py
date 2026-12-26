@@ -43,15 +43,32 @@ def commands():
     return out
 
 
+# What a row has to say that the generated columns cannot. The matrix is the acceptance criteria, so a rule that
+# only a human can check belongs in the row rather than in a commit message.
+ROW_NOTES = {
+    "approve": ("An approval covers that exact command, once, and expires. The test below cannot check that rule; "
+                "it only checks that this row exists, and the behaviour is held by the named tests."),
+}
+
+
 def tests_mentioning(name: str):
-    pattern = re.compile(r'["\']' + re.escape(name.split()[-1]) + r'["\']')
+    """The test files that name this command, in the forms a test actually names one.
+
+    A test drives the CLI either by handing argv to `main()` - `["approve", ...]`, `['selfcheck', ...]` - or by
+    naming the command in a string it runs or asserts on, `"hookbrake approve req-1"`. Matching only the quoted
+    form missed the second, which is why a command with a test could be reported as NO TEST and why a real
+    regeneration used to lose rows that had been written by hand.
+    """
+    word = re.escape(name.split()[-1])
+    patterns = (re.compile(r'["\']' + word + r'["\']'),
+                re.compile(r'["\']hookbrake[ ]+' + word + r'\b'))
     hits = []
     for path in sorted(TESTS.glob("test_*.py")):
         try:
             text = path.read_text(encoding="utf-8")
         except OSError:
             continue
-        if pattern.search(text):
+        if any(pattern.search(text) for pattern in patterns):
             hits.append(path.name)
     return hits
 
@@ -82,7 +99,8 @@ def main() -> int:
         hits = tests_mentioning(name)
         cell = ", ".join(hits[:3]) + (f" (+{len(hits) - 3} more)" if len(hits) > 3 else "") if hits else "**NO TEST**"
         flag_cell = ", ".join(flags[:6]) + (" ..." if len(flags) > 6 else "")
-        w(f"| `{name}` | {help_text} | {flag_cell} | {cell} |\n")
+        note = ROW_NOTES.get(name, "")
+        w(f"| `{name}` | {help_text}{' ' + note if note else ''} | {flag_cell} | {cell} |\n")
     w("\n## Carry-forward compatibility\n\n")
     w("| Change | Released behaviour | Current behaviour | Migration |\n| --- | --- | --- | --- |\n")
     w("| `hookbrake retrieve` output | whole stored log | 20,000-character window with `--offset` continuation; "
