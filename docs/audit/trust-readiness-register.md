@@ -566,3 +566,40 @@ half the measurement on the machine running the suite.
 Concurrency, checked and not a defect: 16 concurrent `hookbrake hook` calls against one home, eight at a time
 across three sessions, all exited 0 with no lock error. What is not measured here: hook-call latency end to end
 (one interpreter start plus the JSON round trip), which the README does not claim a number for.
+
+## HB-09 - the ceiling counted savings the runtime would not make
+
+`fixed and verified`, commit `e15d8bf`. Tests: `tests/test_accounting_honesty.py` (7 tests; four fail without
+the change).
+
+- `ceiling` counted an output as oversized from a hardcoded 4,000 characters and printed `Oversized (>=4k
+  chars)`. The runtime's floor is `max(compact_min_input_chars, digest_min_chars)`, 10,000 with the default
+  config, and `compact_output` passes anything at or under it through unchanged. Every output between 4,000 and
+  10,000 characters was therefore reported as savings the user cannot get. The floor now comes from the config
+  the report is measured against, is recorded on the report and printed in the label, and the existing ceiling
+  fixture's expectation moved from 1 to 0 with the reason next to it (its big output is about 9.6k characters).
+- `tokens.exact_estimate` annotated `Optional[TokenEstimate]` without importing `Optional`, and
+  `harness.ArmSettings` annotated `Tuple[str, ...]` without importing `Tuple`, so `typing.get_type_hints()`
+  raised `NameError` on both. Both imports added.
+- The audit's third claim in this finding does not hold and was not "fixed": `is_smaller(120-char ASCII,
+  100-char emoji)` returning `False` is the fail-closed rule working, since 100 emoji are about 100 tokens
+  against about 30 for the ASCII and the intervals do not overlap. Pinned as intended behaviour.
+
+## HB-18 - the evidence a release points at
+
+`fixed and verified`, commit `613c3c0`. Document: `docs/audit/release-evidence.md`. Tests:
+`tests/test_release_evidence.py` (6 tests; two fail against the previous files).
+
+Nothing in the tree said what was independently verified, at which version, with which results, or what a
+reader should not conclude. Writing that down caught two stale artifacts in the repository itself:
+
+- `.agents/plugins/hookbrake/plugin.json` said `"version": "0.5.3"` while the package is 0.6.0.
+- The plugin's `hooks.json` named an absolute interpreter path with an inline `sys.path` fix from an older
+  installer generation, not the `./hookbrake-hook` launcher the installer writes today.
+
+Both are regenerated from `installer._plugin_manifest()` and `installer._plugin_hooks()`, and the test compares
+them to those functions so they cannot drift again. The document carries the audit's per-audience verdicts with
+what has changed since, the command that re-establishes each claim, and a "what is not established" section: no
+host has been shown to enforce a decision on this machine, Windows is not measured by this project, end-to-end
+hook latency is not claimed, and the savings figures are HookBrake's own counters except where
+`docs/measured-results.md` says otherwise. Every test id the document cites is checked to exist.
