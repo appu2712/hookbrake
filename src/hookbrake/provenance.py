@@ -27,7 +27,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from .provenance_store import ProvenanceStore
+from .provenance_store import ProvenanceStore, redact_value
 
 # ---------------------------------------------------------------------------------------------
 # Values
@@ -609,8 +609,11 @@ def evaluate(tree, cwd: str, session_id: str, store: ProvenanceStore, tool_name:
 
 
 def gate_reason(decision: Decision, request_id: str) -> str:
+    # The reason names the value that made the action consequential, and the host prints this text into the
+    # model's transcript, so the value is redacted here as well as in the store: one hop further out is still
+    # the same leak. The context stays, so the model still knows what tripped the gate.
     return (f"HookBrake: this {decision.consequence} action uses content this session did not get from you, "
-            f"and it has not been reviewed: {decision.reason}. It was stopped, not run. To approve this one "
+            f"and it has not been reviewed: {redact_value(decision.reason)}. It was stopped, not run. To approve this one "
             f"action run `hookbrake approve {request_id}` from your own terminal; the approval covers this "
             f"command only and expires in 15 minutes. [hookbrake:provenance-gate]")
 
