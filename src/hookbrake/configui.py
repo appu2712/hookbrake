@@ -21,6 +21,7 @@ from .config import (
     HookBrakeConfig,
     load_config,
 )
+from .owneronly import restrict_to_owner
 
 # One plain-English line per optional feature, plus the switch that turns it on (None = command-only).
 FEATURE_INFO: List[Tuple[str, str, Optional[str]]] = [
@@ -136,10 +137,10 @@ def set_value(cfg: HookBrakeConfig, key: str, value: Any) -> Path:
             lines.append("")
         lines.append(new_line)
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    try:
-        path.chmod(0o600)
-    except OSError:
-        pass
+    # Owner-only, which on Windows means a protected ACL rather than a mode bit: `chmod` there only
+    # toggles read-only, and the settings in this file name paths and switches that are nobody else's
+    # business. Best effort, as before: a config the user can read is better than a command that fails.
+    restrict_to_owner(path)
     return path
 
 

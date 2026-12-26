@@ -28,6 +28,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
+from .owneronly import restrict_to_owner
+
 IDENTICAL = "identical"
 CHANGED = "changed"
 SIMILAR = "similar-but-distinct"
@@ -268,6 +270,9 @@ class SessionStore:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.path.with_suffix(".tmp")
             tmp.write_text(json.dumps(payload), encoding="utf-8")
+            # The record holds what the session delivered. Owner-only before it is moved into place,
+            # so the file is never readable by another account, not even for the length of a rename.
+            restrict_to_owner(tmp)
             tmp.replace(self.path)
         except OSError:
             pass
