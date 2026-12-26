@@ -3,10 +3,8 @@
   "hooks": {
     "PreToolUse": [
       {
-        "command": "/usr/bin/python3",
+        "command": "./hookbrake-hook",
         "args": [
-          "-c",
-          "import sys;sys.path[:]=[p for p in sys.path if p];from hookbrake.cli import main;sys.exit(main())",
           "hook",
           "--harness",
           "antigravity"
@@ -15,10 +13,8 @@
     ],
     "PostToolUse": [
       {
-        "command": "/usr/bin/python3",
+        "command": "./hookbrake-hook",
         "args": [
-          "-c",
-          "import sys;sys.path[:]=[p for p in sys.path if p];from hookbrake.cli import main;sys.exit(main())",
           "hook",
           "--harness",
           "antigravity"

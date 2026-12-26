@@ -1319,9 +1319,12 @@ def run_wrapped_command(
         emit(combined)
 
     _primary = "stdout" if _streams.stdout_text else "stderr"
-    _process_stream(_streams.stdout_text, lambda t: execution.emit_text(t, "stdout"), True, compact,
+    # emit_exact, not emit_text: `sys.stdout` is a text stream, and on Windows a text stream turns every
+    # "\n" into "\r\n" on write. A child that emitted LF came back through the wrapper as CRLF, so the
+    # payload differed from the same command run without the wrapper - the one thing a wrapper may not do.
+    _process_stream(_streams.stdout_text, lambda t: execution.emit_exact(t, "stdout"), True, compact,
                     _primary == "stdout")
-    _process_stream(_streams.stderr_text, lambda t: execution.emit_text(t, "stderr"), False, compact,
+    _process_stream(_streams.stderr_text, lambda t: execution.emit_exact(t, "stderr"), False, compact,
                     _primary == "stderr")
 
     _agent_tools_hint(cfg, store, session_id, execution)

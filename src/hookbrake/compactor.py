@@ -234,6 +234,9 @@ _DECISIVE_LINE = re.compile(
     r"|^\s*>?\s*(?:E\s+)?assert\b"                            # assertion lines (pytest "E   assert", bare assert)
     r"|^\s*E\s+\w+Error\b"                                    # the exception line under an assertion
     r"|^\s*(?:Expected|Actual|Received)\b"                      # pytest/jest expected vs actual
+    r"|^\s*[A-Za-z_][\w.]*(?:Error|Exception|Warning)\s*:"      # a Python exception line, however qualified
+    r"|^\s*raise\s+\w"                                          # the raise site inside a traceback
+    r"|^\s*(?:panic:|Caused by:|fatal:)"                          # Go, Java and git
     r"|but got\b)"                                              # generic expected-vs-actual prose
 )
 
@@ -244,12 +247,43 @@ _DECISIVE_MAX_RATIO = 0.9
 _DECISIVE_HEAD = "... [hookbrake: decisive lines kept verbatim below"
 
 
+_TRACEBACK_HEAD = "Traceback (most recent call last):"
+
+
+def _traceback_tails(lines: "List[str]") -> "List[int]":
+    """Line numbers of the exception line of each Python traceback, and the raise line just above it.
+
+    A traceback's answer is its last line - `pkg.errors.InsufficientFunds: account 9912 has balance 0` - and
+    the frame that raised it. In a long frame list that line sits in the middle of the output, where a
+    head-and-tail fold drops it. The class name is not known in advance (`InsufficientFunds` is not an
+    `Error`), so the shape is what is matched: the first line after the frame block that is not indented.
+    """
+    out: "List[int]" = []
+    for i, ln in enumerate(lines):
+        if ln.strip() != _TRACEBACK_HEAD:
+            continue
+        j = i + 1
+        while j < len(lines) and (not lines[j].strip() or lines[j][:1] in (" ", "\t")):
+            j += 1
+        if j >= len(lines):
+            continue
+        out.append(j)
+        k = j - 1
+        while k > i and not lines[k].strip():
+            k -= 1
+        if k > i and lines[k].lstrip().startswith("raise "):
+            out.append(k)
+    return out
+
+
 def _decisive_indexed(text: str) -> "List[tuple[int, str]]":
     """(line number, line) for every decisive line, in log order (duplicates dropped)."""
     out: "List[tuple[int, str]]" = []
     seen = set()
-    for i, ln in enumerate(text.splitlines()):
-        if not _DECISIVE_LINE.search(ln):
+    lines = text.splitlines()
+    tails = set(_traceback_tails(lines))
+    for i, ln in enumerate(lines):
+        if i not in tails and not _DECISIVE_LINE.search(ln):
             continue
         key = ln.strip()
         if not key or key in seen:

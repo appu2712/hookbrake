@@ -22,6 +22,7 @@ import os
 import sqlite3
 import time
 from dataclasses import dataclass
+from typing import Any, Dict, List
 from pathlib import Path
 from typing import Iterable, List, Optional, Sequence, Tuple
 from .owneronly import restrict_to_owner
@@ -101,6 +102,84 @@ def _connect(artifacts_dir: Path) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.executescript(_SCHEMA)
     return conn
+
+
+def prune(artifacts_dir: Path, *, keep_days: float = 0.0, keep_bytes: int = 0, dry_run: bool = True,
+          now: float = 0.0) -> Dict[str, Any]:
+    """Delete stored outputs past an age or a total size, and keep the index honest (HB-10).
+
+    Nothing deletes artifacts automatically: an artifact is the only way to recover what a digest replaced, and a
+    retention policy that runs behind the user's back is a policy they cannot see. This is the explicit route -
+    `hookbrake artifact prune` - and it is a dry run unless `--apply` is passed.
+
+    Two bounds, either or both: `keep_days` removes artifacts older than that many days, `keep_bytes` removes the
+    oldest until the directory is under that many bytes. Index rows for deleted files go with them, and rows whose
+    file is already gone are removed too, so the index cannot grow a tail of pointers to nothing.
+    """
+    artifacts_dir = Path(artifacts_dir)
+    now = now or time.time()
+    removed: List[Dict[str, Any]] = []
+    missing: List[str] = []
+    freed = 0
+    rows = []
+    try:
+        with _connect(artifacts_dir) as conn:
+            rows = [dict(r) for r in conn.execute(
+                "SELECT handle, path, bytes, created FROM artifact ORDER BY created ASC").fetchall()]
+    except Exception:  # noqa: BLE001 - no index is not an error for a prune
+        rows = []
+
+    def _drop(handle: str, path: str, size: int) -> None:
+        nonlocal freed
+        target = Path(path)
+        try:
+            if target.exists():
+                if not dry_run:
+                    target.unlink()
+                freed += size
+                removed.append({"handle": handle, "path": str(target), "bytes": size})
+        except OSError:
+            return
+        if not dry_run:
+            try:
+                with _connect(artifacts_dir) as conn:
+                    conn.execute("DELETE FROM artifact WHERE handle = ?", (handle,))
+                    conn.execute("DELETE FROM event WHERE handle = ?", (handle,))
+            except Exception:  # noqa: BLE001
+                pass
+
+    for row in rows:
+        if not Path(row["path"]).exists():
+            missing.append(row["handle"])
+            if not dry_run:
+                try:
+                    with _connect(artifacts_dir) as conn:
+                        conn.execute("DELETE FROM artifact WHERE handle = ?", (row["handle"],))
+                        conn.execute("DELETE FROM event WHERE handle = ?", (row["handle"],))
+                except Exception:  # noqa: BLE001
+                    pass
+            continue
+        if keep_days and now - float(row["created"] or 0) > keep_days * 86400:
+            _drop(row["handle"], row["path"], int(row["bytes"] or 0))
+
+    if keep_bytes:
+        total = 0
+        alive = []
+        for row in rows:
+            if any(r["handle"] == row["handle"] for r in removed):
+                continue
+            if not Path(row["path"]).exists():
+                continue
+            alive.append(row)
+            total += int(row["bytes"] or 0)
+        for row in alive:
+            if total <= keep_bytes:
+                break
+            _drop(row["handle"], row["path"], int(row["bytes"] or 0))
+            total -= int(row["bytes"] or 0)
+
+    return {"dry_run": dry_run, "removed": removed, "freed_bytes": freed,
+            "orphaned_index_rows": missing, "kept": len(rows) - len(removed) - len(missing)}
 
 
 def content_hash(text: str) -> str:

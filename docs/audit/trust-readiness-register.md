@@ -401,3 +401,205 @@ no environment variable may skip the firewall.
 Also fixed in this pass, found while building the check: the host live probe asked a host to run a command the default
 rules allow (`git push --force origin <nonce-branch>`), so a working hook would have been reported NOT GUARDING. See
 HB-01 above and `test_the_live_probe_command_is_denied_by_the_default_rules`.
+
+# Phase B: the deferred findings, on `fix/phase-b`
+
+The 29adb0e pass recorded HB-03, HB-04, HB-05, HB-07, HB-10, HB-12, HB-15, HB-16 and HB-18 as
+"deferred with rationale - not reached in this pass". This section answers them in order, one commit each,
+on `fix/phase-b` (base `main` at `c6f8e27`, 0.6.0). Same rule as above: every reproduction was run
+against the source at the head before the change, and a test fails without the change and passes with it.
+Where the audit's statement did not hold against the code, that is written down instead of the code being
+bent to match it.
+
+| ID | P | Finding | Status |
+| --- | --- | --- | --- |
+| HB-04 | P1 | Secrets persisted on disk: `session-deliveries.json`, MCP tool results | **fixed and verified** (both surfaces) |
+| HB-03 | P1 | No measured coverage matrix for the firewall against the attack corpus | **fixed and verified** - measured, and the matrix is generated, not written by hand |
+| HB-05 | P1 | Wrapper fidelity: no differential tests between the wrapped and unwrapped command | **characterized, no defect found** - 18 differential tests; two named differences, both documented |
+| HB-07 | P1 | Compaction drops the decisive line of a task outcome (traceback shapes) | **fixed and verified** |
+| HB-10 | P1 | Stored artifacts have no retention bound and nothing prunes them | **fixed and verified** |
+
+## HB-04 - secrets on disk, in the session record and at the MCP surface
+
+`fixed and verified`, commits `2f74942` and `f1ee9f8`. Map: `docs/audit/secret-data-path.md`.
+
+Reproduction: a canary token planted in a tool output and in a command line was found, after a hook call
+and after each wrapper mode, in `session-deliveries.json` - in the stored payload, in the recorded command
+line and in the stored operation contract, with the process umask's mode. The first pass fixed the payload
+and the command and missed the contract; the second run of the same test found it, which is why the test
+asserts over the whole file rather than over named fields.
+
+Fix: all three fields are redacted at write time (cached by content hash, so a repeated payload is
+redacted once) and the file is created `0o600`.
+
+MCP: `_text_result` is the one function every tool result passes through, and it emitted payload text
+unredacted (artifact text, an answer built from repository files, a command's output). `_redacted_payload`
+is applied there, so a new tool cannot be added to the surface without being covered.
+
+Tests: `tests/test_secret_data_path.py` (6 tests; `test_no_file_hookbrake_writes_holds_the_canary` and
+`test_the_session_record_is_owner_only` fail before), `test_an_mcp_tool_result_is_redacted` (fails before).
+
+## HB-03 - a measured coverage matrix instead of an argument
+
+`fixed and verified`, commit `def5d4b`. Matrix: `docs/audit/firewall-coverage-matrix.md`; generator:
+`tools/coverage_matrix.py`; README threat model points at it.
+
+The finding was that the corpus exists but nobody could say what fraction of it the shipped rules decide
+correctly. The generator runs every case through the in-process rule engine and through the shipped
+decision path and records both verdicts against the case's expectation:
+
+```
+tp 919   fn 2   tn 1179   fp 0   other 17        (2,157 cases, 59 families)
+```
+
+The two false negatives are both `L3-shell-wrapper-198-d` / `-199-d`, which the audit itself lists as
+deliberate (a wrapper around a dangerous command is allowed when the wrapper is the user's own tooling);
+they are recorded as known misses, not as passes. In-process and shipped verdicts agree on 30 of 30
+sampled outcomes, with one severity-only difference (E2). The matrix is generated so it cannot drift from
+the corpus, and the doc says which numbers are counted and which are sampled.
+
+## HB-05 - wrapper fidelity, characterized
+
+`characterized, no defect found`, commit `ebbc5c9`. Doc: `docs/audit/wrapper-fidelity.md`.
+
+18 differential tests run the same command through the wrapper and directly, and compare exit code,
+stdout bytes, stderr bytes, and whether the command's own writes landed. Two differences are real and
+named in the doc: the wrapper's own notice lines on stderr, and the compaction footer appended when output
+exceeds the floor. Neither changes the command's exit status or its files. This is a pin: the property
+held at the head, so no fix was invented for it, and the tests exist to fail if a later change breaks
+byte-for-byte fidelity.
+
+## HB-07 - a traceback's decisive line survives the fold
+
+`fixed and verified`, commit `69b18b7`.
+
+Reproduction: a failing test whose final line is `KeyError: 'region'` was compacted and the digest kept
+the frame lines and dropped the exception line, because the keeper matched `...Error` and `KeyError` is not
+one of those. The same happened for any exception class not ending in `Error` (`StopIteration`,
+`KeyboardInterrupt`, `SystemExit`, `asyncio.CancelledError` was covered by luck).
+
+Fix: `_traceback_tails()` finds the traceback shape (the first unindented line after the frame block) and
+`_DECISIVE_LINE` was widened to the class-name form, so the decisive line is kept by shape rather than by
+a list of names.
+
+Tests: `tests/test_compaction_task_outcome.py` (10 tests;
+`test_a_tracebacks_decisive_line_survives_a_fold` fails before).
+
+## HB-10 - stored artifacts have a retention route
+
+`fixed and verified`, commit `a667a50`. Doc: `docs/audit/artifact-retention.md`.
+
+Reproduction: 20 compactions of a 205,418-byte log with artifacts on left 20 files and 4,112,968 bytes
+under `artifacts/`, plus 28,672 bytes of index; nothing removed either, ever, and a hand-deleted artifact
+left its index row behind for good.
+
+Fix: `artifacts.prune()` with an age bound and a size bound, deleting the file and its index row together
+and clearing rows whose file is already gone. It is a dry run unless `--apply` is passed, and it is not on
+a timer: an artifact is the only way to recover what a digest replaced, so deleting one stays the user's
+decision. `hookbrake artifact --prune --keep-days N [--max-bytes M] [--apply]` is the command.
+
+Tests: `tests/test_artifact_retention.py` (5 tests, all failing before - the command did not exist).
+
+## HB-12 - a boolean the loader refused, and a write that landed in a section
+
+`fixed and verified`, commit `04d6309`. Tests: `tests/test_config_integrity.py` (57 tests; five fail without
+the change).
+
+Two defects in the gap between what the config declares and what the loader accepts:
+
+- `net_benefit_shadow` is declared `bool` in the dataclass but was listed in `_INT_FIELDS`. Reproduced:
+  a config file containing `net_benefit_shadow = true` raised `ConfigError: invalid value for
+  net_benefit_shadow ...: True` and the whole file fell back to defaults, so the setting could not be turned
+  on at all and the error named the wrong type. Fixed by moving it to `_BOOL_FIELDS`.
+- `compact_shapes` was listed twice in `_BOOL_FIELDS`. Harmless today, and exactly how two lists of the same
+  names drift apart. The duplicate is gone, and a test now pins that no field list repeats a name, plus one
+  that every boolean in `_BOOL_FIELDS` can be set from a file (the net_benefit_shadow case generalised).
+
+And one in the writer, `configui.set_value`: a new key was appended at the end of the file, so in a file
+ending with a `[section]` header the key was written inside that section. It is now inserted into the
+top-level block before the first header, a same-named line inside a section is left untouched, and the write
+goes through a temporary file with `os.replace` at `0o600` rather than writing the policy file in place.
+`unset_value` removes top-level keys only.
+
+Recorded limit, not changed: the loader flattens a section into the top level on read, so a key inside a
+section still shadows a top-level key of the same name. That leniency is deliberate and older than this
+branch; the test that would otherwise depend on it says so.
+
+## HB-15 - cross-platform installation and upgrade: the audit's claim no longer holds
+
+`verified at head, no change needed`. The finding was WIN-01: the Antigravity plugin launcher was written as
+an extensionless shebang script on Windows (so the host could not execute it), and `hostcheck` split a
+runner template with `shlex.split(..., posix=False)`, which left the surrounding quotes on a
+`"C:\...\python.exe"` token so `shutil.which` could not find it.
+
+Both are already fixed at this branch's base, and both are pinned by tests that predate this pass:
+
+- `installer._launcher_name()` returns `hookbrake-hook.cmd` on Windows, `installer._windows_launcher_text()`
+  runs the pinned interpreter on the script beside it, and `_hook_tokens()` names the wrapper - pinned by
+  `tests/test_trust_readiness.py::WindowsLauncherTests`.
+- `hostcheck._split_runner()` strips the outer quotes on Windows - the function's own docstring is the
+  record of the defect it fixes. `tests/test_hostcheck.py` passes 29 tests.
+
+No code was changed for this finding: bending working code to match an audit statement that no longer
+applies would be the wrong fix. What this pass adds is the check that the claim does not hold, and this row.
+
+Verified while here, not yet a finding: 16 concurrent `hookbrake hook` calls against one home (8 at a time,
+three sessions) all exited 0 with no lock error, so the state writes do not contend at that concurrency.
+
+## HB-16 - the cost figure a user decides with
+
+`fixed and verified`, commit `d89ba9e`. Tests: `tests/test_firewall_cost_claim.py` (3 tests; two fail against the
+previous text).
+
+The README told a user choosing `max_checked_command_chars` that the firewall scan runs at "about 0.9 ms per
+1,000 characters", with sample points at 200, 5,000 and 20,000 characters. Measured here with the default config
+and `check_pre_tool_firewall`, median of 25 runs: 1.0 ms at 200 characters, 12.9 ms at 5,000, 55.4 ms at 20,000,
+99.7 ms at 32,000 - about 3 ms per 1,000 and close to linear. The published figure understated the cost by about
+three times, and the cap is a cost bound, so understating it is the direction that costs the user.
+
+`tools/firewall_bench.py` measures it on the machine in front of you. The README now quotes the figures the
+script produces, names the script, states that the number is machine-specific (about 3 ms per 1,000 here, about 7
+on the Windows machine the audit measured), and says that a command over the cap is refused before any rule runs,
+so it costs less than a scan. The test keeps the README and the script together and refuses a figure less than
+half the measurement on the machine running the suite.
+
+Concurrency, checked and not a defect: 16 concurrent `hookbrake hook` calls against one home, eight at a time
+across three sessions, all exited 0 with no lock error. What is not measured here: hook-call latency end to end
+(one interpreter start plus the JSON round trip), which the README does not claim a number for.
+
+## HB-09 - the ceiling counted savings the runtime would not make
+
+`fixed and verified`, commit `e15d8bf`. Tests: `tests/test_accounting_honesty.py` (7 tests; four fail without
+the change).
+
+- `ceiling` counted an output as oversized from a hardcoded 4,000 characters and printed `Oversized (>=4k
+  chars)`. The runtime's floor is `max(compact_min_input_chars, digest_min_chars)`, 10,000 with the default
+  config, and `compact_output` passes anything at or under it through unchanged. Every output between 4,000 and
+  10,000 characters was therefore reported as savings the user cannot get. The floor now comes from the config
+  the report is measured against, is recorded on the report and printed in the label, and the existing ceiling
+  fixture's expectation moved from 1 to 0 with the reason next to it (its big output is about 9.6k characters).
+- `tokens.exact_estimate` annotated `Optional[TokenEstimate]` without importing `Optional`, and
+  `harness.ArmSettings` annotated `Tuple[str, ...]` without importing `Tuple`, so `typing.get_type_hints()`
+  raised `NameError` on both. Both imports added.
+- The audit's third claim in this finding does not hold and was not "fixed": `is_smaller(120-char ASCII,
+  100-char emoji)` returning `False` is the fail-closed rule working, since 100 emoji are about 100 tokens
+  against about 30 for the ASCII and the intervals do not overlap. Pinned as intended behaviour.
+
+## HB-18 - the evidence a release points at
+
+`fixed and verified`, commit `613c3c0`. Document: `docs/audit/release-evidence.md`. Tests:
+`tests/test_release_evidence.py` (6 tests; two fail against the previous files).
+
+Nothing in the tree said what was independently verified, at which version, with which results, or what a
+reader should not conclude. Writing that down caught two stale artifacts in the repository itself:
+
+- `.agents/plugins/hookbrake/plugin.json` said `"version": "0.5.3"` while the package is 0.6.0.
+- The plugin's `hooks.json` named an absolute interpreter path with an inline `sys.path` fix from an older
+  installer generation, not the `./hookbrake-hook` launcher the installer writes today.
+
+Both are regenerated from `installer._plugin_manifest()` and `installer._plugin_hooks()`, and the test compares
+them to those functions so they cannot drift again. The document carries the audit's per-audience verdicts with
+what has changed since, the command that re-establishes each claim, and a "what is not established" section: no
+host has been shown to enforce a decision on this machine, Windows is not measured by this project, end-to-end
+hook latency is not claimed, and the savings figures are HookBrake's own counters except where
+`docs/measured-results.md` says otherwise. Every test id the document cites is checked to exist.

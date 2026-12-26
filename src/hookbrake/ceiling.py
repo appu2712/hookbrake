@@ -30,7 +30,18 @@ from .compactor import compact_output
 from .units import CHARS_PER_TOKEN  # one definition, in units.py
 _SPIKE_FLOOR_TOKENS = 8000
 _SPIKE_FACTOR = 3.0
-_COMPACT_FLOOR_CHARS = 4000  # matches compact_output's default threshold
+def compact_floor_chars(config=None) -> int:
+    """The length at which the runtime actually starts compacting an output (HB-09).
+
+    `compact_output` passes anything at or under `max(compact_min_input_chars, digest_min_chars)` through
+    unchanged, and both default to 10,000. This module used to count an output as oversized from 4,000 characters,
+    so every output between 4,000 and 10,000 was counted as savings the user could get and cannot: the ceiling
+    report overstated what compaction would recover, on the default config, by the size of that band.
+    """
+    if config is None:
+        from .config import HookBrakeConfig
+        config = HookBrakeConfig()
+    return max(int(config.compact_min_input_chars), int(config.digest_min_chars))
 
 
 def _tok(value: Any) -> Optional[int]:
@@ -79,6 +90,7 @@ class CeilingReport:
     tool_outputs: int = 0
     tool_output_chars: int = 0
     oversized_outputs: int = 0
+    compact_floor_chars: int = 0
     first_call_input_tokens: Optional[int] = None
     fixed_block_reread_est: Optional[int] = None
     spike_calls: List[int] = field(default_factory=list)
@@ -181,8 +193,13 @@ def _parse_claude(records: List[Dict[str, Any]]) -> Tuple[Optional[int], List[Tu
     return None, events
 
 
-def analyze_transcript(path: Path) -> CeilingReport:
-    """Replay one transcript file and compute its compression ceilings."""
+def analyze_transcript(path: Path, config=None) -> CeilingReport:
+    """Replay one transcript file and compute its compression ceilings.
+
+    `config` is the config the ceiling is measured against: what counts as oversized depends on the compaction
+    floor the runtime uses, so a report made with the default config and a run with a lowered floor do not agree.
+    """
+    floor = compact_floor_chars(config)
     records = _load_records(path)
     fmt = _detect_format(records)
     if fmt == "antigravity":
@@ -190,7 +207,8 @@ def analyze_transcript(path: Path) -> CeilingReport:
     else:
         tools_advertised, events = _parse_claude(records)
 
-    report = CeilingReport(path=str(path), source_format=fmt, tools_advertised=tools_advertised)
+    report = CeilingReport(path=str(path), source_format=fmt, tools_advertised=tools_advertised,
+                           compact_floor_chars=floor)
     calls: List[_Call] = []
     for kind, payload in events:
         if kind == "call":
@@ -199,7 +217,7 @@ def analyze_transcript(path: Path) -> CeilingReport:
             report.tool_outputs += 1
             report.tool_output_chars += len(payload.text)
             report.tools_used[payload.name] = report.tools_used.get(payload.name, 0) + 1
-            if len(payload.text) >= _COMPACT_FLOOR_CHARS:
+            if len(payload.text) >= floor:
                 report.oversized_outputs += 1
 
     report.calls = len(calls)

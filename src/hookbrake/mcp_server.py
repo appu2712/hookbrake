@@ -169,6 +169,7 @@ def _text_result(payload: Dict[str, Any], is_error: bool, modern: bool) -> Dict[
     cannot be established without a live host; `mcp_duplicate_payload = false` sends one representation, and the tests
     pin both shapes so the switch is a decision rather than a leap.
     """
+    payload = _redacted_payload(payload)
     res: Dict[str, Any] = {"structuredContent": payload, "isError": is_error}
     if _duplicate_payload():
         res["content"] = [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}]
@@ -182,6 +183,33 @@ def _text_result(payload: Dict[str, Any], is_error: bool, modern: bool) -> Dict[
         res["resultType"] = "complete"
     _record_response_accounting(payload, _duplicate_payload(), res["content"][0]["text"])
     return res
+
+
+def _redacted_payload(value: Any, depth: int = 0) -> Any:
+    """The payload with every string redacted, at the one place every tool result passes through.
+
+    The MCP tools return text the model reads: an artifact's stored copy, an answer built from repository
+    files, a command's output. Redaction at the surface that emits it is what makes the map in
+    docs/audit/secret-data-path.md true for this server, rather than a promise that each tool remembered.
+    A dict, list, tuple or string is walked; anything else is returned unchanged.
+    """
+    if depth > 12:
+        return value
+    if isinstance(value, str):
+        if not value or len(value) > 2_000_000:
+            return value
+        try:
+            from .config import load_config
+            from .redactor import redact_secrets
+
+            return redact_secrets(value, strict=_strict_redaction(load_config())).text
+        except Exception:  # noqa: BLE001 - a redaction failure must not change the wire shape
+            return value
+    if isinstance(value, dict):
+        return {k: _redacted_payload(v, depth + 1) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_redacted_payload(v, depth + 1) for v in value]
+    return value
 
 
 def _duplicate_payload() -> bool:

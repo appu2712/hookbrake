@@ -8,6 +8,7 @@ change the global config file with validation and did-you-mean errors - no TOML 
 from __future__ import annotations
 
 import difflib
+import os
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -121,26 +122,68 @@ def _toml_literal(value: Any) -> str:
     return '"' + str(value).replace('"', '\\"') + '"'
 
 
+def _section_start(lines: List[str]) -> int:
+    """Index of the first `[section]` header, or len(lines) when the file has none.
+
+    Everything before it is the top-level block. A key written after a header belongs to that section, and the
+    loader reads settings from the top level only, so a key appended at the end of a file that happens to end
+    with a header is silently not set at all.
+    """
+    for i, line in enumerate(lines):
+        if line.lstrip().startswith("["):
+            return i
+    return len(lines)
+
+
+def _write_atomic(path: Path, lines: List[str]) -> None:
+    """Replace the config through a temporary file in the same directory, owner-only.
+
+    The config decides what the firewall does. A crash midway through a direct write leaves a truncated file,
+    which is a policy the user never chose, and the settings file is read on every hook call.
+    """
+    body = ("\n".join(lines) + "\n") if lines else ""
+    tmp = path.with_name(f".{path.name}.{os.urandom(4).hex()}.tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(body)
+            fh.flush()
+            os.fsync(fh.fileno())
+        # Owner-only before the rename, through the one helper that knows how: on Windows `chmod` only
+        # toggles read-only, and this file names paths and switches that are nobody else's business.
+        restrict_to_owner(tmp)
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
+
 def set_value(cfg: HookBrakeConfig, key: str, value: Any) -> Path:
-    """Write key = value into the global config file, replacing an existing line or appending."""
+    """Write key = value into the top-level block of the global config, replacing or inserting."""
+    _check_key(key)
     path = config_path(cfg)
     cfg.home_dir.mkdir(parents=True, exist_ok=True)
     lines = _read_lines(path)
     new_line = f"{key} = {_toml_literal(value)}"
-    for i, line in enumerate(lines):
-        m = _KEY_RE.match(line)
+    top = _section_start(lines)
+    for i in range(top):
+        m = _KEY_RE.match(lines[i])
         if m and m.group(1) == key:
             lines[i] = new_line
             break
     else:
-        if lines and lines[-1].strip():
-            lines.append("")
-        lines.append(new_line)
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    # Owner-only, which on Windows means a protected ACL rather than a mode bit: `chmod` there only
-    # toggles read-only, and the settings in this file name paths and switches that are nobody else's
-    # business. Best effort, as before: a config the user can read is better than a command that fails.
-    restrict_to_owner(path)
+        # Insert before the first section header, never after it. A key that already exists inside a section is
+        # left alone: it is not this key, whatever it is called.
+        at = top
+        while at > 0 and not lines[at - 1].strip():
+            at -= 1
+        if at == 0:
+            lines[0:0] = [new_line, ""] if top else [new_line]
+        else:
+            lines[at:at] = ["", new_line]
+    _write_atomic(path, lines)
     return path
 
 
@@ -149,10 +192,12 @@ def unset_value(cfg: HookBrakeConfig, key: str) -> Tuple[Path, bool]:
     _check_key(key)
     path = config_path(cfg)
     lines = _read_lines(path)
-    kept = [ln for ln in lines if not (lambda m: m and m.group(1) == key)(_KEY_RE.match(ln))]
+    top = _section_start(lines)
+    kept = [ln for i, ln in enumerate(lines)
+            if not (i < top and (lambda m: m and m.group(1) == key)(_KEY_RE.match(ln)))]
     removed = len(kept) != len(lines)
     if removed:
-        path.write_text("\n".join(kept) + ("\n" if kept else ""), encoding="utf-8")
+        _write_atomic(path, kept)
     return path, removed
 
 
