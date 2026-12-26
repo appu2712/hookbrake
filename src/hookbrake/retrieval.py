@@ -73,6 +73,11 @@ def resolve(handle: str, dirs: Iterable[Path]) -> Optional[Path]:
 
 
 DEFAULT_LIMIT_CHARS = 20000
+# `--full` is the operator path, and it is bounded too (audit finding D1): the model can call `retrieve`, so an
+# unbounded read there is a way to pull a 500 MB log into memory through a tool call. Above this the caller is
+# pointed at --offset/--limit, which page exactly; below it the whole text is one honest read.
+MAX_FULL_CHARS = 1_000_000
+COPY_CHUNK_BYTES = 1 << 20
 # A window larger than this is a whole-log export wearing a window's clothes: the caller must say --full, which is the
 # operator path and says what it does. The cap is on the request, so a typo cannot turn into a 50 MB read.
 MAX_LIMIT_CHARS = 200000
@@ -98,6 +103,58 @@ def read_window(handle: str, dirs: Iterable[Path], offset: int = 0, limit: int =
     window = full[offset:offset + limit]
     nxt = offset + len(window)
     return window, total, (nxt if nxt < total else None)
+
+
+def stored_chars(handle: str, dirs: Iterable[Path]) -> Optional[int]:
+    """Size of the stored text in characters-as-bytes, or None when the handle is unknown.
+
+    The store is UTF-8 text, so the byte size is an upper bound on the character count; it is used only to refuse a
+    read that is certainly too large, never to slice one.
+    """
+    path = resolve(handle, dirs)
+    if path is None:
+        return None
+    try:
+        return os.stat(str(path)).st_size
+    except OSError:
+        return None
+
+
+def read_full(handle: str, dirs: Iterable[Path], max_chars: int = MAX_FULL_CHARS) -> str:
+    """The whole stored text, or HandleError when it is larger than `max_chars`."""
+    size = stored_chars(handle, dirs)
+    if size is not None and size > max_chars:
+        raise HandleError(
+            f"stored output is {size:,} bytes, larger than the {max_chars:,} the full read allows. Use --offset and "
+            "--limit to page through it (the window reports the total and the exact next offset), or --out to write "
+            "it to a file without holding it in memory.")
+    text = read(handle, dirs)
+    if text is None:
+        return None
+    if len(text) > max_chars:
+        raise HandleError(
+            f"stored output is {len(text):,} characters, larger than the {max_chars:,} the full read allows. Use "
+            "--offset and --limit to page through it, or --out to write it to a file.")
+    return text
+
+
+def copy_to_file(handle: str, dirs: Iterable[Path], fd: int) -> Optional[int]:
+    """Copy the stored bytes to `fd` in chunks: no whole-file string, so --out has no size ceiling.
+
+    Returns the number of bytes written, or None when the handle is unknown. The bytes are copied, not decoded and
+    re-encoded, so the file is the stored text exactly.
+    """
+    path = resolve(handle, dirs)
+    if path is None:
+        return None
+    written = 0
+    with open(str(path), "rb") as src:
+        while True:
+            chunk = src.read(COPY_CHUNK_BYTES)
+            if not chunk:
+                break
+            written += os.write(fd, chunk)
+    return written
 
 
 def read(handle: str, dirs: Iterable[Path]) -> Optional[str]:

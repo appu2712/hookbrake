@@ -27,7 +27,9 @@ from .owneronly import restrict_to_owner
 from .firewall import check_pre_tool_firewall
 from .state import StateStore, TolerantStore, compute_git_state_hash, stable_output_hash
 from .ledger import build_ledger, format_ledger
-from .retrieval import (DEFAULT_LIMIT_CHARS, HandleError, read as read_handle, read_window as read_handle_window,
+from .retrieval import (DEFAULT_LIMIT_CHARS, HandleError, copy_to_file as copy_handle_to,
+                       read as read_handle, read_full as read_handle_full,
+                       read_window as read_handle_window,
                         search_dirs as retrieval_dirs)
 
 
@@ -2218,7 +2220,8 @@ def _handle_retrieve(args: argparse.Namespace) -> int:
     dirs = retrieval_dirs(cfg.artifacts_dir)
     try:
         if getattr(args, "full", False) or args.out:
-            text = read_handle(args.handle, dirs)
+            # --out streams to the file below and never needs the whole text; --full is bounded (finding D1).
+            text = None if args.out else read_handle_full(args.handle, dirs)
             window = None
         else:
             _limit = getattr(args, "limit", None)
@@ -2231,7 +2234,7 @@ def _handle_retrieve(args: argparse.Namespace) -> int:
     except KeyboardInterrupt:  # a cancelled read is a cancelled read, not a traceback
         sys.stderr.write("[hookbrake] retrieve cancelled.\n")
         return 130
-    if text is None:
+    if text is None and not args.out:
         sys.stderr.write(
             f"[hookbrake] No stored output for handle '{args.handle}'. Looked in {cfg.artifacts_dir}. "
             "A handle is printed on every compacted output as 'retrieve full output: hookbrake retrieve hb-...'. "
@@ -2242,8 +2245,13 @@ def _handle_retrieve(args: argparse.Namespace) -> int:
         target = Path(args.out)
         try:
             fd = os.open(str(target), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
-                fh.write(text)
+            try:
+                written = copy_handle_to(args.handle, dirs, fd)
+            finally:
+                os.close(fd)
+            if written is None:
+                sys.stderr.write(f"[hookbrake] No stored output for handle '{args.handle}'.\n")
+                return 1
             restrict_to_owner(target)
         except OSError as exc:
             sys.stderr.write(f"[hookbrake] Error: cannot write '{target}': {exc}\n")
