@@ -9,6 +9,7 @@ refuses and POSIX allows.
 """
 from __future__ import annotations
 
+import contextlib
 import shutil
 import sqlite3
 import tempfile
@@ -63,8 +64,11 @@ class TheStoreReleasesItsFile(unittest.TestCase):
         self.store.add_entry("s1", "read", "tool", "untrusted", [("k", "v")])
 
         # Break the schema underneath the store so the next read raises and takes the _fail path.
-        with sqlite3.connect(str(self.home / "provenance.db")) as conn:
-            conn.execute("DROP TABLE entries")
+        # closing, not `with conn`, for the same reason the store needs it: this test would otherwise
+        # fail on Windows for its own leaked handle and say nothing about the store.
+        with contextlib.closing(sqlite3.connect(str(self.home / "provenance.db"))) as conn:
+            with conn:
+                conn.execute("DROP TABLE entries")
 
         self.assertEqual(self.store.entries("s1"), [])
         self.assertFalse(self.store.available())
