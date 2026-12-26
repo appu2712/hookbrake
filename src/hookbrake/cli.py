@@ -1687,6 +1687,26 @@ def _artifact_indexed_view(args: argparse.Namespace) -> int:
     return 0
 
 
+def _handle_prune(args: argparse.Namespace) -> int:
+    """HB-10: the explicit retention route for stored artifacts. Dry run unless --apply."""
+    from . import artifacts as _artifacts
+
+    cfg = load_config()
+    res = _artifacts.prune(cfg.artifacts_dir, keep_days=float(getattr(args, "keep_days", 0) or 0),
+                           keep_bytes=int(getattr(args, "max_bytes", 0) or 0),
+                           dry_run=not getattr(args, "apply", False))
+    if getattr(args, "json", False):
+        print(json.dumps(res, indent=2))
+        return 0
+    verb = "would delete" if res["dry_run"] else "deleted"
+    print(f"{verb} {len(res['removed'])} artifact(s), {res['freed_bytes']:,} bytes; {res['kept']} kept")
+    if res["orphaned_index_rows"]:
+        print(f"index rows with no file: {len(res['orphaned_index_rows'])}")
+    if res["dry_run"] and res["removed"]:
+        print("run again with --apply to delete them")
+    return 0
+
+
 def _handle_artifact(args: argparse.Namespace) -> int:
     """Print a saved raw-log artifact by its recovery id.
 
@@ -2730,6 +2750,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_compact.add_argument("--save-artifacts", action="store_true")
     p_compact.add_argument("--json", action="store_true")
 
+    p_prune = sub.add_parser("prune", help="Delete stored artifacts past an age or size bound (dry run unless --apply).",
+                             description="Nothing deletes stored artifacts automatically: an artifact is the only way "
+                                         "to recover what a digest replaced. This is the explicit route. It is a dry "
+                                         "run unless --apply is passed.")
+    p_prune.add_argument("--keep-days", type=float, default=30.0, help="Delete artifacts older than this (default 30).")
+    p_prune.add_argument("--max-bytes", type=int, default=0, help="Also delete the oldest until the store is under this many bytes (0 = no size bound).")
+    p_prune.add_argument("--apply", action="store_true", help="Actually delete. Without it, the run reports what it would delete.")
+    p_prune.add_argument("--json", action="store_true")
+
     p_art = sub.add_parser("artifact", help="Print a saved raw-log artifact by its recovery id (bounded by default; no paths shown).", description="Print a saved raw-log artifact by its recovery id (bounded by default; no paths shown).")
     p_art.add_argument("id", help="The 12 lowercase hex characters from a compacted output's footer: the file name in the default `raw log: <path>` marker, or the id in the `recover:` marker when recovery_pointer = \"handle\".")
     p_art.add_argument("--full", action="store_true", help="Print the whole artifact byte-exactly.")
@@ -2951,6 +2980,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "compact": _handle_compact,
         "redact": _handle_redact,
         "artifact": _handle_artifact,
+        "prune": _handle_prune,
         "install": _handle_install,
         "stats": _handle_stats,
         "retrieve": _handle_retrieve, "repo": _handle_repo, "query": _handle_query,
