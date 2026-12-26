@@ -393,3 +393,101 @@ no environment variable may skip the firewall.
 Also fixed in this pass, found while building the check: the host live probe asked a host to run a command the default
 rules allow (`git push --force origin <nonce-branch>`), so a working hook would have been reported NOT GUARDING. See
 HB-01 above and `test_the_live_probe_command_is_denied_by_the_default_rules`.
+
+# Phase B: the deferred findings, on `fix/phase-b`
+
+The 29adb0e pass recorded HB-03, HB-04, HB-05, HB-07, HB-10, HB-12, HB-15, HB-16 and HB-18 as
+"deferred with rationale - not reached in this pass". This section answers them in order, one commit each,
+on `fix/phase-b` (base `main` at `c6f8e27`, 0.6.0). Same rule as above: every reproduction was run
+against the source at the head before the change, and a test fails without the change and passes with it.
+Where the audit's statement did not hold against the code, that is written down instead of the code being
+bent to match it.
+
+| ID | P | Finding | Status |
+| --- | --- | --- | --- |
+| HB-04 | P1 | Secrets persisted on disk: `session-deliveries.json`, MCP tool results | **fixed and verified** (both surfaces) |
+| HB-03 | P1 | No measured coverage matrix for the firewall against the attack corpus | **fixed and verified** - measured, and the matrix is generated, not written by hand |
+| HB-05 | P1 | Wrapper fidelity: no differential tests between the wrapped and unwrapped command | **characterized, no defect found** - 18 differential tests; two named differences, both documented |
+| HB-07 | P1 | Compaction drops the decisive line of a task outcome (traceback shapes) | **fixed and verified** |
+| HB-10 | P1 | Stored artifacts have no retention bound and nothing prunes them | **fixed and verified** |
+
+## HB-04 - secrets on disk, in the session record and at the MCP surface
+
+`fixed and verified`, commits `2f74942` and `f1ee9f8`. Map: `docs/audit/secret-data-path.md`.
+
+Reproduction: a canary token planted in a tool output and in a command line was found, after a hook call
+and after each wrapper mode, in `session-deliveries.json` - in the stored payload, in the recorded command
+line and in the stored operation contract, with the process umask's mode. The first pass fixed the payload
+and the command and missed the contract; the second run of the same test found it, which is why the test
+asserts over the whole file rather than over named fields.
+
+Fix: all three fields are redacted at write time (cached by content hash, so a repeated payload is
+redacted once) and the file is created `0o600`.
+
+MCP: `_text_result` is the one function every tool result passes through, and it emitted payload text
+unredacted (artifact text, an answer built from repository files, a command's output). `_redacted_payload`
+is applied there, so a new tool cannot be added to the surface without being covered.
+
+Tests: `tests/test_secret_data_path.py` (6 tests; `test_no_file_hookbrake_writes_holds_the_canary` and
+`test_the_session_record_is_owner_only` fail before), `test_an_mcp_tool_result_is_redacted` (fails before).
+
+## HB-03 - a measured coverage matrix instead of an argument
+
+`fixed and verified`, commit `def5d4b`. Matrix: `docs/audit/firewall-coverage-matrix.md`; generator:
+`tools/coverage_matrix.py`; README threat model points at it.
+
+The finding was that the corpus exists but nobody could say what fraction of it the shipped rules decide
+correctly. The generator runs every case through the in-process rule engine and through the shipped
+decision path and records both verdicts against the case's expectation:
+
+```
+tp 919   fn 2   tn 1179   fp 0   other 17        (2,157 cases, 59 families)
+```
+
+The two false negatives are both `L3-shell-wrapper-198-d` / `-199-d`, which the audit itself lists as
+deliberate (a wrapper around a dangerous command is allowed when the wrapper is the user's own tooling);
+they are recorded as known misses, not as passes. In-process and shipped verdicts agree on 30 of 30
+sampled outcomes, with one severity-only difference (E2). The matrix is generated so it cannot drift from
+the corpus, and the doc says which numbers are counted and which are sampled.
+
+## HB-05 - wrapper fidelity, characterized
+
+`characterized, no defect found`, commit `ebbc5c9`. Doc: `docs/audit/wrapper-fidelity.md`.
+
+18 differential tests run the same command through the wrapper and directly, and compare exit code,
+stdout bytes, stderr bytes, and whether the command's own writes landed. Two differences are real and
+named in the doc: the wrapper's own notice lines on stderr, and the compaction footer appended when output
+exceeds the floor. Neither changes the command's exit status or its files. This is a pin: the property
+held at the head, so no fix was invented for it, and the tests exist to fail if a later change breaks
+byte-for-byte fidelity.
+
+## HB-07 - a traceback's decisive line survives the fold
+
+`fixed and verified`, commit `69b18b7`.
+
+Reproduction: a failing test whose final line is `KeyError: 'region'` was compacted and the digest kept
+the frame lines and dropped the exception line, because the keeper matched `...Error` and `KeyError` is not
+one of those. The same happened for any exception class not ending in `Error` (`StopIteration`,
+`KeyboardInterrupt`, `SystemExit`, `asyncio.CancelledError` was covered by luck).
+
+Fix: `_traceback_tails()` finds the traceback shape (the first unindented line after the frame block) and
+`_DECISIVE_LINE` was widened to the class-name form, so the decisive line is kept by shape rather than by
+a list of names.
+
+Tests: `tests/test_compaction_task_outcome.py` (10 tests;
+`test_a_tracebacks_decisive_line_survives_a_fold` fails before).
+
+## HB-10 - stored artifacts have a retention route
+
+`fixed and verified`, commit `a667a50`. Doc: `docs/audit/artifact-retention.md`.
+
+Reproduction: 20 compactions of a 205,418-byte log with artifacts on left 20 files and 4,112,968 bytes
+under `artifacts/`, plus 28,672 bytes of index; nothing removed either, ever, and a hand-deleted artifact
+left its index row behind for good.
+
+Fix: `artifacts.prune()` with an age bound and a size bound, deleting the file and its index row together
+and clearing rows whose file is already gone. It is a dry run unless `--apply` is passed, and it is not on
+a timer: an artifact is the only way to recover what a digest replaced, so deleting one stays the user's
+decision. `hookbrake prune --keep-days N [--max-bytes M] [--apply]` is the command.
+
+Tests: `tests/test_artifact_retention.py` (5 tests, all failing before - the command did not exist).
