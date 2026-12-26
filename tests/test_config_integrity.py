@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from hookbrake import config, configui
+from hookbrake.owneronly import is_owner_only
 
 
 @pytest.fixture()
@@ -112,7 +113,8 @@ def test_the_write_is_owner_only_and_leaves_no_temporary_file(home):
 
     configui.set_value(cfg, "action_log", True)
 
-    assert path.stat().st_mode & 0o777 == 0o600
+    # The platform's own answer, so this holds where `chmod` does not mean what it means on POSIX.
+    assert is_owner_only(path)
     leftovers = [p.name for p in home.iterdir() if p.name.startswith(".")]
     assert leftovers == [], f"a temporary file was left behind: {leftovers}"
 

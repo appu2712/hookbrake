@@ -22,6 +22,7 @@ from unittest import mock
 import pytest
 
 from hookbrake import cli
+from hookbrake.owneronly import is_owner_only
 
 SRC = str(Path(__file__).resolve().parent.parent / "src")
 TOKEN = "ghp_" + "Z9y8X7w6V5u4T3s2R1q0P9o8N7m6L5k4J3h2"
@@ -120,7 +121,9 @@ def test_the_session_record_is_owner_only(surfaces):
     home, _output, _observed = surfaces
     path = home / "session-deliveries.json"
     assert path.exists(), "the delivery record was not written, so its mode was not tested"
-    assert path.stat().st_mode & 0o777 == 0o600, "the delivery record is readable by other users"
+    # Asked of the platform, not of the mode bits: on Windows `chmod` only toggles read-only and the guarantee
+    # comes from the file's DACL, so a mode comparison would assert nothing there.
+    assert is_owner_only(path), "the delivery record is readable by other users"
 
 
 def test_a_retrieved_artifact_is_the_redacted_copy(surfaces, tmp_path):
