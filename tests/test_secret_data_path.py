@@ -123,6 +123,18 @@ def test_a_retrieved_artifact_is_the_redacted_copy(surfaces, tmp_path):
         assert TOKEN not in path.read_text(encoding="utf-8", errors="replace"), f"{path} holds the token"
 
 
+def test_an_mcp_tool_result_is_redacted(tmp_path):
+    """Every MCP tool result passes through _text_result: the map is only true if this surface is covered."""
+    from hookbrake import mcp_server
+
+    payload = {"summary": f"read from the repo: export GITHUB_TOKEN={TOKEN}",
+               "items": [{"path": "deploy.sh", "text": f"token={TOKEN}"}], "count": 1}
+    res = mcp_server._text_result(payload, False, True)
+    assert TOKEN not in json.dumps(res["structuredContent"]), "the structured payload carried the token"
+    assert TOKEN not in res["content"][0]["text"], "the text copy carried the token"
+    assert REDACTED in json.dumps(res["structuredContent"]), "nothing was redacted, so the test proves nothing"
+
+
 def test_the_action_log_is_redacted(tmp_path):
     from hookbrake import actionlog
 
