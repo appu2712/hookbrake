@@ -545,3 +545,24 @@ applies would be the wrong fix. What this pass adds is the check that the claim 
 
 Verified while here, not yet a finding: 16 concurrent `hookbrake hook` calls against one home (8 at a time,
 three sessions) all exited 0 with no lock error, so the state writes do not contend at that concurrency.
+
+## HB-16 - the cost figure a user decides with
+
+`fixed and verified`, commit `d89ba9e`. Tests: `tests/test_firewall_cost_claim.py` (3 tests; two fail against the
+previous text).
+
+The README told a user choosing `max_checked_command_chars` that the firewall scan runs at "about 0.9 ms per
+1,000 characters", with sample points at 200, 5,000 and 20,000 characters. Measured here with the default config
+and `check_pre_tool_firewall`, median of 25 runs: 1.0 ms at 200 characters, 12.9 ms at 5,000, 55.4 ms at 20,000,
+99.7 ms at 32,000 - about 3 ms per 1,000 and close to linear. The published figure understated the cost by about
+three times, and the cap is a cost bound, so understating it is the direction that costs the user.
+
+`tools/firewall_bench.py` measures it on the machine in front of you. The README now quotes the figures the
+script produces, names the script, states that the number is machine-specific (about 3 ms per 1,000 here, about 7
+on the Windows machine the audit measured), and says that a command over the cap is refused before any rule runs,
+so it costs less than a scan. The test keeps the README and the script together and refuses a figure less than
+half the measurement on the machine running the suite.
+
+Concurrency, checked and not a defect: 16 concurrent `hookbrake hook` calls against one home, eight at a time
+across three sessions, all exited 0 with no lock error. What is not measured here: hook-call latency end to end
+(one interpreter start plus the JSON round trip), which the README does not claim a number for.
