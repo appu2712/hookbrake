@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import time
 from dataclasses import dataclass, field
@@ -226,6 +227,8 @@ class SessionStore:
     def __init__(self, path: Path):
         self.path = Path(path)
         self._records: Dict[str, List[Tuple[Delivery, str]]] = {}
+        # content_hash -> the redacted text, so a payload delivered repeatedly is redacted once for the file.
+        self._redacted: Dict[str, str] = {}
         self._load()
 
     def _load(self) -> None:
@@ -254,12 +257,41 @@ class SessionStore:
                 continue
             self._records.setdefault(record.session_id, []).append((record, entry.get("text", "")))
 
+    def _stored_text(self, record, text: str) -> str:
+        """The text as it may be written to disk: redacted once per distinct payload.
+
+        This file is a local record of what was delivered, and what was delivered may contain a secret that the
+        host's own output carried. The in-memory copy stays as it arrived, so a duplicate comparison sees the
+        same bytes the model saw; the copy that lands on disk is redacted. Cached by content hash so a session
+        that delivers the same payload repeatedly pays for it once.
+        """
+        from .redactor import redact_secrets
+
+        cached = self._redacted.get(record.content_hash)
+        if cached is None:
+            cached = redact_secrets(text, strict=True).text
+            self._redacted[record.content_hash] = cached
+        return cached
+
+    def _stored_command(self, command: str) -> str:
+        """The command line as it may be written to disk: redacted.
+
+        A command line is a place a secret is passed - `export GITHUB_TOKEN=ghp_...`, `psql postgres://u:p@h/db` -
+        and this file keeps the command with the payload so a delivery can be recognised later. The stored copy
+        is redacted for the same reason the payload is.
+        """
+        from .redactor import redact_secrets
+
+        return redact_secrets(command or "", strict=True).text if command else command
+
     def save(self) -> None:
         payload = {"version": 2, "deliveries": [
-            {"session_id": r.session_id, "content_hash": r.content_hash, "chars": r.chars, "command": r.command,
-             "sequence": r.sequence, "at": r.at, "text": text,
+            {"session_id": r.session_id, "content_hash": r.content_hash, "chars": r.chars,
+             "command": self._stored_command(r.command),
+             "sequence": r.sequence, "at": r.at, "text": self._stored_text(r, text),
              "exposure_id": r.exposure_id, "event_ids": list(r.event_ids), "producer": r.producer,
-             "operation_contract": r.operation_contract, "representation": r.representation,
+             "operation_contract": self._stored_command(r.operation_contract),
+             "representation": r.representation,
              "request_id": r.request_id, "turn": r.turn, "availability": r.availability,
              "availability_basis": r.availability_basis, "source_version": r.source_version,
              "policy_version": r.policy_version, "recovery": r.recovery, "unknown_or_pruned": r.unknown_or_pruned}
@@ -267,8 +299,11 @@ class SessionStore:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(payload), encoding="utf-8")
-            tmp.replace(self.path)
+            # 0o600: this file holds tool output for the whole session, and nobody else on the machine needs it.
+            fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(payload))
+            os.replace(tmp, self.path)
         except OSError:
             pass
 
