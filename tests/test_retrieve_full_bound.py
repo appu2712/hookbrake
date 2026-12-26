@@ -16,6 +16,8 @@ from pathlib import Path
 
 import pytest
 
+from hookbrake.owneronly import is_owner_only
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from hookbrake import cli, retrieval  # noqa: E402
@@ -72,7 +74,9 @@ def test_out_writes_the_whole_large_artifact_without_the_full_read_bound(home, t
 
     assert code == 0, err
     assert target.read_text(encoding="utf-8") == BIG, "the export is not the stored bytes"
-    assert target.stat().st_mode & 0o777 == 0o600
+    # Owner-only through the same check the config file and the session record are judged by: the mode bits on
+    # POSIX, the DACL on Windows, where a mode comparison reads 0o666 on every writable file and proves nothing.
+    assert is_owner_only(target)
 
 
 def test_read_full_raises_rather_than_returning_a_truncated_string(home):
