@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import os
 import re
@@ -584,6 +585,181 @@ def _codex_patch_text(tool_input) -> Optional[str]:
     return None
 
 
+
+def _provenance_store():
+    """The provenance store, or None when it cannot be opened. Lazy: most calls never need it."""
+    try:
+        from .config import load_config
+        from .provenance_store import ProvenanceStore
+        home = load_config(None).home_dir
+        return ProvenanceStore(home, note=lambda msg: sys.stderr.write(f"[hookbrake] {msg}.\n"))
+    except Exception:  # noqa: BLE001 - no store is a gate that does not fire, and it says so
+        return None
+
+
+def _provenance_tree(event):
+    """The parsed command for a shell call, or None for a tool call that is not a shell."""
+    from .syntax.parse import parse_posix
+    raw = str(event.tool_input.get("command") or event.tool_input.get("CommandLine") or "")
+    if not raw:
+        return None
+    try:
+        return parse_posix(raw)
+    except Exception:  # noqa: BLE001 - an unparseable command is the firewall's problem, not the gate's
+        return None
+
+
+def provenance_gate(event, store, config):
+    """The provenance gate on the pre-tool path: after the firewall, never instead of it.
+
+    Returns (code, out) to stop the call, or None to let it continue. A gate fault returns None: a
+    crash must not block work, and the store already notes once when it cannot be read.
+    """
+    from . import approvals, provenance
+    pstore = _provenance_store()
+    if pstore is None or not event.session_id:
+        return None
+    try:
+        provenance.capture_baseline(pstore, event.session_id, event.cwd)
+        tree = _provenance_tree(event)
+        decision = provenance.evaluate(tree, event.cwd, event.session_id, pstore,
+                                       tool_name=event.tool_name, tool_input=event.tool_input, config=config)
+        if not decision.gated:
+            if tree is not None:
+                provenance.record_clone(pstore, event.session_id, tree, event.cwd,
+                                        str(event.tool_input.get("command") or ""))
+                provenance.writes_from(tree, event.cwd, event.session_id, pstore,
+                                       str(event.tool_input.get("command") or ""))
+            provenance_record(event, "pre_tool")
+            return None
+        if store is not None:
+            try:
+                store.record_metric(event.session_id, "provenance_would_gate", reason=decision.consequence)
+            except Exception:
+                pass
+        if decision.mode == "warn":
+            return 0, format_hook_decision(
+                event, "allow", warning=f"HookBrake: this action uses content this session did not get from "
+                                        f"you ({decision.reason}). It was allowed because provenance_gate is "
+                                        f"\"warn\" in your config. [hookbrake:provenance-warn]")[1]
+        digest = provenance.action_digest(event.tool_name, event.tool_input, event.cwd, event.session_id)
+        used = pstore.consume(event.session_id, digest)
+        if used:
+            if store is not None:
+                try:
+                    store.record_metric(event.session_id, "provenance_approved", reason=used)
+                except Exception:
+                    pass
+            return None
+        request_id = approvals.create_request(pstore, event.session_id, digest, decision.reason,
+                                              int(getattr(config, "provenance_approval_expiry_minutes", 15) or 15))
+        _LAST_PHASE.update(decision="deny", rule="provenance-gate")
+        reason = provenance.gate_reason(decision, request_id)
+        code, out = format_hook_decision(event, "deny", reason=reason)
+        return code, out
+    except Exception:  # noqa: BLE001 - the gate must never be the reason a command fails to run
+        return None
+
+
+def provenance_record(event, phase: str):
+    """Feed the log. Pre-tool records what the command itself emitted; post-tool records what came in."""
+    from . import provenance
+    pstore = _provenance_store()
+    if pstore is None or not event.session_id:
+        return
+    try:
+        raw = str(event.tool_input.get("command") or event.tool_input.get("CommandLine") or "")
+        tree = _provenance_tree(event) if raw else None
+        if phase == "pre_tool":
+            # Values this session emits are `agent` origin: the agent's own arguments, its own paths.
+            # Without this the gate fires on the agent's intermediate state (spec §5.5.A).
+            known_untrusted = pstore.values_by_trust(event.session_id, "untrusted")
+            for kind, value in provenance.extract_values(raw):
+                # Echoing a tainted value in a command line does not launder it: only values that did
+                # not arrive from untrusted content are recorded as the agent's own.
+                if f"{kind}:{provenance.norm_value(kind, value)}" in known_untrusted:
+                    continue
+                pstore.add_entry(event.session_id, "tool_input", event.tool_name, "agent", [(kind, value)],
+                                 scope="local", chars=len(raw))
+            if tree is not None:
+                provenance.writes_from(tree, event.cwd, event.session_id, pstore, raw)
+            return
+        name = (event.tool_name or "").lower()
+        if name in ("write", "edit", "multiedit"):
+            target = str(event.tool_input.get("file_path") or event.tool_input.get("path") or "")
+            content = str(event.tool_input.get("content") or event.tool_input.get("new_string") or "")
+            if target:
+                provenance.record_write_content(pstore, event.session_id, target, content)
+                pstore.add_entry(event.session_id, "file_write", target, "agent",
+                                 provenance.extract_values(content), scope="local", chars=len(content))
+            return
+        text = event.tool_output or ""
+        if not text:
+            return
+        channel = "decoded_output" if provenance.is_decoder_command(raw) else "tool_result"
+        source = event.tool_name + (f": {raw[:80]}" if raw else "")
+        scope = provenance.scope_of(event.tool_name, event.tool_input)
+        phrases = (channel == "decoded_output"
+                   or (event.tool_name or "").lower().startswith("mcp__")
+                   or (event.tool_name or "").lower() in ("webfetch", "websearch"))
+        provenance.record_entry(pstore, event.session_id, channel, source, text,
+                                tool_name=event.tool_name, command=raw, scope=scope, phrases=phrases)
+    except Exception:  # noqa: BLE001 - recording must never change a verdict
+        pass
+
+
+def _handle_approve(args: argparse.Namespace) -> int:
+    from . import approvals
+    store = _provenance_store()
+    if store is None:
+        print("HookBrake: the provenance store is unavailable, so there is nothing to approve.", file=sys.stderr)
+        return 1
+    if args.init:
+        phrase = getpass.getpass("New HookBrake approval passphrase: ")
+        again = getpass.getpass("Again: ")
+        if not phrase or phrase != again:
+            print("Passphrases did not match, or were empty. Nothing was set.", file=sys.stderr)
+            return 1
+        approvals.init_verifier(store, phrase)
+        print("Approval passphrase set. `hookbrake approve <request>` will use it.")
+        return 0
+    if args.list or not args.request_id:
+        rows = approvals.pending(store, args.session)
+        if not rows:
+            print("No pending approval requests.")
+            return 0
+        for row in rows:
+            state = "approved, waiting to run" if row["approved"] else "waiting for you"
+            print(f"{row['request_id']}  {state}  expires {time.strftime('%H:%M', time.localtime(row['expires']))}"
+                  f"  {row['reason']}")
+        return 0
+    ok, message = approvals.approve(store, args.request_id)
+    print(message, file=sys.stdout if ok else sys.stderr)
+    return 0 if ok else 1
+
+
+def _handle_provenance(args: argparse.Namespace) -> int:
+    store = _provenance_store()
+    if store is None:
+        print("HookBrake: the provenance store is unavailable.", file=sys.stderr)
+        return 1
+    if args.pending:
+        return _handle_approve(argparse.Namespace(init=False, list=True, request_id=None, session=args.session))
+    rows = store.entries(args.session or "", limit=args.limit)
+    if not rows:
+        print("No entries recorded for that session.")
+        return 0
+    for row in rows:
+        values = ", ".join(f"{k}={v}" for k, v in row["values"][:4])
+        print(f"{row['id']:>4}  {row['trust']:<10} {row['channel']:<14} {row['source'][:60]:<60} {values[:100]}")
+    tainted = store.tainted_paths(args.session or "")
+    if tainted:
+        print("\ntainted paths:")
+        for path, trigger in sorted(tainted.items()):
+            print(f"  {trigger:<16} {path}")
+    return 0
+
+
 def _handle_hook(args: argparse.Namespace) -> int:
     import time as _time
 
@@ -849,6 +1025,18 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                 sys.stderr.write(fw.reason + "\n")
             return code
 
+        # Provenance gate: after the firewall, never instead of it. An approval must not become a way
+        # past a firewall deny, so a command the firewall refuses is refused before this runs.
+        gated = provenance_gate(event, store, config)
+        if gated is not None:
+            code, out = gated
+            if out:
+                print(out)
+            if code != 0:
+                sys.stderr.write("HookBrake: stopped by the provenance gate. Run `hookbrake approve --list` "
+                                 "in your own terminal to see the request.\n")
+            return code
+
         cap = run_feature("caps", lambda: check_caps(event, store, config), None, store, event.session_id)
         cap_warning = ""
         if cap is not None and cap.deny:
@@ -1024,6 +1212,7 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
         return 0
 
     # post_tool phase: redact secrets, then compact oversized noise
+    provenance_record(event, "post_tool")
     text = event.tool_output
     if store is not None:
         try:
@@ -2507,6 +2696,22 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Command template for the live check, with {prompt} where the instruction goes.")
     p_self.add_argument("--timeout", type=float, default=240.0, help="Seconds to allow a live host session.")
     p_self.add_argument("--json", action="store_true")
+    p_approve = sub.add_parser("approve", help="Approve one gated action, from your own terminal.",
+                               description="Approve one gated action. The approval covers that exact command, "
+                                           "once, and expires.")
+    p_approve.add_argument("request_id", nargs="?", help="Request id printed by the deny message.")
+    p_approve.add_argument("--init", action="store_true", help="Set the approval passphrase this machine uses.")
+    p_approve.add_argument("--list", action="store_true", help="List pending requests.")
+    p_approve.add_argument("--session", help="Only this session's requests.")
+    p_approve.set_defaults(func=_handle_approve)
+
+    p_prov = sub.add_parser("provenance", help="Show what this session has read and what it tainted.",
+                            description="Show the provenance log for a session: every entry with its trust, and "
+                                        "every path tainted by a write.")
+    p_prov.add_argument("--session", help="Session id.")
+    p_prov.add_argument("--limit", type=int, default=40, help="How many entries to show.")
+    p_prov.add_argument("--pending", action="store_true", help="List pending approval requests instead.")
+    p_prov.set_defaults(func=_handle_provenance)
 
     p_audit = sub.add_parser("audit", help="Scan historical Claude/Codex/Gemini JSONL logs for waste, loops, secrets, and cache breaks.", description="Scan historical Claude/Codex/Gemini JSONL logs for waste, loops, secrets, and cache breaks.")
     p_audit.add_argument("path", nargs="?", help="Optional session file or directory.")
@@ -2737,6 +2942,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         "session-start": _handle_session_start,
         "shim": _handle_shim,
         "selfcheck": _handle_selfcheck,
+        "approve": _handle_approve,
+        "provenance": _handle_provenance,
         "audit": _handle_audit,
         "ceiling": _handle_ceiling,
         "compact": _handle_compact,
