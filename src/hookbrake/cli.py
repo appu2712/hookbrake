@@ -1687,7 +1687,7 @@ def _artifact_indexed_view(args: argparse.Namespace) -> int:
     return 0
 
 
-def _handle_prune(args: argparse.Namespace) -> int:
+def _prune_artifacts(args: argparse.Namespace) -> int:
     """HB-10: the explicit retention route for stored artifacts. Dry run unless --apply."""
     from . import artifacts as _artifacts
 
@@ -1708,6 +1708,11 @@ def _handle_prune(args: argparse.Namespace) -> int:
 
 
 def _handle_artifact(args: argparse.Namespace) -> int:
+    if getattr(args, "prune", False):
+        return _prune_artifacts(args)
+    if getattr(args, "id", None) is None:
+        sys.stderr.write(_ARTIFACT_ERROR + "\n")
+        return 2
     """Print a saved raw-log artifact by its recovery id.
 
     Binary-safe and bounded: bytes are streamed to stdout, never decoded; the default mode and
@@ -2750,17 +2755,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_compact.add_argument("--save-artifacts", action="store_true")
     p_compact.add_argument("--json", action="store_true")
 
-    p_prune = sub.add_parser("prune", help="Delete stored artifacts past an age or size bound (dry run unless --apply).",
-                             description="Nothing deletes stored artifacts automatically: an artifact is the only way "
-                                         "to recover what a digest replaced. This is the explicit route. It is a dry "
-                                         "run unless --apply is passed.")
-    p_prune.add_argument("--keep-days", type=float, default=30.0, help="Delete artifacts older than this (default 30).")
-    p_prune.add_argument("--max-bytes", type=int, default=0, help="Also delete the oldest until the store is under this many bytes (0 = no size bound).")
-    p_prune.add_argument("--apply", action="store_true", help="Actually delete. Without it, the run reports what it would delete.")
-    p_prune.add_argument("--json", action="store_true")
-
     p_art = sub.add_parser("artifact", help="Print a saved raw-log artifact by its recovery id (bounded by default; no paths shown).", description="Print a saved raw-log artifact by its recovery id (bounded by default; no paths shown).")
-    p_art.add_argument("id", help="The 12 lowercase hex characters from a compacted output's footer: the file name in the default `raw log: <path>` marker, or the id in the `recover:` marker when recovery_pointer = \"handle\".")
+    p_art.add_argument("id", nargs="?", default=None, help="The 12 lowercase hex characters from a compacted output's footer: the file name in the default `raw log: <path>` marker, or the id in the `recover:` marker when recovery_pointer = \"handle\".")
     p_art.add_argument("--full", action="store_true", help="Print the whole artifact byte-exactly.")
     p_art.add_argument("--lines", metavar="A:B", default=None, help="Print only lines A through B (1-based, inclusive).")
     # Event-indexed views (fifth directive, section 8). The index is written when the artifact is stored; these flags
@@ -2772,6 +2768,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_art.add_argument("--context", type=int, default=3, metavar="N", help="Source lines of context (default 3).")
     p_art.add_argument("--session", default=None, metavar="ID", help="Require the artifact to belong to this session.")
     p_art.add_argument("--allow-cross-session", action="store_true", help="Serve another session's artifact.")
+    # Retention (HB-10). Deliberately not a command of its own: it acts on the store, not on one artifact, but it
+    # belongs where a user already looks for stored outputs.
+    p_art.add_argument("--prune", action="store_true", help="Delete stored artifacts past an age or size bound (dry run unless --apply). Takes no id.")
+    p_art.add_argument("--keep-days", type=float, default=30.0, metavar="N", help="With --prune: delete artifacts older than N days (default 30).")
+    p_art.add_argument("--max-bytes", type=int, default=0, metavar="N", help="With --prune: also delete the oldest until the store is under N bytes (0 = no size bound).")
+    p_art.add_argument("--apply", action="store_true", help="With --prune: actually delete. Without it the run reports what it would delete.")
+    p_art.add_argument("--json", action="store_true", help="With --prune: print the result as JSON.")
 
     p_redact = sub.add_parser("redact", help="Scan and scrub secrets from a log file or stdin.", description="Scan and scrub secrets from a log file or stdin.")
     p_redact.add_argument("target", help="File path or '-' for stdin.")
@@ -2980,7 +2983,6 @@ def main(argv: Optional[List[str]] = None) -> int:
         "compact": _handle_compact,
         "redact": _handle_redact,
         "artifact": _handle_artifact,
-        "prune": _handle_prune,
         "install": _handle_install,
         "stats": _handle_stats,
         "retrieve": _handle_retrieve, "repo": _handle_repo, "query": _handle_query,

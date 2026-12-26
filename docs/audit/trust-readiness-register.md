@@ -496,6 +496,6 @@ left its index row behind for good.
 Fix: `artifacts.prune()` with an age bound and a size bound, deleting the file and its index row together
 and clearing rows whose file is already gone. It is a dry run unless `--apply` is passed, and it is not on
 a timer: an artifact is the only way to recover what a digest replaced, so deleting one stays the user's
-decision. `hookbrake prune --keep-days N [--max-bytes M] [--apply]` is the command.
+decision. `hookbrake artifact --prune --keep-days N [--max-bytes M] [--apply]` is the command.
 
 Tests: `tests/test_artifact_retention.py` (5 tests, all failing before - the command did not exist).

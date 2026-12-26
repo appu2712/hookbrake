@@ -30,7 +30,7 @@ Two smaller leaks in the same place:
 ## What this pass changed
 
 `artifacts.prune(artifacts_dir, keep_days=..., keep_bytes=..., dry_run=True)` and its command
-`hookbrake prune --keep-days N [--max-bytes M] [--apply]`.
+`hookbrake artifact --prune --keep-days N [--max-bytes M] [--apply]`.
 
 - Two bounds, either or both. `--keep-days` removes artifacts older than that many days (default 30).
   `--max-bytes` then removes the oldest until the store is under the bound.
@@ -42,14 +42,14 @@ Two smaller leaks in the same place:
 - It is not on a timer and it does not run at compaction time. HookBrake still never deletes a stored
   artifact behind the user's back; the difference is that there is now a route that does it on purpose.
 
-On the same 20-run store, `hookbrake prune --keep-days 0 --max-bytes 1000000` reported
+On the same 20-run store, `hookbrake artifact --prune --keep-days 0 --max-bytes 1000000` reported
 `would delete 16 artifact(s), 3,287,092 bytes; 4 kept`, and with `--apply`: `deleted 16 artifact(s),
 3,287,092 bytes; 4 kept`. The directory went from 4,112,968 bytes to 825,876, and the index from 20 rows
 to 4.
 
 ## Reproduction
 
-`tests/test_artifact_retention.py`, five tests. Before this commit `hookbrake prune` was not a command at
+`tests/test_artifact_retention.py`, five tests. Before this commit `hookbrake artifact --prune` was not a command at
 all (`invalid choice: 'prune'`) and `artifacts.prune` did not exist, so all five fail; after, all five
 pass. The tests pin the parts that matter rather than the arithmetic: the default deletes nothing, the age
 bound deletes the file and its row and keeps the newest, the size bound walks oldest-first and stops as
@@ -65,5 +65,5 @@ soon as the store fits, an orphaned row is cleared, and the command needs `--app
   a growing class, and it is named so a user can see it.
 - **`session-deliveries.json` retention.** HB-04's fix made that file redacted and owner-only; it is still
   per-session and still not pruned by this command. Its cap is a separate row.
-- **Anything the user turns off.** Pruning is opt-in. A user who never runs `hookbrake prune` keeps every
+- **Anything the user turns off.** Pruning is opt-in. A user who never runs `hookbrake artifact --prune` keeps every
   artifact, which is the same behaviour as before this commit.
