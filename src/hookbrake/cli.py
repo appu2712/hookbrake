@@ -1528,7 +1528,9 @@ def _print_ceiling(report: CeilingReport) -> None:
     print(f"  Output:                {report.output_tokens:,} tokens" + (f" (+ {report.thinking_tokens:,} thinking)" if report.thinking_tokens else ""))
     print(f"  Total:                 {report.total_tokens:,} tokens")
     print(f"  Tool outputs:          {report.tool_outputs} outputs, {report.tool_output_chars:,} chars (~{report.tool_output_chars // 4:,} tokens, est at 4 chars/token)")
-    print(f"  Oversized (>=4k chars): {report.oversized_outputs}")
+    floor = report.compact_floor_chars or 0
+    label = f">= {floor:,} chars" if floor else ">= the compaction floor"
+    print(f"  Oversized ({label}): {report.oversized_outputs}")
     if report.first_call_input_tokens is not None and report.fixed_block_reread_est:
         share = f" (~{100.0 * report.fixed_block_reread_est / report.cache_read_tokens:.0f}% of cache reads)" if report.cache_read_tokens else ""
         print(f"  Fixed per-call block:  {report.first_call_input_tokens:,} tokens, re-read {report.calls - 1}x = ~{report.fixed_block_reread_est:,} cache tokens{share}")

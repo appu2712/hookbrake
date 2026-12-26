@@ -44,7 +44,11 @@ class TestCeilingAntigravity(unittest.TestCase):
         self.assertEqual(r.tools_used, {"run_command": 1, "read_file": 1})
         self.assertEqual(r.tool_outputs, 2)
         self.assertEqual(r.tool_output_chars, len(big) + 100)
-        self.assertEqual(r.oversized_outputs, 1)
+        # 0, not 1: this fixture's big output is about 9.6k characters, under the default compaction floor of
+        # 10,000, so the runtime passes it through unchanged and counting it as savings was the defect (HB-09).
+        # The report now names the floor it used, so this expectation can be read rather than guessed.
+        self.assertEqual(r.compact_floor_chars, 10000)
+        self.assertEqual(r.oversized_outputs, 0)
         self.assertEqual(r.first_call_input_tokens, 10000)
         self.assertEqual(r.fixed_block_reread_est, 20000)
         self.assertEqual(r.spike_calls, [])
