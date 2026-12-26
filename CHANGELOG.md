@@ -1,6 +1,47 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 (unreleased)
+
+### The provenance gate: where the content a session acts on came from
+
+A firewall decides whether a command is dangerous. The gate asks a different question: did this session get the content
+it is acting on from you, or from somewhere else? Values that arrive from a page, a file, an issue body or a tool
+result are remembered, together with the files a write made from them touches. A command that would send one of those
+values off the machine, or write through a path derived from one, is stopped, and the stop prints a request id.
+
+```bash
+hookbrake provenance              # what this session read, what it tainted, what it is waiting on
+hookbrake approve --list          # pending requests
+hookbrake approve <request-id>    # approve that one command, once
+```
+
+It is **on by default** (`provenance_gate = "enforce"`), it can deny a command, and an approval covers that exact
+command, once, expiring in fifteen minutes. `hookbrake approve --init` sets the passphrase the machine uses. What has
+been proven about the gate, and what has not, is in `docs/audit/trust-readiness-register.md`; no host has been shown to
+enforce a decision.
+
+### Security fixes in this range
+
+- **The provenance log no longer keeps secrets.** `provenance.db` stored the values a session read and touched
+  verbatim, so a token typed on a command line was written to disk in the clear: `git clone https://ghp_...@github.com/...`
+  yields a URL, a host and a package spec, each carrying the token. Every value-bearing write now redacts with the
+  strict rules (`entries`, `baseline.value`, and `approvals.reason`), and the deny message the host prints is redacted
+  too, because that text reaches the model's transcript.
+- **Owner-only means owner-only on Windows.** `chmod 0o600` only toggles the read-only bit there, so the config file,
+  the session delivery record, `state.db` and its `-wal`/`-shm` sidecars, the artifact logs, the artifact index and the
+  action log were owner-only on paper and readable by other accounts in fact. One helper now sets a protected ACL on
+  Windows and reads the guarantee back from the DACL, and the mode bits on POSIX.
+- **The wrapper's output is byte-exact on Windows.** The buffered path emitted the payload through a text stream, which
+  turns every LF into CRLF there, so a command's output differed from the same command run without the wrapper. Both
+  streams now write bytes.
+
+### Fixed: the provenance store leaked its database handle
+
+`provenance.db` was opened per call and closed only by refcounting, which on Windows left the file undeletable while a
+handle was live: 61 tests failed on 3.12 and 64 on 3.14, none of them on an assertion about the gate. Every connection
+is now closed before the caller returns, the same shape `state.db` already used.
+
+## 0.6.0 (26 December 2026)
 
 ### Involuntary mode: a session-scoped PATH shim (opt-in, off by default)
 

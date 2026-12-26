@@ -128,6 +128,33 @@ all. On Windows, Microsoft's documented `CreateProcess` search order puts the sy
 mode covers Git Bash, and a bare `powershell`/`pwsh`/`cmd` typed inside an existing PowerShell session, and no more. It
 is a second place for the same rules to run, not a sandbox.
 
+## Where content came from: the provenance gate (on by default)
+
+A firewall decides whether a command is dangerous. The provenance gate asks a different question: did this session get
+the content it is acting on from you, or from somewhere else? A page it fetched, a file it read, an issue body, a tool
+result - anything that arrived from outside is remembered, along with the files a write made from it touches. When a
+command would send one of those values off the machine, or write through a path that came from it, the gate stops the
+command and prints the request.
+
+```bash
+hookbrake provenance              # what this session has read, what it tainted, and what it is waiting on
+hookbrake approve --list          # the pending requests
+hookbrake approve <request-id>    # approve that one command, once
+```
+
+An approval covers the exact command it names, once, and expires in fifteen minutes. It is not a switch, and it is not
+a setting the model can reach: it has to come from your terminal. `hookbrake approve --init` sets the passphrase the
+machine uses for that.
+
+What it costs you: it will sometimes stop work you meant to do, and every stop costs one approval in your own terminal.
+That is the trade - a command that copies a value from a page into a request is the shape of the thing being stopped,
+and the gate cannot tell your intent from the agent's.
+
+The log lives in `~/.hookbrake/provenance.db` beside the state, and the values in it are redacted on the way in, so a
+token that passes through a command line is not kept in the clear. What has been proven about the gate, and what has
+not, is in [docs/audit/trust-readiness-register.md](docs/audit/trust-readiness-register.md); no host has been shown to
+enforce a decision yet, and that register says so rather than leaving you to assume it.
+
 ## The four failure modes, in detail
 
 Autonomous coding agents (**Claude Code**, **OpenAI Codex CLI**, **Gemini CLI**, **Cursor**) regularly hit four failure modes at the tool-execution boundary:

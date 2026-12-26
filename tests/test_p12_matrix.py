@@ -43,6 +43,16 @@ def test_the_matrix_names_the_voided_comparisons():
 
 
 def test_the_matrix_states_what_is_blocked():
+    """The section has to keep naming what is not claimed.
+
+    It used to say Windows and macOS were "Linux only in this environment", which was true of the machine the file was
+    generated on and false of the evidence: the matrix runs thirteen cells across all three operating systems on every
+    pull request. The assertion now pins the corrected claim rather than the stale one, and keeps live host behaviour
+    in the blocked list, where it still belongs.
+    """
     text = DOC.read_text(encoding='utf-8')
     assert "BLOCKED, not claimed" in text
-    assert "Windows and macOS" in text
+    assert "thirteen cells" in text
+    for platform in ("ubuntu", "macOS", "Windows"):
+        assert platform in text
+    assert "no host has been shown to enforce a decision" in text
