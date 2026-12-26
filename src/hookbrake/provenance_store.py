@@ -12,11 +12,12 @@ fire. `note` records that once per process so it is not silent.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
 import time
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS entries (
@@ -91,6 +92,28 @@ class ProvenanceStore:
             self._ready = True
         return conn
 
+    @contextlib.contextmanager
+    def _connection(self) -> Iterator[sqlite3.Connection]:
+        """A connection that is closed before the caller returns.
+
+        `with sqlite3.connect(...) as conn` commits the transaction; it does not close the handle.
+        Release then depends on refcounting, and on Windows a handle that is still open makes the
+        database file undeletable: `TemporaryDirectory` cleanup raises WinError 32. On POSIX the
+        same leak is invisible, because an open file can be unlinked. Closing here makes the
+        release a property of the store rather than of the garbage collector.
+        """
+        conn = self._connect()
+        try:
+            with conn:
+                yield conn
+        finally:
+            try:
+                conn.close()
+            except OSError:
+                # Windows can refuse the close while another connection is still releasing the file. The write was
+                # already committed by `with conn:`, so a close that loses the handle is not a failed command.
+                pass
+
     def _fail(self, exc: BaseException) -> None:
         if not self._noted and self._note is not None:
             self._noted = True
@@ -102,7 +125,7 @@ class ProvenanceStore:
 
     def available(self) -> bool:
         try:
-            with self._connect() as conn:
+            with self._connection() as conn:
                 conn.execute("SELECT 1 FROM entries LIMIT 1")
             return True
         except Exception as exc:  # noqa: BLE001
@@ -114,7 +137,7 @@ class ProvenanceStore:
     def add_entry(self, session_id: str, channel: str, source: str, trust: str, values: Sequence[Tuple[str, str]],
                   scope: str = "local", digest: str = "", chars: int = 0) -> int:
         try:
-            with self._connect() as conn:
+            with self._connection() as conn:
                 cur = conn.execute(
                     "INSERT INTO entries (session_id, ts, channel, source, trust, scope, digest, chars, values_json)"
                     " VALUES (?,?,?,?,?,?,?,?,?)",
@@ -127,7 +150,7 @@ class ProvenanceStore:
 
     def entries(self, session_id: str, limit: int = 500) -> List[Dict[str, Any]]:
         try:
-            with self._connect() as conn:
+            with self._connection() as conn:
                 rows = conn.execute(
                     "SELECT id, ts, channel, source, trust, scope, values_json FROM entries"
                     " WHERE session_id = ? ORDER BY id DESC LIMIT ?", (session_id, limit)).fetchall()
@@ -156,7 +179,7 @@ class ProvenanceStore:
 
     def add_write(self, session_id: str, path: str, trigger: str, entry_id: Optional[int] = None) -> None:
         try:
-            with self._connect() as conn:
+            with self._connection() as conn:
                 conn.execute("INSERT OR IGNORE INTO writes (session_id, path, entry_id, trigger, ts)"
                              " VALUES (?,?,?,?,?)", (session_id, path, entry_id, trigger, time.time()))
         except Exception as exc:  # noqa: BLE001
@@ -165,7 +188,7 @@ class ProvenanceStore:
     def tainted_paths(self, session_id: str) -> Dict[str, str]:
         """path -> trigger for every path this session wrote from a non-baseline origin."""
         try:
-            with self._connect() as conn:
+            with self._connection() as conn:
                 rows = conn.execute("SELECT path, trigger FROM writes WHERE session_id = ?",
                                     (session_id,)).fetchall()
         except Exception as exc:  # noqa: BLE001
@@ -179,7 +202,7 @@ class ProvenanceStore:
 
     def baseline(self, session_id: str) -> Dict[str, set]:
         try:
-            with self._connect() as conn:
+            with self._connection() as conn:
                 rows = conn.execute("SELECT kind, value FROM baseline WHERE session_id = ?",
                                     (session_id,)).fetchall()
         except Exception as exc:  # noqa: BLE001
@@ -195,14 +218,14 @@ class ProvenanceStore:
         if not rows:
             return
         try:
-            with self._connect() as conn:
+            with self._connection() as conn:
                 conn.executemany("INSERT OR IGNORE INTO baseline (session_id, kind, value) VALUES (?,?,?)", rows)
         except Exception as exc:  # noqa: BLE001
             self._fail(exc)
 
     def has_baseline(self, session_id: str) -> bool:
         try:
-            with self._connect() as conn:
+            with self._connection() as conn:
                 return conn.execute("SELECT 1 FROM baseline WHERE session_id = ? LIMIT 1",
                                     (session_id,)).fetchone() is not None
         except Exception as exc:  # noqa: BLE001
@@ -213,7 +236,7 @@ class ProvenanceStore:
 
     def create_approval(self, request_id: str, session_id: str, digest: str, expires: float, reason: str) -> None:
         try:
-            with self._connect() as conn:
+            with self._connection() as conn:
                 conn.execute("INSERT OR REPLACE INTO approvals"
                              " (request_id, session_id, digest, created, expires, reason, approved, consumed)"
                              " VALUES (?,?,?,?,?,?,0,0)",
@@ -223,7 +246,7 @@ class ProvenanceStore:
 
     def approval(self, request_id: str) -> Optional[Dict[str, Any]]:
         try:
-            with self._connect() as conn:
+            with self._connection() as conn:
                 row = conn.execute("SELECT request_id, session_id, digest, created, expires, reason, approved,"
                                    " approved_at, consumed FROM approvals WHERE request_id = ?",
                                    (request_id,)).fetchone()
@@ -244,7 +267,7 @@ class ProvenanceStore:
             sql += " AND session_id = ?"
             args = (session_id,)
         try:
-            with self._connect() as conn:
+            with self._connection() as conn:
                 rows = conn.execute(sql + " ORDER BY created DESC LIMIT 50", args).fetchall()
         except Exception as exc:  # noqa: BLE001
             self._fail(exc)
@@ -255,7 +278,7 @@ class ProvenanceStore:
 
     def mark_approved(self, request_id: str) -> bool:
         try:
-            with self._connect() as conn:
+            with self._connection() as conn:
                 cur = conn.execute("UPDATE approvals SET approved = 1, approved_at = ?"
                                    " WHERE request_id = ? AND consumed = 0", (time.time(), request_id))
                 return cur.rowcount == 1
@@ -266,7 +289,7 @@ class ProvenanceStore:
     def consume(self, session_id: str, digest: str) -> Optional[str]:
         """Consume one approved, unexpired approval for this exact action. Single use, atomically."""
         try:
-            with self._connect() as conn:
+            with self._connection() as conn:
                 row = conn.execute(
                     "SELECT request_id FROM approvals WHERE session_id = ? AND digest = ? AND approved = 1"
                     " AND consumed = 0 AND expires > ? ORDER BY created ASC LIMIT 1",
@@ -286,7 +309,7 @@ class ProvenanceStore:
 
     def get_verifier(self) -> Optional[Tuple[str, str]]:
         try:
-            with self._connect() as conn:
+            with self._connection() as conn:
                 row = conn.execute("SELECT salt, hash FROM verifier WHERE id = 1").fetchone()
         except Exception as exc:  # noqa: BLE001
             self._fail(exc)
@@ -294,6 +317,6 @@ class ProvenanceStore:
         return (row[0], row[1]) if row else None
 
     def set_verifier(self, salt: str, hashed: str) -> None:
-        with self._connect() as conn:
+        with self._connection() as conn:
             conn.execute("INSERT OR REPLACE INTO verifier (id, salt, hash, created) VALUES (1,?,?,?)",
                          (salt, hashed, time.time()))
