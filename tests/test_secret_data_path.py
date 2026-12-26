@@ -15,7 +15,6 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
@@ -49,7 +48,18 @@ def _run_hook(home: Path, output: str) -> tuple[str, str]:
 
 
 def _run_wrapper(home: Path, output: str, mode: str) -> tuple[str, str]:
-    cmd = ["sh", "-c", "printf '%s' " + "'" + output.replace("'", "'\\''") + "'"]
+    """Run the payload through the wrapper with no shell between them.
+
+    The payload holds quotes, apostrophes and newlines. Carrying it through `sh -c` needs POSIX quoting, and that
+    is not portable: on Windows the same command died with "unexpected EOF while looking for matching ' quote".
+    The payload travels through argv instead, which every platform passes through untouched, and the token is on
+    the command line too, so that surface is still exercised.
+    """
+    payload_path = home.parent / f"payload-{mode}.txt"
+    payload_path.write_text(output, encoding="utf-8")
+    script = ("import pathlib, sys; "
+              "sys.stdout.write(pathlib.Path(sys.argv[1]).read_text(encoding='utf-8')); sys.stdout.flush()")
+    cmd = [sys.executable, "-c", script, str(payload_path), TOKEN]
     p = subprocess.run([sys.executable, "-c", "import sys; from hookbrake.cli import main; sys.exit(main())",
                         "wrap", "--"] + cmd,
                        capture_output=True, text=True, timeout=180,

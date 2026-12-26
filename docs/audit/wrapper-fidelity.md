@@ -17,7 +17,7 @@ non-UTF-8 output, exit codes and signals.
 | `quoting-double`, `quoting-single`, `quoting-dollar` | double quotes, single quotes with an embedded quote, `$VAR` expansion |
 | `pipe` | a three-stage pipeline (`printf | sort | head`) |
 | `redirect` | `>`, then reading the file back |
-| `stdin` | a command that reads its input from a pipe |
+| stdin | a command that reads its input from a pipe, compared byte for byte |
 | `env` | a variable whose value contains spaces |
 | `cwd` | the child's working directory |
 | `stderr-only` | a command that writes only to stderr |
@@ -31,10 +31,14 @@ already done the quoting by the time the wrapper sees argv.
 
 ## Named differences
 
-1. **A child killed by a signal.** Python reports `-15` for SIGTERM and `-2` for SIGINT; the wrapper reports
-   `143` and `130`, the shell's `128 + signal` convention. Both are correct in their own frame, and the
-   wrapper is the process a shell sees. Asserted in
+1. **A child killed by a signal.** On POSIX, Python reports `-15` for SIGTERM and `-2` for SIGINT; the
+   wrapper reports `143` and `130`, the shell's `128 + signal` convention. Both are correct in their own
+   frame, and the wrapper is the process a shell sees. Asserted in
    `test_a_signal_is_reported_in_the_shells_convention` and `test_sigint_is_reported_as_130`.
+   **Windows has no signal exit status at all**: a process ends with an exit code, so SIGTERM arrives as
+   exit code `15` and the wrapper passes `15` through, and a console interrupt surfaces as the
+   interpreter's own `2`, not `130`. The tests assert those values on Windows and say why; nothing is
+   skipped.
 2. **A command that cannot be launched.** The status matches (`126` for not executable, `127` for not found);
    the message is HookBrake's own one line instead of a Python `OSError` repr, because the wrapper is
    explaining the failure to a model that would otherwise read a traceback as the command's output. Asserted
@@ -69,5 +73,8 @@ The last two are properties of the process model, not bugs in the wrapper, and n
 - Latency. `hookbrake wrap` costs one Python start; the figure for this build is not measured here.
 - Host delivery. Whether a host runs the wrapped command at all is a host question, and the support matrix
   says which hosts have been proven.
-- Windows. These tests run on the machine the work was done on (Linux). The quoting and signal cases are
-  POSIX-shaped; the Windows equivalents are not covered by this file.
+- Windows beyond the cases named above. These tests were written and run on Linux; the first Windows run
+  of the file (3.12) failed three cases, which are now platform-aware: stdin is compared in binary because
+  a text-mode pipe translates line endings on both sides, and the two signal cases assert the Windows exit
+  codes with the reason stated. The quoting cases still go through `sh`, so they measure whatever `sh` the
+  platform provides; a Windows shell that is not a POSIX shell is not covered here.

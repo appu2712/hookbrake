@@ -32,12 +32,12 @@ class Result:
         self.returncode, self.stdout, self.stderr = returncode, stdout, stderr
 
 
-def _run(cmd, *, home: Path, cwd: Path, stdin: str | None = None, binary: bool = False) -> Result:
+def _run(cmd, *, home: Path, cwd: Path, stdin=None, binary: bool = False) -> Result:
     env = dict(os.environ, PYTHONPATH=SRC, HOOKBRAKE_HOME=str(home), MYVAR="value with spaces")
     try:
         if binary:
-            r = subprocess.run(cmd, input=(stdin or "").encode(), capture_output=True, env=env, cwd=str(cwd),
-                               timeout=180)
+            data = stdin if isinstance(stdin, bytes) else (stdin or "").encode()
+            r = subprocess.run(cmd, input=data, capture_output=True, env=env, cwd=str(cwd), timeout=180)
             return Result(r.returncode, repr(r.stdout), repr(r.stderr))
         r = subprocess.run(cmd, input=stdin, capture_output=True, text=True, env=env, cwd=str(cwd), timeout=180)
         return Result(r.returncode, r.stdout, r.stderr)
@@ -68,7 +68,6 @@ CASES = [
     ("quoting-dollar", ["sh", "-c", 'echo "$HOME" | wc -c'], None),
     ("pipe", ["sh", "-c", 'printf "b\\na\\nc\\n" | sort | head -1'], None),
     ("redirect", ["sh", "-c", "echo hi > out.txt; cat out.txt; rm -f out.txt"], None),
-    ("stdin", ["sh", "-c", "cat"], "piped input\n"),
     ("env", ["sh", "-c", "echo $MYVAR"], None),
     ("cwd", ["sh", "-c", "pwd"], None),
     ("stderr-only", ["sh", "-c", "echo warn >&2"], None),
@@ -96,12 +95,37 @@ def test_non_utf8_output_passes_through_byte_for_byte(env):
     assert wrapped.stdout == direct.stdout, "the wrapper changed output that is not valid UTF-8"
 
 
+def test_stdin_is_passed_through_byte_for_byte(env):
+    """The child's stdin is the child's: the same bytes go in and come out.
+
+    Compared in binary, not text. A text-mode pipe translates line endings on both sides, and on Windows that
+    translation is what the comparison would be measuring, not the wrapper (the first Windows run of this file
+    saw an extra newline for exactly that reason). Byte-level transparency is the property, so the test reads
+    bytes on both sides.
+    """
+    home, work = env
+    payload = b"piped input\nsecond line\n"
+    cmd = [sys.executable, "-c", "import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())"]
+    direct = _run(cmd, home=home, cwd=work, stdin=payload, binary=True)
+    wrapped = _wrapped(cmd, home=home, cwd=work, stdin=payload, binary=True)
+    assert wrapped.returncode == direct.returncode, "stdin: exit status changed"
+    assert wrapped.stdout == direct.stdout, "stdin: the bytes the command read back changed"
+
+
 def test_a_signal_is_reported_in_the_shells_convention(env):
     """Named difference: Python says -15, a shell says 143, and the wrapper is what the shell sees."""
     home, work = env
     cmd = [sys.executable, "-c", "import os,signal; os.kill(os.getpid(), signal.SIGTERM)"]
     direct = _run(cmd, home=home, cwd=work)
     wrapped = _wrapped(cmd, home=home, cwd=work)
+    if os.name == "nt":
+        # Windows has no signal exit status. The process ends with an exit code, Python reports it as a positive
+        # number (15), and there is no 128 + signal convention for the wrapper to translate into. The property
+        # that still holds, and the one this test asserts there, is transparency: the same number on both sides.
+        assert direct.returncode == 15, direct.returncode
+        assert wrapped.returncode == direct.returncode, "the wrapper changed a Windows exit code"
+        assert wrapped.stdout == direct.stdout and wrapped.stderr == direct.stderr
+        return
     assert direct.returncode == -15
     assert wrapped.returncode == 143
     assert wrapped.stdout == direct.stdout and wrapped.stderr == direct.stderr
@@ -110,7 +134,13 @@ def test_a_signal_is_reported_in_the_shells_convention(env):
 def test_sigint_is_reported_as_130(env):
     home, work = env
     cmd = [sys.executable, "-c", "import os,signal; os.kill(os.getpid(), signal.SIGINT)"]
-    assert _wrapped(cmd, home=home, cwd=work).returncode == 130
+    wrapped = _wrapped(cmd, home=home, cwd=work).returncode
+    if os.name == "nt":
+        # Windows delivers a console interrupt rather than raising a signal in the child, so the status is the
+        # interpreter's own (2), not 130. There is no 128 + signal form to report, and the doc says so.
+        assert wrapped == 2, wrapped
+        return
+    assert wrapped == 130
 
 
 def test_a_command_that_cannot_be_launched_keeps_its_status_and_gets_one_line(env):
