@@ -63,5 +63,11 @@ interpreter path with an inline `sys.path` fix from an older installer generatio
 today is `./hookbrake-hook` with the wrapper beside it. Both files are now regenerated from the installer's own
 functions, and a test compares them to those functions so they cannot drift again.
 
+One thing that comparison has to say out loud: the tracked `hooks.json` is the **POSIX form**. Install writes the
+launcher name the platform uses, and on Windows that is `hookbrake-hook.cmd`, so a single tracked file cannot equal
+what install writes on every platform. The test therefore compares the tracked file to the POSIX rendering of
+`installer._plugin_hooks()` on all platforms, and separately asserts on Windows that `_launcher_name()` is the
+`.cmd` form, so the platform difference is pinned rather than skipped.
+
 `.agents/hooks.json` is install output for the maintainer's machine and names that machine's interpreter on
 purpose; it is not evidence about a user's install, and nothing in this document relies on it.

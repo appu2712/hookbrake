@@ -11,6 +11,7 @@ install would write, and every test the evidence document cites actually existin
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 
@@ -37,8 +38,22 @@ def test_the_tracked_plugin_manifest_is_what_install_writes():
 
 
 def test_the_tracked_plugin_hooks_are_what_install_writes():
+    """The tracked artifact is the POSIX rendering, on every platform.
+
+    Install writes the launcher name `_launcher_name()` returns, and that is platform-dependent: on Windows it
+    is `hookbrake-hook.cmd`. One tracked file cannot be two things, so the file tracked here is the POSIX form
+    and the comparison is made against the POSIX rendering everywhere. What the platform does is pinned below
+    rather than skipped, so a change to either name fails here.
+    """
     tracked = json.loads((PLUGIN / "hooks.json").read_text(encoding="utf-8"))
-    assert tracked == installer._plugin_hooks(), "the tracked plugin hooks are not what install writes today"
+    generated = json.dumps(installer._plugin_hooks()).replace(f"./{installer._launcher_name()}", "./hookbrake-hook")
+    assert tracked == json.loads(generated), "the tracked plugin hooks are not the POSIX form of what install writes"
+
+
+def test_the_windows_launcher_name_is_the_cmd_form():
+    if os.name != "nt":
+        pytest.skip("the Windows launcher name is only produced on Windows")
+    assert installer._launcher_name() == "hookbrake-hook.cmd"
 
 
 def test_the_evidence_document_names_this_version():
