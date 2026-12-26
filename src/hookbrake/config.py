@@ -605,10 +605,13 @@ _BOOL_FIELDS = (
     "rate_limit_warning",
     "compact_token_gate",
     "profit_gate",
-    "compact_shapes",
     "command_aware_compaction",
     "controller_enabled",
     "shim_enabled",
+    # Declared `bool` in the dataclass. It was listed under _INT_FIELDS, so a config that set it to `true` was
+    # rejected as an invalid int and the whole file fell back to defaults - the setting could not be turned on at
+    # all, and the error named the wrong type.
+    "net_benefit_shadow",
 )
 _INT_FIELDS = (
     "push_history_depth",
@@ -622,7 +625,6 @@ _INT_FIELDS = (
     "profit_gate_run_tokens",
     "profit_gate_calls_after",
     "profit_gate_max_cost_ratio_pct",
-    "net_benefit_shadow",
     "session_max_steps",
     "session_max_minutes",
     "session_max_same_command",
