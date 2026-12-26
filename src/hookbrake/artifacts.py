@@ -24,6 +24,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, List, Optional, Sequence, Tuple
+from .owneronly import restrict_to_owner
 
 PARSER_VERSION = "hb-parsers-1"
 DEFAULT_CONTEXT_LINES = 3
@@ -96,10 +97,7 @@ def _connect(artifacts_dir: Path) -> sqlite3.Connection:
     artifacts_dir = Path(artifacts_dir)
     artifacts_dir.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(index_path(artifacts_dir)))
-    try:
-        os.chmod(index_path(artifacts_dir), 0o600)
-    except OSError:
-        pass
+    restrict_to_owner(index_path(artifacts_dir))
     conn.row_factory = sqlite3.Row
     conn.executescript(_SCHEMA)
     return conn

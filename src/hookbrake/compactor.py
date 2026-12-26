@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import List, Optional, Set, Tuple
 
 from .retrieval import handle_for_path
+from .owneronly import restrict_to_owner
 from .shapes import _no_duplicate_keys, _no_nonfinite, compact_json, compact_shape, shape_preservation
 from .tokens import estimate_tokens, is_smaller
 
@@ -1081,6 +1082,10 @@ def _write_artifact(text: str, artifacts_dir: Path) -> Optional[Path]:
         fd = os.open(str(tmp), flags, 0o600)  # 0600 from creation, not chmod after
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)
+        # Owner-only before the file has a public name: the hard link and the rename fallback both carry the
+        # inode, so hardening the temporary covers the artifact under either route. On Windows this is a DACL;
+        # a mode bit there would have been ignored and the log left readable by other accounts.
+        restrict_to_owner(tmp)
         try:
             os.link(str(tmp), str(path))  # atomic, fails instead of overwriting
         except OSError as exc:

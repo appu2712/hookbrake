@@ -17,6 +17,7 @@ import os
 import time
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
+from .owneronly import restrict_to_owner
 
 GENESIS = "0" * 64
 MAX_SUMMARY = 300
@@ -101,6 +102,9 @@ def append(home: Path, session: str, tool: str, summary: str, decision: str, rul
             os.write(fd, (json.dumps(rec, ensure_ascii=False) + "\n").encode("utf-8"))
         finally:
             os.close(fd)
+        # The chain is the record of what was allowed and denied: owner-only on Windows too, where the 0600
+        # above is a mode number the platform ignores.
+        restrict_to_owner(path)
     return True
 
 
@@ -185,10 +189,7 @@ def rotate(home: Path, keep_archives: int = DEFAULT_KEEP_ARCHIVES) -> Dict[str, 
         stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
         archive = home / f"actions-{stamp}-{head[:12]}.log"  # head-derived: unique per chain state, collision-proof across same-second rotations
         os.replace(path, archive)
-        try:
-            archive.chmod(0o600)
-        except OSError:
-            pass
+        restrict_to_owner(archive)
         body = {"seq": 1, "ts": round(time.time(), 3), "session": "hookbrake", "tool": "log",
                 "summary": f"rotated to {archive.name}", "decision": "rotate",
                 "rule": f"archive_head:{head}", "prev": GENESIS}
@@ -198,6 +199,9 @@ def rotate(home: Path, keep_archives: int = DEFAULT_KEEP_ARCHIVES) -> Dict[str, 
             os.write(fd, (json.dumps(rec, ensure_ascii=False) + "\n").encode("utf-8"))
         finally:
             os.close(fd)
+        # The chain is the record of what was allowed and denied: owner-only on Windows too, where the 0600
+        # above is a mode number the platform ignores.
+        restrict_to_owner(path)
         pruned = 0
         old = archives(home)
         for victim in old[: max(0, len(old) - max(1, keep_archives))]:

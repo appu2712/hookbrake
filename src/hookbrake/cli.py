@@ -23,6 +23,7 @@ from .circuit_breaker import _hash_args, check_loop_breaker
 from .caps import check_caps
 from .features import feature_disabled, run_feature
 from .config import ConfigError, HookBrakeConfig, _default_home, load_config
+from .owneronly import restrict_to_owner
 from .firewall import check_pre_tool_firewall
 from .state import StateStore, TolerantStore, compute_git_state_hash, stable_output_hash
 from .ledger import build_ledger, format_ledger
@@ -2216,6 +2217,7 @@ def _handle_retrieve(args: argparse.Namespace) -> int:
             fd = os.open(str(target), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
             with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
                 fh.write(text)
+            restrict_to_owner(target)
         except OSError as exc:
             sys.stderr.write(f"[hookbrake] Error: cannot write '{target}': {exc}\n")
             return 1
