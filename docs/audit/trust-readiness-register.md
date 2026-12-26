@@ -491,3 +491,49 @@ a timer: an artifact is the only way to recover what a digest replaced, so delet
 decision. `hookbrake artifact --prune --keep-days N [--max-bytes M] [--apply]` is the command.
 
 Tests: `tests/test_artifact_retention.py` (5 tests, all failing before - the command did not exist).
+
+## HB-12 - a boolean the loader refused, and a write that landed in a section
+
+`fixed and verified`, commit `04d6309`. Tests: `tests/test_config_integrity.py` (57 tests; five fail without
+the change).
+
+Two defects in the gap between what the config declares and what the loader accepts:
+
+- `net_benefit_shadow` is declared `bool` in the dataclass but was listed in `_INT_FIELDS`. Reproduced:
+  a config file containing `net_benefit_shadow = true` raised `ConfigError: invalid value for
+  net_benefit_shadow ...: True` and the whole file fell back to defaults, so the setting could not be turned
+  on at all and the error named the wrong type. Fixed by moving it to `_BOOL_FIELDS`.
+- `compact_shapes` was listed twice in `_BOOL_FIELDS`. Harmless today, and exactly how two lists of the same
+  names drift apart. The duplicate is gone, and a test now pins that no field list repeats a name, plus one
+  that every boolean in `_BOOL_FIELDS` can be set from a file (the net_benefit_shadow case generalised).
+
+And one in the writer, `configui.set_value`: a new key was appended at the end of the file, so in a file
+ending with a `[section]` header the key was written inside that section. It is now inserted into the
+top-level block before the first header, a same-named line inside a section is left untouched, and the write
+goes through a temporary file with `os.replace` at `0o600` rather than writing the policy file in place.
+`unset_value` removes top-level keys only.
+
+Recorded limit, not changed: the loader flattens a section into the top level on read, so a key inside a
+section still shadows a top-level key of the same name. That leniency is deliberate and older than this
+branch; the test that would otherwise depend on it says so.
+
+## HB-15 - cross-platform installation and upgrade: the audit's claim no longer holds
+
+`verified at head, no change needed`. The finding was WIN-01: the Antigravity plugin launcher was written as
+an extensionless shebang script on Windows (so the host could not execute it), and `hostcheck` split a
+runner template with `shlex.split(..., posix=False)`, which left the surrounding quotes on a
+`"C:\...\python.exe"` token so `shutil.which` could not find it.
+
+Both are already fixed at this branch's base, and both are pinned by tests that predate this pass:
+
+- `installer._launcher_name()` returns `hookbrake-hook.cmd` on Windows, `installer._windows_launcher_text()`
+  runs the pinned interpreter on the script beside it, and `_hook_tokens()` names the wrapper - pinned by
+  `tests/test_trust_readiness.py::WindowsLauncherTests`.
+- `hostcheck._split_runner()` strips the outer quotes on Windows - the function's own docstring is the
+  record of the defect it fixes. `tests/test_hostcheck.py` passes 29 tests.
+
+No code was changed for this finding: bending working code to match an audit statement that no longer
+applies would be the wrong fix. What this pass adds is the check that the claim does not hold, and this row.
+
+Verified while here, not yet a finding: 16 concurrent `hookbrake hook` calls against one home (8 at a time,
+three sessions) all exited 0 with no lock error, so the state writes do not contend at that concurrency.
