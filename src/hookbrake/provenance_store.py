@@ -75,6 +75,15 @@ CREATE TABLE IF NOT EXISTS verifier (
 """
 
 
+def redact_value(value: Any) -> str:
+    """One value as it may be written to disk: redacted, with strict rules on."""
+    text = value if isinstance(value, str) else str(value)
+    try:
+        return redact_secrets(text, strict=True).text
+    except Exception:  # noqa: BLE001 - a value the redactor cannot parse is still a value to hide
+        return text
+
+
 def redact_values(values: Iterable[Tuple[str, str]]) -> List[Tuple[str, str]]:
     """Every value as it may be written to disk: redacted, with strict rules on.
 
@@ -88,14 +97,7 @@ def redact_values(values: Iterable[Tuple[str, str]]) -> List[Tuple[str, str]]:
     stored digest is computed upstream from the raw value, so taint matching and approvals still
     compare what the session actually saw.
     """
-    out: List[Tuple[str, str]] = []
-    for kind, value in values:
-        text = value if isinstance(value, str) else str(value)
-        try:
-            out.append((kind, redact_secrets(text, strict=True).text))
-        except Exception:  # noqa: BLE001 - a value the redactor cannot parse is still a value to hide
-            out.append((kind, text))
-    return out
+    return [(kind, redact_value(value)) for kind, value in values]
 
 
 class ProvenanceStore:
@@ -240,7 +242,9 @@ class ProvenanceStore:
         return out
 
     def save_baseline(self, session_id: str, items: Iterable[Tuple[str, str]]) -> None:
-        rows = [(session_id, kind, value) for kind, value in items]
+        # A value column like any other: what a checkout already contained is normally paths, but the
+        # column takes whatever the extractor produces, so it is redacted on the same rule as entries.
+        rows = [(session_id, kind, redact_value(value)) for kind, value in items]
         if not rows:
             return
         try:
@@ -261,12 +265,15 @@ class ProvenanceStore:
     # -- approvals ----------------------------------------------------------------------------
 
     def create_approval(self, request_id: str, session_id: str, digest: str, expires: float, reason: str) -> None:
+        # The reason names the value that made the action consequential ("X arrived from ..."), and
+        # `hookbrake approve --list` prints it, so a secret that trips the gate would otherwise be kept
+        # here in the clear - the same leak as an unredacted entry, one table over.
         try:
             with self._connection() as conn:
                 conn.execute("INSERT OR REPLACE INTO approvals"
                              " (request_id, session_id, digest, created, expires, reason, approved, consumed)"
                              " VALUES (?,?,?,?,?,?,0,0)",
-                             (request_id, session_id, digest, time.time(), expires, reason))
+                             (request_id, session_id, digest, time.time(), expires, redact_value(reason)))
         except Exception as exc:  # noqa: BLE001
             self._fail(exc)
 

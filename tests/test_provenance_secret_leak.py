@@ -82,3 +82,39 @@ def test_the_stored_rows_themselves_are_redacted(tmp_path):
 
     assert rows, "the entry was not written, so this proves nothing"
     assert all(GITHUB_PAT not in row[0] for row in rows)
+
+
+def test_an_approval_request_does_not_keep_the_secret_it_names(tmp_path):
+    # The reason names the value that tripped the gate, and `hookbrake approve --list` prints it.
+    store = ProvenanceStore(tmp_path)
+    store.create_approval("req1", "s1", "digest", 0.0, f"a credential is leaving the machine ({GITHUB_PAT})")
+
+    assert GITHUB_PAT not in store.approval("req1")["reason"]
+    assert "REDACTED" in store.approval("req1")["reason"]
+
+
+def test_a_baseline_value_is_redacted(tmp_path):
+    store = ProvenanceStore(tmp_path)
+    store.save_baseline("s1", [("file", f"https://{GITHUB_PAT}@github.com/acme/repo.git")])
+
+    assert GITHUB_PAT not in store.baseline("s1")["file"].pop()
+
+
+def test_every_value_bearing_column_is_covered():
+    """The audit behind the fix: the only value-bearing writes are entries, baseline and an approval reason.
+
+    The other two statements write a path, a trigger, a digest, a hash or a salt. If a sixth INSERT ever
+    lands in this store, this list is what it has to answer to.
+    """
+    source = (Path(__file__).resolve().parents[1] / "src" / "hookbrake" / "provenance_store.py").read_text(
+        encoding="utf-8")
+    inserts = [line.strip() for line in source.splitlines() if "INSERT INTO" in line or "INSERT OR" in line]
+
+    assert len(inserts) == 5, inserts
+    assert any("INTO entries" in line for line in inserts)
+    assert any("INTO baseline" in line for line in inserts)
+    assert any("INTO approvals" in line for line in inserts)
+    assert any("INTO writes" in line for line in inserts)
+    assert any("INTO verifier" in line for line in inserts)
+    # The three that carry a value redact it at the call site; this is the grep, made executable.
+    assert source.count("redact_value(") >= 3
