@@ -14,18 +14,22 @@ this repository fails without the change and passes with it. Code existing is no
 | --- | --- | --- | --- |
 | HB-01 | P0 | Live host enforcement not established | **partially verified** - offline half fixed and verified; live half fixed and verified as a contract (`8e43b2f`), **blocked by unavailable host** to exercise |
 | HB-02 | P0 | Malformed or unexpected hook input fails open | **fixed and verified** (unreadable, unmapped and oversized payloads) |
-| HB-03 | P0 | Firewall coverage and threat model | **deferred with rationale** - see below |
-| HB-04 | P0 | Secret protection is incomplete and host-dependent | **deferred with rationale** |
-| HB-05 | P0 | Wrapper semantic fidelity and bypass routes | **deferred with rationale** |
+| HB-03 | P0 | Firewall coverage and threat model | **fixed and verified** (`def5d4b`) - measured matrix, generated |
+| HB-04 | P0 | Secret protection is incomplete and host-dependent | **fixed and verified** (`2f74942`, `f1ee9f8`) - data-path map and canary per surface |
+| HB-05 | P0 | Wrapper semantic fidelity and bypass routes | **characterized, no defect found** (`ebbc5c9`) - 18 differential cases, two named differences |
 | HB-06 | P1 | Retry breaker can mistake legitimate work for a stall | **partially verified** - the block now states what it observed; the measurement half is open |
-| HB-07 | P1 | Lossy compaction can hide decisive evidence | deferred with rationale - not reached in this pass |
-| HB-09 | P1 | Accounting and token estimator limitations | deferred with rationale - not reached in this pass |
-| HB-10 | P1 | Local artifact retention and privacy | deferred with rationale - not reached in this pass |
-| HB-12 | P1 | Config-write and policy integrity | deferred with rationale - not reached in this pass |
-| HB-15 | P1 | Cross-platform installation and upgrade reliability | deferred with rationale - not reached in this pass |
-| HB-16 | P1 | Operational overhead and concurrency | deferred with rationale - not reached in this pass |
+| HB-07 | P1 | Lossy compaction can hide decisive evidence | **fixed and verified** (`69b18b7`) - a traceback's decisive line survives |
+| HB-08 | P1 | Token savings are workload- and build-dependent | **not fixed** - see below: no measurement exists at this version, and none is claimed |
+| HB-09 | P1 | Accounting and token estimator limitations | **fixed and verified** (`e15d8bf`) - ceiling floor, type hints; one audit claim did not hold |
+| HB-10 | P1 | Local artifact retention and privacy | **fixed and verified** (`a667a50`, `6c2b0e7`) - retention route, index hygiene |
+| HB-11 | P1 | Test edit guard cannot establish semantic correctness | **not fixed** - see below: the guard is advisory and the claim is about proof it never made |
+| HB-12 | P1 | Config-write and policy integrity | **fixed and verified** (`04d6309`) - boolean field, atomic owner-only write, top-level placement |
+| HB-13 | P1 | Package detection is existence checking, not supply-chain security | **not fixed** - see below: the feature is existence checking, and the docs must say so |
+| HB-14 | P1 | Prompt injection and MCP vetting are advisory heuristics | **not fixed** - see below: advisory by design, and the enforcement boundary is documented |
+| HB-15 | P1 | Cross-platform installation and upgrade reliability | **verified at head, not reproducible** (`9ce8734`) - WIN-01 was already fixed and pinned |
+| HB-16 | P1 | Operational overhead and concurrency | **fixed and verified** (`d89ba9e`) - the cost figure is measured; concurrency checked |
 | HB-17 | P1 | Documentation contradictions and stale claims | **partially verified** - the 0.5.3 status line now names 0.5.10 and says what was probed when; the rest of the pass is open |
-| HB-18 | P1 | Independent adoption and release evidence | deferred with rationale - not reached in this pass |
+| HB-18 | P1 | Independent adoption and release evidence | **fixed and verified** (`613c3c0`) - evidence document, stale install artifacts corrected |
 
 Nothing in this register claims a host enforces a decision. No host command line was available in
 the environment where this work was done, so no live enforcement was exercised.
@@ -603,3 +607,116 @@ what has changed since, the command that re-establishes each claim, and a "what 
 host has been shown to enforce a decision on this machine, Windows is not measured by this project, end-to-end
 hook latency is not claimed, and the savings figures are HookBrake's own counters except where
 `docs/measured-results.md` says otherwise. Every test id the document cites is checked to exist.
+
+# HB-08, HB-11, HB-13 and HB-14: the four findings this register never carried
+
+The register skipped from HB-07 to HB-09, HB-10 to HB-12 and HB-12 to HB-15, so four findings of the same audit
+had no row in the table above and no section anywhere in this file. They were not absent from the audit: the
+audit's own register, as received on 24 December 2026, numbers eighteen findings, and its phase plan puts these
+four in Phase C ("run paired experiments only after confirming the treatment is active and baseline is
+uncontaminated"), after the Phase B items this branch answers.
+
+Where the text comes from: the audit document itself, recovered from the message it arrived in. Each "the audit
+says" line below is the audit's own wording, quoted so this file cannot drift into a paraphrase of a finding it
+did not write. Nothing here is reconstructed from memory or inferred from a title.
+
+None of the four is fixed in this pass. That is a decision, not an omission, and the reason is the same for all
+four: each is a claim about what the evidence supports, not a defect with a failing test. Each row says what the
+audit asked for, what exists at this version, why it is not being fixed here, and what fixing it would take.
+
+## HB-08 - token savings are workload- and build-dependent
+
+**The audit says:** the evidence is build- and workload-specific - an older Codex five-task geometric mean of 13%
+fewer tokens and 23% lower list-price cost, small-output batches that *increased* tokens by 23.2% and 33.6%, and
+a five-pair Antigravity demonstration with a 26.3% median reduction, all correct, one baseline outlier. "No broad
+provider or API-billing evidence." It asks for a pinned release, host and model versions, randomized paired
+order, isolated state, cached/fresh/output/reasoning usage where exposed, tool overhead, retries, retrievals,
+wall time and correctness; every run reported with exclusions and reasons; no pooling of incompatible builds;
+and separate figures for billed cost, list-price equivalents and subscription quota. Acceptance: "no claim of
+universal savings ... If evidence is inconclusive, report inconclusive rather than tuning the benchmark to win."
+
+**What exists now:** `docs/measured-results.md` separates host-recorded figures from HookBrake's own counters,
+and `docs/audit/release-evidence.md` says which claims a reader can re-establish. There is no paired experiment
+at 0.6.0, and none is claimed.
+
+**Why it is not fixed here:** running it needs provider sessions, several workloads and a pinned build, and this
+pass had no host command line at all. A benchmark run without a live host produces numbers that look like
+evidence and are not, which is the failure mode the finding is about.
+
+**What fixing it would take:** a harness that records raw per-run records (usage fields as the host reports them,
+or `unknown`), a predeclared correctness and overhead margin, randomized order with isolated state, and a report
+listing every run including the excluded ones and why. Until then the correct output is "inconclusive at this
+version", which is what this register says.
+
+## HB-11 - the test edit guard cannot establish semantic correctness
+
+**The audit says:** the README describes detecting weakened assertions, deleted tests and monkeypatching, and
+"enforcement varies by mode"; superficial patterns may miss test weakening or block legitimate refactors. It asks
+for warnings to be distinguished from denials, meaningful assertion and inventory changes detected where
+feasible, baseline tests and independent checks rather than treating a green suite as success, intentional test
+changes allowed under an explicit policy, and coverage of supported edit mechanisms. Acceptance: fixtures for
+legitimate refactors, regression additions, removed assertions, skipped tests and altered fixtures, with
+precision and recall on labelled examples - and "never claim proof of code correctness".
+
+**What exists now:** `src/hookbrake/editguard.py` is a non-blocking notice, once per session per path, capped,
+with separate wording per kind; `check_test_tampering` warns and `--strict-tests` is the hard-block option.
+`tests/test_c18_editguard_wording.py` pins that adding a test is described as information rather than suspicion.
+No precision or recall figure exists.
+
+**Why it is not fixed here:** the gap is the claim, not the mechanism. The guard never claimed to prove
+correctness, and detecting "meaningful" assertion changes needs labelled examples this project does not have; a
+pattern change without that measurement would be tuning to a feeling.
+
+**What fixing it would take:** a labelled fixture set (legitimate refactor, added assertion, removed assertion,
+skipped test, altered fixture, monkeypatch that hides a failure) and a measured precision/recall table, then
+either narrowing the README wording to what the numbers support or widening the detector until they do.
+
+## HB-13 - package detection is existence checking, not supply-chain security
+
+**The audit says:** registry HEAD requests check whether a name exists; registered typosquats are not detected;
+private-index detection and a 500 ms budget are documented. "Developers may mistake an existing package for a
+trusted package; package names can disclose project intent." It asks the feature to be described accurately,
+private-registry detection verified across supported config sources, timeout/offline handling, cache expiry and
+network disable covered, and no claim that existence implies safety; and it asks that private package names not
+be transmitted by default when registry context is ambiguous.
+
+**What exists now:** `package_check` does an existence check with a documented budget, is skipped when a private
+index is configured, and the README says what it does. No provenance or signature check exists, and none is
+claimed.
+
+**Why it is not fixed here:** turning existence checking into supply-chain security is a different feature
+(provenance attestations, signatures, registry trust), not a fix. The part that is a defect - transmitting a name
+that may be private - is a policy question that needs the user's choice about their own registries.
+
+**What fixing it would take:** (a) a mocked-registry suite for missing/existing names, network failure, private
+indexes, scoped packages and disabled network, so the documented behaviour is pinned; (b) an explicit decision on
+the transmit-if-ambiguous case; (c) if provenance is ever added, its own evidence - a HEAD request is not one.
+
+## HB-14 - prompt injection and MCP vetting are advisory heuristics
+
+**The audit says:** the README already states that injection itself is not stopped and that the MCP server does
+not enforce, compact output or stop loops; the risk is that "a user may assume an advisory response is a security
+boundary". It asks for detection, advice and enforcement to be distinguished in UI and docs, false positives and
+missed cases measured on benign labelled fixtures, no blocking on suspicious wording without a defined policy,
+narrow MCP tools with validated inputs, and a supported/unsupported capability matrix.
+
+**What exists now:** `injectscan.py` and `secretscan.py` are advisory; the firewall is the enforcement path; the
+README's threat-model section and `docs/audit/release-evidence.md` state that HookBrake is not a sandbox and that
+injection detection is a heuristic. `tools/coverage_matrix.py` measures the firewall's coverage, not the injection
+scanner's.
+
+**Why it is not fixed here:** the boundary is already stated, and the measurement the audit asks for (benign
+labelled fixtures with precision/recall for the injection scanner) is the same class of work as HB-08 and HB-11:
+it needs a labelled corpus and a reported table, not a code change. Blocking on suspicion would be a policy
+change with the false-positive cost the audit itself warns about.
+
+**What fixing it would take:** a labelled benign corpus containing suspicious phrasing (including multilingual
+and documentation-style text) and a measured precision/recall table for the scanner, published next to the
+firewall's coverage matrix; then either the docs claim what the numbers show or the scanner improves to match.
+
+## Why these four have no "fixed and verified" status
+
+The register's rule is that a finding is only `fixed and verified` when a test fails without the change and
+passes with it. For these four, what the audit asks for is evidence - a measurement, a labelled corpus, a policy
+decision - and inventing a code change to point at would put "fixed" against something the audit did not ask to
+be fixed. They stay open, with what they are written down, which is what this section is for.

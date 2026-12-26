@@ -51,7 +51,11 @@ def test_the_file_writers_do_not_translate_newlines():
     """A stored or exported payload is compared byte for byte, so its writer must not translate either."""
     cli_source = (ROOT / "src" / "hookbrake" / "cli.py").read_text(encoding="utf-8")
     assert 'os.fdopen(fd, "w", encoding="utf-8")' not in cli_source, "cli.py writes text with newline translation"
-    assert 'os.fdopen(fd, "w", encoding="utf-8", newline="")' in cli_source
+    # `retrieve --out` no longer decodes and re-encodes at all: it copies the stored bytes in chunks (finding D1),
+    # which is stronger than newline="" because there is no text stream to translate. Either form satisfies the
+    # property; a text write without newline="" is the thing this test exists to catch.
+    assert ('os.fdopen(fd, "w", encoding="utf-8", newline="")' in cli_source
+            or "copy_to_file" in cli_source), "cli.py has no byte-exact export path"
     # The latency log is written as bytes now, which is stronger than newline="": no text stream at all.
     latency_source = (ROOT / "src" / "hookbrake" / "latency.py").read_text(encoding="utf-8")
     assert 'os.fdopen(fd_tmp, "w", encoding="utf-8")' not in latency_source
