@@ -266,6 +266,8 @@ SETTING_INFO: Dict[str, str] = {
     "controller_enabled": ("Turn on the unified controller in shadow mode: it records which safe strategy it would "
                            "pick and emits nothing different"),
     "redact_secrets": "Hide API keys and tokens before tool output reaches the model",
+    "provenance_gate": ("Where content came from: off, warn (report what would be stopped), or enforce "
+                        "(stop the command and ask for an approval from your own terminal). Default enforce"),
     "block_destructive_commands": "Block destructive shell commands (rm -rf of system paths, dd, fork bombs)",
     "block_exfiltration": "Block commands that would send credential files to the network",
     "strict_tests": "Block (not just warn) when a change weakens test assertions",

@@ -646,7 +646,11 @@ _ZERO_OK_INTS = ("compact_min_input_chars", "digest_min_chars", "session_max_ste
 _LIST_FIELDS = ("custom_block_patterns", "readonly_poll_commands", "protected_paths", "disabled_hosts")
 # Enum fields and their allowed values, ordered LEAST tightening first: a repo config may only
 # move a value towards the end of the tuple (see _restrict_repo).
-_ENUM_FIELDS = {"recovery_pointer": ("path", "handle")}
+_ENUM_FIELDS = {"recovery_pointer": ("path", "handle"),
+                # The provenance gate is policy, so it is an enum with a closed set: an unknown value is a
+                # config error rather than a silent fallback to enforce, which would be the strictest reading
+                # of a typo.
+                "provenance_gate": ("off", "warn", "enforce")}
 
 
 def _flatten_for_lookup(data: Dict[str, Any]) -> Dict[str, Any]:
