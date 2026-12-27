@@ -350,7 +350,9 @@ def _run_stream(
                 text = chunk.decode("utf-8")
             except UnicodeDecodeError:
                 if err_carry:
-                    execution.emit_text(err_carry, "stderr")
+                    # emit_exact, not emit_text: `sys.stderr` is a text stream, and on Windows a text stream turns
+                    # every "\n" into "\r\n" on write, so the child's stderr would leave us rewritten.
+                    execution.emit_exact(err_carry, "stderr")
                     err_carry = ""
                 execution.emit_bytes(chunk, "stderr")
                 err_byte_mode = True
@@ -364,9 +366,9 @@ def _run_stream(
                 err_carry = pending
                 continue
             emit, err_carry = pending[:-_STREAM_CARRY_CHARS], pending[-_STREAM_CARRY_CHARS:]
-            execution.emit_text(emit, "stderr")
+            execution.emit_exact(emit, "stderr")
         if err_carry:
-            execution.emit_text(err_carry, "stderr")
+            execution.emit_exact(err_carry, "stderr")
             err_carry = ""
 
     err_thread = threading.Thread(target=_drain_stderr, name="hookbrake-stderr", daemon=True)
@@ -1005,7 +1007,9 @@ def run_wrapped_command(
             _scan = redact_secrets(_redacted, strict=_strict_redaction(cfg))
             _redacted, _bin_secrets = _scan.text, _scan.count
         if _bin_secrets:
-            execution.emit_text(_redacted, "stdout")
+            # emit_exact for the payload, for the same reason: a text stream rewrites its newlines on Windows. The
+            # notice below it is our own line and stays on the text stream.
+            execution.emit_exact(_redacted, "stdout")
             execution.emit_text(
                 f"[hookbrake] Redacted {_bin_secrets} secret(s) from output that was not valid UTF-8; it is shown "
                 "decoded lossily because the original bytes could not be protected.\n", "stderr")

@@ -514,3 +514,80 @@ platforms carry one bound of 15s, set from the slowest of the 72 shape runs meas
 
 **Closed.** Filed as issue #38, fixed in 3925c97, merged to main in f945399, and the issue is closed with
 the numbers above.
+
+## 19. Introduced and fixed inside the unreleased 0.7.0 cycle
+
+Three defects were introduced by the 0.7.0 work itself and fixed before any release was cut. They are here rather
+than only in the finding registers because a reader looking for "what went wrong in this project" looks in this
+file, and a defect that never reached a user is still a defect worth finding in the history.
+
+The window, stated so it can be checked: the last release is **0.6.0** (`v0.6.0`, `c6f8e27`, 25 December 2026) and
+`pyproject.toml` still says 0.6.0 at the head this was written against. Everything below was introduced after
+`v0.6.0` and fixed before the next tag, **except the second one, which shipped in 0.6.0** - see its entry.
+
+| ID | What | Where | Found by | Fixed in | Ever in a release? |
+| --- | --- | --- | --- | --- | --- |
+| PG-02 | The provenance store wrote tool inputs and file-write values verbatim, so a secret typed on a command line landed in `provenance.db` in the clear | `src/hookbrake/provenance_store.py` | the HB-04 canary test, on the first rebase after the gate merged | #46 (`f59d231`, `d7e45cb`) | **No.** Introduced with the gate (`e5f2ad2`, 23 Dec), which is not in `v0.6.0` |
+| WR-01 | The wrapper emitted the payload through a text stream - the buffered path on both streams, the opt-in stream mode on stderr - so on Windows every LF became CRLF and a wrapped command's output was not byte-exact | `src/hookbrake/wrapper.py`, `_process_stream` in `run_wrapped_command` | the Windows cells of `test_stdin_is_passed_through_byte_for_byte` | #50 (`1482327`) and #57 (`6954d5f`) | **Yes - 0.6.0.** Introduced `74e677f` (13 Dec), which *is* in `v0.6.0`; the fix is not |
+| CFG-05 | `provenance_gate` was a config field the loader did not know, so a default-on gate that can deny a command could not be set to `warn` or `off` by any supported route | `src/hookbrake/config.py`, `src/hookbrake/configui.py` | the #55 review of the release notes against the code | #55 (`9cda4bd`), release note corrected in #56 (`2cc2928`) | **No.** The field arrived with the gate (`e5f2ad2`), not in `v0.6.0` |
+
+### PG-02 - a secret typed on a command line reached `provenance.db`
+
+The provenance gate records what a session read and touched, so that a later write can be judged against where its
+content came from. It stored those values as they arrived: a `git clone https://ghp_...@github.com/org/repo`
+produced a URL, a host and a package spec, and each carried the token into the database verbatim. The command line
+itself went in the same way, which is where a secret most often is.
+
+Found by the canary test this project already had for HB-04: the first rebase onto a main carrying the gate made
+`test_no_file_hookbrake_writes_holds_the_canary` fail with `the token was written in plaintext to
+['provenance.db']`. That is the point of a canary that looks in every file the tool writes - it did not need to
+know the gate existed to catch it.
+
+Fixed in #46: three value-bearing writes redact through `redact_value`/`redact_values` (strict), and the test suite
+asserts there are exactly five INSERTs into that database and that the three value-bearing ones redact, so a fourth
+value-bearing write added later fails the test rather than the canary. Full detail, including the exposure window
+and the deny-message path, is in the trust-readiness register's PG-01 and PG-01a rows.
+
+### WR-01 - the wrapper rewrote newlines on Windows (shipped in 0.6.0)
+
+`_process_stream` emitted the child's payload with `execution.emit_text`, which writes to `sys.stdout`. On POSIX a
+text stream is byte-exact; on Windows it turns every `"\n"` into `"\r\n"` on write. A wrapped command that emitted
+LF came back through the wrapper as CRLF, so the output was not the command's output, and every character count
+beside it described the platform's line endings rather than the payload.
+
+**This one did reach users.** It was introduced on 13 December (`74e677f`, the execution-contract commit) and that
+commit is an ancestor of `v0.6.0`, so a Windows user of 0.6.0 running `hookbrake wrap` had it. It is the only one of
+the three that is not confined to the unreleased cycle, and the entry says so rather than borrowing the other two's
+clean window. The streaming path had used `emit_exact` (bytes to the buffer) for stdout from the start; its stderr
+drain and the whole of the buffered path had not.
+
+Fixed in #50 (`1482327`) for the buffered path: both of its streams go through `emit_exact`, so a payload that was not
+transformed leaves the process byte for byte. The test is unchanged - it was right and the wrapper was what differed.
+
+#50 left two payload paths on a text stream, both found on 27 December while checking this entry against the code and
+both fixed before the tag in #57 (`6954d5f`): the opt-in stream mode's stderr (`_run_stream`'s `_drain_stderr`, three
+call sites, in `v0.6.0` since `8353357`) and the binary path's redacted lossy payload, which is what a stream that is
+not valid UTF-8 is shown as when a secret is found in it. `tests/test_emission_windows_newlines.py` replaces the two
+streams with ones that translate newlines on `write()` the way Windows does, so the defect is reproducible on a Linux
+runner; two of its four tests fail without the fix.
+
+What is still on a text stream is HookBrake's own messages - the agent-tools hint, the launch-failure line, the
+"withheld" notice, the redaction notice - and nothing that carries the child's output. Those lines can have their
+newlines rewritten on Windows; a command's output cannot.
+
+### CFG-05 - the gate's mode could not be set
+
+`provenance_gate` was a field on the config object and `provenance.gate_mode()` read it, but the loader builds its
+known keys from the bool, int, list and enum field lists and the key was in none of them. A `config.toml` carrying
+it loaded with "ignoring unknown key", and `hookbrake config set provenance_gate warn` refused it as an unknown
+setting. So a gate that is on by default and can deny a command ran in `enforce` with no supported way to soften or
+disable it.
+
+Found by reading the 0.7.0 release notes against the code rather than trusting them - the notes said the mode was
+configurable, and the loader disagreed.
+
+Fixed in #55 (`9cda4bd`): `provenance_gate` is an enum field with values `off`, `warn`, `enforce`, with a
+description in the config UI, and `tests/test_provenance_gate_setting.py` (nine tests, seven failing on the parent
+commit) pins that the key loads without the unknown-key warning, that `gate_mode()` follows it, that an invalid
+value is refused by both the CLI and the loader, and that every enum field has a description. The release note was
+corrected in #56 (`2cc2928`) to say how the mode is set.
