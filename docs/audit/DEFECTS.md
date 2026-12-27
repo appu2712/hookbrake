@@ -528,7 +528,7 @@ The window, stated so it can be checked: the last release is **0.6.0** (`v0.6.0`
 | ID | What | Where | Found by | Fixed in | Ever in a release? |
 | --- | --- | --- | --- | --- | --- |
 | PG-02 | The provenance store wrote tool inputs and file-write values verbatim, so a secret typed on a command line landed in `provenance.db` in the clear | `src/hookbrake/provenance_store.py` | the HB-04 canary test, on the first rebase after the gate merged | #46 (`f59d231`, `d7e45cb`) | **No.** Introduced with the gate (`e5f2ad2`, 23 Dec), which is not in `v0.6.0` |
-| WR-01 | The wrapper's buffered output path emitted the payload through a text stream, so on Windows every LF became CRLF and a wrapped command's output was not byte-exact | `src/hookbrake/wrapper.py`, `_process_stream` in `run_wrapped_command` | the Windows cells of `test_stdin_is_passed_through_byte_for_byte` | #50 (`1482327`), buffered path only | **Yes - 0.6.0.** Introduced `74e677f` (13 Dec), which *is* in `v0.6.0`; the fix is not |
+| WR-01 | The wrapper emitted the payload through a text stream - the buffered path on both streams, the opt-in stream mode on stderr - so on Windows every LF became CRLF and a wrapped command's output was not byte-exact | `src/hookbrake/wrapper.py`, `_process_stream` in `run_wrapped_command` | the Windows cells of `test_stdin_is_passed_through_byte_for_byte` | #50 (`1482327`) and #57 (`6954d5f`) | **Yes - 0.6.0.** Introduced `74e677f` (13 Dec), which *is* in `v0.6.0`; the fix is not |
 | CFG-05 | `provenance_gate` was a config field the loader did not know, so a default-on gate that can deny a command could not be set to `warn` or `off` by any supported route | `src/hookbrake/config.py`, `src/hookbrake/configui.py` | the #55 review of the release notes against the code | #55 (`9cda4bd`), release note corrected in #56 (`2cc2928`) | **No.** The field arrived with the gate (`e5f2ad2`), not in `v0.6.0` |
 
 ### PG-02 - a secret typed on a command line reached `provenance.db`
@@ -558,16 +558,22 @@ beside it described the platform's line endings rather than the payload.
 **This one did reach users.** It was introduced on 13 December (`74e677f`, the execution-contract commit) and that
 commit is an ancestor of `v0.6.0`, so a Windows user of 0.6.0 running `hookbrake wrap` had it. It is the only one of
 the three that is not confined to the unreleased cycle, and the entry says so rather than borrowing the other two's
-clean window. The streaming path had used `emit_exact` (bytes to the buffer) from the start; the buffered path had
-not.
+clean window. The streaming path had used `emit_exact` (bytes to the buffer) for stdout from the start; its stderr
+drain and the whole of the buffered path had not.
 
 Fixed in #50 (`1482327`) for the buffered path: both of its streams go through `emit_exact`, so a payload that was not
 transformed leaves the process byte for byte. The test is unchanged - it was right and the wrapper was what differed.
 
-One path was left. The opt-in stream mode (`HOOKBRAKE_WRAP_MODE=stream`, `_run_stream`) emits the child's stderr
-through `execution.emit_text` in `_drain_stderr`, so on Windows that stream's line endings are still rewritten; its
-stdout is byte-exact. Found on 27 December while checking this entry against the code, and open when this was
-written. The release note says so under limits rather than claiming a byte-exactness the wrapper does not have.
+#50 left two payload paths on a text stream, both found on 27 December while checking this entry against the code and
+both fixed before the tag in #57 (`6954d5f`): the opt-in stream mode's stderr (`_run_stream`'s `_drain_stderr`, three
+call sites, in `v0.6.0` since `8353357`) and the binary path's redacted lossy payload, which is what a stream that is
+not valid UTF-8 is shown as when a secret is found in it. `tests/test_emission_windows_newlines.py` replaces the two
+streams with ones that translate newlines on `write()` the way Windows does, so the defect is reproducible on a Linux
+runner; two of its four tests fail without the fix.
+
+What is still on a text stream is HookBrake's own messages - the agent-tools hint, the launch-failure line, the
+"withheld" notice, the redaction notice - and nothing that carries the child's output. Those lines can have their
+newlines rewritten on Windows; a command's output cannot.
 
 ### CFG-05 - the gate's mode could not be set
 
