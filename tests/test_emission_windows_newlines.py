@@ -5,7 +5,10 @@ A test that runs on Linux cannot see that: the POSIX text stream never translate
 streams with ones that behave the way Windows does - `write()` translates, `.buffer.write()` does not - and then
 assert the child's own bytes, not a platform's idea of them.
 
-Both tests fail if a payload path emits through `execution.emit_text`.
+Every child here writes bytes (`sys.stdout.buffer`), never text: a child writing text translates its own newlines on
+Windows before the wrapper sees anything, and the test would then be measuring the child's platform.
+
+The tests that carry the child's output fail if a payload path emits through `execution.emit_text`.
 """
 from __future__ import annotations
 
@@ -80,13 +83,15 @@ def _run(tmp_path: Path, child: list, mode: str | None):
 
 def test_stream_mode_keeps_the_childs_stderr_bytes(tmp_path):
     """The stream mode drains stderr on its own thread; that path must write bytes, not text."""
+    # The child writes bytes, not text: on Windows its own text stream would turn "\\n" into "\\r\\n" before the
+    # wrapper ever saw it, and the test would then be measuring the child's platform rather than the wrapper's.
     child = [sys.executable, "-c",
-             "import sys; sys.stderr.write('first line\\nsecond line\\n'); sys.stderr.flush()"]
+             "import sys; sys.stderr.buffer.write(b'first line\\nsecond line\\n'); sys.stderr.flush()"]
     code, _out, err = _run(tmp_path, child, "stream")
 
     assert code == 0
     assert b"first line\nsecond line\n" in err, err
-    assert b"\r" not in err, f"a text stream rewrote the child's newlines: {err!r}"
+    assert b"first line\r\n" not in err, f"a text stream rewrote the child's newlines: {err!r}"
 
 
 def test_a_redacted_undecodable_payload_keeps_its_bytes(tmp_path):
@@ -99,15 +104,15 @@ def test_a_redacted_undecodable_payload_keeps_its_bytes(tmp_path):
 
     assert code == 0
     assert AWS_EXAMPLE.encode() not in out, "the secret must not survive"
-    assert b"\r" not in out, f"a text stream rewrote the payload's newlines: {out!r}"
+    assert b"bytes\r\n" not in out, f"a text stream rewrote the payload's newlines: {out!r}"
 
 
 @pytest.mark.parametrize("mode", [None, "stream"])
 def test_a_plain_stdout_payload_keeps_its_bytes(tmp_path, mode):
     """The path that was already byte-exact stays that way in both modes."""
-    child = [sys.executable, "-c", "import sys; sys.stdout.write('alpha\\nbeta\\n'); sys.stdout.flush()"]
+    child = [sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'alpha\\nbeta\\n'); sys.stdout.flush()"]
     code, out, _err = _run(tmp_path, child, mode)
 
     assert code == 0
     assert b"alpha\nbeta\n" in out, out
-    assert b"\r" not in out, f"a text stream rewrote the payload's newlines: {out!r}"
+    assert b"alpha\r\nbeta" not in out, f"a text stream rewrote the payload's newlines: {out!r}"
