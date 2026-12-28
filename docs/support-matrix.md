@@ -39,13 +39,25 @@ with cursor-agent CLI 2026.11.22 the installed hooks showed no activity and a 3r
 blocked, so native hooks are not confirmed for that CLI version. `hookbrake wrap` and the advisory MCP server
 (`hookbrake mcp`) worked in the same toy test. Not tested in the Cursor IDE.
 
-**Codex CLI.** Project-level hooks: `hookbrake install --codex` writes `.codex/hooks.json` in the project you run
-it in (Codex loads that file for trusted projects only), with a pre-tool check on `Bash`. `HOOKBRAKE_CODEX_MODE=full`
-before installing adds a check on `apply_patch` edits too (`=guard` writes only that one). `hookbrake wrap` still
-guards a single command, and `hookbrake audit --agent codex` reads past sessions. Only `wrap` and MCP have been
-exercised, in one toy Codex session: wrap, MCP and retry-block checks passed, and the MCP non-execution there was
-constrained by the prompt, so it is advisory, not enforcement proof. The project-level hook file is covered by
-tests, not a live session.
+**Codex CLI.** Project-level hooks: `hookbrake install --codex` writes `.codex/hooks.json` at the repository root,
+with a pre-tool check on `Bash`. `HOOKBRAKE_CODEX_MODE=full` before installing adds a check on `apply_patch` edits too
+(`=guard` writes only that one). `hookbrake wrap` still guards a single command, and `hookbrake audit --agent codex`
+reads past sessions. Only `wrap` and MCP have been exercised, in one toy Codex session: wrap, MCP and retry-block
+checks passed, and the MCP non-execution there was constrained by the prompt, so it is advisory, not enforcement
+proof. The project-level hook file is covered by tests, not a live session.
+
+Codex runs a project's hooks only when **both** of these hold, and it fails silently when either does not:
+
+- **The project is trusted.** Codex loads `.codex` hooks only from trusted project layers, recorded as
+  `[projects."<path>"] trust_level = "trusted"` in `$CODEX_HOME/config.toml`. `codex exec --trust` sets it once.
+- **The hook itself is reviewed.** Codex records trust against the hook definition's own hash and skips an
+  unreviewed hook, so a reinstall, which rewrites the command, is a new hook to review. Open `/hooks` in the CLI to
+  review it, or pass `--dangerously-bypass-hook-trust` for one run.
+
+Neither is sufficient alone: `--trust` records the project and the hook still does not run, and
+`--dangerously-bypass-hook-trust` does nothing while the project is untrusted. `hookbrake install --codex` reads
+`$CODEX_HOME/config.toml` and prints which of the two is missing, because "installed" is not "loaded" and an install
+that reported only the first was reporting a guard the host never read.
 
 **Antigravity CLI.** Project-level hooks: `hookbrake install --antigravity` writes `.agents/hooks.json`, runs the
 firewall on `run_command`, `write_file` and `edit_file`, and rewrites `run_command` through `hookbrake wrap`. The
