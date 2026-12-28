@@ -810,9 +810,10 @@ def _extended_rule(cmd: str):
 def _package_result(cmd: str, config: HookBrakeConfig):
     """Optional package-existence check. Any internal error means 'no opinion' and the command goes on."""
     try:
-        from .packagecheck import find_missing_packages, find_unverifiable_installs, package_message, unverifiable_message
+        from .packagecheck import (check_packages, find_unverifiable_installs, package_message, unchecked_message,
+                                   unverifiable_message)
 
-        missing = find_missing_packages(cmd, config, cwd=os.getcwd())
+        missing, unchecked = check_packages(cmd, config, cwd=os.getcwd())
         if not missing:
             from .packagecheck import configured_index_sources
 
@@ -820,6 +821,11 @@ def _package_result(cmd: str, config: HookBrakeConfig):
                 src for src in configured_index_sources(os.getcwd()) if src not in find_unverifiable_installs(cmd)]
             if unverifiable:
                 return FirewallResult(True, "warn", unverifiable_message(unverifiable), "package-unverifiable-source")
+            if unchecked:
+                # The registry did not answer inside the hook's budget. The command goes ahead, and says so: an install
+                # nobody checked must not look like an install that passed a check. This is what made the same corpus
+                # case allow on a cold network and deny on a warm one.
+                return FirewallResult(True, "warn", unchecked_message(unchecked), "package-unverified")
             return None
         block = bool(config.package_check_block)
         return FirewallResult(not block, "deny" if block else "warn", package_message(missing), "package-not-found")
