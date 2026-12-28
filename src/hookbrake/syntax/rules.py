@@ -1761,6 +1761,25 @@ def _check_inline_script(command: Command, cwd: str, variables, protected) -> Op
         finding = worst(evaluate(inner, cwd, protected, inner_dialect))
         if finding is not None:
             findings.append(finding)
+    if not read_any and call.canonical == "shell" and call.verb in SHELLS:
+        # The text after the switch can be a fragment of a quoted program: `bash -c 'cat > f <<'"'"'PY'"'"' ...'`
+        # gives the switch the slice `cat > f <<'PY' ...`, cut at the first inner quote, and that fragment
+        # parses as nothing. The words carry the same text with the shell's quoting already resolved, so
+        # before calling a readable command unreadable, try the longest word that does parse. A command that
+        # is genuinely unreadable has no such word and still denies.
+        for word in sorted(command.words, key=lambda w: len(w.value or ""), reverse=True):
+            candidate = word.value or ""
+            if len(candidate) <= len(code or ""):
+                break
+            try:
+                inner, inner_dialect = _parse_any(candidate)
+            except Exception:  # noqa: BLE001 - try the next word before giving up
+                continue
+            read_any = True
+            finding = worst(evaluate(inner, cwd, protected, inner_dialect))
+            if finding is not None:
+                findings.append(finding)
+            break
     if not read_any:
         return Finding("unreadable-inline-code", DENY, f"runs code that could not be read ({code[:60]!r})")
     return worst(findings)

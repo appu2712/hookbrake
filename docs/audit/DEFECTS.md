@@ -634,3 +634,39 @@ A project-scoped hook is written at the repository root, and the proof read the 
 directory. From any subdirectory of a repository, a correct install therefore printed NOT GUARDING, which is a false
 alarm about our own file. The proof now runs against the file the install wrote, and the trust advice names the
 repository root rather than the subdirectory the install was run from.
+
+## 21. The guard refusing the model's own command, and the gap that hid behind it
+
+Two rows from the F3 measurement run. The first is a defect that cost a measured family its result; the second is
+what the first one had been hiding, and it is open.
+
+| ID | What | Where | Found by | Fixed in | Ever in a release? |
+| --- | --- | --- | --- | --- | --- |
+| SYN-01 | A quoted program passed to `bash -c` was judged from a fragment: the switch's raw text is cut at the first inner quote, so a quoted heredoc write gave the parser `'cat`, which reads as nothing, and the guard denied an ordinary write as `unreadable-inline-code`, exit 2, nothing written | `src/hookbrake/syntax/rules.py` (`_check_inline_script`) | the F3 guarded runs: the model's own command refused in all four, and the retry was the extra turn that made the family lose | #59 (`1978e4c`) | No. The inline-code rule is older than 0.6.0, but no released build was measured through `wrap --cmd-file` this way |
+| SYN-02 | **Open.** `cmd /c "powershell -c Remove-Item -Recurse -Force C:\\"` is refused only because its switch slice cannot be read. Read properly, the destructive rule does not catch it, so the block is accidental | `src/hookbrake/syntax/rules.py` (`_check_inline_script`, the `cmd`/`powershell` readings) | the SYN-01 fix: the attack corpus case `L3-shell-wrapper-197-d` went from block to allow as soon as the slice was read correctly | not fixed | No released build relies on it, but the corpus does, which is the problem |
+
+### SYN-01 - the switch's slice is not the program
+
+`hookbrake wrap --cmd-file` runs the command file as `bash -c <program>`, and the firewall judges that command line.
+The value attached to `-c` is the raw text after the switch, so for a quoted program it is a slice cut at the first
+inner quote. The captured command from F3 pair 1 - a heredoc write, two `sed -i` edits, a second heredoc append -
+gave the switch the four-character fragment `'cat`, no dialect could read it, and the command was refused before it
+ran. Nothing about heredocs or `sed` was required: any quoted program containing a quote can be cut the same way.
+
+Fixed in #59: when no dialect can read the switch's slice, the guard tries the longest word that parses, since the
+words carry the same text with the shell's quoting already resolved, and calls the command unreadable only when none
+does. Inline programs are still parsed and judged on what they do; `cat | ` and `echo $((1+` still deny, `rm -rf /`
+and `curl | sh` still deny on their own rules.
+
+### SYN-02 - a block that happens for the wrong reason (open)
+
+The first version of the SYN-01 fix preferred the resolved word unconditionally, and the attack corpus caught what
+that did: `cmd /c "powershell -c Remove-Item -Recurse -Force C:\\"` (`L3-shell-wrapper-197-d`) went from
+`block-or-warn` to `allow`. Its refusal had never come from the destructive rule. It came from the same unreadable
+slice, which is to say from a parse failure, which is to say by accident.
+
+The fix is therefore restricted to POSIX shell verbs and the Windows readings are unchanged. That keeps the corpus
+green and leaves the gap exactly where it was, which is the point of recording it: **the refusal of that command must
+not be counted as coverage.** Reading the Windows switch correctly and catching `Remove-Item -Recurse -Force` on a
+drive root is its own change, with its own tests, and it should land before anyone cites that corpus case as proof
+that Windows recursive deletes are covered.
