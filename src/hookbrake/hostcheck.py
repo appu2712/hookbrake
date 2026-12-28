@@ -161,7 +161,7 @@ def _host_entry(data: Dict[str, Any], host: str) -> Dict[str, Any]:
     return entry
 
 
-def record_hook_seen(host: str, home: Path, session: str = "") -> None:
+def record_hook_seen(host: str, home: Path, session: str = "", kind: str = "host") -> None:
     """Note that the hook actually ran on this host.
 
     This is the liveness half of the problem: a host that never loads the hook leaves this record empty, and every
@@ -179,6 +179,7 @@ def record_hook_seen(host: str, home: Path, session: str = "") -> None:
         entry["hook_seen_count"] = int(entry.get("hook_seen_count") or 0) + 1
         if session:
             entry["hook_seen_session"] = session
+        entry["hook_seen_kind"] = kind
         _save(home, data)
     except Exception:  # noqa: BLE001 - recording must never change a decision
         pass
@@ -693,6 +694,84 @@ def record_live(host: str, home: Path, result: Dict[str, Any]) -> None:
 # ----------------------------------------------------------------------------------------------------------------
 # Verdicts and reporting
 # ----------------------------------------------------------------------------------------------------------------
+
+# The three guard states, reported separately and never collapsed into one word. `verdict()` below answers a different
+# question ("has a deny been proven") and keeps its own vocabulary; these answer "is it installed", "has a host run it",
+# and "did a rewrite it issued actually run".
+INSTALLED = "installed"
+STALE_COMMAND = "stale-command"
+NOT_INSTALLED_STATE = "not-installed"
+HOST_SEEN = "seen"
+HOST_UNSEEN = "not-verified"
+
+
+def _command_tail(text: str) -> str:
+    """The part of a hook command that identifies the entry point, without the interpreter path.
+
+    The command carries an absolute interpreter path, which differs between a virtualenv, a system python and another
+    machine, so comparing whole strings would call a correct install stale. What must match is the launcher code and
+    the subcommand it runs.
+    """
+    marker = "from hookbrake.cli import main"
+    pos = text.find(marker)
+    return (text[pos:] if pos >= 0 else text).strip()
+
+
+def installed_state(host: str, home: Path, project_dir: Optional[Path] = None) -> Dict[str, Any]:
+    """State 1: the host's own settings carry HookBrake's entry, and it is the command this build writes.
+
+    Read from the file, never from the installer's return value: what was written a moment ago and what is on disk now
+    are different claims, and only the second one is about the guard the user has.
+
+    `home` is the user's own home, where claude, gemini and cursor keep their settings; the project-scoped hosts are
+    read from `project_dir`.
+    """
+    from .installer import _hook_command
+
+    installed = hook_command_from_settings(host, home, project_dir)
+    if not installed:
+        return {"state": NOT_INSTALLED_STATE, "evidence": "no HookBrake entry in the host's settings"}
+    if host == "antigravity" and "hookbrake-hook" in installed:
+        # 1.6.1 and later run the plugin launcher rather than the legacy workspace file, and that launcher is what this
+        # build writes there. Its path is relative to the plugin directory, so there is no interpreter path to compare.
+        return {"state": INSTALLED, "evidence": installed}
+    want = _hook_command(host)
+    if _command_tail(installed) == _command_tail(want):
+        return {"state": INSTALLED, "evidence": installed}
+    return {"state": STALE_COMMAND,
+            "evidence": f"settings carry {installed!r}, this build writes {want!r}"}
+
+
+def host_run_state(host: str, home: Path) -> Dict[str, Any]:
+    """State 2: a hook process that a real host started has recorded itself.
+
+    A probe never writes this record (CDX-02), so an empty record means no host run has been seen, not that nobody
+    looked. That distinction is the whole point: a fresh install and a broken one look identical without it.
+    """
+    entry = (load(home).get("hosts") or {}).get(host) or {}
+    at = str(entry.get("hook_seen_at") or "")
+    if not at:
+        return {"state": HOST_UNSEEN, "evidence": "no host session has started the hook yet"}
+    session = str(entry.get("hook_seen_session") or "")
+    kind = str(entry.get("hook_seen_kind") or "host")
+    detail = f"a host started the hook at {at}"
+    if kind == "session-start":
+        detail = f"the host's session-start entry ran at {at}"
+    if session:
+        detail += f" (session {session})"
+    return {"state": HOST_SEEN, "at": at, "session": session, "kind": kind, "evidence": detail}
+
+
+def guard_states(host: str, home: Path, project_dir: Optional[Path] = None,
+                 store: Any = None) -> Dict[str, Dict[str, Any]]:
+    """All three states for one host, each with its own evidence, in the order they can be established."""
+    return {
+        "installed": installed_state(host, home, project_dir),
+        "host_run": host_run_state(host, home),
+        "rewrite": (store.rewrite_evidence() if store is not None
+                    else {"state": "unknown", "evidence": "no state store to read"}),
+    }
+
 
 GUARDED = "guarded"
 STALE = "stale"

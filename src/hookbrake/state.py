@@ -250,6 +250,14 @@ def _is_lock_error(exc: BaseException) -> bool:
     return False
 
 
+def _iso_time(ts: Any) -> str:
+    """A metric's stored epoch seconds, as the local wall-clock string the rest of the reports use."""
+    try:
+        return time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(float(ts)))
+    except (TypeError, ValueError, OSError):
+        return ""
+
+
 class StateStore:
     """Lightweight WAL-mode SQLite persistence with lock-retry backoff for concurrent agents."""
 
@@ -607,6 +615,47 @@ class StateStore:
             return self._run_with_retry(_op)
         except Exception:  # noqa: BLE001 - no record means no taint, never a failed command
             return []
+
+    def rewrite_evidence(self) -> Dict[str, Any]:
+        """Whether a rewrite was issued and whether the wrapped command it issued actually ran.
+
+        The two halves come from different processes: the hook records `rewrite_issued` when it hands the host a
+        wrapped command, and the wrapper records `wrap_ran` when it starts. The session id is the only thing that ties
+        them together, so this is a join and never an inference: one row without the other is its own state.
+        """
+
+        def _op() -> Dict[str, Any]:
+            with self._connect() as conn:
+                issued = conn.execute(
+                    "SELECT ts, session_id FROM metrics WHERE event_type = 'rewrite_issued' "
+                    "ORDER BY ts DESC LIMIT 1").fetchone()
+                ran = conn.execute(
+                    "SELECT ts, session_id FROM metrics WHERE event_type = 'wrap_ran' "
+                    "ORDER BY ts DESC LIMIT 1").fetchone()
+                applied = None
+                if issued:
+                    applied = conn.execute(
+                        "SELECT ts FROM metrics WHERE event_type = 'wrap_ran' AND session_id = ? "
+                        "ORDER BY ts DESC LIMIT 1", (issued[1],)).fetchone()
+            return {"issued": issued, "ran": ran, "applied": applied}
+
+        try:
+            found = self._run_with_retry(_op)
+        except Exception:  # noqa: BLE001 - a report must never fail because the store is busy
+            return {"state": "unknown", "evidence": "could not read the state store"}
+        issued, ran, applied = found.get("issued"), found.get("ran"), found.get("applied")
+        if issued and applied:
+            return {"state": "applied", "at": _iso_time(applied[0]), "session": issued[1],
+                    "evidence": f"the rewrite issued for session {issued[1]} ran at {_iso_time(applied[0])}"}
+        if issued:
+            return {"state": "issued-never-ran", "at": _iso_time(issued[0]), "session": issued[1],
+                    "evidence": f"a rewrite was issued for session {issued[1]} at {_iso_time(issued[0])} "
+                                f"and no wrapped command has run for it"}
+        if ran:
+            return {"state": "ran-no-rewrite", "at": _iso_time(ran[0]), "session": ran[1],
+                    "evidence": f"a wrapped command ran for session {ran[1]} at {_iso_time(ran[0])} "
+                                f"with no rewrite issued for it"}
+        return {"state": "none", "evidence": "no rewrite has been issued"}
 
     def has_metric(self, session_id: str, event_type: str) -> bool:
         def _op() -> bool:
