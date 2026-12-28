@@ -10,45 +10,51 @@ HookBrake used less. No dollars were spent; these are list-price equivalents on 
 
 ## What is claimed
 
-On the build being released, the Codex batch of 28 December 2026 found **no saving**. Twenty-eight paired runs
-over seven task families of four pairs each, on build 0.6.0 (commit `a9d9419`) with Codex CLI 0.180.0 and
-`gpt-6.3-astra`. Six families are valid and one is withdrawn. Across the six the median family ratio is
-**1.008** and the geometric mean is **1.125**. Two families came out worse, four sat within 5% of parity either
-way, and none is a win:
+On the build being released, the Codex batch of 28 December 2026 found **no saving**. Twenty-eight paired runs over
+seven task families of four pairs each, on Codex CLI 0.180.0 and `gpt-6.3-astra`, with six valid families and one
+withdrawn. Five families were measured on build 0.6.0 at `a9d9419`; F2 and F3 were re-run on `b292730`, the build that
+carries the SYN-01 fix, and their rows are that build's.
 
-| family | pairs | median token ratio | pairs where compaction fired | reading |
-| :--- | ---: | ---: | ---: | :--- |
-| F1 | 4 | 1.004 | 4 | parity |
-| F2 | 4 | 0.959 | 2 | parity, 4% fewer |
-| F3 | 4 | 1.854 | 0 | loss |
-| F4 | 4 | 1.011 | 0 | parity |
-| F6 | 4 | 1.121 | 0 | loss |
-| F7 | 4 | 1.003 | 0 | parity |
-| F5 | 4 | withdrawn | 1 | withdrawn: all eight of its runs hit a read-only GOCACHE error, which is a fault in the run environment, not a result |
+Across the six medians the median is **1.004** and the geometric mean is **1.015**. One family is at or above 1.10
+(F6, 1.121), five sit within 5% of parity either way, and **no family is a win**:
 
-**This is the project's current claim on Codex, and it is a negative one.** On these tasks the build did not use
-fewer tokens. Compaction fired in 6 of the 24 valid pairs, and in four of the six valid families it never fired at
-all: where nothing is compacted the two arms do the same work, and where it did fire on these tasks it did not move
-the session total.
+| family | build | pairs | median token ratio | reading |
+| :--- | :--- | ---: | ---: | :--- |
+| F1 | `a9d9419` | 4 | 1.004 | parity |
+| F2 | `b292730` | 4 | 0.956 | parity, 4% fewer, re-run |
+| F3 | `b292730` | 4 | 1.003 | parity, re-run, range 0.985-1.260. Its one lost pair is pair 3, where the model refined its own error message after reading a fuller test output; nothing the guard did |
+| F4 | `a9d9419` | 4 | 1.011 | parity |
+| F6 | `a9d9419` | 4 | 1.121 | loss |
+| F7 | `a9d9419` | 4 | 1.003 | parity |
+| F5 | `a9d9419` | 4 | withdrawn | withdrawn: all eight of its runs hit a read-only GOCACHE error, which is a fault in the run environment, not a result |
 
-**What this does not establish.** It is one batch. F6's 1.121 is unexplained: the arms differed, the family is
-small, and model variance is the leading candidate rather than a measured cause. F3's 1.854 has a cause that is now
-fixed and is not yet re-measured (below). F5 establishes nothing at all. Nothing here speaks to a host other than
-Codex, to a task outside these seven families, or to a build other than `a9d9419`.
+**This is the project's current claim on Codex, and it is a negative one.** On these tasks the build did not use fewer
+tokens. A mixed-build table is honest only because every row says which build it came from: F1, F4, F6 and F7 were
+not re-run, so their rows are the pre-fix build, and nothing here says the fix would have moved them. On those four
+families compaction fired in 4 of their 16 pairs, all of them in F1, and never in F4, F6 or F7: where nothing is
+compacted the two arms do the same work, and in F1, where it fired every time, the family still came out at 1.004.
+
+**What this does not establish.** It is one batch. F6's 1.121 is unexplained: the arms differed, the family is small,
+and model variance is the leading candidate rather than a measured cause. F5 establishes nothing at all. Four of the
+six rows predate the fix, so the six-family picture mixes two builds. Nothing here speaks to a host other than Codex,
+to a task outside these seven families, or to a build other than `a9d9419` and `b292730`.
+
+**One attempt at this round was discarded.** Two processes raced the same pairs, so its numbers are set aside and
+merged into nothing here; every figure on this page comes from the clean set.
 
 The per-pair totals for this batch are not reproduced in the table below yet; the family medians above are the
-batch's own summary, and the per-pair rows follow with the re-measurement.
+batch's own summary.
 
-### The F3 and F2 re-measurement (pending)
+### The F3 and F2 re-measurement (28 December 2026, build `b292730`)
 
-F3's loss has a known cause, and it is fixed. The guard refused the model's own command because a quoted `bash -c`
-program was judged from a fragment cut at the first inner quote, so the wrapped arm paid for a retry that produced
-nothing (`SYN-01` in [audit/DEFECTS.md](audit/DEFECTS.md), fixed in `1978e4c`). The same rule also fired once in F2.
-Both families are being re-run on a build that carries the fix.
+F3's loss had a cause, and it was ours. The guard refused the model's own command because a quoted `bash -c` program
+was judged from a fragment cut at the first inner quote, so the wrapped arm paid for a retry that produced nothing
+(`SYN-01` in [audit/DEFECTS.md](audit/DEFECTS.md), fixed in `1978e4c`). The same rule also fired once in F2.
 
-**This space is held open for that result and is deliberately empty.** No figure above may be read as though the fix
-had been in the run behind it. When the re-run lands it goes here with its own pair counts and its own medians, and
-what it does not establish is part of it.
+Both families were re-run on a build that carries the fix, and both frozen predictions held: the captured command now
+executes instead of returning exit 2, and none of the eight guarded runs contains the refusal string. F3 went from
+1.854 to **1.003** (range 0.985-1.260), and F2 from 0.959 to **0.956**. The loss became a wash, which is what the fix
+promised and all it promised.
 
 ## The December digest builds (6-8 December 2026): 13% on five large-output tasks
 
