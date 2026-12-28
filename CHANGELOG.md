@@ -20,6 +20,23 @@ command, once, expiring in fifteen minutes. `hookbrake approve --init` sets the 
 been proven about the gate, and what has not, is in `docs/audit/trust-readiness-register.md`; no host has been shown to
 enforce a decision.
 
+### What the guard can prove, said as three states instead of one word
+
+A settings file that mentions HookBrake says nothing about whether the host loads it, and a host that loads it says
+nothing about whether the command the hook rewrote is the one that ran. `install` and `doctor` now report the three
+states separately, each with the evidence behind it:
+
+- **installed** - the host's own file carries this build's command. A command an older build wrote reports as
+  `installed, stale command`, not as `installed`.
+- **host run** - a session in the host actually started the hook, with the date and the session id. A fresh install
+  reports `installed, host not verified`, because that is what is true; HookBrake's own install probe never counts
+  here.
+- **rewrite** - the hook handed the host a wrapped command and that wrapped command ran, joined on the session id. One
+  without the other is its own state: `rewrite issued, never ran` and `wrapped command ran, no rewrite`.
+
+The gap this closes cost a measurement batch its result: the Codex hook was installed on a project the host would not
+trust, nothing ever ran, and every report looked exactly like a working install.
+
 ### Security fixes in this range
 
 - **The provenance log no longer keeps secrets.** `provenance.db` stored the values a session read and touched

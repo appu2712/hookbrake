@@ -64,6 +64,13 @@ def rewrite_run_command(
         cmds_dir.mkdir(parents=True, exist_ok=True)
         path = cmds_dir / name
         path.write_bytes(data)
+        # The shim is invoked as `hbw <token>`, so the session id the hook recorded the rewrite under has to travel with
+        # the token or the wrapper's run cannot be joined to it. Without this the two halves of the rewrite path land
+        # under different session ids and "issued" and "ran" can never be tied together.
+        try:
+            (cmds_dir / (path.stem + ".session")).write_text(session_id, encoding="utf-8")
+        except OSError:
+            pass
     except (OSError, UnicodeEncodeError):
         return None  # fail open to the plain command: the hook never breaks the host
     token = path.stem

@@ -80,6 +80,38 @@ def run_doctor(home: Path, config: HookBrakeConfig) -> List[Dict[str, str]]:
     except Exception as exc:  # noqa: BLE001 - doctor reports, it never fails
         rows.append({"check": "guard proof", "status": "unknown",
                      "detail": f"could not read the self-check record: {exc.__class__.__name__}"})
+    # The three guard states, in the order they can be established: is the entry on disk and current, has a host
+    # actually started the hook, and did a rewrite the hook issued actually run. Each is its own row because the
+    # difference between them is exactly what a user cannot see otherwise, and a probe counts for none of them.
+    try:
+        from . import hostcheck
+        from .state import StateStore
+
+        store = StateStore(config.db_path) if config.db_path.exists() else None
+        for host in hostcheck.VERIFIABLE_HOSTS:
+            inst = hostcheck.installed_state(host, Path.home(), project_dir=Path.cwd())
+            if inst["state"] == hostcheck.NOT_INSTALLED_STATE:
+                continue
+            rows.append({"check": f"installed ({host})",
+                         "status": {hostcheck.INSTALLED: "installed",
+                                    hostcheck.STALE_COMMAND: "installed, stale command"}.get(
+                                        inst["state"], inst["state"]),
+                         "detail": inst["evidence"]})
+            seen = hostcheck.host_run_state(host, state_home)
+            rows.append({"check": f"host run ({host})",
+                         "status": "seen" if seen["state"] == hostcheck.HOST_SEEN else "not verified",
+                         "detail": seen["evidence"]})
+        if store is not None:
+            rewrite = store.rewrite_evidence()
+            rows.append({"check": "rewrite (codex)",
+                         "status": {"applied": "applied",
+                                    "issued-never-ran": "issued, never ran",
+                                    "ran-no-rewrite": "wrapped command ran, no rewrite",
+                                    "none": "none issued yet"}.get(rewrite.get("state", ""), rewrite.get("state", "unknown")),
+                         "detail": rewrite.get("evidence", "")})
+    except Exception as exc:  # noqa: BLE001 - doctor reports, it never fails
+        rows.append({"check": "guard states", "status": "unknown",
+                     "detail": f"could not read the guard states: {exc.__class__.__name__}"})
     # The fail-closed state, reported specifically so the one command in the deny message actually explains it.
     try:
         from .cli import blocked_unreadable_hosts

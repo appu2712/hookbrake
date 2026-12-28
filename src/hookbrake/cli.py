@@ -1210,6 +1210,14 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                 )
                 if new:
                     rewritten = {**event.tool_input, "command": new["CommandLine"]}
+                    # The first half of the rewrite join: the wrapper records `wrap_ran` under the same session id,
+                    # and only both rows together mean the host accepted the rewrite and the command actually ran.
+                    if store is not None:
+                        try:
+                            store.record_metric(session_id="codex-" + event.session_id,
+                                                event_type="rewrite_issued", reason="codex")
+                        except Exception:  # noqa: BLE001 - accounting must never change the decision
+                            pass
             warn = "\n".join(p for p in (fw.reason if fw.action == "warn" else "", staged_warn, cap_warning, budget_warning, style, rl) if p)
             code, out = format_hook_decision(event, "allow", warning=warn, rewritten_args=rewritten)
             if out:
@@ -1953,14 +1961,36 @@ def _handle_install(args: argparse.Namespace) -> int:
         if proven or failed:
             print()
             for harness, result in proven:
-                print(f"  guard proof {harness:<10} the installed hook answers a known-bad command with a deny "
-                      f"({result.get('evidence')})")
+                print(f"  probe      {harness:<10} the installed hook answers a known-bad command with a deny "
+                      f"({result.get('evidence')}; this is our own probe, not a host run)")
             for harness, result in failed:
-                print(f"  guard proof {harness:<10} NOT GUARDING: the installed hook did not deny "
+                print(f"  probe      {harness:<10} NOT GUARDING: the installed hook did not deny "
                       f"({result.get('evidence')})")
-            if proven and not failed:
-                print("  The deny path is proven. Whether the host loads it is not: run `hookbrake selfcheck --live` "
-                      "once per host to prove that half.")
+        # The three states, said separately and never collapsed. A fresh install is "installed, host not verified":
+        # the file carries this build's command, and nothing yet proves the host loaded it or that a rewrite it issues
+        # runs. A probe is evidence about the hook's own deny path and about none of these.
+        installed_states = []
+        for harness, status in res.items():
+            if harness not in hostcheck.DENY_CONTRACTS or "not installed" in status:
+                continue
+            project = project_base if harness in ("codex", "antigravity", "grok") else None
+            # State 1 is read from the user's own home (that is where claude, gemini and cursor keep their
+            # settings) plus the project for the project-scoped hosts; state 2 is our own record, in HookBrake's home.
+            installed_states.append((harness,
+                                     hostcheck.installed_state(harness, Path.home(), project_dir=project),
+                                     hostcheck.host_run_state(harness, _default_home())))
+        if installed_states:
+            print()
+            for harness, inst, seen in installed_states:
+                word = {hostcheck.INSTALLED: "installed",
+                        hostcheck.STALE_COMMAND: "INSTALLED, STALE COMMAND",
+                        hostcheck.NOT_INSTALLED_STATE: "NOT INSTALLED"}.get(inst["state"], inst["state"])
+                print(f"  installed  {harness:<10} {word}: {inst['evidence']}")
+                if seen["state"] == hostcheck.HOST_SEEN:
+                    print(f"  host run   {harness:<10} {seen['evidence']}")
+                else:
+                    print(f"  host run   {harness:<10} not verified: {seen['evidence']}")
+            print("  Next: start one session in the host, then run `hookbrake doctor` to see whether it loaded the hook.")
         tail = [
             "Next: restart the tool so it loads the hook, then run `hookbrake doctor` to check what it found.",
             "No hooks? Guard one command instead: `hookbrake wrap -- <command>`.",
@@ -2022,7 +2052,16 @@ def hbw_main(argv: Optional[list] = None) -> int:
     if not path.is_file():
         sys.stderr.write("hbw: that command token has no saved command\n")
         return 2
-    return main(["wrap", "--session", _default_wrap_session(), "--cmd-file", str(path)])
+    # The hook saved the session it recorded the rewrite under next to the command. Using it is what makes the run
+    # joinable to the rewrite that produced it; without the sidecar (an older token) the wrap scope is the fallback.
+    session = _default_wrap_session()
+    try:
+        saved = path.with_suffix(".session").read_text(encoding="utf-8").strip()
+    except OSError:
+        saved = ""
+    if saved:
+        session = saved
+    return main(["wrap", "--session", session, "--cmd-file", str(path)])
 
 
 def _default_wrap_session() -> str:
@@ -2129,9 +2168,18 @@ def _handle_wrap(args: argparse.Namespace) -> int:
                 _fh.write(_json.dumps({"t": _time.strftime("%Y-%m-%dT%H:%M:%S"), "cmd": cmd[-1] if cmd else ""}) + "\n")
         except Exception:
             pass
+    session_id = args.session or _default_wrap_session()
+    if getattr(args, "cmd_file", None):
+        # The second half of the rewrite join. Recorded unconditionally, because a wrapped run that compacted nothing
+        # writes no `post_processed` row and would otherwise look like a rewrite that never ran.
+        try:
+            StateStore(load_config().db_path).record_metric(
+                session_id=session_id, event_type="wrap_ran", reason="cmd-file")
+        except Exception:  # noqa: BLE001 - accounting must never stop the command
+            pass
     return run_wrapped_command(
         cmd=cmd,
-        session_id=args.session or _default_wrap_session(),
+        session_id=session_id,
         compact=not args.no_compact,
         redact=not args.no_redact,
         threshold=args.threshold,
