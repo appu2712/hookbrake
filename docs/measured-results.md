@@ -135,6 +135,10 @@ host's own session usage.
 | flask-login | stream/gate | agy | n/a | 0.947 | 0.972 | 10 | 10/10 vs 10/10 |
 | flask-login | stream/gate | agy | n/a | 0.996 | 0.954 | 10 | 10/10 vs 10/10 |
 
+`digest` in the Build column is the development digest builds of 6-8 December 2026, before the size floor
+landed on 10 December. Rows in that column under 10,000 characters were measured without a floor, so they
+compacted output the shipped build passes through untouched; the floor arrived in 0.5.0, after these runs.
+
 ## Summary of the December digest batch
 
 Per-task geometric mean token ratio, Codex, digest build, largest output 13,000 characters or more:
@@ -162,8 +166,8 @@ Priced at the same list rates, the per-task cost ratios on those five tasks, com
 The geometric mean cost ratio is **0.768, i.e. 23% lower cost** (95% bootstrap interval over tasks
 0.646-0.914, or 9% to 35% lower). The best single task is gtf at 0.586 (41% lower), the same run that
 bounds the token best. Cost falls further than tokens because compaction removes fresh input, and fresh
-input is 61.6% of the cost at these rates while 89% of the tokens are cached re-reads; across the 18
-comparisons below 0.97 a 1% token cut became a 1.6% cost cut (median). These remain list-price
+input is 61.6% of the cost at these rates while 89% of the tokens are cached re-reads; across the 16
+comparisons below 0.97 a 1% token cut became a 1.5% cost cut (median). These remain list-price
 equivalents, not bills: the runs used a subscription, where the real resource is quota.
 
 ## What these numbers do not establish
@@ -175,7 +179,8 @@ equivalents, not bills: the runs used a subscription, where the real resource is
   assumed, and the measured effect there is parity with a wide spread (the two Antigravity rows above).
 - **No competitor comparison.** One exists, on Antigravity only, from a single 15-run batch: not enough to
   publish.
-- **No saving on small-output tasks.** Under about 8,000 characters of output the digest has nothing to earn.
+- **No saving on small-output tasks.** Under 10,000 characters of output the digest has nothing to earn: the
+  shipped size floor passes anything smaller through untouched on every path that compacts.
 - **The old 8-14x figures do not transfer.** They came from a no-cache runner that re-sent one 88k-token output
   in six turns; real agents cache most of that.
 
