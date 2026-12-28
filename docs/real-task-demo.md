@@ -86,6 +86,6 @@ What this supports: the compactor no longer drops the expected list or nested ac
 
 ## Not measured
 
-- No AI agent was run. There is no whole-session token total, no task-success comparison and no check of whether an agent does better or worse with HookBrake.
+- The agent runs above are pilots, not a matched comparison on a current build: the arms are small, not all of them are matched, and several ended in an environment error, an edited test or the time cap. Nothing here supports a claim that HookBrake improves task success or lowers whole-session tokens, and no whole-session token total is claimed.
 - Tokens are counted with one OpenAI tokenizer; other models count differently.
 - One project, one machine, one run.

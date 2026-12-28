@@ -45,7 +45,7 @@ small outputs), which is fine behind a switch and wrong to lead with.
 
 ## Optional features
 
-Off by default unless it says otherwise, and listed in full in [docs/features.md](https://github.com/appu2712/hookbrake/blob/main/docs/features.md). Turn one on with `hookbrake features enable <name>`; each is skipped if it errors, and `HOOKBRAKE_DISABLE=<name>` turns one off for a single run. On by default are the command firewall (including the extended database, cloud and Windows rules), secret redaction, the loop breaker, the edit guard, config-write protection, output compaction and package-name detection. That last one is the only feature that contacts the network, and `hookbrake features list` shows every switch with its current state.
+Off by default unless it says otherwise, and listed in full in [docs/features.md](https://github.com/appu2712/hookbrake/blob/main/docs/features.md). Turn one on with `hookbrake features enable <name>`; each is skipped if it errors, and `HOOKBRAKE_DISABLE=<name>` turns one off for a single run. Four of the sixteen are commands rather than switches (`mcp-cost`, `mcp-vet`, `reasoning` and `project-report`), and `hookbrake features list` marks them. On by default are the command firewall (including the extended database, cloud and Windows rules), secret redaction, the loop breaker, the edit guard, config-write protection, output compaction and package-name detection. That last one is the only feature that contacts the network, and `hookbrake features list` shows every switch with its current state.
 
 ## 30-second start
 
@@ -379,7 +379,7 @@ hookbrake stats [--json]
 hookbrake mcp-cost | mcp-vet | latency | reasoning | report --by project | log verify|export|rotate | style-note   # optional features, see below
 ```
 
-Flags the list above does not show: `--json` on `ceiling`, `install` and `doctor`; `report --full-path --price-in --price-cached --price-out`; `mcp-cost` and `mcp-vet` take `--tools-json`, `--config`, `--probe`, `--timeout` and `--top`; `wrap` takes `--session`, `--threshold`, `--no-compact` and `--no-redact`; `log export --csv`.
+Flags the list above does not show: `--json` on `ceiling`, `install` and `doctor`; `report --full-path --price-in --price-cached --price-out`; `mcp-cost` takes `--tools-json`, `--config`, `--probe`, `--timeout` and `--top`; `mcp-vet` takes the same without `--top`, plus `--trust-config` (required with `--probe`); `wrap` takes `--session`, `--threshold`, `--no-compact`, `--no-redact` and `--cmd-file`; `log export --csv`.
 
 ### Optional features
 
