@@ -10,13 +10,58 @@ HookBrake used less. No dollars were spent; these are list-price equivalents on 
 
 ## What is claimed
 
-On the five tasks whose largest tool output is 13,000 characters or more, the digest build came out at a
-geometric mean token ratio of **0.867, i.e. 13% fewer tokens** (95% bootstrap interval over tasks 0.783-0.946,
-or 5% to 22% fewer). The best single task measured 0.736 (26% fewer); one task's second batch measured 1.011.
+On the build being released, the Codex batch of 28 December 2026 found **no saving**. Twenty-eight paired runs
+over seven task families of four pairs each, on build 0.6.0 (commit `a9d9419`) with Codex CLI 0.180.0 and
+`gpt-6.3-astra`. Six families are valid and one is withdrawn. Across the six the median family ratio is
+**1.008** and the geometric mean is **1.125**. Two families came out worse, four sat within 5% of parity either
+way, and none is a win:
 
-That is the whole claim. It is scoped to these tasks, this agent and these limits.
+| family | pairs | median token ratio | pairs where compaction fired | reading |
+| :--- | ---: | ---: | ---: | :--- |
+| F1 | 4 | 1.004 | 4 | parity |
+| F2 | 4 | 0.959 | 2 | parity, 4% fewer |
+| F3 | 4 | 1.854 | 0 | loss |
+| F4 | 4 | 1.011 | 0 | parity |
+| F6 | 4 | 1.121 | 0 | loss |
+| F7 | 4 | 1.003 | 0 | parity |
+| F5 | 4 | withdrawn | 1 | withdrawn: all eight of its runs hit a read-only GOCACHE error, which is a fault in the run environment, not a result |
 
-**Which build.** The runs behind these numbers came from development builds of 6-8 December 2026, before the size floor, the decisive-line keeper and the ratio guard landed on 10 December. Those three changes went into 0.5.0, which changed the digest after these runs. The figures above are measurements of that earlier digest build: they are not 0.5.x figures, and nothing here should be read as a measurement of the 0.5.0 release until the five tasks are re-run on a 0.5.x build.
+**This is the project's current claim on Codex, and it is a negative one.** On these tasks the build did not use
+fewer tokens. Compaction fired in 6 of the 24 valid pairs, and in four of the six valid families it never fired at
+all: where nothing is compacted the two arms do the same work, and where it did fire on these tasks it did not move
+the session total.
+
+**What this does not establish.** It is one batch. F6's 1.121 is unexplained: the arms differed, the family is
+small, and model variance is the leading candidate rather than a measured cause. F3's 1.854 has a cause that is now
+fixed and is not yet re-measured (below). F5 establishes nothing at all. Nothing here speaks to a host other than
+Codex, to a task outside these seven families, or to a build other than `a9d9419`.
+
+The per-pair totals for this batch are not reproduced in the table below yet; the family medians above are the
+batch's own summary, and the per-pair rows follow with the re-measurement.
+
+### The F3 and F2 re-measurement (pending)
+
+F3's loss has a known cause, and it is fixed. The guard refused the model's own command because a quoted `bash -c`
+program was judged from a fragment cut at the first inner quote, so the wrapped arm paid for a retry that produced
+nothing (`SYN-01` in [audit/DEFECTS.md](audit/DEFECTS.md), fixed in `1978e4c`). The same rule also fired once in F2.
+Both families are being re-run on a build that carries the fix.
+
+**This space is held open for that result and is deliberately empty.** No figure above may be read as though the fix
+had been in the run behind it. When the re-run lands it goes here with its own pair counts and its own medians, and
+what it does not establish is part of it.
+
+## The December digest builds (6-8 December 2026): 13% on five large-output tasks
+
+**Not the current claim.** These runs came from development digest builds of 6-8 December 2026, before the size
+floor, the decisive-line keeper and the ratio guard landed on 10 December. Those three changes went into 0.5.0,
+which changed the digest after these runs. Nothing in this section is a measurement of 0.5.0, of 0.6.0, or of any
+build you can install today. It is the record of what that earlier digest did on five tasks, kept because the batch
+happened and its numbers were published.
+
+On the five tasks whose largest tool output is 13,000 characters or more, that digest build came out at a geometric
+mean token ratio of **0.867, i.e. 13% fewer tokens** (95% bootstrap interval over tasks 0.783-0.946, or 5% to 22%
+fewer). The best single task measured 0.736 (26% fewer); one task's second batch measured 1.011. That figure is
+scoped to those five tasks, that digest build and those limits.
 
 ## The failure-log demonstration on the current build (19-20 December 2026)
 
@@ -84,7 +129,7 @@ host's own session usage.
 | flask-login | stream/gate | agy | n/a | 0.947 | 0.972 | 10 | 10/10 vs 10/10 |
 | flask-login | stream/gate | agy | n/a | 0.996 | 0.954 | 10 | 10/10 vs 10/10 |
 
-## Summary
+## Summary of the December digest batch
 
 Per-task geometric mean token ratio, Codex, digest build, largest output 13,000 characters or more:
 
