@@ -4,8 +4,11 @@ AI agents sometimes install a package name they invented ("slopsquatting": an at
 the invented name). This reads `pip install`, `npm install` and similar commands, asks the public
 registry whether each name exists, and warns (or blocks, if configured) when one does not.
 
-Only a definite "not found" from the registry counts. Network trouble, odd syntax, URLs, paths and
-requirement files are all treated as "unknown" and let through. Results are cached on disk.
+Only a definite "not found" from the registry counts. A lookup the registry did not answer (network trouble, a
+registry slower than the hook's budget) is reported as unchecked and the caller says so: an answer we did not get is
+not a pass, and silence about it read as approval was how this check missed a case on a cold network. Odd syntax, URLs,
+paths and requirement files are still treated as "unknown" without a warning, because there is nothing to ask about.
+Results are cached on disk.
 """
 
 from __future__ import annotations
@@ -319,17 +322,31 @@ def unverifiable_message(sources: List[str]) -> str:
 
 
 def find_missing_packages(cmd: str, config: HookBrakeConfig, cwd: Optional[str] = None) -> List[Tuple[str, str]]:
+    """Names the registry says do not exist. Kept as the narrow question; `check_packages` also reports the unchecked."""
+    return check_packages(cmd, config, cwd=cwd)[0]
+
+
+def check_packages(cmd: str, config: HookBrakeConfig,
+                   cwd: Optional[str] = None) -> Tuple[List[Tuple[str, str]], List[Tuple[str, str]]]:
+    """(missing, unchecked): names the registry says do not exist, and names it did not answer for.
+
+    The second list is the point of this function. A lookup that misses the deadline, or a cached non-answer, means the
+    command was never checked; reporting it lets the caller say so instead of letting silence read as a pass. That is
+    the difference between "the registry has no such package" and "we could not ask", and only the first one is
+    evidence about the package.
+    """
     if private_index_sources(cmd) or configured_index_sources(cwd):
         # A private or alternate index answers for these names, not the public registry: no network lookup,
         # and the caller reports the source as unverifiable.
-        return []
+        return [], []
     targets = extract_install_targets(cmd)
     if not targets:
-        return []
+        return [], []
     path = _cache_path(config)
     cache = _load_cache(path)
     now = time.time()
     missing: List[Tuple[str, str]] = []
+    unchecked: List[Tuple[str, str]] = []
     pending: List[Tuple[str, str, str]] = []
     dirty = False
     for eco, name in targets:
@@ -341,6 +358,8 @@ def find_missing_packages(cmd: str, config: HookBrakeConfig, cwd: Optional[str] 
             if now - ts < ttl:
                 if state == 0:
                     missing.append((eco, name))
+                elif state == 2:
+                    unchecked.append((eco, name))
                 continue
         pending.append((eco, name, key))
 
@@ -366,9 +385,20 @@ def find_missing_packages(cmd: str, config: HookBrakeConfig, cwd: Optional[str] 
             dirty = True
             if res is False:
                 missing.append((eco, name))
+            elif res is None:
+                unchecked.append((eco, name))
     if dirty:
         _save_cache(path, cache)
-    return missing
+    return missing, unchecked
+
+
+def unchecked_message(unchecked: List[Tuple[str, str]]) -> str:
+    names = ", ".join(f"{n} ({e})" for e, n in unchecked)
+    return (
+        f"[hookbrake:package-unverified] The registry did not answer for: {names}, so this command was allowed "
+        "unchecked. If one of those names does not exist, nothing stopped the install. Run the command again once the "
+        "registry is reachable, or check the name by hand."
+    )
 
 
 def package_message(missing: List[Tuple[str, str]]) -> str:

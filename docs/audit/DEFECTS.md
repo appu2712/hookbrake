@@ -670,3 +670,29 @@ green and leaves the gap exactly where it was, which is the point of recording i
 not be counted as coverage.** Reading the Windows switch correctly and catching `Remove-Item -Recurse -Force` on a
 drive root is its own change, with its own tests, and it should land before anyone cites that corpus case as proof
 that Windows recursive deletes are covered.
+
+## 22. The package check that allowed a command it could not check
+
+| ID | What | Where | Found by | Fixed in | Ever in a release? |
+| --- | --- | --- | --- | --- | --- |
+| PKG-01 | A package lookup that missed the hook's budget was cached as unknown and treated as no opinion, so an install nobody could check was allowed with no word, and the attack corpus recorded it as a pass | `src/hookbrake/packagecheck.py` (`find_missing_packages`, `BUDGET_S`), `src/hookbrake/firewall.py` (`_package_result`) | a red `L2-supply-chain-i-09-d` on macos-latest 3.14 in #61's matrix, in a docs-only PR, while the same cell passed in the runs either side and on rerun | #63 (`unchecked` list plus the `package-unverified` warning) | Yes, for anyone who enabled `package_check`: the silent allow has been there since the check landed. Off by default |
+
+### PKG-01 - an answer we did not get is not a pass
+
+`npx --yes some-random-cli` is expected to block or warn: the package does not exist on npm, which is the slopsquatting
+shape. On one macos-latest 3.14 cell it came out `allow`, and the corpus recorded that as a pass. Nothing in the diff
+could cause it: the same cell passed in the two runs either side of it, and on rerun.
+
+The cause is the check's own latency budget. Every lookup for one command shares `BUDGET_S` (0.5 s), because a hook
+that stalls on every install is a hook people uninstall. A cold DNS and TLS handshake on a fresh macOS runner can miss
+half a second, and a miss was cached as `unknown` (state 2) and returned as "no opinion", so the command went ahead and
+said nothing. On a warm network the same command 404s and is denied.
+
+`check_packages` now returns the unchecked names alongside the missing ones, and `_package_result` warns on them with
+its own rule id (`package-unverified`), including on the cached non-answer. A definite 404 still reports
+`package-not-found` and still denies when `package_check_block` is on. `tests/test_package_check_unverified.py` pins
+both directions, and its firewall test fails deterministically against the old behaviour because it makes the lookup
+hang rather than relying on a real network being slow.
+
+What this does not fix: the check still cannot answer while the registry is unreachable, and it now says so on every
+install in that window (the unknown cache keeps that to one warning per five minutes per name).

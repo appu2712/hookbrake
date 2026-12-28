@@ -52,6 +52,15 @@ trust, nothing ever ran, and every report looked exactly like a working install.
   turns every LF into CRLF there, so a command's output differed from the same command run without the wrapper. Both
   streams now write bytes.
 
+### Fixed: an install the package check could not verify was allowed in silence
+
+The package-existence check gives a whole command half a second for its registry lookups, so a hook never stalls an
+install. A lookup that missed that budget was cached as unknown and treated as no opinion, which meant an install
+nobody had checked went ahead without a word, and a supply-chain test case recorded that silence as a pass on a cold
+network. An unanswered lookup is now reported: the command still runs, and it says that the registry did not answer for
+those names and that they were not checked. A name the registry says does not exist still reports
+`package-not-found`, and still denies when `package_check_block` is on.
+
 ### Fixed: the provenance store leaked its database handle
 
 `provenance.db` was opened per call and closed only by refcounting, which on Windows left the file undeletable while a

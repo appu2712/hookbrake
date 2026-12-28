@@ -203,7 +203,7 @@ class PackageCheckTests(Base):
 
     def test_internal_error_is_skipped(self):
         self.write_cfg("package_check = true\n")
-        with mock.patch("hookbrake.packagecheck.find_missing_packages", side_effect=RuntimeError("x")):
+        with mock.patch("hookbrake.packagecheck.check_packages", side_effect=RuntimeError("x")):
             code, out, err = _run_hook(self.home, _pre("pip install requests", cwd=str(self.cwd)))
         self.assertFalse(_is_denied(code, out, err))
         self.assertIn("feature 'package' skipped", err)
@@ -267,7 +267,7 @@ class InteractionTests(Base):
 
     def test_two_features_failing_still_runs_command(self):
         with mock.patch("hookbrake.cli.check_caps", side_effect=RuntimeError("a")), \
-                mock.patch("hookbrake.packagecheck.find_missing_packages", side_effect=RuntimeError("b")):
+                mock.patch("hookbrake.packagecheck.check_packages", side_effect=RuntimeError("b")):
             code, out, err = _run_hook(self.home, _pre("pip install requests", cwd=str(self.cwd)))
         self.assertFalse(_is_denied(code, out, err))
         self.assertIn("'caps' skipped", err)
@@ -948,7 +948,7 @@ class AllFeaturesTogetherTests(Base):
     def test_any_feature_crashing_never_breaks_commands(self):
         self.write_cfg(ALL_ON_CFG)
         boom = RuntimeError("x")
-        targets = ["hookbrake.packagecheck.find_missing_packages", "hookbrake.firewall_ext.check_extended", "hookbrake.cli.check_caps",
+        targets = ["hookbrake.packagecheck.check_packages", "hookbrake.firewall_ext.check_extended", "hookbrake.cli.check_caps",
                    "hookbrake.stylenote.style_note_for", "hookbrake.actionlog.append", "hookbrake.latency.record",
                    "hookbrake.injectscan.scan_text", "hookbrake.secretscan.scan_text"]
         for n, t in enumerate(targets):
