@@ -592,6 +592,49 @@ commit) pins that the key loads without the unknown-key warning, that `gate_mode
 value is refused by both the CLI and the loader, and that every enum field has a description. The release note was
 corrected in #56 (`2cc2928`) to say how the mode is set.
 
+## 20. Found while measuring the Codex savings route
+
+These three came out of one stopped batch: the measurement arm installed the Codex hook, the hook never ran, and two
+of our own artifacts were read as evidence that it had. They are here together because each one is a way the product
+said something about the guard that was not true, and the batch believed all three.
+
+| ID | What | Where | Found by | Fixed in | Ever in a release? |
+| --- | --- | --- | --- | --- | --- |
+| CDX-01 | `hookbrake install --codex` printed "installed" and said nothing about whether Codex would load the file. Codex runs a project's hooks only when the project is trusted **and** the hook itself has been reviewed, and each missing half fails silently | `src/hookbrake/installer.py`, `src/hookbrake/cli.py` (`_handle_install`, `_report_codex_trust`) | the savings batch: a guarded Codex arm whose hook file was never loaded, because the project was untrusted and `--dangerously-bypass-hook-trust` does not change that | #58 (`da73920`) | No. The Codex adapter predates 0.6.0, so the silence did, but no released build was measured against it |
+| CDX-02 | The install's own guard proof ran the hook and its deny was written into session accounting as a `firewall_blocked` event under a synthetic session, so `hookbrake stats` reported a blocked force-push on a project where nobody had run a command. The proof also wrote a `hook_seen` liveness record, which made the hook look loaded by a host | `src/hookbrake/hostcheck.py` (`run_hook`, `offline_check`), `src/hookbrake/cli.py` (deny metric), `src/hookbrake/state.py` (`stats` totals) | the same batch: its "the hook loads and runs" evidence was our own install probe | #58 (`da73920`) | No |
+| CDX-03 | Run from a subdirectory of a repository, the install's proof read the hook command from the current directory while the install wrote the file at the repository root, so a correct install printed NOT GUARDING | `src/hookbrake/cli.py` (`_handle_install`) | writing the tests for CDX-01 | #58 (`da73920`) | No |
+
+### CDX-01 - an install that could not tell the user the host would not load the hook
+
+Codex loads `.codex/hooks.json` only from trusted project layers, and it runs a hook only after that hook's own
+definition has been reviewed and trusted, recorded against the definition's hash. `--trust` records the project;
+`--dangerously-bypass-hook-trust` skips the per-hook review for one invocation. Neither one alone makes a project hook
+run, and both failures are silent: the hook file sits there, the host starts normally, and no tool call is checked.
+Reproduced with the 0.180.0 binary: in an untrusted project, `codex exec` prints "Untrusted project-local
+configuration is disabled" with and without `--dangerously-bypass-hook-trust`, and the warning disappears only with
+`--trust`.
+
+The install now reads `$CODEX_HOME/config.toml`, reports whether the project is recorded as trusted, and names both
+requirements with the command for each, including that neither is sufficient alone. `docs/support-matrix.md` carries
+the same two bullets.
+
+### CDX-02 - the probe manufactured the evidence that misled the batch
+
+`hookbrake install` proves the deny path by running the installed hook itself. That deny is real, and it took the
+normal pre-tool path, so it wrote `firewall_blocked` with the rule id into `state.db` under `hb-s-` plus a digest of
+`hookbrake-selfcheck`, and it wrote a `hook_seen` record. The batch then read both as proof that Codex had loaded the
+hook and run it, which was the opposite of what had happened: nothing had run the hook, and no session had been
+blocked. A probe deny is now recorded as `probe_blocked`, no liveness record is written, and `stats` excludes probe
+rows from its totals. A real host deny still lands as `firewall_blocked` under the session that made it, and
+`tests/test_codex_trust_and_probe_accounting.py` pins both directions.
+
+### CDX-03 - the proof looked in the wrong directory
+
+A project-scoped hook is written at the repository root, and the proof read the hook command from the current
+directory. From any subdirectory of a repository, a correct install therefore printed NOT GUARDING, which is a false
+alarm about our own file. The proof now runs against the file the install wrote, and the trust advice names the
+repository root rather than the subdirectory the install was run from.
+
 ## 21. The guard refusing the model's own command, and the gap that hid behind it
 
 Two rows from the F3 measurement run. The first is a defect that cost a measured family its result; the second is

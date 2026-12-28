@@ -589,6 +589,20 @@ def _codex_patch_text(tool_input) -> Optional[str]:
 
 
 
+def _deny_metric_type() -> str:
+    """The metric a deny is recorded under: a probe's deny is not a session event.
+
+    `hookbrake install` proves the deny path by running the hook itself. That deny is real, but nobody's session
+    made it, so it must not appear in `stats` or in any per-session reading as a blocked command.
+    """
+    try:
+        from . import hostcheck
+
+        return "probe_blocked" if hostcheck.is_probe_run() else "firewall_blocked"
+    except Exception:  # noqa: BLE001 - an accounting label must never change a decision
+        return "firewall_blocked"
+
+
 def _provenance_store():
     """The provenance store, or None when it cannot be opened. Lazy: most calls never need it."""
     try:
@@ -794,11 +808,14 @@ def _handle_hook(args: argparse.Namespace) -> int:
     _LAST_PHASE.clear()
     try:
         # Liveness: the host loaded the hook and it ran. Recorded at most once every five minutes per host, so the
-        # file write does not land on every tool call.
+        # file write does not land on every tool call. A run this build started itself is not a host loading
+        # anything, so it is not recorded: `hookbrake install` runs the hook to prove the deny path, and a
+        # liveness record from our own proof reads as evidence that the host ran the hook.
         try:
             from . import hostcheck
 
-            hostcheck.record_hook_seen(getattr(args, "harness", "auto"), _default_home())
+            if hostcheck.is_probe_run() is None:
+                hostcheck.record_hook_seen(getattr(args, "harness", "auto"), _default_home())
         except Exception:  # noqa: BLE001 - a record that fails must not fail the guard
             pass
         try:
@@ -1001,7 +1018,7 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
         if staged_deny:
             if store is not None:
                 try:
-                    store.record_metric(event.session_id, "firewall_blocked", reason="staged-exec")
+                    store.record_metric(event.session_id, _deny_metric_type(), reason="staged-exec")
                 except Exception:
                     pass
             _LAST_PHASE.update(decision="deny", rule="staged-exec")
@@ -1017,7 +1034,7 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
         if not fw.allowed:
             if store is not None:
                 try:
-                    store.record_metric(event.session_id, "firewall_blocked", reason=fw.rule_id)
+                    store.record_metric(event.session_id, _deny_metric_type(), reason=fw.rule_id)
                 except Exception:
                     pass
             _LAST_PHASE.update(decision="deny", rule=fw.rule_id)
@@ -1915,13 +1932,24 @@ def _handle_install(args: argparse.Namespace) -> int:
         # is the whole point of the check.
         from . import hostcheck
 
+        # The proof must run against the file this install just wrote. A project-scoped hook is written at the
+        # repository root, so a check that looked only at the current directory reported NOT GUARDING from any
+        # subdirectory of a repository, about a hook that was installed correctly one level up.
+        try:
+            from .installer import _workspace_root
+
+            project_base = _workspace_root(Path.cwd())
+        except Exception:  # noqa: BLE001 - an unreadable root must not stop the install
+            project_base = Path.cwd()
         proven, failed = [], []
         for harness, status in res.items():
             if harness not in hostcheck.DENY_CONTRACTS or "not installed" in status:
                 continue
-            result = hostcheck.offline_check(harness, _default_home(), user_home=Path.home())
+            project = project_base if harness in ("codex", "antigravity", "grok") else None
+            result = hostcheck.offline_check(harness, _default_home(), project_dir=project, user_home=Path.home())
             hostcheck.record_offline(harness, _default_home(), result)
             (proven if result.get("proven") else failed).append((harness, result))
+        _report_codex_trust(res, project_base)
         if proven or failed:
             print()
             for harness, result in proven:
@@ -1941,6 +1969,37 @@ def _handle_install(args: argparse.Namespace) -> int:
         print()
     print("\n".join(tail))
     return 0
+
+
+def _report_codex_trust(statuses: Dict[str, str], project_dir: Optional[Path] = None) -> None:
+    """Say whether Codex will load the hook file this install just wrote.
+
+    Codex loads project-local hooks only for a trusted project, and `--dangerously-bypass-hook-trust` does not change
+    that. Reporting "installed" without saying which applies is how a guard sits in a file the host never reads.
+    """
+    if "not installed" in str(statuses.get("codex", "")) or not statuses.get("codex"):
+        return
+    try:
+        from . import hostcheck
+
+        trust = hostcheck.codex_project_trust(project_dir or Path.cwd())
+    except Exception as exc:  # noqa: BLE001 - an install must not fail over a reporting line
+        print(f"  codex trust    unknown: could not read Codex's config ({exc.__class__.__name__})")
+        return
+    hook_line = ("the hook reviewed too (open /hooks in the CLI and trust it, or pass "
+                 "--dangerously-bypass-hook-trust for one run)")
+    if trust["trusted"]:
+        print(f"  codex trust    project trusted: {trust['config']} records this project")
+        print(f"                 still required: {hook_line}")
+        print("                 The project flag alone does not run the hook.")
+        return
+    print(f"  codex trust    NOT trusted: Codex needs two things before it runs a project's hooks, and neither is "
+          f"in place here ({trust['reason']})")
+    print(f"                 - the project trusted: codex exec --trust   (or add "
+          f"[projects.\"{trust['project']}\"] trust_level = \"trusted\" to {trust['config']})")
+    print(f"                 - {hook_line}")
+    print("                 Neither one is enough on its own: --trust records the project and the hook still does "
+          "not run; --dangerously-bypass-hook-trust does nothing while the project is untrusted.")
 
 
 def hbw_main(argv: Optional[list] = None) -> int:
