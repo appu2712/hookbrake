@@ -18,21 +18,21 @@ carries the SYN-01 fix, and their rows are that build's.
 Across the six medians the median is **1.004** and the geometric mean is **1.015**. One family is at or above 1.10
 (F6, 1.121), five sit within 5% of parity either way, and **no family is a win**:
 
-| family | build | pairs | median token ratio | reading |
-| :--- | :--- | ---: | ---: | :--- |
-| F1 | `a9d9419` | 4 | 1.004 | parity |
-| F2 | `b292730` | 4 | 0.956 | parity, 4% fewer, re-run |
-| F3 | `b292730` | 4 | 1.003 | parity, re-run, range 0.985-1.260. Its one lost pair is pair 3, where the model refined its own error message after reading a fuller test output; nothing the guard did |
-| F4 | `a9d9419` | 4 | 1.011 | parity |
-| F6 | `a9d9419` | 4 | 1.121 | loss |
-| F7 | `a9d9419` | 4 | 1.003 | parity |
-| F5 | `a9d9419` | 4 | withdrawn | withdrawn: all eight of its runs hit a read-only GOCACHE error, which is a fault in the run environment, not a result |
+| family | build | pairs | median token ratio | pairs where compaction fired | reading |
+| :--- | :--- | ---: | ---: | ---: | :--- |
+| F1 | `a9d9419` | 4 | 1.004 | 4 | parity |
+| F2 | `b292730` | 4 | 0.956 | 2 | parity, 4% fewer, re-run |
+| F3 | `b292730` | 4 | 1.003 | 0 | parity, re-run, range 0.985-1.260. Its one lost pair is pair 3, where the model refined its own error message after reading a fuller test output; nothing the guard did |
+| F4 | `a9d9419` | 4 | 1.011 | 0 | parity |
+| F6 | `a9d9419` | 4 | 1.121 | 0 | loss |
+| F7 | `a9d9419` | 4 | 1.003 | 0 | parity |
+| F5 | `a9d9419` | 4 | withdrawn | 1 | withdrawn: all eight of its runs hit a read-only GOCACHE error, which is a fault in the run environment, not a result |
 
 **This is the project's current claim on Codex, and it is a negative one.** On these tasks the build did not use fewer
 tokens. A mixed-build table is honest only because every row says which build it came from: F1, F4, F6 and F7 were
-not re-run, so their rows are the pre-fix build, and nothing here says the fix would have moved them. On those four
-families compaction fired in 4 of their 16 pairs, all of them in F1, and never in F4, F6 or F7: where nothing is
-compacted the two arms do the same work, and in F1, where it fired every time, the family still came out at 1.004.
+not re-run, so their rows are the pre-fix build, and nothing here says the fix would have moved them. Compaction fired in 6 of the 24 valid
+pairs, and in four of the six valid families it never fired at all: where nothing is compacted the two arms do the
+same work, and in F1, where it fired in all four, the family still came out at 1.004.
 
 **What this does not establish.** It is one batch. F6's 1.121 is unexplained: the arms differed, the family is small,
 and model variance is the leading candidate rather than a measured cause. F5 establishes nothing at all. Four of the
