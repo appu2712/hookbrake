@@ -12,6 +12,7 @@ a command unreadable. A command that is genuinely unreadable has no such word an
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -108,6 +109,9 @@ def test_a_dangerous_program_is_still_judged_on_what_it_does(command, rule):
     assert finding.rule == rule, f"expected {rule}, got {finding.rule}: {finding.message}"
 
 
+@pytest.mark.skipif(os.name == "nt",
+                    reason="--cmd-file runs the file through PowerShell on Windows, so a POSIX heredoc script is "
+                           "not the thing this test would exercise; the parsing tests above cover the rule on both")
 def test_wrap_cmd_file_runs_the_captured_shape(tmp_path):
     """End to end: the wrapper no longer refuses the file before the command runs."""
     work = tmp_path / "work"
