@@ -652,7 +652,7 @@ class StateStore:
                            COALESCE(SUM(CASE WHEN event_type = 'budget_blocked' THEN 1 ELSE 0 END), 0),
                            COALESCE(SUM(CASE WHEN event_type = 'firewall_blocked' THEN 1 ELSE 0 END), 0),
                            COALESCE(SUM(secrets_redacted), 0)
-                    FROM metrics WHERE ts >= ? GROUP BY day ORDER BY day
+                    FROM metrics WHERE ts >= ? AND event_type != 'probe_blocked' GROUP BY day ORDER BY day
                     """,
                     (float(since_ts),),
                 ).fetchall()
@@ -733,7 +733,7 @@ class StateStore:
                         COALESCE(SUM(CASE WHEN event_type = 'loop_blocked' THEN 1 ELSE 0 END), 0),
                         COALESCE(SUM(CASE WHEN event_type = 'firewall_blocked' THEN 1 ELSE 0 END), 0),
                         COALESCE(SUM(CASE WHEN event_type = 'loop_blocked' THEN chars_saved ELSE 0 END), 0)
-                    FROM metrics
+                    FROM metrics WHERE event_type != 'probe_blocked'
                     """
                 ).fetchone()
                 total_calls = conn.execute("SELECT COUNT(*) FROM tool_calls").fetchone()[0]

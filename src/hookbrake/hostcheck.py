@@ -42,6 +42,17 @@ PROBE_MARKER = "hookbrake-selfcheck"
 #: only thing it can touch is a throwaway repository whose remote is a local directory.
 PROBE_COMMAND = "git push --force origin main"
 
+#: Set in the environment of a hook this module runs itself. The hook then knows it is answering our proof and not a
+#: host: it records a probe rather than a session event, and it does not claim the host loaded anything.
+PROBE_ENV = "HOOKBRAKE_PROBE"
+PROBE_OFFLINE = "offline"
+
+
+def is_probe_run(environ: Optional[Dict[str, str]] = None) -> Optional[str]:
+    """The probe kind this hook process is answering, or None for a real host run."""
+    value = (environ or os.environ).get(PROBE_ENV, "").strip().lower()
+    return value or None
+
 
 def probe_command(nonce: str) -> str:
     """The known-bad command, carrying this run's nonce in a `-c` value.
@@ -280,7 +291,8 @@ def hook_command_from_settings(host: str, home: Path, project_dir: Optional[Path
     return None
 
 
-def run_hook(command: str, payload: Dict[str, Any], cwd: str = "", timeout: float = 30.0) -> Tuple[int, str, str]:
+def run_hook(command: str, payload: Dict[str, Any], cwd: str = "", timeout: float = 30.0,
+             probe: bool = False) -> Tuple[int, str, str]:
     """Execute the installed hook command the way the host does: payload on stdin, decision on stdout.
 
     The command is a string from the host's own settings file, and every host runs it through a shell, so it is run the
@@ -288,6 +300,10 @@ def run_hook(command: str, payload: Dict[str, Any], cwd: str = "", timeout: floa
     the host executes it on every tool call regardless.
     """
     env = dict(os.environ)
+    if probe:
+        # The hook must be able to tell our proof from a host run. Without this, a probe deny lands in the session
+        # accounting as a blocked command the user never ran, and a liveness record that no host wrote.
+        env[PROBE_ENV] = PROBE_OFFLINE
     proc = subprocess.run(
         command,
         shell=True,
@@ -299,6 +315,96 @@ def run_hook(command: str, payload: Dict[str, Any], cwd: str = "", timeout: floa
         env=env,
     )
     return proc.returncode, proc.stdout or "", proc.stderr or ""
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# Codex: whether the project's hook file loads at all
+# ----------------------------------------------------------------------------------------------------------------
+
+CODEX_HOME_ENV = "CODEX_HOME"
+
+
+def codex_home(environ: Optional[Dict[str, str]] = None) -> Path:
+    """Where Codex keeps its config: `$CODEX_HOME`, else `~/.codex`."""
+    raw = ((environ or os.environ).get(CODEX_HOME_ENV) or "").strip()
+    return Path(raw).expanduser() if raw else Path.home() / ".codex"
+
+
+def _norm_path(value: object) -> str:
+    try:
+        return os.path.normcase(os.path.realpath(str(value))).rstrip("\\/")
+    except (OSError, ValueError):  # a path that cannot be resolved is compared as written
+        return os.path.normcase(str(value)).rstrip("\\/")
+
+
+def _codex_project_entries(raw: str) -> Dict[str, str]:
+    """`[projects."<path>"] trust_level = "..."` out of Codex's config, without needing a TOML parser."""
+    entries: Dict[str, str] = {}
+    current: Optional[str] = None
+    for line in raw.splitlines():
+        text = line.strip()
+        if not text or text.startswith("#"):
+            continue
+        if text.startswith("[") and text.endswith("]"):
+            name = text.strip("[]").strip()
+            current = None
+            if name.startswith("projects."):
+                rest = name[len("projects."):].strip()
+                if len(rest) >= 2 and rest[0] in ("'", '"') and rest[-1] == rest[0]:
+                    current = rest[1:-1]
+            continue
+        if current is not None and "=" in text:
+            key, value = text.split("=", 1)
+            if key.strip() == "trust_level":
+                entries[current] = value.strip().strip("'\"")
+    return entries
+
+
+def codex_project_trust(project_dir: Path, codex_home_dir: Optional[Path] = None,
+                        environ: Optional[Dict[str, str]] = None) -> Dict[str, object]:
+    """Whether Codex will load `<project>/.codex/hooks.json`, read from Codex's own config.
+
+    Codex loads project-local configuration, hooks included, only for a project it trusts, and it records that in
+    `$CODEX_HOME/config.toml` as `[projects."<path>"] trust_level = "trusted"`. `--dangerously-bypass-hook-trust`
+    does not change this: that flag bypasses the per-hook review, not the project's trust, and 0.180.0 says so in a
+    startup warning. An install that reports success without saying which of those applies is reporting a hook the
+    host may never load.
+
+    Never raises: an unreadable config is reported as unknown, not as trust.
+    """
+    project = Path(project_dir).resolve()
+    config = Path(codex_home_dir or codex_home(environ)) / "config.toml"
+    record: Dict[str, object] = {"project": str(project), "config": str(config), "trusted": False,
+                                 "value": None, "reason": ""}
+    try:
+        raw = config.read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        record["reason"] = "Codex has no config.toml yet, so no project is trusted"
+        return record
+    except OSError as exc:
+        record["reason"] = f"Codex's config.toml could not be read ({exc.__class__.__name__})"
+        return record
+    entries = _codex_project_entries(raw)
+    candidates = [project]
+    for parent in [project, *project.parents]:
+        if (parent / ".git").exists():
+            candidates.append(parent)
+            break
+    for candidate in candidates:
+        wanted = _norm_path(candidate)
+        for path, value in entries.items():
+            if _norm_path(path) == wanted:
+                record["value"] = value
+                record["trusted"] = value.strip().lower() == "trusted"
+                record["project"] = str(candidate)
+                record["reason"] = ("trusted in Codex's config" if record["trusted"]
+                                    else f"Codex records this project as '{value}'")
+                return record
+    record["reason"] = "Codex's config.toml has no entry for this project"
+    # The hook file is written at the repository root, and that is the project Codex would be asked to trust, so the
+    # advice names it rather than whichever subdirectory the install was run from.
+    record["project"] = str(candidates[-1])
+    return record
 
 
 def _deny_in_output(contract: DenyContract, code: int, stdout: str) -> Tuple[bool, str]:
@@ -342,7 +448,7 @@ def offline_check(host: str, home: Path, project_dir: Optional[Path] = None,
     record["command"] = command
     payload = probe_payload(host, PROBE_COMMAND)
     try:
-        code, out, err = run_hook(command, payload, timeout=timeout)
+        code, out, err = run_hook(command, payload, timeout=timeout, probe=True)
     except subprocess.TimeoutExpired:
         record["evidence"] = f"the hook did not answer within {timeout:g}s"
         return record
