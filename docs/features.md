@@ -4,7 +4,9 @@ Six guards are on the front page because they stop something that has already ha
 All of it ships, all of it is switchable, and nothing on this page is a claim the front page makes.
 
 Off by default unless stated. Turn one on with `hookbrake features enable <name>`; each is skipped if it errors, and
-`HOOKBRAKE_DISABLE=<name>` turns one off for a single run.
+`HOOKBRAKE_DISABLE=<name>` turns one off for a single run. Four of the sixteen are commands rather than switches
+(`mcp-cost`, `mcp-vet`, `reasoning` and `project-report`); `hookbrake features list` marks them, and
+`features enable` on one says so instead of pretending to switch it.
 
 On by default: the command firewall (including the extended database, cloud and Windows rules), secret redaction, the
 loop breaker, the edit guard, config-write protection, output compaction and package-name detection.
