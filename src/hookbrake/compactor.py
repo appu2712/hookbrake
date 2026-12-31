@@ -1072,6 +1072,17 @@ def _failure_preserving_trim(text: str, budget_chars: int, inventory: bool = Tru
 #: its opening words "some failures are not shown here" can be false even though the count is true. Answering it needs
 #: the hint to be decided after the decisive block is appended, which changes three existing tests; it is a separate
 #: change, recorded rather than half-done here.
+#: A pytest section banner: `=== FAILURES ===`, `=== short test summary info ===`. Structure, not a failure. The
+#: digest drops these by design, so counting one as an omitted failure made the raw-log hint say "some failures are not
+#: shown here" over a digest that showed all 300 of them - measured on run(300): every FAILED line present (in the id
+#: block or restored verbatim by the decisive block), one `=== FAILURES ===` banner absent, hint fired.
+_SECTION_BANNER = re.compile(r"^\s*=+\s+\S.*?\s+=+\s*$")
+
+
+def _line_is_section_banner(line: str) -> bool:
+    return bool(_SECTION_BANNER.match(line))
+
+
 def failures_omitted(text: str, candidate: str) -> bool:
     """Whether the digest leaves out a failure line the original carried.
 
@@ -1083,7 +1094,8 @@ def failures_omitted(text: str, candidate: str) -> bool:
     """
     present = {ln.strip() for ln in candidate.splitlines()}
     for line in text.splitlines():
-        if _line_is_failure(line) and line.strip() not in present:
+        if (_line_is_failure(line) and not _line_is_section_banner(line)
+                and line.strip() not in present):
             return True
     return False
 
