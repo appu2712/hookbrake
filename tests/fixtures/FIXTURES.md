@@ -57,9 +57,24 @@ Real pytest output, generated 2026-11-29: 40 trivially failing tests
 (`def test_check_<i>(): got = i*2; assert got == i*2+1, 'mismatch ...'`),
 run with the project's test venv: `python -m pytest tests/test_many_fail.py
 -v --tb=long`, stdout+stderr captured. Paths sanitized (/repo, /venv).
-Purpose: exercises the omitted-failures branch ("... the rest are only in the
-raw log" + the "some failures are not shown here" hint) that the other
-fixtures do not reach. Regenerate with the same generator and command.
+Purpose: exercises the omitted-failures branch ("... this block prints X of N"
++ the "some failures are not shown here" hint) that the other fixtures do not
+reach. Regenerate with the same generator and command.
+
+## 2026-12-31 - both false claims in the digest notes removed
+The failure block used to print "the rest are only in the raw log" and then the
+decisive-lines block printed those same lines a few lines below it (measured on
+a real 153,740-char Codex log: 29 in the block, the other 11 restored below). It
+now prints "this block prints X of N", or "all N are printed below" when nothing
+was left out. The raw-log hint used to be decided by that block's count, so it
+said "some failures are not shown here" over a digest that showed every failure;
+it is now decided by comparing the assembled digest with the original. The
+hint's grep was `^(FAILED|ERROR|E  )`, which finds nothing in a log whose
+failures read "job failed with exit code 137"; it is now
+`grep -inE 'failed|error|fatal|panic|exception|assert'`, the words the digest
+itself treats as a failure. golden_compact_manyfail_{path,handle}mode.txt were
+regenerated for exactly these three text changes; every other golden is
+unchanged.
 
 ## v3b re-pin (manyfail goldens)
 golden_compact_manyfail_pathmode.txt and golden_compact_manyfail_handlemode.txt were regenerated from the v3b code on purpose: v3b inlines the complete failed-test id list with a captured-content note and a shorter raw-log hint (the older note "no detail shown for N failures" is gone). All other goldens are unchanged and still byte-identical to the base code.
