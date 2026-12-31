@@ -14,4 +14,4 @@ tests/test_blueprints.py:260: Failed
 
 outcome tally (verbatim, from the original):
 ========================= 1 failed, 59 passed in 0.36s =========================
-[hookbrake: compacted 5,869 -> 953 chars (summary view) | recover: hookbrake artifact 80f3e2097b25 | raw log: {HBHOME}/artifacts/80f3e2097b25.log]
+[hookbrake: compacted 139,660 -> 955 chars (summary view) | recover: hookbrake artifact 5dc2b4805877 | raw log: {HBHOME}/artifacts/5dc2b4805877.log]

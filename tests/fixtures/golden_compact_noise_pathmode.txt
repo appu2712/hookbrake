@@ -1,79 +1,97 @@
 log line 0 with some ordinary build noise here
 log line 1 with some ordinary build noise here
 log line 2 with some ordinary build noise here
-... [hookbrake omitted 73 lines] ...
-log line 76 with some ordinary build noise here
-log line 77 with some ordinary build noise here
-log line 78 with some ordinary build noise here
-log line 79 with some ordinary build noise here
-log line 80 with some ordinary build noise here
-log line 81 with some ordinary build noise here
-log line 82 with some ordinary build noise here
-log line 83 with some ordinary build noise here
-log line 84 with some ordinary build noise here
-log line 85 with some ordinary build noise here
-log line 86 with some ordinary build noise here
-log line 87 with some ordinary build noise here
-log line 88 with some ordinary build noise here
-log line 89 with some ordinary build noise here
-log line 90 with some ordinary build noise here
-log line 91 with some ordinary build noise here
-log line 92 with some ordinary build noise here
-log line 93 with some ordinary build noise here
-log line 94 with some ordinary build noise here
-log line 95 with some ordinary build noise here
-log line 96 with some ordinary build noise here
-log line 97 with some ordinary build noise here
-log line 98 with some ordinary build noise here
-log line 99 with some ordinary build noise here
-log line 100 with some ordinary build noise here
-log line 101 with some ordinary build noise here
-log line 102 with some ordinary build noise here
-log line 103 with some ordinary build noise here
-log line 104 with some ordinary build noise here
-log line 105 with some ordinary build noise here
-log line 106 with some ordinary build noise here
-log line 107 with some ordinary build noise here
-log line 108 with some ordinary build noise here
-log line 109 with some ordinary build noise here
-log line 110 with some ordinary build noise here
-log line 111 with some ordinary build noise here
-log line 112 with some ordinary build noise here
-log line 113 with some ordinary build noise here
-log line 114 with some ordinary build noise here
-log line 115 with some ordinary build noise here
-log line 116 with some ordinary build noise here
-log line 117 with some ordinary build noise here
-log line 118 with some ordinary build noise here
-log line 119 with some ordinary build noise here
-log line 120 with some ordinary build noise here
-log line 121 with some ordinary build noise here
-log line 122 with some ordinary build noise here
-log line 123 with some ordinary build noise here
-log line 124 with some ordinary build noise here
-log line 125 with some ordinary build noise here
-log line 126 with some ordinary build noise here
-log line 127 with some ordinary build noise here
-log line 128 with some ordinary build noise here
-log line 129 with some ordinary build noise here
-log line 130 with some ordinary build noise here
-log line 131 with some ordinary build noise here
-log line 132 with some ordinary build noise here
-log line 133 with some ordinary build noise here
-log line 134 with some ordinary build noise here
-log line 135 with some ordinary build noise here
-log line 136 with some ordinary build noise here
-log line 137 with some ordinary build noise here
-log line 138 with some ordinary build noise here
-log line 139 with some ordinary build noise here
-log line 140 with some ordinary build noise here
-log line 141 with some ordinary build noise here
-log line 142 with some ordinary build noise here
-log line 143 with some ordinary build noise here
-log line 144 with some ordinary build noise here
-log line 145 with some ordinary build noise here
-log line 146 with some ordinary build noise here
-log line 147 with some ordinary build noise here
-log line 148 with some ordinary build noise here
-log line 149 with some ordinary build noise here
-[hookbrake: compacted 7,239 -> 3,980 chars (-45.0%) | retrieve full output: hookbrake retrieve hb-448a2e442fa6 | raw log: {ARTDIR}/448a2e442fa6.log]
+... [hookbrake omitted 3473 lines] ...
+note line 3326: nothing to report here
+note line 3327: nothing to report here
+note line 3328: nothing to report here
+note line 3329: nothing to report here
+note line 3330: nothing to report here
+note line 3331: nothing to report here
+note line 3332: nothing to report here
+note line 3333: nothing to report here
+note line 3334: nothing to report here
+note line 3335: nothing to report here
+note line 3336: nothing to report here
+note line 3337: nothing to report here
+note line 3338: nothing to report here
+note line 3339: nothing to report here
+note line 3340: nothing to report here
+note line 3341: nothing to report here
+note line 3342: nothing to report here
+note line 3343: nothing to report here
+note line 3344: nothing to report here
+note line 3345: nothing to report here
+note line 3346: nothing to report here
+note line 3347: nothing to report here
+note line 3348: nothing to report here
+note line 3349: nothing to report here
+note line 3350: nothing to report here
+note line 3351: nothing to report here
+note line 3352: nothing to report here
+note line 3353: nothing to report here
+note line 3354: nothing to report here
+note line 3355: nothing to report here
+note line 3356: nothing to report here
+note line 3357: nothing to report here
+note line 3358: nothing to report here
+note line 3359: nothing to report here
+note line 3360: nothing to report here
+note line 3361: nothing to report here
+note line 3362: nothing to report here
+note line 3363: nothing to report here
+note line 3364: nothing to report here
+note line 3365: nothing to report here
+note line 3366: nothing to report here
+note line 3367: nothing to report here
+note line 3368: nothing to report here
+note line 3369: nothing to report here
+note line 3370: nothing to report here
+note line 3371: nothing to report here
+note line 3372: nothing to report here
+note line 3373: nothing to report here
+note line 3374: nothing to report here
+note line 3375: nothing to report here
+note line 3376: nothing to report here
+note line 3377: nothing to report here
+note line 3378: nothing to report here
+note line 3379: nothing to report here
+note line 3380: nothing to report here
+note line 3381: nothing to report here
+note line 3382: nothing to report here
+note line 3383: nothing to report here
+note line 3384: nothing to report here
+note line 3385: nothing to report here
+note line 3386: nothing to report here
+note line 3387: nothing to report here
+note line 3388: nothing to report here
+note line 3389: nothing to report here
+note line 3390: nothing to report here
+note line 3391: nothing to report here
+note line 3392: nothing to report here
+note line 3393: nothing to report here
+note line 3394: nothing to report here
+note line 3395: nothing to report here
+note line 3396: nothing to report here
+note line 3397: nothing to report here
+note line 3398: nothing to report here
+note line 3399: nothing to report here
+note line 3400: nothing to report here
+note line 3401: nothing to report here
+note line 3402: nothing to report here
+note line 3403: nothing to report here
+note line 3404: nothing to report here
+note line 3405: nothing to report here
+note line 3406: nothing to report here
+note line 3407: nothing to report here
+note line 3408: nothing to report here
+note line 3409: nothing to report here
+note line 3410: nothing to report here
+note line 3411: nothing to report here
+note line 3412: nothing to report here
+note line 3413: nothing to report here
+note line 3414: nothing to report here
+note line 3415: nothing to report here
+note line 3416: nothing to report here
+note line 3417: nothing to report here
+[hookbrake: compacted 139,431 -> 3,970 chars (-97.2%) | retrieve full output: hookbrake retrieve hb-39c7c0fd93bc | raw log: {ARTDIR}/39c7c0fd93bc.log]

@@ -243,6 +243,46 @@ _DECISIVE_LINE = re.compile(
 
 # The decisive block rides outside the documented size bound, up to this share of the raw output. Past it the
 # digest is no longer saving enough to justify the extra lines, and the whole output passes through untouched.
+#: A digest has to be worth its place: at most this fraction of the file. Above it the file passes through whole, with
+#: no note and no artifact, because a note costs tokens and tells the model nothing it did not already have.
+#:
+#: One bound, measured against the only thing actually in front of us. The file is what the model receives if we do
+#: nothing, so the question is whether the digest is a real saving on it. There is deliberately no ratio against a grep
+#: of the same text: HookBrake sits at delivery, not where the agent decides what to run. The command has already run
+#: and the output already exists; passing through does not make the model spend what a grep would have cost, it makes it
+#: spend the whole output. And the case where the agent really would have grepped - redirecting to a file and grepping
+#: that - never reaches us, because there is no big output for us to see.
+#: Measured 2026-12-31 on real logs: a 153,740-char Codex verify.sh output digests to 3,562 chars (2.3% of the file) and
+#: compacts; a 30,750-char CI log digests to 2,334 (7.6%) and compacts; a 13,329-char pytest output digests to 2,578
+#: (19.3%) and compacts; a 12,600-char Go build digests to 2,398 (19.0%) and compacts. Each file's grep baseline is
+#: recorded in the measurement table as a reported number, never as a gate.
+_DIGEST_MAX_FRACTION = 0.25
+#: The strategies that are failure-preserving digests of a log. Shapes (JSON, tables, diffs) are not: their contract is
+#: structural and a fraction of the file says nothing about them.
+_DIGEST_STRATEGY_MARKERS = ("pytest_digest", "head_tail", "failure_detail", "log_dedup", "test_output")
+
+
+def _is_digest_strategy(strategy: str) -> bool:
+    return any(marker in strategy for marker in _DIGEST_STRATEGY_MARKERS)
+
+
+def grep_baseline_chars(text: str) -> int:
+    """The size, in characters, of `grep -E 'FAILED|Error|assert'` run on this text.
+
+    Reported, never a gate: it is what a grep of the same log would have returned, which is useful in a measurement
+    table and misleading as a rule (see _DIGEST_MAX_FRACTION).
+    """
+    return sum(len(line) + 1 for line in text.splitlines() if _DIGEST_BASELINE_RX.search(line))
+
+
+_DIGEST_BASELINE_RX = re.compile(r"FAILED|Error|assert")
+
+
+def digest_is_worth_it(digest_chars: int, file_chars: int) -> bool:
+    """Whether a digest of this size is a real saving on this file."""
+    return digest_chars <= _DIGEST_MAX_FRACTION * file_chars
+
+
 _DECISIVE_MAX_RATIO = 0.9
 _DECISIVE_HEAD = "... [hookbrake: decisive lines kept verbatim below"
 
@@ -1645,6 +1685,16 @@ def _compact_output_impl(
             original_chars=orig_len,
             final_chars=orig_len,
             strategy="passthrough",
+        )
+
+    # A digest must be worth its place: at most a quarter of the file, or the file goes over whole and nothing is said.
+    if _is_digest_strategy(strategy) and not digest_is_worth_it(len(candidate), orig_len):
+        return CompactionResult(
+            text=text,
+            was_compacted=False,
+            original_chars=orig_len,
+            final_chars=orig_len,
+            strategy="passthrough-digest-rule",
         )
 
     artifact_path: Optional[Path] = (
