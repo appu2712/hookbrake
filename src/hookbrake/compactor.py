@@ -243,20 +243,29 @@ _DECISIVE_LINE = re.compile(
 
 # The decisive block rides outside the documented size bound, up to this share of the raw output. Past it the
 # digest is no longer saving enough to justify the extra lines, and the whole output passes through untouched.
-#: A digest has to be worth its place: at most this fraction of the file. Above it the file passes through whole, with
-#: no note and no artifact, because a note costs tokens and tells the model nothing it did not already have.
+#: A digest has to be worth its place, on two conditions that always apply together:
 #:
-#: One bound, measured against the only thing actually in front of us. The file is what the model receives if we do
-#: nothing, so the question is whether the digest is a real saving on it. There is deliberately no ratio against a grep
-#: of the same text: HookBrake sits at delivery, not where the agent decides what to run. The command has already run
-#: and the output already exists; passing through does not make the model spend what a grep would have cost, it makes it
-#: spend the whole output. And the case where the agent really would have grepped - redirecting to a file and grepping
-#: that - never reaches us, because there is no big output for us to see.
-#: Measured 2026-12-31 on real logs: a 153,740-char Codex verify.sh output digests to 3,562 chars (2.3% of the file) and
-#: compacts; a 30,750-char CI log digests to 2,334 (7.6%) and compacts; a 13,329-char pytest output digests to 2,578
-#: (19.3%) and compacts; a 12,600-char Go build digests to 2,398 (19.0%) and compacts. Each file's grep baseline is
-#: recorded in the measurement table as a reported number, never as a gate.
-_DIGEST_MAX_FRACTION = 0.25
+#: 1. it saves at least _DIGEST_MIN_SAVED_CHARS characters on the file, and
+#: 2. it is at most _DIGEST_MAX_FRACTION of the file.
+#:
+#: Neither alone says what we mean. A fraction alone cannot govern a cost that is fixed: every digest carries about
+#: 820 characters before a single failure line (footer ~157, raw-log hint ~367, head/tail ~300), so on a 6,800-char log
+#: the digest is a third of the file while still saving 4,500 characters - a quarter bound would refuse that, and did,
+#: on 655 tests. An absolute saving alone would let a digest that is most of the file through on a small log. Together
+#: they say "a saving worth making" and "a summary that is genuinely shorter".
+#:
+#: Measured against the only thing actually in front of us: the file is what the model receives if we do nothing. There
+#: is deliberately no ratio against a grep of the same text - HookBrake sits at delivery, not where the agent decides
+#: what to run. The command has already run and the output already exists, so passing through does not make the model
+#: spend what a grep would have cost, it makes it spend the whole output. And the case where the agent really would
+#: have grepped - redirect to a file and grep the file - never reaches us, because there is no big output to see. Each
+#: file's grep baseline is recorded in the measurement table as a reported number, never as a gate.
+#:
+#: Measured 2026-12-31 on real logs: a 153,740-char Codex verify.sh output digests to 3,562 chars (2.3% of the file,
+#: 150,178 saved) and compacts; a 30,750-char CI log to 2,334 (7.6%, 28,416 saved) and compacts; a 13,329-char pytest
+#: output to 2,578 (19.3%, 10,751 saved) and compacts; a 12,600-char Go build to 2,398 (19.0%, 10,202 saved) and compacts.
+_DIGEST_MIN_SAVED_CHARS = 2000
+_DIGEST_MAX_FRACTION = 0.50
 #: The strategies that are failure-preserving digests of a log. Shapes (JSON, tables, diffs) are not: their contract is
 #: structural and a fraction of the file says nothing about them.
 _DIGEST_STRATEGY_MARKERS = ("pytest_digest", "head_tail", "failure_detail", "log_dedup", "test_output")
@@ -270,7 +279,7 @@ def grep_baseline_chars(text: str) -> int:
     """The size, in characters, of `grep -E 'FAILED|Error|assert'` run on this text.
 
     Reported, never a gate: it is what a grep of the same log would have returned, which is useful in a measurement
-    table and misleading as a rule (see _DIGEST_MAX_FRACTION).
+    table and misleading as a rule (see the note above _DIGEST_MIN_SAVED_CHARS).
     """
     return sum(len(line) + 1 for line in text.splitlines() if _DIGEST_BASELINE_RX.search(line))
 
@@ -279,7 +288,9 @@ _DIGEST_BASELINE_RX = re.compile(r"FAILED|Error|assert")
 
 
 def digest_is_worth_it(digest_chars: int, file_chars: int) -> bool:
-    """Whether a digest of this size is a real saving on this file."""
+    """Whether a digest of this size is a saving worth making on this file."""
+    if file_chars - digest_chars < _DIGEST_MIN_SAVED_CHARS:
+        return False
     return digest_chars <= _DIGEST_MAX_FRACTION * file_chars
 
 
