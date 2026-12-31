@@ -1905,8 +1905,8 @@ def _compact_output_impl(
         hseg = ""
         if handle is not None and artifact_path is not None:
             cand_hseg = f" | retrieve full output: hookbrake retrieve {handle}"
-            # Best effort under the documented bound (body + footer + hint <= min(raw, 2 x threshold)): an output
-            # already at its size cap keeps the plain pointer rather than break the contract for one extra segment.
+            # Best effort under the documented bound (body + footer + hint <= 40% of the raw log): an output already
+            # at its budget keeps the plain pointer rather than break the contract for one extra segment.
             if len(candidate) + len(head) + len(tail) + len(cand_hseg) + _hint_len <= _cap_total:
                 hseg = cand_hseg
         ptr = head + hseg + tail

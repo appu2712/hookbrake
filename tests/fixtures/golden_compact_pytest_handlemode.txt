@@ -82,13 +82,4 @@ tests/test_blueprints.py:260: Failed
 =========================== short test summary info ============================
 FAILED tests/test_blueprints.py::test_empty_name_not_allowed - Failed: DID NO...
 ========================= 1 failed, 59 passed in 0.36s =========================
-... [hookbrake: full detail of 1 of 1 failures, rarest symptom first picked, one per distinct first error line first, then different error blocks; not all failures are shown] ...
-[1x with this error block; first one shown]
-_________________________ test_empty_name_not_allowed __________________________
-... [hookbrake omitted 2 lines of source context or captured output] ...
->       with pytest.raises(ValueError):
-E       Failed: DID NOT RAISE <class 'ValueError'>
-tests/test_blueprints.py:260: Failed
-... [hookbrake: all 1 failed/errored tests, grouped by file; raw log only for source context] ...
-tests/test_blueprints.py: test_empty_name_not_allowed
-[hookbrake: compacted 139,660 -> 4,487 chars (-96.8%) | retrieve full output: hookbrake retrieve hb-5dc2b4805877 | recover: hookbrake artifact 5dc2b4805877]
+[hookbrake: compacted 139,660 -> 3,830 chars (-97.3%) | retrieve full output: hookbrake retrieve hb-5dc2b4805877 | recover: hookbrake artifact 5dc2b4805877]
