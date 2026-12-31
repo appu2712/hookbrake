@@ -438,9 +438,12 @@ def _decisive_plan(candidate: str, text: str, room: "Optional[int]" = None,
     # because a note that promises a pointer when nothing was saved is the same false claim in a smaller place.
     note = (f"... [hookbrake: {dropped_lines} more decisive lines in {dropped_groups} groups did not fit this digest; "
             f"{where}] ...")
+    if not dropped_lines:
+        # Nothing was cut, so there is no count to report: the block is complete and says so in the usual words.
+        return "\n".join([head] + chosen)
     head = (f"... [hookbrake: decisive lines kept verbatim below (test id, assertion, expected vs actual); "
             f"{len(chosen)} of {len(chosen) + dropped_lines} kept within the digest budget] ...")
-    return "\n".join([head] + chosen + ([note] if dropped_lines else []))
+    return "\n".join([head] + chosen + [note])
 
 
 def _clip_line(line: str) -> str:
