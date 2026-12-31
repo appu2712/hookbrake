@@ -56,6 +56,39 @@ executes instead of returning exit 2, and none of the eight guarded runs contain
 1.854 to **1.003** (range 0.985-1.260), and F2 from 0.959 to **0.956**. The loss became a wash, which is what the fix
 promised and all it promised.
 
+## The cost-pressure instruction (31 December 2026)
+
+A different lever from everything above, and measured on its own. One instruction is added to the model's context, once
+per session: spend fewer tool calls, do not re-read a file or command output you already have, do not re-run a command
+whose result you already hold. Codex 0.180.0, 40 runs across five task families, four pairs in each, every pair
+correctness-equal and no protected file touched.
+
+| family | median token ratio | reading |
+| :--- | ---: | :--- |
+| long build failure | 0.768 | win |
+| small output | 0.838 | win |
+| multi-file feature | 0.906 | wash |
+| big failing log | 0.954 | wash |
+| CI-log diagnosis | 0.976 | wash |
+
+**Median across families 0.906.** Two wins, three washes, no loss, and no correctness loss in any pair.
+
+**Why it is not a general saving, and why that is the useful part.** The instruction acts on the number of tool calls.
+It saves where the plain agent spends a call looking around it did not need, and does nothing where the task already
+fixes how many calls are needed. That is what separates the two wins from the three washes here, and it predicts where
+it will not help: a task whose call count is set by the work itself.
+
+**What this does not establish.** Codex only; it was not run on another host. Five families with four pairs each is one
+window per family, so each number is one estimate rather than a distribution, and the two wins are two estimates. Equal
+correctness in these pairs is evidence about these tasks, not a guarantee on others. The instruction is off by default
+(`hookbrake features enable cost_pressure`), and it changes what the model is told: a user who wants the plain
+behaviour should leave it off. It reaches the model only on Codex and Claude Code, the two hosts whose allow path
+carries extra context; on a machine whose installed hosts cannot carry it, `features list` marks it unavailable and
+`features enable` refuses instead of accepting a switch that would do nothing.
+
+This is a separate feature from compaction. The figures in "What is claimed" above are the compactor's, and nothing in
+this section changes them.
+
 ## The December digest builds (6-8 December 2026): 13% on five large-output tasks
 
 **Not the current claim.** These runs came from development digest builds of 6-8 December 2026, before the size

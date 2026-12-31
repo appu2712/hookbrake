@@ -541,6 +541,9 @@ class HookBrakeConfig:
     package_check_block: bool = False
     # Ask the model once per session to keep replies short. Off by default, unproven. See stylenote.py.
     concise_output_note: bool = False
+    # Add one cost-pressure instruction to the model's context, once per session. Off by default. Measured on Codex
+    # (median 0.906 across five families, 40 pairs); see costpressure.py and docs/measured-results.md.
+    cost_pressure_note: bool = False
     # Tell the model, once per session, that `hookbrake ask` answers repository questions in one call. Off by default:
     # it adds a line to a tool output, which is a fidelity change the user should choose.
     agent_tools_hint: bool = False
@@ -603,6 +606,7 @@ _BOOL_FIELDS = (
     "package_check",
     "package_check_block",
     "concise_output_note",
+    "cost_pressure_note",
     "agent_tools_hint",
     "injection_scan",
     "secret_scan",

@@ -31,7 +31,9 @@ class DefaultStateTests(unittest.TestCase):
                          "the set of features that default to on changed: " + ", ".join(sorted(on)))
 
     def test_features_table_shows_each_switch_as_it_defaults(self):
-        table = features_table(HookBrakeConfig())
+        # A host is pinned so this test is about defaults, not about what happens to be installed on the machine
+        # running it: a host-limited feature reports `n/a` when no installed host can carry it.
+        table = features_table(HookBrakeConfig(), hosts=["claude"])
         for name, _summary, switch in FEATURE_INFO:
             if switch is None:
                 continue

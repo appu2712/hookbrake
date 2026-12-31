@@ -1117,6 +1117,12 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
 
         style = run_feature("style", lambda: style_note_for(event, store, config), "", store, event.session_id)
 
+        from .costpressure import note_for as _cost_pressure_note
+
+        # One instruction, once per session, on the hosts whose pre-tool contract carries text to the model. It is
+        # appended to the same context field the other notes use, and it never changes the decision.
+        cost = run_feature("cost_pressure", lambda: _cost_pressure_note(event, store, config), "", store, event.session_id)
+
         if event.harness == HarnessType.ANTIGRAVITY:
             # No argument rewriting on this host. Autowrap substituted every run_command with a wrapper invocation, and
             # the host announces a hook's answer to the model on every call: "A pre-tool hook changed the arguments of
@@ -1169,7 +1175,7 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                         if code != 0 and reason:
                             sys.stderr.write(reason + "\n")
                         return code
-            warn = "\n".join(p for p in (fw.reason if fw.action == "warn" else "", staged_warn, cap_warning, budget_warning, style, rl, note) if p)
+            warn = "\n".join(p for p in (fw.reason if fw.action == "warn" else "", staged_warn, cap_warning, budget_warning, style, cost, rl, note) if p)
             if not warn and silent_on_clean():
                 # Nothing to say, so say nothing: the host banners any answer, and that banner reads as a change to the
                 # model's own command. Off by default; see silent_on_clean().
@@ -1218,13 +1224,13 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                                                 event_type="rewrite_issued", reason="codex")
                         except Exception:  # noqa: BLE001 - accounting must never change the decision
                             pass
-            warn = "\n".join(p for p in (fw.reason if fw.action == "warn" else "", staged_warn, cap_warning, budget_warning, style, rl) if p)
+            warn = "\n".join(p for p in (fw.reason if fw.action == "warn" else "", staged_warn, cap_warning, budget_warning, style, cost, rl) if p)
             code, out = format_hook_decision(event, "allow", warning=warn, rewritten_args=rewritten)
             if out:
                 print(out)
             return code
 
-        warning = "\n".join(p for p in (fw.reason if fw.action == "warn" else "", staged_warn, cap_warning, budget_warning, style, rl) if p)
+        warning = "\n".join(p for p in (fw.reason if fw.action == "warn" else "", staged_warn, cap_warning, budget_warning, style, cost, rl) if p)
         if warning:
             _LAST_PHASE.update(decision="warn", rule=fw.rule_id if fw.action == "warn" else "")
             code, out = format_hook_decision(event, "allow", warning=warning)
