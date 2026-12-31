@@ -1,6 +1,7 @@
 """Read-only setup report. It never changes files and never claims containment it cannot verify."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Dict, List
 
@@ -56,6 +57,26 @@ def run_doctor(home: Path, config: HookBrakeConfig) -> List[Dict[str, str]]:
                 status, note = "unknown", "unreadable: not valid UTF-8"
         rows.append({"check": f"{name} hook", "status": status, "detail": f"{path}: {note}"})
     rows.append(_shim_row(state_home, config))
+    # Where the guard's state actually is, and whether it could be written. A run that could not be guarded by state
+    # says so in the moment; this row is how a user finds out afterwards.
+    try:
+        from .config import workspace_state_dir
+
+        ws_state = workspace_state_dir(Path.cwd(), create=False)
+        db_parent = config.db_path.parent
+        db_ok = os.access(db_parent if db_parent.exists() else db_parent.parent, os.W_OK)
+        degraded = ws_state / "degraded.jsonl" if ws_state else None
+        runs = 0
+        if degraded and degraded.is_file():
+            runs = sum(1 for line in degraded.read_text(encoding="utf-8", errors="replace").splitlines() if line.strip())
+        detail = (f"decisions in {config.db_path} ({'writable' if db_ok else 'NOT writable'}); "
+                  f"session files in {ws_state or 'the global home (workspace not writable)'}")
+        if runs:
+            detail += f"; {runs} run(s) could not be guarded by state, see {degraded}"
+        rows.append({"check": "state store", "status": "degraded" if runs else "ok", "detail": detail})
+    except Exception as exc:  # noqa: BLE001 - doctor reports, it never fails
+        rows.append({"check": "state store", "status": "unknown",
+                     "detail": f"could not resolve the state locations: {exc.__class__.__name__}"})
     rows.append({"check": "codex cli hook", "status": "project-level", "detail": "written per project by `hookbrake install --codex` (.codex/hooks.json); run it in the project you want guarded"})
     rows.append({"check": "antigravity hook", "status": "project-level", "detail": "written per project by `hookbrake install --antigravity` (.agents/hooks.json); run it in the project you want guarded"})
     # The guard proof. A settings file that mentions hookbrake says nothing about whether the hook runs or whether the

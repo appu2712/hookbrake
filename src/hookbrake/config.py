@@ -341,6 +341,65 @@ def strict_redaction_enabled(cfg) -> bool:
     return bool(getattr(cfg, "strict_redaction", True) or getattr(cfg, "strict_policy", False))
 
 
+def workspace_root(start: "str | os.PathLike[str] | None" = None) -> Path:
+    """The repository root for `start` (the nearest parent holding .git), else `start` itself."""
+    base = Path(start if start is not None else os.getcwd())
+    try:
+        base = base.resolve()
+    except OSError:
+        pass
+    for candidate in (base, *base.parents):
+        if (candidate / ".git").exists():
+            return candidate
+    return base
+
+
+def workspace_state_dir(cwd: "str | os.PathLike[str] | None" = None, create: bool = False) -> "Path | None":
+    """The in-workspace state directory: `<repo>/.hookbrake`, the one place a sandboxed process can write.
+
+    A host sandbox commonly makes everything outside the working tree read-only, so the token file a rewritten command
+    has to read, and the record the wrapper has to append, can only live here. It is NOT where decisions live: a guard
+    whose loop-breaker counters or budget records the guarded process could edit is not a guard, so the decision store
+    stays in the global home, out of the model's reach.
+
+    Git is kept out of it without touching the user's `.gitignore`: the directory carries its own `.gitignore` holding
+    `*`, so `git status` stays clean and `git add -A` cannot stage it. The directory is 0700.
+    """
+    root = workspace_root(cwd)
+    target = root / ".hookbrake"
+    if not create:
+        # A reader only needs the path. Creating it here would put a `.hookbrake` directory in every checkout anyone
+        # merely runs a read-only command in, which is exactly the repo noise this design is trying to bound.
+        return target if os.access(root, os.W_OK) else None
+    try:
+        target.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if os.name == "posix":
+            os.chmod(target, 0o700)
+        ignore = target / ".gitignore"
+        if not ignore.exists():
+            ignore.write_text("*\n", encoding="utf-8")
+        return target if os.access(target, os.W_OK) else None
+    except OSError:
+        return None
+
+
+def prune_workspace_tokens(directory: "Path | None", keep: int = 200) -> None:
+    """Drop all but the newest `keep` token files, so another session's commands do not accumulate in the tree."""
+    if directory is None:
+        return
+    cmds = Path(directory) / "cmds"
+    try:
+        files = sorted(cmds.glob("*.cmd"), key=lambda p: p.stat().st_mtime, reverse=True)
+    except OSError:
+        return
+    for stale in files[keep:]:
+        try:
+            stale.unlink()
+            stale.with_suffix(".session").unlink()
+        except OSError:
+            pass
+
+
 def fallback_state_dir(cwd: "str | os.PathLike[str] | None" = None) -> "Path | None":
     """A writable per-workspace state directory that is never inside the tracked working tree.
 

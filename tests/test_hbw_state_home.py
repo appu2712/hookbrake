@@ -23,6 +23,8 @@ from hookbrake.config import load_config  # noqa: E402
 
 def _homes(tmp_path, monkeypatch):
     """A resolved HookBrake home and a different user home, which is the field situation."""
+    (tmp_path / "ws" / ".git").mkdir(parents=True, exist_ok=True)
+    monkeypatch.chdir(tmp_path / "ws")
     state = tmp_path / "state"
     home = tmp_path / "home"
     home.mkdir(parents=True, exist_ok=True)
@@ -31,7 +33,6 @@ def _homes(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
-    monkeypatch.chdir(tmp_path)
     return state, home
 
 
@@ -47,7 +48,11 @@ def _save_command(directory: Path, text: str) -> str:
 def test_the_writer_and_the_reader_use_the_same_directory(tmp_path, monkeypatch):
     _homes(tmp_path, monkeypatch)
     cfg = load_config()
-    assert autowrap.cmds_dir_for(cfg) == cfg.artifacts_dir.parent / "cmds"
+    from hookbrake.config import workspace_state_dir
+
+    # Primary is the workspace, where a sandboxed reader can see it; the global home is the fallback.
+    assert autowrap.cmds_dir_for(cfg) == workspace_state_dir(tmp_path / "ws") / "cmds"
+    assert cfg.artifacts_dir.parent / "cmds" in autowrap.candidate_cmds_dirs(cfg)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the wrapped command is run through bash")
@@ -62,7 +67,8 @@ def test_a_token_in_another_home_runs_the_command_and_says_so(tmp_path, monkeypa
     assert code == 0, err
     assert marker.read_text(encoding="utf-8").strip() == "ran"
     assert "not in the state home resolved here" in err, err
-    assert str(home / ".hookbrake" / "cmds") in err and str(state / "cmds") in err
+    assert str(home / ".hookbrake" / "cmds") in err
+    assert str(tmp_path / "ws" / ".hookbrake" / "cmds") in err      # the primary location, named in the note
 
 
 def test_a_token_found_nowhere_says_where_it_looked(tmp_path, monkeypatch, capsys):
@@ -71,7 +77,7 @@ def test_a_token_found_nowhere_says_where_it_looked(tmp_path, monkeypatch, capsy
     err = capsys.readouterr().err
     assert code == 2
     assert "no saved command" in err
-    assert f"state home resolved here: {state / 'cmds'}" in err, err
+    assert "state home resolved here:" in err and str(tmp_path / "ws" / ".hookbrake" / "cmds") in err, err
     assert "searched:" in err and str(home / ".hookbrake" / "cmds") in err, err
 
 
@@ -79,6 +85,7 @@ def test_the_search_covers_every_home_the_hook_could_have_used(tmp_path, monkeyp
     state, home = _homes(tmp_path, monkeypatch)
     cfg = load_config()
     dirs = [str(d) for d in autowrap.candidate_cmds_dirs(cfg)]
-    assert dirs[0] == str(state / "cmds")                       # the configured home comes first
+    assert dirs[0] == str(tmp_path / "ws" / ".hookbrake" / "cmds")   # the workspace comes first
+    assert str(state / "cmds") in dirs                               # the global home is still searched
     assert str(home / ".hookbrake" / "cmds") in dirs
     assert str(home / ".local" / "state" / "hookbrake" / "cmds") in dirs
