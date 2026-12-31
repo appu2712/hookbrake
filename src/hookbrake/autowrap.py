@@ -12,7 +12,7 @@ import os
 import shutil
 import sys
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 LAUNCH_CODE = "import sys;sys.path[:]=[p for p in sys.path if p];from hookbrake.cli import main;sys.exit(main())"
 _DISABLE_ENV = "HOOKBRAKE_NO_AUTOWRAP"
@@ -45,6 +45,70 @@ def shim_on_path() -> Optional[str]:
     if os.environ.get("HOOKBRAKE_NO_SHIM"):
         return None
     return shutil.which("hbw")
+
+
+def cmds_dir_for(config) -> Path:
+    """Where a rewrite's command file lives: one place, computed once, used by the writer and the reader."""
+    return Path(config.artifacts_dir).parent / "cmds"
+
+
+def candidate_cmds_dirs(config) -> List[Path]:
+    """Every directory a token could plausibly be in, the configured one first.
+
+    A token is a hash of the command text, so any directory holding `<token>.cmd` is authoritative: there is nothing
+    to verify against and nothing to choose between. The list exists because the hook and the shim can resolve
+    different state homes when the host runs one of them inside a sandbox with its own HOME - the hook writes under
+    one home, and the shim that runs the command looks under another. The token files themselves are the proof of
+    which home is the right one, so a miss in the configured home is not a failure, it is the next place to look.
+    """
+    import os
+    from pathlib import Path as _Path
+
+    dirs: List[Path] = [cmds_dir_for(config)]
+    for name in ("HOOKBRAKE_HOME",):
+        value = os.environ.get(name)
+        if value:
+            dirs.append(_Path(value) / "cmds")
+    home = _Path(os.path.expanduser("~"))
+    dirs.append(home / ".hookbrake" / "cmds")
+    xdg = os.environ.get("XDG_STATE_HOME")
+    if xdg:
+        dirs.append(_Path(xdg) / "hookbrake" / "cmds")
+    dirs.append(home / ".local" / "state" / "hookbrake" / "cmds")
+    # One state directory per home directory under /var/tmp, so a sandbox with a different HOME writes under a
+    # different tag. Any tag this user owns is a place the hook could have written, so every one is a candidate.
+    getuid = getattr(os, "getuid", None)
+    uid = getuid() if getuid is not None else None
+    if uid is not None:
+        root = _Path("/var/tmp") / f"hookbrake-{uid}"
+        try:
+            for child in sorted(root.iterdir()):
+                dirs.append(child / "cmds")
+        except OSError:
+            pass
+    seen, out = set(), []
+    for d in dirs:
+        try:
+            key = str(d.resolve())
+        except OSError:
+            key = str(d)
+        if key not in seen:
+            seen.add(key)
+            out.append(d)
+    return out
+
+
+def find_token_file(token: str, config) -> Tuple[Optional[Path], List[Path]]:
+    """The token's command file and the directories that were searched, in order."""
+    searched = candidate_cmds_dirs(config)
+    for directory in searched:
+        candidate = directory / f"{token}.cmd"
+        try:
+            if candidate.is_file():
+                return candidate, searched
+        except OSError:
+            continue
+    return None, searched
 
 
 def rewrite_run_command(
