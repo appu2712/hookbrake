@@ -1068,10 +1068,10 @@ def _failure_preserving_trim(text: str, budget_chars: int, inventory: bool = Tru
 #: form and not the second. It used to match "the rest are only in the raw log", which was false whenever the
 #: decisive-lines block put those lines back a few lines later.
 #:
-#: Open finding (2026-12-31): the hint still fires when the decisive block later restores every one of those lines, so
-#: its opening words "some failures are not shown here" can be false even though the count is true. Answering it needs
-#: the hint to be decided after the decisive block is appended, which changes three existing tests; it is a separate
-#: change, recorded rather than half-done here.
+#: Answered (2026-12-31) by comparing the assembled digest against the raw log, never the block's count: the hint fires
+#: only when a line the digest really left out looks like a failure. Section banners (`=== FAILURES ===`) are excluded,
+#: because the digest drops them by design and counting one made the hint say "some failures are not shown here" over a
+#: digest that showed all 300 of them.
 #: A pytest section banner: `=== FAILURES ===`, `=== short test summary info ===`. Structure, not a failure. The
 #: digest drops these by design, so counting one as an omitted failure made the raw-log hint say "some failures are not
 #: shown here" over a digest that showed all 300 of them - measured on run(300): every FAILED line present (in the id
