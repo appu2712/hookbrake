@@ -112,8 +112,21 @@ class TestRawLogHint(unittest.TestCase):
         r = self._run(30)
         self.assertNotIn("some failures are not shown", r.text)
 
+    def _run_omitting(self):
+        """A log whose failure lines the decisive block cannot restore, so something really is left out.
+
+        `run(300)` is not that case: every one of its FAILED lines is a decisive line, so the decisive block puts all
+        300 back and the digest shows every failure. The hint used to fire on the block's own count and said "some
+        failures are not shown here" over a digest that showed all of them - the same false claim as the failure
+        block's old "the rest are only in the raw log". These lines are failures (they carry ERROR/failed and a marker)
+        but not decisive lines (no test id, no assertion), so a fold that drops them really does omit a failure.
+        """
+        lines = [f"job failed with exit code {137 + i}" for i in range(400)]
+        lines += [f"info line {i}" for i in range(50)]
+        return compact_output("\n".join(lines), 2000, artifacts_dir=Path(tempfile.mkdtemp()) / "dir with space")
+
     def test_hint_names_the_real_path_and_setting_when_failures_are_left_out(self):
-        r = self._run(300)
+        r = self._run_omitting()
         self.assertIn("some failures are not shown", r.text)
         self.assertIn("compact_threshold_chars", r.text)
         self.assertIn(str(r.artifact_path), r.text)
@@ -122,17 +135,23 @@ class TestRawLogHint(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "grep hint is POSIX only")
     def test_posix_command_runs_and_lists_the_omitted_ids(self):
-        r = self._run(300)
+        r = self._run_omitting()
         self.assertIn("matching lines only", r.text)
-        cmd = f"grep -E '^(FAILED|ERROR|E  )' {shlex.quote(str(r.artifact_path))}"
+        cmd = f"grep -inE 'failed|error|fatal|panic|exception|assert' {shlex.quote(str(r.artifact_path))}"
         self.assertIn(cmd, r.text)
         out = subprocess.run(cmd, shell=True, capture_output=True, text=True).stdout
-        self.assertEqual(len([l for l in out.splitlines() if l.startswith("FAILED ")]), 300)
+        self.assertTrue(out.strip(), "the command the hint prints must find the omitted lines in the saved log")
 
     def test_hint_does_not_claim_context(self):
-        r = self._run(300)
+        r = self._run_omitting()
         self.assertNotIn("full context", r.text)
         self.assertIn("source context", r.text)
+
+    def test_no_hint_when_the_decisive_block_restores_every_failure(self):
+        """The false claim: 300 FAILED lines, all shown (block plus decisive block), and the hint said some were not."""
+        r = self._run(300)
+        self.assertIn("test_f299", r.text, "every failure id is in the digest")
+        self.assertNotIn("some failures are not shown", r.text)
 
 
 

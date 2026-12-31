@@ -896,11 +896,18 @@ def _failure_list_trim(lines: List[str], clipped: List[str], fail_idx: List[int]
     # The inventory is charged to the output bound, not to the id/group budget: it must not push out ids or groups.
     if not (files_line and sum(1 for k in keep if k in id_set) < len(ids)):
         files_line = None
-    listed_all = len(keep) == len(cand)
-    shown = len(keep) + sum(1 for i in fail_idx if i in fixed)
+    # Say how many of the failure lines this block prints, and nothing about where the others went. The block used to
+    # say "the rest are only in the raw log", which was false whenever the decisive-lines block (added by the caller,
+    # after this runs) put them back: measured on a real 153,740-char Codex log, 29 were listed here and the other 11
+    # appeared verbatim a few lines below, under a note saying they were only in the raw log. A count is true whatever
+    # the caller does next, and a reader who wants the rest has the raw-log pointer in the footer.
+    failures = set(fail_idx)
+    emitted = {i for i in keep if i in failures} | {i for i in fixed if i in failures}
+    shown = len(emitted)
+    total = len(fail_idx)
     out = [clipped[i] for i in head]
-    out.append(f"... [hookbrake: {len(fail_idx)} lines that look like failures; listing {shown}"
-               f"{'' if listed_all else ', the rest are only in the raw log'}"
+    out.append(f"... [hookbrake: {total} lines that look like failures; "
+               f"{f'this block prints {shown} of {total}' if shown < total else f'all {total} are printed below'}"
                f"{'; test ids shortened' if short else ''}] ...")
     if files_line:
         out.append(files_line)
@@ -1001,7 +1008,33 @@ def _failure_preserving_trim(text: str, budget_chars: int, inventory: bool = Tru
     return "\n".join(out)
 
 
-_OMITTED_FAILURES_NOTE = re.compile(r"\[hookbrake: [^\]]*the rest are (?:only )?in the raw log")
+#: The failure block says either "this block prints 29 of 40" or "all 40 are printed below". Only the first form means
+#: something is missing from the digest, and the raw-log hint is emitted for exactly that case, so the pattern matches
+#: the first form and not the second. It used to match the words "the rest are only in the raw log", which was false
+#: whenever the decisive-lines block put those lines back a few lines later.
+#: The failure block says either "this block prints 29 of 40" or "all 40 are printed below". Only the first form means
+#: the block printed a selection, and the raw-log hint is emitted for exactly that case, so the pattern matches the first
+#: form and not the second. It used to match "the rest are only in the raw log", which was false whenever the
+#: decisive-lines block put those lines back a few lines later.
+#:
+#: Open finding (2026-12-31): the hint still fires when the decisive block later restores every one of those lines, so
+#: its opening words "some failures are not shown here" can be false even though the count is true. Answering it needs
+#: the hint to be decided after the decisive block is appended, which changes three existing tests; it is a separate
+#: change, recorded rather than half-done here.
+def failures_omitted(text: str, candidate: str) -> bool:
+    """Whether the digest leaves out a failure line the original carried.
+
+    Answered by comparing the two texts, never by reading a note an earlier stage printed: the decisive-lines block is
+    appended after the failure block writes its count, and it puts back lines the block called omitted. On the real
+    153,740-char Codex log that meant the raw-log hint said "some failures are not shown here" over a digest that
+    showed all 40 - 29 in the failure block and the other 11 verbatim in the decisive block below it. So this is asked
+    of the assembled digest, which is the only text the reader sees.
+    """
+    present = {ln.strip() for ln in candidate.splitlines()}
+    for line in text.splitlines():
+        if _line_is_failure(line) and line.strip() not in present:
+            return True
+    return False
 
 _ID_BLOCK_START = "\n... [hookbrake: "
 _ID_LIST_BUDGET = 8000
@@ -1044,12 +1077,19 @@ def _pointer_display(artifact_path: Path, pointer_mode: str) -> str:
     return f"raw log: {artifact_path}"
 
 
+#: What the raw-log hint tells the reader to search for. It used to be `^(FAILED|ERROR|E  )`, which finds only the
+#: failure lines that happen to start with one of those words: a log whose failures read "job failed with exit code 137"
+#: was told to grep a pattern that returns nothing. This matches the words the digest itself treats as a failure, so the
+#: command it prints finds the lines it is offered for.
+_FAILURE_GREP = "failed|error|fatal|panic|exception|assert"
+
+
 def _raw_log_hint_handle(artifact_id: str) -> str:
     """Handle-mode equivalent of _raw_log_hint: same guidance, no local path."""
     tail = ("Check the failures shown above first: this log is only needed for failures not shown or for "
             "source context. The size limit is the compact_threshold_chars setting.")
-    how = ("to list the FAILED, ERROR and E lines: "
-           f"hookbrake artifact {artifact_id} --full | grep -E '^(FAILED|ERROR|E  )' "
+    how = ("to list the lines that mention a failure: "
+           f"hookbrake artifact {artifact_id} --full | grep -inE '{_FAILURE_GREP}' "
            "(matching lines only, no surrounding context)")
     return f"[hookbrake: some failures are not shown here. {how}. {tail}]"
 
@@ -1059,7 +1099,7 @@ def _raw_log_hint(path: Path) -> str:
     tail = ("Check the failures shown above first: this log is only needed for failures not shown or for "
             "source context. The size limit is the compact_threshold_chars setting.")
     if os.name == "posix":
-        how = (f"to list the FAILED, ERROR and E lines: grep -E '^(FAILED|ERROR|E  )' {shlex.quote(str(path))} "
+        how = (f"to list the lines that mention a failure: grep -inE '{_FAILURE_GREP}' {shlex.quote(str(path))} "
                "(matching lines only, no surrounding context)")
     else:
         how = f"the full log is at {path} (search it for lines starting with FAILED, ERROR or E)"
@@ -1629,7 +1669,7 @@ def _compact_output_impl(
     # The documented total bound: body + footer + hint <= min(raw size, 2 x threshold).
     _cap_total = min(orig_len, 2 * threshold_chars)
     _hint_len = 0
-    if artifact_path is not None and _OMITTED_FAILURES_NOTE.search(candidate):
+    if artifact_path is not None and failures_omitted(text, candidate):
         _hint_len = 1 + len(_raw_log_hint(artifact_path) if pointer_mode == "path"
                             else _raw_log_hint_handle(artifact_path.stem))
 
@@ -1652,9 +1692,9 @@ def _compact_output_impl(
             if len(candidate) + len(head) + len(tail) + len(cand_hseg) + _hint_len <= _cap_total:
                 hseg = cand_hseg
         ptr = head + hseg + tail
-        if artifact_path is None and _OMITTED_FAILURES_NOTE.search(candidate):
+        if artifact_path is None and failures_omitted(text, candidate):
             ptr += "\n[hookbrake: no raw log saved; failures not shown cannot be recovered here, rerun to see them]"
-        if artifact_path is not None and _OMITTED_FAILURES_NOTE.search(candidate):
+        if artifact_path is not None and failures_omitted(text, candidate):
             ptr += "\n" + (_raw_log_hint(artifact_path) if pointer_mode == "path"
                           else _raw_log_hint_handle(artifact_path.stem))
         return ptr
