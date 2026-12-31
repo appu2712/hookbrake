@@ -341,6 +341,48 @@ def strict_redaction_enabled(cfg) -> bool:
     return bool(getattr(cfg, "strict_redaction", True) or getattr(cfg, "strict_policy", False))
 
 
+def artifact_fallback_candidates() -> "list[Path]":
+    """Per-user places a full output may be saved, in order, without creating anything."""
+    import tempfile
+
+    # A per-user root, not a bare name in a shared directory: the artifact index is stored beside the artifacts
+    # directory (artifacts.index_path), so the parent has to be the user's too, or two users on one host share an
+    # index and the second one's reads resolve against the first one's rows.
+    uid = os.getuid() if hasattr(os, "getuid") else 0
+    roots: list[Path] = []
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if runtime:
+        roots.append(Path(runtime) / f"hookbrake-{uid}")
+    roots.append(Path(tempfile.gettempdir()) / f"hookbrake-{uid}")
+    return [root / "artifacts" for root in roots]
+
+
+def artifact_fallback_dir() -> "Path | None":
+    """A per-user place to save a full output when the configured artifact directory cannot be written.
+
+    The rule it serves: the artifact must be openable by the user afterwards and must NOT be readable by the sandboxed
+    process that produced it, or the model could read output it never saw. So the candidates are per-user locations
+    outside any working tree, and the caller still has to be able to write them. On a host whose sandbox allows writes
+    only inside the working tree, every candidate fails the write test, and the caller reports the honest failure
+    instead: the full output could not be saved, with the command and the directory named.
+
+    Returns the first candidate this process can write, or None.
+    """
+    for candidate in artifact_fallback_candidates():
+        try:
+            candidate.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if os.name == "posix":
+                os.chmod(candidate.parent, 0o700)
+                os.chmod(candidate, 0o700)
+            probe = candidate / ".w"
+            probe.write_text("", encoding="utf-8")
+            probe.unlink()
+            return candidate
+        except OSError:
+            continue
+    return None
+
+
 def workspace_root(start: "str | os.PathLike[str] | None" = None) -> Path:
     """The repository root for `start` (the nearest parent holding .git), else `start` itself."""
     base = Path(start if start is not None else os.getcwd())

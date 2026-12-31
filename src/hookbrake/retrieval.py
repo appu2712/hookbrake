@@ -186,4 +186,14 @@ def search_dirs(artifacts_dir: Path) -> List[Path]:
             dirs.append(alt)
     except Exception:  # noqa: BLE001 - retrieval must not fail because a fallback could not be resolved
         pass
+    # Then the per-user fallback the writer uses when the configured directory cannot be written at all
+    # (compactor._write_artifact_with_fallback). Same rule: a handle that was printed has to open.
+    try:
+        from .config import artifact_fallback_candidates
+
+        for candidate in artifact_fallback_candidates():
+            if candidate.is_dir() and candidate not in dirs:
+                dirs.append(candidate)
+    except Exception:  # noqa: BLE001
+        pass
     return dirs

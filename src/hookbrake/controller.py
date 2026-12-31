@@ -40,7 +40,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from . import diagnostics, invariants
 from . import artifacts
-from .compactor import _write_artifact, compact_output
+from .compactor import _write_artifact_with_fallback, compact_output
 from .retrieval import read as read_handle, search_dirs
 
 MODES = ("shadow", "off")
@@ -203,7 +203,7 @@ def _build(name: str, text: str, artifacts_dir: Optional[Path], threshold_chars:
             return None, None, ""
         if not payload:
             return None, None, ""
-        path = _write_artifact(text, artifacts_dir)
+        path = _write_artifact_with_fallback(text, artifacts_dir)
         if path is None:
             return None, None, ""
         handle = path.stem
@@ -214,11 +214,11 @@ def _build(name: str, text: str, artifacts_dir: Optional[Path], threshold_chars:
         # measured as a net loss on every file where the detail was needed.
         try:
             parsed = diagnostics.parse(text) or []
-            artifacts.index_artifact(artifacts_dir, handle, path, text, events=parsed)
+            artifacts.index_artifact(path.parent, handle, path, text, events=parsed)
         except Exception:  # noqa: BLE001 - an artifact that cannot be indexed has no bounded route; _verify refuses it
             pass
         count = re.search(r"index of (\d+) events?", payload)
-        first = _first_event_identity(artifacts_dir, handle)
+        first = _first_event_identity(path.parent, handle)
         if first:
             route = "hookbrake retrieve %s --event %s" % (handle, first)
         else:
