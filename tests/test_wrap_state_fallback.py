@@ -48,14 +48,15 @@ def test_the_command_runs_when_the_home_directory_is_unwritable(tmp_path):
     assert out.returncode == 0
 
 
-def test_it_falls_back_to_a_state_directory_outside_the_working_tree(tmp_path):
-    """The fallback must be writable and must not sit in the working tree: `<cwd>/.hookbrake` is stageable by git."""
-    _wrap(tmp_path, _env(_unwritable(tmp_path), tmp_path), PY_EXE, "-c", "print('x')")
-    assert not (tmp_path / ".hookbrake").exists()
-    from hookbrake.config import fallback_state_dir
+def test_it_falls_back_to_the_workspace_store(tmp_path):
+    """A read-only home falls back to the workspace store, which is where a sandboxed process can write.
 
-    alt = fallback_state_dir(tmp_path)
-    assert (alt / "state.db").exists(), "the fallback store should be created where it belongs"
+    It is session state only - the store is gitignored and self-ignoring - and it is not where decisions live: those
+    stay in the global store the hook opens.
+    """
+    _wrap(tmp_path, _env(_unwritable(tmp_path), tmp_path), PY_EXE, "-c", "print('x')")
+    assert (tmp_path / ".hookbrake" / "state.db").exists(), "the workspace store should be created"
+    assert (tmp_path / ".hookbrake" / ".gitignore").read_text(encoding="utf-8").strip() == "*"
 
 
 def test_the_commands_own_exit_code_is_preserved(tmp_path):
@@ -76,6 +77,8 @@ def test_when_no_store_can_be_opened_at_all_it_runs_unwrapped_and_says_so(tmp_pa
     monkeypatch.setenv("HOME", str(blocked / "home"))
     monkeypatch.setenv("HOOKBRAKE_HOME", str(blocked / "home" / ".hookbrake"))
     monkeypatch.setattr(hbconfig, "fallback_state_dir", lambda cwd=None: blocked / "alt")
+    # The workspace store is the first fallback now, so the "nothing at all" case has to block it too.
+    monkeypatch.setattr(hbconfig, "workspace_state_dir", lambda cwd=None, create=False: None)
     rc = wrapper.run_wrapped_command([PY_EXE, "-c", "print('still-runs')"], cwd=str(tmp_path))
     err = capfd.readouterr()
     assert rc == 0

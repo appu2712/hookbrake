@@ -780,6 +780,18 @@ def _open_state_store(cfg, cwd: str):
     # by the workspace. Writing <cwd>/.hookbrake would put command lines and artifact paths in a path that `git add -A`
     # can stage. Moving cfg.home_dir as well keeps the artifact store and the recovery pointer pointing at the store
     # that actually holds the output, so nothing points at a file that was never written.
+    # The workspace store: a sandbox makes the global home read-only and often the temp directory too, and the
+    # workspace is the one place it can write. It is session state only - metrics, compaction records, the run's own
+    # bookkeeping - and never a decision: decisions stay in the global store the hook opens, out of the model's reach.
+    from .config import workspace_state_dir
+
+    workspace = workspace_state_dir(cwd, create=True)
+    if workspace is not None:
+        try:
+            return StateStore(Path(workspace) / "state.db")
+        except Exception:
+            pass
+
     from .config import fallback_state_dir
 
     fallback = fallback_state_dir(cwd)

@@ -102,3 +102,23 @@ def test_the_wrapper_keeps_the_commands_exit_code_when_state_is_unavailable(tmp_
     _sandbox(tmp_path, monkeypatch)
     monkeypatch.setattr(wrapper, "_open_state_store", lambda cfg, cwd: None)
     assert cli.main(["wrap", "--", "sh", "-c", "exit 7"]) == 7
+
+
+def test_a_sandboxed_run_opens_the_workspace_store_and_says_nothing(tmp_path, monkeypatch, capsys):
+    """The field case: the global home is read-only, so the wrapper must open the workspace store instead of warning.
+
+    This is what #67 did not do: the token moved into the workspace but the store still resolved to the global home,
+    failed, and every command printed the degradation line.
+    """
+    workspace, state = _sandbox(tmp_path, monkeypatch)
+    os.chmod(state, 0o500)
+    try:
+        code = cli.main(["wrap", "--", "echo", "hi"])
+        err = capsys.readouterr().err
+        assert code == 0
+        assert "no writable state store" not in err, err
+        assert (workspace / ".hookbrake" / "state.db").is_file()
+        # Decisions are not here: the store the hook uses is the global one, outside the workspace.
+        assert not str(load_config().db_path).startswith(str(workspace))
+    finally:
+        os.chmod(state, 0o700)
