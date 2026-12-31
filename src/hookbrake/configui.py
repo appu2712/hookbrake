@@ -259,7 +259,8 @@ def _feature_summary(cfg: HookBrakeConfig, name: str, summary: str) -> str:
     return summary
 
 
-def features_table(cfg: HookBrakeConfig) -> str:
+def features_table(cfg: HookBrakeConfig, hosts: Optional[List[str]] = None) -> str:
+    """The list. `hosts` overrides the installed-host detection, so a caller (or a test) can pin the machine."""
     lines = ["Optional features and their current state (enable with `hookbrake features enable NAME`):", ""]
     for name, summary, switch in FEATURE_INFO:
         if switch is None:
@@ -268,7 +269,7 @@ def features_table(cfg: HookBrakeConfig) -> str:
         else:
             state = "on " if getattr(cfg, switch, False) else "off"
         summary_line = _feature_summary(cfg, name, summary)
-        reason = unreachable_reason(name)
+        reason = unreachable_reason(name, hosts)
         if reason:
             state = "n/a"
             summary_line = f"{summary_line} ({reason})"
@@ -291,7 +292,7 @@ def config_table(cfg: HookBrakeConfig) -> str:
     return "\n".join(lines)
 
 
-def enable_feature(cfg: HookBrakeConfig, name: str, on: bool) -> str:
+def enable_feature(cfg: HookBrakeConfig, name: str, on: bool, hosts: Optional[List[str]] = None) -> str:
     for fname, summary, switch in FEATURE_INFO:
         if fname == name:
             if switch is None:
@@ -300,7 +301,7 @@ def enable_feature(cfg: HookBrakeConfig, name: str, on: bool) -> str:
                                         "`hookbrake config set protected_paths /data,/backups`.")
                 raise ConfigUIError(f"'{name}' is a command, not a switch: run it directly ({summary}).")
             if on:
-                reason = unreachable_reason(name)
+                reason = unreachable_reason(name, hosts)
                 if reason:
                     raise ConfigUIError(f"'{name}' was not enabled: {reason} "
                                         f"Leaving it off is the honest state; nothing was written.")
