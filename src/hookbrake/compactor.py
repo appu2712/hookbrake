@@ -265,9 +265,12 @@ _DECISIVE_LINE = re.compile(
 _DIGEST_MAX_FRACTION = 0.25
 _DIGEST_MAX_BASELINE_RATIO = 4
 _DIGEST_MIN_BASELINE_CHARS = 200
-#: The baseline the ratio bound is stated against: the same text through `grep -E 'FAILED|Error|assert' | head -40`.
+#: The baseline the ratio bound is stated against: the same text through `grep -E 'FAILED|Error|assert'`, every matching
+#: line. Not `| head -40`: the bound asks whether the digest is sane next to what a competent grep would have got, and a
+#: competent grep for failures does not stop at 40 lines. With the cap, a log with more than 40 failures had a baseline
+#: that stopped growing while the digest grew - measured on a 300-failure fixture, 1,046 chars capped against 40,250
+#: uncapped - so the digest switched itself off exactly where it earns the most.
 _DIGEST_BASELINE_RX = re.compile(r"FAILED|Error|assert")
-_DIGEST_BASELINE_LINES = 40
 #: The strategies that are failure-preserving digests of a log. Shapes (JSON, tables, diffs) are not: their contract is
 #: structural, they carry no failure baseline, and a grep of the original says nothing about them.
 _DIGEST_STRATEGY_MARKERS = ("pytest_digest", "head_tail", "failure_detail", "log_dedup", "test_output")
@@ -283,15 +286,7 @@ def grep_baseline_chars(text: str) -> int:
     The ratio bound is stated against that command, so the number it is measured against has to be that command's
     output, not an estimate.
     """
-    total = 0
-    taken = 0
-    for line in text.splitlines():
-        if _DIGEST_BASELINE_RX.search(line):
-            total += len(line) + 1
-            taken += 1
-            if taken >= _DIGEST_BASELINE_LINES:
-                break
-    return total
+    return sum(len(line) + 1 for line in text.splitlines() if _DIGEST_BASELINE_RX.search(line))
 
 
 def digest_is_worth_it(digest_chars: int, file_chars: int, baseline_chars: int) -> bool:
