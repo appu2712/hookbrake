@@ -87,8 +87,15 @@ def _metrics(cfg: HookBrakeConfig):
 
 
 def _single_chunk(total: int = 40_000) -> str:
-    """A failing-test log big enough to cross any cutoff used here, written in one write."""
-    body = "".join(f"tests/test_mod.py::{i} FAILED\nE   assert {i} == {i + 1}\n" for i in range(900))
+    """A failing-test log big enough to cross any cutoff used here, written in one write.
+
+    It carries passing lines as well as failures because the digest-worth rule (compactor.digest_is_worth_it: save
+    2,000 characters and be at most half the file) needs a production-representative ratio. A log of nothing but 900
+    failures digests to most of itself, the rule passes it through, and the stream-cutoff tests then measure a
+    pass-through instead of the cutoff.
+    """
+    body = ("".join(f"tests/test_mod.py::test_ok_{i} PASSED\n" for i in range(1500))
+            + "".join(f"tests/test_mod.py::{i} FAILED\nE   assert {i} == {i + 1}\n" for i in range(900)))
     assert len(body) >= total
     return body
 
@@ -99,8 +106,13 @@ def _two_chunks() -> str:
     That is what puts bytes on the wire before the decision, which is the only state in which a
     prefix can be re-emitted or a tail can be charged against the wrong baseline.
     """
+    # The passing lines go at the END of the second write, for the same reason as _single_chunk: a log of nothing but
+    # failures digests to most of itself, the digest-worth rule passes it through, and the stream still emits its cutoff
+    # marker - so the output ends up longer than the raw log. They go after the failures so the first write still
+    # overruns the stream carry with the token at its start, which is the state this test exists to create.
     first = TOKEN + "\n" + "".join(f"tests/a.py::{i} FAILED\n" for i in range(400))
-    second = "".join(f"tests/b.py::{i} FAILED\nE   assert {i} == {i + 1}\n" for i in range(700))
+    second = ("".join(f"tests/b.py::{i} FAILED\nE   assert {i} == {i + 1}\n" for i in range(700))
+              + "".join(f"tests/b.py::test_ok_{i} PASSED\n" for i in range(1500)))
     return first, second
 
 
