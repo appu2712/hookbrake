@@ -365,14 +365,43 @@ def _decisive_lines(text: str) -> List[str]:
     return [ln for _, ln in _decisive_indexed(text)]
 
 
-def _decisive_plan(candidate: str, text: str) -> "Optional[str]":
-    """The block that puts every decisive line the candidate lost back, verbatim, or None when nothing was lost.
+def _drop_half_pairs(candidate: str, text: str) -> str:
+    """Remove a decisive line whose neighbouring decisive line was cut, so a pair is never shown half.
 
-    Neighbouring decisive lines stay together, so the block never shows half of an "Expected:"/"Received:" pair,
-    and the lines come back in log order. Like the complete id list, the block rides outside the documented size
-    bound (min(raw, 2 x threshold)): it is what the fold would otherwise hide. It is not unbounded, though - the
-    caller passes the whole output through untouched when the digest plus its decisive lines would reach
-    _DECISIVE_MAX_RATIO of the raw size, because at that point the saving does not pay for the extra lines.
+    The shape caps each section's detail and the decisive block fills what is missing, so one half of an
+    "Expected:"/"Received:" pair can survive in the body while the other is dropped. Showing half a pair is worse than
+    showing neither: the reader draws a wrong conclusion from a comparison they cannot see. Dropping the survivor keeps
+    the digest honest, and the retrieve pointer still reaches both lines.
+    """
+    idx = _decisive_indexed(text)
+    present = {ln.strip() for ln in candidate.splitlines()}
+    drop = set()
+    for k, (i, ln) in enumerate(idx):
+        if ln.strip() not in present:
+            continue
+        neighbours = []
+        if k and idx[k - 1][0] == i - 1:
+            neighbours.append(idx[k - 1][1])
+        if k + 1 < len(idx) and idx[k + 1][0] == i + 1:
+            neighbours.append(idx[k + 1][1])
+        if neighbours and not any(n.strip() in present for n in neighbours):
+            drop.add(ln.strip())
+    if not drop:
+        return candidate
+    return "\n".join(ln for ln in candidate.splitlines() if ln.strip() not in drop)
+
+
+def _decisive_plan(candidate: str, text: str, room: "Optional[int]" = None,
+                   where: str = "the full output is behind the retrieve pointer") -> "Optional[str]":
+    """The block that puts the decisive lines the candidate lost back, verbatim, or None when nothing was lost.
+
+    Neighbouring decisive lines stay together, so the block never shows half of an "Expected:"/"Received:" pair, and
+    the lines come back in log order. With `room` given, the block fits inside that many characters: whole groups are
+    kept in log order while they fit and the ones that do not are counted in a closing line that says the full output is
+    behind the retrieve pointer. Decisive lines are detail an agent acts on, not identity - identity (each failure's
+    test id and first error line) is kept by the shape itself - so they share the one budget instead of riding outside
+    it. Measured on this project's own full suite output, riding outside the budget turned a 37.4% digest into 86.8%
+    of the log, which the worth-it gate then refused, and nobody got a digest at all.
     """
     present = {ln.strip() for ln in candidate.splitlines()}
     missing = [(i, ln) for i, ln in _decisive_indexed(text) if ln.strip() not in present]
@@ -389,7 +418,29 @@ def _decisive_plan(candidate: str, text: str) -> "Optional[str]":
         kept.extend(ln for _, ln in group)
     head = (f"... [hookbrake: decisive lines kept verbatim below (test id, assertion, expected vs actual); "
             f"the digest would have dropped {len(kept)} of them] ...")
-    return "\n".join([head] + kept)
+    if room is None:
+        return "\n".join([head] + kept)
+    chosen: List[str] = []
+    used = len(head) + 1
+    dropped_groups = dropped_lines = 0
+    for group in groups:
+        lines_g = [ln for _, ln in group]
+        cost = sum(len(ln) + 1 for ln in lines_g)
+        if used + cost > room:
+            dropped_groups += 1
+            dropped_lines += len(lines_g)
+            continue
+        chosen.extend(lines_g)
+        used += cost
+    if not chosen:
+        return None
+    # Where the rest is depends on whether the raw log was saved at all; the caller passes what its own footer says,
+    # because a note that promises a pointer when nothing was saved is the same false claim in a smaller place.
+    note = (f"... [hookbrake: {dropped_lines} more decisive lines in {dropped_groups} groups did not fit this digest; "
+            f"{where}] ...")
+    head = (f"... [hookbrake: decisive lines kept verbatim below (test id, assertion, expected vs actual); "
+            f"{len(chosen)} of {len(chosen) + dropped_lines} kept within the digest budget] ...")
+    return "\n".join([head] + chosen + ([note] if dropped_lines else []))
 
 
 def _clip_line(line: str) -> str:
@@ -719,33 +770,6 @@ def _pytest_failure_digest(text: str, budget: int = _DIGEST_TOTAL_CHARS) -> Opti
                                  "reduced where the budget was tight] ..."] + out[len(head):]
         res = "\n".join(out)
     return res if len(res) < len(text) and len(res) <= budget else None
-
-
-def _trim_decisive_block(block: str, room: int) -> str:
-    """Keep as many whole decisive lines as `room` allows, and say how many were left out and where they are.
-
-    The decisive lines are detail that an agent acts on, not identity, so they share the one budget with the rest of the
-    detail instead of riding outside it. Measured on this project's own full suite output: the block wanted 36,551 chars
-    over a 28,003-char digest, which pushed the total to 86.8% of the log and made the worth-it gate refuse it - so
-    nobody got a digest at all. A trimmed block plus the retrieve pointer beats that.
-    """
-    lines = block.splitlines()
-    if not lines:
-        return ""
-    head = lines[0]
-    kept, used = [], len(head) + 1
-    for ln in lines[1:]:
-        if used + len(ln) + 1 > room:
-            break
-        kept.append(ln)
-        used += len(ln) + 1
-    if not kept:
-        return ""
-    left = len(lines) - 1 - len(kept)
-    if left > 0:
-        kept.append(f"... [hookbrake: {left} more decisive lines did not fit this digest; the full output is behind "
-                    f"the retrieve pointer] ...")
-    return "\n".join([head] + kept)
 
 
 _REP_MAX = 4
@@ -1783,13 +1807,24 @@ def _compact_output_impl(
         # detail an agent acts on, so they take precedence over cosmetic detail but they do not get to double the digest:
         # the shape left them a reserved share, and whatever does not fit is trimmed with a count and the retrieve
         # pointer. Identity (test id and first error line) is never trimmed, because the shape keeps it unconditionally.
-        _block = _decisive_plan(candidate, text)
-        if _block is not None:
-            _room = _shape_budget(orig_len) - len(candidate) - _overhead
-            _trimmed = _trim_decisive_block(_block, _room) if len(_block) > _room else _block
-            if _trimmed:
-                candidate = candidate + "\n" + _trimmed
+        # The room leaves space for the closing note that counts what did not fit, so the note cannot push the total
+        # past the budget it is describing.
+        _room = _shape_budget(orig_len) - len(candidate) - _overhead - 220
+        # Whether a raw log was saved is decided later in this function (the artifact is written once the candidate is
+        # final), so the note is told what the footer will say: the artifact is saved whenever a path is configured.
+        _where = ("the full output is behind the retrieve pointer" if artifacts_dir is not None
+                  else "the full output was not saved; rerun to see the rest")
+        _block = _decisive_plan(candidate, text, room=_room if _room > 0 else None, where=_where)
+        if _block is not None and (len(_block) + len(candidate) + _overhead <= _shape_budget(orig_len)
+                                   or _room > 0):
+            if len(_block) + len(candidate) + _overhead > _shape_budget(orig_len):
+                _block = _decisive_plan(candidate, text, room=max(0, _room), where=_where)
+            if _block:
+                candidate = candidate + "\n" + _block
                 strategy += "+decisive"
+        # Whatever was kept, a decisive line is never shown without its neighbour: the shape caps detail per section and
+        # can cut one half of an Expected/Received pair, so the repair runs on every assembled candidate.
+        candidate = _drop_half_pairs(candidate, text)
 
     if shape_candidate is not None and len(shape_candidate) < len(candidate):
         # Whichever candidate is shorter wins; on a tie the log path keeps it, because its output carries the

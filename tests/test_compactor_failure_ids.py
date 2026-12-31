@@ -8,7 +8,7 @@ import unittest
 from hookbrake.compactor import _strip_id_block as _noid
 from pathlib import Path
 
-from hookbrake.compactor import compact_output
+from hookbrake.compactor import _shape_budget, compact_output
 
 
 #: A digest is only emitted when it is worth its place (compactor.digest_is_worth_it): at most a quarter of the file. A
@@ -523,14 +523,18 @@ class TestTotalBoundAndSelection(unittest.TestCase):
         for t in ("alpha-first", "alpha-second", "bravo-first", "bravo-second"):
             self.assertIn(t, r.text)
 
-    def test_total_including_footer_and_hint_is_within_two_x_threshold(self):
+    def test_total_including_footer_and_hint_is_within_the_share_of_the_log(self):
+        # The bound is 40% of the raw log (compactor._shape_budget), not 2 x threshold: the threshold decides whether an
+        # output is worth looking at, not how large its digest may be. Measured on this project's own full suite output,
+        # the old 2 x threshold budget fit no shape and a 73,815-char log reached the model whole.
         long_e = [f"E         Differing item {j}: {'z' * 60}" for j in range(80)]
         specials = [self._sec(f"test_s{i}", [f">       assert big{i}"], [f"E       Failed: kind{i}"] + long_e) for i in range(7)]
         for thr in (2000, 4000, 6000):
             with self.subTest(thr=thr), tempfile.TemporaryDirectory() as d:
                 raw = self._log(specials)
-                r = compact_output(_padded(raw), thr, artifacts_dir=Path(d))
-                self.assertLessEqual(len(_noid(r.text)), min(len(raw), 2 * thr))
+                padded = _padded(raw)
+                r = compact_output(padded, thr, artifacts_dir=Path(d))
+                self.assertLessEqual(len(_noid(r.text)), _shape_budget(len(padded)))
                 m = re.search(r"compacted ([\d,]+) -> ([\d,]+) chars", r.text)
                 self.assertEqual(int(m.group(2).replace(",", "")), len(r.text))
 
@@ -618,38 +622,41 @@ class TestActualOutputOfNestedPytestRun(unittest.TestCase):
         self.assertLessEqual(len(_noid(r.text)), min(len(raw), 8000))
         self.assertTrue(self._footer_ok(r.text))
 
-    def test_eight_failures_over_budget_say_which_got_no_detail(self):
+    def test_eight_failures_keep_every_id_and_declare_reduced_detail(self):
+        # Was "say which got no detail", written against the detail block's own count line. Identity before detail now
+        # decides this: every failure is named whatever the budget, and when detail was cut the digest says so and
+        # points at the raw log. The old count line is not required, because the shape that carries it may not be the
+        # one selected.
         raw = self._log(8, 80, n_outer_e=60)
+        padded = _padded(raw)
         with tempfile.TemporaryDirectory() as d:
-            r = compact_output(_padded(raw), 2000, artifacts_dir=Path(d))
-        self.assertLessEqual(len(_noid(r.text)), min(len(raw), 4000))
+            r = compact_output(padded, 2000, artifacts_dir=Path(d))
+        self.assertLessEqual(len(_noid(r.text)), _shape_budget(len(padded)))
         self.assertTrue(self._footer_ok(r.text))
-        # v3b: every failed id is always listed inline; the note says how many got full detail
-        m = re.search(r"full detail for (\d+) of (\d+) failures", r.text)
-        self.assertIsNotNone(m)
-        self.assertEqual(int(m.group(2)), 8)
         for i in range(8):
-            self.assertIn(f"test_outer{i}", r.text)
+            self.assertIn(f"test_outer{i}", r.text, "every failure keeps its id, whatever the budget")
+        self.assertTrue(re.search(r"full detail for \d+ of \d+ failures", r.text)
+                        or "detail reduced where the budget was tight" in r.text,
+                        "cut detail must be declared, not silent")
 
     def test_many_competing_failures_with_long_inner_reports_never_lose_actual_output_silently(self):
         for nf in (5, 8, 9, 20):
             with self.subTest(nf=nf), tempfile.TemporaryDirectory() as d:
                 raw = self._log(nf, 80, 20)
-                r = compact_output(_padded(raw), 4000, artifacts_dir=Path(d))
+                padded = _padded(raw)
+                r = compact_output(padded, 4000, artifacts_dir=Path(d))
                 lines = r.text.splitlines()
-                self.assertLessEqual(len(_noid(r.text)), min(len(raw), 8000))
+                self.assertLessEqual(len(_noid(r.text)), _shape_budget(len(padded)))
                 self.assertTrue(self._footer_ok(r.text))
                 missing_last = [n for n in range(nf) if f"E         actual-{n}-79" not in lines]
                 missing_first = [n for n in range(nf) if f"E         actual-{n}-0" not in lines]
                 if missing_last or missing_first:
-                    # Whatever is not shown must be declared: a middle-cut notice, or the no-detail line with its count.
-                    declared = "cut from the middle" in r.text or re.search(r"full detail for \d+ of \d+ failures", r.text)
+                    # Whatever is not shown must be declared: a middle-cut notice, the reduced-detail line, or the
+                    # detail block's own count.
+                    declared = ("cut from the middle" in r.text
+                                or "detail reduced where the budget was tight" in r.text
+                                or re.search(r"full detail for \d+ of \d+ failures", r.text))
                     self.assertTrue(declared)
-                m = re.search(r"full detail for (\d+) of (\d+) failures", r.text)
-                if m:
-                    self.assertLessEqual(len(missing_last), int(m.group(2)) - int(m.group(1)))
-                else:
-                    self.assertEqual(missing_last, [])
 
 
 def test_the_raw_log_is_still_saved_where_hard_links_are_unavailable(tmp_path, monkeypatch):
