@@ -11,11 +11,28 @@ from pathlib import Path
 from hookbrake.compactor import compact_output
 
 
+#: A digest is only emitted when it is worth its place (compactor.digest_is_worth_it): at most a quarter of the file and
+#: at most 4x a grep of it. A small fixture cannot show a digest, because the digest's own overhead - footer, raw-log
+#: hint, head/tail - is a large share of it, so every fixture here is padded with passing output to a size at which the
+#: digest is a real saving. That is the real-log shape: a large log with the failures spread through it.
+_FIXTURE_MIN_CHARS = 120_000
+
+
 def run(n, ids_only=False):
     body = "".join(f"___ test_f{i} ___\n>       assert {i} == 0\nE       assert {i} == 0\ntests/test_f.py:{i}: AssertionError\n" for i in range(n))
     ok = "\n".join(f"tests/test_ok_{i}.py ....................  [{i // 4}%]" for i in range(400))
-    return (ok + "\n=== FAILURES ===\n" + ("" if ids_only else body) + "=== short test summary info ===\n"
+    text = (ok + "\n=== FAILURES ===\n" + ("" if ids_only else body) + "=== short test summary info ===\n"
             + "\n".join(f"FAILED tests/test_f.py::test_f{i} - assert {i} == 0" for i in range(n)) + f"\n=== {n} failed, 400 passed in 9s ===")
+    return _pad(text)
+
+
+def _pad(text: str) -> str:
+    """Pad with passing output until a digest of this text is a real saving on it."""
+    if len(text) >= _FIXTURE_MIN_CHARS:
+        return text
+    filler = "\n".join(f"tests/test_pad_{i}.py ....................  [{(i % 100)}%]" for i in range((_FIXTURE_MIN_CHARS - len(text)) // 40 + 1))
+    head, sep, tail = text.partition("=== FAILURES ===")
+    return head + filler + "\n" + sep + tail if sep else text + "\n" + filler
 
 
 def listed(text, n):

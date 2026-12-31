@@ -243,16 +243,29 @@ _DECISIVE_LINE = re.compile(
 
 # The decisive block rides outside the documented size bound, up to this share of the raw output. Past it the
 # digest is no longer saving enough to justify the extra lines, and the whole output passes through untouched.
-#: A digest has to be worth its place, on two tests at once: under this fraction of the file, and under
-#: max(2 x the grep baseline, _DIGEST_MIN_BASELINE_CHARS). When it cannot be under both, the file passes through
-#: untouched and nothing is said about it: a note costs tokens and tells the model nothing it did not already have,
-#: and the untouched file is exactly what the model would have received without us. Measured 2026-12-31 on real logs:
-#: a 153,740-char Codex verify.sh output digests to 3,562 chars (2.3% of the file, 1.55x its baseline) and is
-#: compacted; a 30,750-char CI log with a 376-char baseline digests to 2,334 and a 12,600-char Go build output with no
-#: grep-able failure at all digests to 2,398 - both pass through whole.
-_DIGEST_MAX_FRACTION = 0.10
-_DIGEST_MIN_BASELINE_CHARS = 900
-#: The baseline the rule is stated against: the same text through `grep -E 'FAILED|Error|assert' | head -40`.
+#: A digest has to be worth its place. Two plain bounds, no floor term:
+#:
+#: 1. at most _DIGEST_MAX_FRACTION of the file. The file is what the model would have been handed without us, so this
+#:    is the bound that says whether the digest is a real saving. It carries every digest's fixed overhead - footer,
+#:    raw-log hint, head/tail context - which is why 25% and not 10%.
+#: 2. at most _DIGEST_MAX_BASELINE_RATIO x the size of `grep -E 'FAILED|Error|assert' | head -40` on the same text,
+#:    applied only when that baseline is at least _DIGEST_MIN_BASELINE_CHARS. This is the sanity bound next to what a
+#:    competent grep would have got. Below the minimum the baseline is noise and a ratio means nothing, so a log with no
+#:    grep-able failure line is measured against the file alone and not against zero.
+#:
+#: 4x rather than 2x because a good digest measures 1.5x to 3.1x: it carries the pointer, the hint and the head/tail
+#: context on purpose. When a digest cannot be under both, the file passes through untouched and nothing is said about
+#: it: the pass-through is what the model would have received anyway, so it is neutral, while a note about it is a cost
+#: with no content.
+#:
+#: Measured 2026-12-31 on real logs: a 153,740-char Codex verify.sh output digests to 3,562 chars (2.3% of the file,
+#: 1.55x its 2,304-char baseline) and compacts; a 13,329-char pytest output digests to 2,578 (19.3%, 3.07x its 840-char
+#: baseline) and compacts; a 30,750-char CI log digests to 2,334 (7.6% of the file but 6.21x its 376-char baseline) and
+#: passes through, because on that file a digest would have cost six times what a grep did.
+_DIGEST_MAX_FRACTION = 0.25
+_DIGEST_MAX_BASELINE_RATIO = 4
+_DIGEST_MIN_BASELINE_CHARS = 200
+#: The baseline the ratio bound is stated against: the same text through `grep -E 'FAILED|Error|assert' | head -40`.
 _DIGEST_BASELINE_RX = re.compile(r"FAILED|Error|assert")
 _DIGEST_BASELINE_LINES = 40
 #: The strategies that are failure-preserving digests of a log. Shapes (JSON, tables, diffs) are not: their contract is
@@ -267,9 +280,8 @@ def _is_digest_strategy(strategy: str) -> bool:
 def grep_baseline_chars(text: str) -> int:
     """The size, in characters, of `grep -E 'FAILED|Error|assert' | head -40` run on this text.
 
-    The rule a digest is held to is stated against that command, so the number it is measured against has to be that
-    command's output, not an estimate. A log with no matching line has a baseline of 0, and any digest is worse than
-    it, which is why the limit also has a floor.
+    The ratio bound is stated against that command, so the number it is measured against has to be that command's
+    output, not an estimate.
     """
     total = 0
     taken = 0
@@ -280,6 +292,15 @@ def grep_baseline_chars(text: str) -> int:
             if taken >= _DIGEST_BASELINE_LINES:
                 break
     return total
+
+
+def digest_is_worth_it(digest_chars: int, file_chars: int, baseline_chars: int) -> bool:
+    """Whether a digest of this size is a saving on this file and sane next to a grep of it."""
+    if digest_chars > _DIGEST_MAX_FRACTION * file_chars:
+        return False
+    if baseline_chars >= _DIGEST_MIN_BASELINE_CHARS and digest_chars > _DIGEST_MAX_BASELINE_RATIO * baseline_chars:
+        return False
+    return True
 
 
 _DECISIVE_MAX_RATIO = 0.9
@@ -1650,17 +1671,14 @@ def _compact_output_impl(
     # that keeps a tenth of a small log is mostly its own overhead, and a log with no grep-able failure has nothing for
     # a failure-preserving digest to preserve. No note is emitted for this - the pass-through is what the model would
     # have received anyway, so it is neutral, while a note about it is a cost with no content.
-    if _is_digest_strategy(strategy):
-        _baseline = grep_baseline_chars(text)
-        if (len(candidate) > max(2 * _baseline, _DIGEST_MIN_BASELINE_CHARS)
-                or len(candidate) > _DIGEST_MAX_FRACTION * orig_len):
-            return CompactionResult(
-                text=text,
-                was_compacted=False,
-                original_chars=orig_len,
-                final_chars=orig_len,
-                strategy="passthrough-digest-rule",
-            )
+    if _is_digest_strategy(strategy) and not digest_is_worth_it(len(candidate), orig_len, grep_baseline_chars(text)):
+        return CompactionResult(
+            text=text,
+            was_compacted=False,
+            original_chars=orig_len,
+            final_chars=orig_len,
+            strategy="passthrough-digest-rule",
+        )
 
     artifact_path: Optional[Path] = (
         _write_artifact_with_fallback(text, artifacts_dir) if artifacts_dir is not None else None
