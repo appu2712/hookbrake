@@ -295,6 +295,22 @@ def digest_is_worth_it(digest_chars: int, file_chars: int) -> bool:
 
 
 _DECISIVE_MAX_RATIO = 0.9
+#: How large a digest may be, as a share of the raw log. The threshold answers "is this output big enough to bother
+#: with"; it does not answer "how large may the digest be", and tying the two together meant the logs with the most
+#: failures - the ones a summary helps most - could never fit one. Measured on this project's own full suite output
+#: (73,815 chars, 615 lines, 34 failure sections): a 2 x threshold budget (5,000 chars) fit no shape, every candidate
+#: was larger, and the log reached the model whole. At 40% of the log (29,526) the pytest shape fits and produces
+#: 28,003 chars, 38% of the file - a 45,812-char saving on a log that previously saved nothing.
+#: The worth-it gate (compactor.digest_is_worth_it) is still the outer bound: at most half the file, and at least
+#: 2,000 characters saved.
+_DIGEST_SHAPE_BUDGET_FRACTION = 0.40
+
+
+def _shape_budget(orig_len: int) -> int:
+    """The character budget a digest shape may fill, derived from the log it summarises."""
+    return max(1, int(_DIGEST_SHAPE_BUDGET_FRACTION * orig_len))
+
+
 _DECISIVE_HEAD = "... [hookbrake: decisive lines kept verbatim below"
 
 
@@ -653,12 +669,20 @@ def _pytest_failure_digest(text: str, budget: int = _DIGEST_TOTAL_CHARS) -> Opti
             return whole
     fixed = sum(len(x) + 1 for x in head + tail)
     cap = max(400, (budget - fixed) // max(1, len(secs)))
-    out = list(head)
-    for h, e in secs:
-        sect = [lines[h]] + _digest_section(lines[h + 1:e])
-        out.append(_cap_middle("\n".join(sect), cap))
-    out.extend(tail)
-    res = "\n".join(out)
+    # The shape's contract is to fit the budget it is given, so it shrinks the per-section cap until it does instead of
+    # declining. Measured on this project's own full suite output (73,815 chars, 34 failure sections): the per-section
+    # arithmetic landed a few hundred characters over a 29,526-char budget and the shape returned None, so a log that
+    # could be summarised to 28,003 chars reached the model whole.
+    for _ in range(12):
+        out = list(head)
+        for h, e in secs:
+            sect = [lines[h]] + _digest_section(lines[h + 1:e])
+            out.append(_cap_middle("\n".join(sect), cap))
+        out.extend(tail)
+        res = "\n".join(out)
+        if len(res) <= budget or cap <= 400:
+            break
+        cap = max(400, int(cap * 0.85))
     return res if len(res) < len(text) and len(res) <= budget else None
 
 
@@ -1538,7 +1562,7 @@ def compact_output(
     table = table_like(text)
     if table is not None:
         res = _state_table_omission(text, res, table)
-    if (res.was_compacted and len(_strip_id_block(res.text)) > min(res.original_chars, 2 * threshold_chars)
+    if (res.was_compacted and len(_strip_id_block(res.text)) > min(res.original_chars, _shape_budget(res.original_chars))
             and "failing files, from pytest-style" in res.text):
         res = _compact_output_impl(text, threshold_chars, artifacts_dir, min_input_chars, pointer_mode, False,
                                    token_gate=token_gate, shapes=shapes, banner=banner,
@@ -1658,7 +1682,7 @@ def _compact_output_impl(
             _overhead += 1 + len(_fake_hint)
         else:
             _overhead += 1 + len("[hookbrake: no raw log saved; failures not shown cannot be recovered here, rerun to see them]")
-        _cap = min(orig_len, 2 * threshold_chars)
+        _cap = min(orig_len, _shape_budget(orig_len))
         _body_src = candidate
 
         def _body(budget: int) -> "tuple[str, str]":
@@ -1668,8 +1692,8 @@ def _compact_output_impl(
                 return (digest if len(digest) <= len(_body_src) else _body_src), "+pytest_digest"
             body = _failure_preserving_trim(_body_src, threshold_chars, inventory=_inventory)
             # The failure-preserving trim can overshoot its budget (it keeps every failing statement whole), so a
-            # footer that grew (the retrieve handle) could push the total past the documented min(raw, 2 x threshold)
-            # bound. Re-trim the body with a smaller budget until the assembled total fits.
+            # footer that grew (the retrieve handle) could push the total past the documented share-of-the-log bound.
+            # Re-trim the body with a smaller budget until the assembled total fits.
             for _ in range(6):
                 if len(body) + _overhead <= _cap:
                     break
@@ -1685,7 +1709,7 @@ def _compact_output_impl(
             return body, suffix
 
         _base_strategy = strategy
-        _total_budget = 2 * threshold_chars - _overhead
+        _total_budget = _shape_budget(orig_len) - _overhead
         candidate, _suffix = _body(_total_budget)
         strategy = (_suffix.lstrip("+") if _base_strategy == "none" else _base_strategy + _suffix)
 
@@ -1762,7 +1786,7 @@ def _compact_output_impl(
             _artifact_failure(f"indexing {artifact_path} failed: {exc!r}")
 
     # The documented total bound: body + footer + hint <= min(raw size, 2 x threshold).
-    _cap_total = min(orig_len, 2 * threshold_chars)
+    _cap_total = min(orig_len, _shape_budget(orig_len))
     _hint_len = 0
     if artifact_path is not None and failures_omitted(text, candidate):
         _hint_len = 1 + len(_raw_log_hint(artifact_path) if pointer_mode == "path"
