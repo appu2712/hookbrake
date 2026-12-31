@@ -107,10 +107,8 @@ def candidate_cmds_dirs(config) -> List[Path]:
     dirs.append(home / ".local" / "state" / "hookbrake" / "cmds")
     # One state directory per home directory under /var/tmp, so a sandbox with a different HOME writes under a
     # different tag. Any tag this user owns is a place the hook could have written, so every one is a candidate.
-    try:
-        uid = os.getuid()
-    except AttributeError:                     # pragma: no cover - non-POSIX without getuid
-        uid = None
+    getuid = getattr(os, "getuid", None)
+    uid = getuid() if getuid is not None else None
     if uid is not None:
         root = _Path("/var/tmp") / f"hookbrake-{uid}"
         try:
