@@ -2053,11 +2053,24 @@ def hbw_main(argv: Optional[list] = None) -> int:
     if not re.fullmatch(r"[0-9a-f]{8,64}", token):
         sys.stderr.write("hbw: not a command token\n")
         return 2
+    from .autowrap import find_token_file
+
     cfg = load_config()
-    path = cfg.artifacts_dir.parent / "cmds" / f"{token}.cmd"
-    if not path.is_file():
-        sys.stderr.write("hbw: that command token has no saved command\n")
+    resolved = cfg.artifacts_dir.parent / "cmds"
+    path, searched = find_token_file(token, cfg)
+    if path is None:
+        # Every plausible home was searched, because the host can run the hook and this shim under different HOME
+        # values (a sandbox with its own home is the case that produced this message in the field). Say where it
+        # looked, so the next occurrence names the mismatch instead of guessing at it.
+        sys.stderr.write(
+            f"hbw: that command token has no saved command\n"
+            f"hbw:   state home resolved here: {resolved}\n"
+            f"hbw:   searched: " + ", ".join(str(d) for d in searched) + "\n")
         return 2
+    if path.parent != resolved:
+        # The command ran, and the user is told which home it actually came from, because a silent difference between
+        # the hook's home and the shim's home is how this went unnoticed in the first place.
+        sys.stderr.write(f"hbw: note: token found in {path.parent}, not in the state home resolved here ({resolved})\n")
     # The hook saved the session it recorded the rewrite under next to the command. Using it is what makes the run
     # joinable to the rewrite that produced it; without the sidecar (an older token) the wrap scope is the fallback.
     session = _default_wrap_session()
