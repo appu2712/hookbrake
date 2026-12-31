@@ -1078,6 +1078,57 @@ def _artifact_failure(reason: str) -> None:
         print(f"[hookbrake] artifact not saved: {reason}", file=sys.stderr)
 
 
+def _dir_accepts_a_new_file(directory: Path) -> bool:
+    """Whether a new file can be created in this directory right now. A probe, unlinked immediately."""
+    try:
+        if directory.is_symlink():
+            return False
+        directory.mkdir(parents=True, exist_ok=True)
+        probe = directory / (".probe-" + os.urandom(6).hex())
+        fd = os.open(str(probe), os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+                     | getattr(os, "O_BINARY", 0), 0o600)
+        os.close(fd)
+        probe.unlink()
+        return True
+    except OSError:
+        return False
+
+
+def _write_artifact_with_fallback(text: str, artifacts_dir: Path) -> Optional[Path]:
+    """Save to the configured directory, then to a per-user fallback, then give up and say where it would have gone.
+
+    A sandbox can make the configured directory unwritable, and a pointer whose handle cannot be opened is worse than
+    no pointer at all. The fallback is a per-user location outside any working tree, so the user can open it and the
+    sandboxed model cannot read it; when no such location is writable either (a host whose sandbox allows writes only
+    inside the tree), this returns None and the footer says so, naming the directory the output would have gone to.
+
+    The fallback is for a location that cannot take a file, never for a save that was refused: a symlinked artifacts
+    directory, a planted file at the content-derived name, a file owned by another user - those are decisions the
+    writer made on purpose, and routing around them would turn a refusal into a redirect. So the fallback is only
+    tried after a probe shows the configured directory cannot accept a new file.
+    """
+    saved = _write_artifact(text, artifacts_dir)
+    if saved is not None:
+        return saved
+    if artifacts_dir.is_symlink():
+        # A symlinked artifacts directory is refused outright. Falling back would route around a decision someone
+        # made on purpose, and the pointer would name a store the operator did not configure.
+        _artifact_failure(f"{artifacts_dir} is a symlink; refusing to fall back")
+        return None
+    if _dir_accepts_a_new_file(artifacts_dir):
+        _artifact_failure(f"save into {artifacts_dir} was refused; not falling back past a refusal")
+        return None
+    try:
+        from .config import artifact_fallback_dir
+
+        fallback = artifact_fallback_dir()
+    except Exception:  # noqa: BLE001 - a fallback we cannot compute is no fallback
+        fallback = None
+    if fallback is None or fallback == artifacts_dir:
+        return None
+    return _write_artifact(text, fallback)
+
+
 def _write_artifact(text: str, artifacts_dir: Path) -> Optional[Path]:
     """
     Save already-redacted text under artifacts_dir as <sha256 prefix>.log, mode 0600, and return its path, or None
@@ -1557,7 +1608,7 @@ def _compact_output_impl(
         )
 
     artifact_path: Optional[Path] = (
-        _write_artifact(text, artifacts_dir) if artifacts_dir is not None else None
+        _write_artifact_with_fallback(text, artifacts_dir) if artifacts_dir is not None else None
     )
     # The stored file is named after the content hash, so the handle is stable and free (retrieval.py).
     handle: Optional[str] = handle_for_path(artifact_path) if artifact_path is not None else None
@@ -1569,11 +1620,11 @@ def _compact_output_impl(
             from .diagnostics import parse_detailed
 
             parsed = parse_detailed(text)
-            index_artifact(artifacts_dir, handle, artifact_path, text,
+            index_artifact(artifact_path.parent, handle, artifact_path, text,
                            events=parsed.events if parsed else (),
                            parser=parsed.parser if parsed else "")
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            _artifact_failure(f"indexing {artifact_path} failed: {exc!r}")
 
     # The documented total bound: body + footer + hint <= min(raw size, 2 x threshold).
     _cap_total = min(orig_len, 2 * threshold_chars)
@@ -1591,7 +1642,7 @@ def _compact_output_impl(
             tail += (f" | raw log: {artifact_path}" if pointer_mode == "path"
                      else f" | {_pointer_display(artifact_path, pointer_mode)}")
         elif artifacts_dir is not None:
-            tail += " | full output could not be saved"
+            tail += f" | full output could not be saved: it would go to {artifacts_dir}"
         tail += "]"
         hseg = ""
         if handle is not None and artifact_path is not None:

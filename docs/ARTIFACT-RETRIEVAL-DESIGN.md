@@ -123,6 +123,17 @@ Known writer limitations (documented, fail-safe, no change needed):
   a mocked geteuid (no root needed).
 - symlink, FIFO and directory targets refused identically (POSIX tests).
 
+## Location fallback (2026-12-31)
+When the configured artifacts directory cannot take a new file - a sandbox whose write allowlist is the working
+tree, a read-only home - the writer saves to a per-user location outside any working tree:
+`$XDG_RUNTIME_DIR/hookbrake-<uid>/artifacts`, else `<temp>/hookbrake-<uid>/artifacts` (0700, artifact index beside
+it). The reader searches the same directories in the same order (`retrieval.search_dirs`), so a printed handle still
+opens. The fallback is used only when a probe shows the configured directory cannot accept a new file: a symlinked
+artifacts directory, a planted file at the content-derived name, and a file owned by another user are refusals and
+are never routed around. When no location can be written, the footer says "full output could not be saved" and names
+the directory it would have gone to, so the user can re-run the command outside the sandbox. A host where no such
+location exists is a host capability gap, recorded as one.
+
 ## Out of scope
 Changing the default mode; recovering redacted values (impossible by design:
 artifacts are post-redaction); remote/shared artifact stores; TTL/eviction.

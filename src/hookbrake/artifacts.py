@@ -338,12 +338,42 @@ def _clip(text: str) -> str:
     return text[:MAX_RETRIEVED_CHARS] + f"\n[hookbrake: retrieval clipped at {MAX_RETRIEVED_CHARS:,} chars]"
 
 
+def _read_from_any_dir(artifacts_dir: Path, handle: str, *, session_id: Optional[str],
+                       allow_cross_session: bool) -> Tuple[Path, str]:
+    """Read the artifact from the configured directory, or from a per-user fallback that saved it instead.
+
+    A sandbox can make the configured directory unwritable, and then the full output is saved to a fallback location
+    (compactor._write_artifact_with_fallback). The handle has to keep working there, so the read side looks in the
+    same places the write side writes, in the same order. Returns the directory that actually held it, so the event
+    index is read from the same place.
+    """
+    from .retrieval import search_dirs
+
+    dirs: List[Path] = search_dirs(artifacts_dir)
+    first: Optional[ArtifactError] = None
+    for directory in dirs:
+        try:
+            _m, data = _read_verified(directory, handle, session_id=session_id,
+                                      allow_cross_session=allow_cross_session)
+            return directory, data
+        except ArtifactError as exc:
+            if first is None:
+                first = exc
+        except OSError as exc:
+            # A directory that cannot even be created (a sandbox that forbids it, or a path under a file) is a
+            # directory with no artifact in it, not a crash: keep looking where the writer could have written.
+            if first is None:
+                first = ArtifactError(f"artifact directory {directory} is unusable: {exc}")
+    raise first if first is not None else ArtifactError(f"artifact '{handle}' not found")
+
+
 def retrieve(artifacts_dir: Path, handle: str, *, mode: str = "full", session_id: Optional[str] = None,
              allow_cross_session: bool = False, event_id: Optional[str] = None, test_id: Optional[str] = None,
              query: Optional[str] = None, lines: Optional[Tuple[int, int]] = None,
              context: int = DEFAULT_CONTEXT_LINES) -> str:
     """A bounded view of the artifact. `full` is the byte-exact original, and every other mode is a slice of it."""
-    _m, data = _read_verified(artifacts_dir, handle, session_id=session_id, allow_cross_session=allow_cross_session)
+    artifacts_dir, data = _read_from_any_dir(artifacts_dir, handle, session_id=session_id,
+                                             allow_cross_session=allow_cross_session)
     if mode == "full":
         return _clip(data)
     rows = events_of(artifacts_dir, handle, errors_only=(mode == "errors"))

@@ -136,7 +136,7 @@ def test_concurrent_sessions_in_one_workspace_do_not_corrupt_the_store(tmp_path)
              for _ in range(4)]
     outs = [p.communicate(timeout=90) for p in procs]
     assert all(p.returncode == 0 for p in procs), [o[1] for o in outs]
-    db = tmp_path / ".git" / "hookbrake" / "state.db"
+    db = tmp_path / ".hookbrake" / "state.db"
     assert db.exists()
     import sqlite3
 
