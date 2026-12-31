@@ -1761,28 +1761,107 @@ _SEG_SPLIT_RE = re.compile(r"&&|\|\||;|\n|(?<!-)\|")
 _SHELL_C_RE = re.compile(r"^\s*(?:bash|sh|zsh|dash|ksh|pwsh|powershell(?:\.exe)?|cmd(?:\.exe)?)\s+(?:-c|/c)\s+", re.I)
 
 
-def command_compaction_class(cmd: str) -> str:
+#: Read-side allowlist: file names whose content is a stream the agent does not edit in place - a log, an output
+#: capture, a dump. A read of one of these is compacted like any bulk output (digest, artifact, handle); a read of
+#: anything else passes through byte-identical, because eliding source the agent edits forces a re-read.
+#:
+#: By name only. Sniffing the content would mean reading a file twice to decide whether to elide it, and a decision
+#: that changes with the file's content cannot be explained in one line of docs. An unusually named log is not
+#: compacted, which costs the saving and never costs the content; `read_compact_globs` extends the list.
+DEFAULT_READ_COMPACT_GLOBS: tuple = ("*.log", "*.out", "*.txt")
+
+
+def read_compact_globs(config: Any = None) -> tuple:
+    """The effective read-side allowlist: the built-in names plus whatever the configuration adds."""
+    extra = tuple(getattr(config, "read_compact_globs", ()) or ()) if config is not None else ()
+    return DEFAULT_READ_COMPACT_GLOBS + extra
+
+
+def _read_targets(seg: str) -> Optional[List[str]]:
+    """The file operands of one read/search segment, or None when they cannot be told apart from its arguments.
+
+    None is the honest answer for `cat` with no file (a pipe), for `grep pattern` with no path, and for a segment
+    whose options swallow the operand. A caller that cannot name the file treats the read as ordinary content.
+    """
+    import shlex
+
+    try:
+        tokens = shlex.split(seg, posix=(os.name != "nt"))
+    except ValueError:
+        return None
+    if not tokens:
+        return None
+    head = tokens[0].lower()
+    rest = tokens[1:]
+    # `sed -n '1,20p' file`: the first non-option token is the script, not a file.
+    skip_first_operand = head in ("sed", "awk", "perl") or bool(
+        re.match(r"^(rg|grep|egrep|fgrep|ag|ack|findstr|select-string|sls)$", head))
+    operands: List[str] = []
+    took_pattern = False
+    skip_next = False
+    for tok in rest:
+        if skip_next:
+            skip_next = False
+            continue
+        if tok.startswith("-"):
+            # Options that take a separate value: `-e <pattern>`, `-f <file>`, `-m <n>`.
+            if tok in ("-e", "-f", "-m", "--regexp", "--file"):
+                skip_next = True
+            continue
+        if skip_first_operand and not took_pattern:
+            took_pattern = True
+            continue
+        operands.append(tok)
+    return operands or None
+
+
+def _is_read_compact_name(path: str, globs: Sequence[str]) -> bool:
+    """Whether a file name is on the read-side allowlist: a known stream extension, or no extension at all."""
+    import fnmatch
+
+    base = os.path.basename(path.replace("\\", "/")).lower()
+    if not base:
+        return False
+    if "." not in base:
+        # Extensionless: `cat build`, `tail -n 50 server` - a program's own log is usually named this way. A source
+        # file without an extension is the cost of the rule, and it is the same cost the docs state.
+        return True
+    return any(fnmatch.fnmatch(base, pattern.lower()) for pattern in globs)
+
+
+def command_compaction_class(cmd: str, read_globs: Optional[Sequence[str]] = None) -> str:
     """Classify a shell command for command-aware compaction.
 
-    "never": output is content the agent edits or reviews in full (file reads, content
+    "never": output is content the agent edits or reviews in full (file reads of source, content
     searches, git diff/show/blame/log). Eliding it forces re-reads; pass byte-identical
-    (up to the hard cap handled by callers). "bulk": test-runner/installer/build output,
-    safe for the failure-preserving digest. "unknown": anything else.
+    (up to the hard cap handled by callers). "bulk": test-runner/installer/build output, and a read of a
+    file on the read-side allowlist (`DEFAULT_READ_COMPACT_GLOBS`, extensionless names, plus `read_compact_globs`),
+    both safe for the failure-preserving digest. "unknown": anything else.
     """
+    globs = tuple(read_globs) if read_globs is not None else DEFAULT_READ_COMPACT_GLOBS
     # Unwrap `bash -c <script>` (how wrap --cmd-file and most agent shell tools arrive):
     # classify the script, not the interpreter prefix.
     cmd = _SHELL_C_RE.sub("", cmd, count=1)
     segs = [t for t in _SEG_SPLIT_RE.split(cmd) if t.strip()]
     if not segs:
         return "unknown"
+    read_stream = False
     for seg in segs:
         if _GIT_REVIEW_RE.match(seg):
             return "never"
-        if _READ_CMD_RE.match(seg):
+        if _READ_CMD_RE.match(seg) or _SEARCH_CONTENT_RE.match(seg):
+            # A read or a content search is a lookup result the agent navigates by, unless the file it reads is a
+            # stream on the allowlist: then the output is a log, and a log is what the digest is for.
+            targets = _read_targets(seg)
+            if targets and all(_is_read_compact_name(t, globs) for t in targets):
+                read_stream = True
+                continue
+            if not targets and read_stream:
+                # A stage with no file operand (`... | grep -c ERROR`) reads the stream the earlier stage opened.
+                continue
             return "never"
-        if _SEARCH_CONTENT_RE.match(seg):
-            # Content search or file listing: both are lookup results the agent navigates by.
-            return "never"
+    if read_stream:
+        return "bulk"
     for seg in segs:
         if _BULK_RE.search(seg):
             return "bulk"

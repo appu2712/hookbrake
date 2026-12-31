@@ -62,7 +62,8 @@ def run_wrapped_command(*a, **k):
 
     return f(*a, **k)
 from .autowrap import cmds_dir_for, rewrite_run_command
-from .compactor import CompactionResult, _pointer_display, command_compaction_class, digestable_log
+from .compactor import (CompactionResult, _pointer_display, command_compaction_class, digestable_log,
+                        read_compact_globs)
 from .config import strict_redaction_enabled as _strict_redaction
 
 def _tool_input_command(tool_input):
@@ -1307,7 +1308,8 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
             secret_warning = f"[hookbrake] Redacted {secrets_count} secret(s) ({', '.join(red.types_found)}) before model ingestion."
 
     _cmd = _tool_input_command(event.tool_input)
-    _cls = command_compaction_class(_cmd) if (config.command_aware_compaction and _cmd) else "v1"
+    _cls = (command_compaction_class(_cmd, read_compact_globs(config))
+            if (config.command_aware_compaction and _cmd) else "v1")
     if _cls == "never" and len(text) <= config.command_aware_hard_cap_chars and not digestable_log(text):
         comp = CompactionResult(text=text, was_compacted=False, original_chars=len(text), final_chars=len(text), strategy="passthrough")
     else:
