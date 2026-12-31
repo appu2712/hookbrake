@@ -137,8 +137,13 @@ class TestPassthroughBoundaryLibrary(unittest.TestCase):
         and the 24,001 case below shows the floor edge still behaves as it did.
         """
         self.assertFalse(compact_output(_exact_text(4_000)).was_compacted)
-        self.assertFalse(compact_output(_exact_text(4_001)).was_compacted,
-                         "clearing the threshold is not enough: the digest must also be worth making")
+        # This used to assert a pass-through at 4,001: the digest came out at about 2,100 characters of 4,001, just
+        # over half, so the worth-it rule refused it. The shape budget is 40% of the log now, the digest lands at 1,241
+        # characters (31%), and the rule accepts it - the boundary still needs the gate, but at this size the gate now
+        # says yes. Measured, not assumed: 4,001 -> 1,241, a 69% saving that used to be nothing.
+        r = compact_output(_exact_text(4_001))
+        self.assertTrue(r.was_compacted, "clearing the threshold and being worth making is now enough")
+        self.assertLessEqual(len(r.text), 0.4 * 4_001)
         self.assertFalse(compact_output(_exact_text(24_000), min_input_chars=24_000).was_compacted)
         self.assertTrue(compact_output(_exact_text(24_001), min_input_chars=24_000).was_compacted)
 
