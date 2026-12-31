@@ -243,6 +243,45 @@ _DECISIVE_LINE = re.compile(
 
 # The decisive block rides outside the documented size bound, up to this share of the raw output. Past it the
 # digest is no longer saving enough to justify the extra lines, and the whole output passes through untouched.
+#: A digest has to be worth its place, on two tests at once: under this fraction of the file, and under
+#: max(2 x the grep baseline, _DIGEST_MIN_BASELINE_CHARS). When it cannot be under both, the file passes through
+#: untouched and nothing is said about it: a note costs tokens and tells the model nothing it did not already have,
+#: and the untouched file is exactly what the model would have received without us. Measured 2026-12-31 on real logs:
+#: a 153,740-char Codex verify.sh output digests to 3,562 chars (2.3% of the file, 1.55x its baseline) and is
+#: compacted; a 30,750-char CI log with a 376-char baseline digests to 2,334 and a 12,600-char Go build output with no
+#: grep-able failure at all digests to 2,398 - both pass through whole.
+_DIGEST_MAX_FRACTION = 0.10
+_DIGEST_MIN_BASELINE_CHARS = 900
+#: The baseline the rule is stated against: the same text through `grep -E 'FAILED|Error|assert' | head -40`.
+_DIGEST_BASELINE_RX = re.compile(r"FAILED|Error|assert")
+_DIGEST_BASELINE_LINES = 40
+#: The strategies that are failure-preserving digests of a log. Shapes (JSON, tables, diffs) are not: their contract is
+#: structural, they carry no failure baseline, and a grep of the original says nothing about them.
+_DIGEST_STRATEGY_MARKERS = ("pytest_digest", "head_tail", "failure_detail", "log_dedup", "test_output")
+
+
+def _is_digest_strategy(strategy: str) -> bool:
+    return any(marker in strategy for marker in _DIGEST_STRATEGY_MARKERS)
+
+
+def grep_baseline_chars(text: str) -> int:
+    """The size, in characters, of `grep -E 'FAILED|Error|assert' | head -40` run on this text.
+
+    The rule a digest is held to is stated against that command, so the number it is measured against has to be that
+    command's output, not an estimate. A log with no matching line has a baseline of 0, and any digest is worse than
+    it, which is why the limit also has a floor.
+    """
+    total = 0
+    taken = 0
+    for line in text.splitlines():
+        if _DIGEST_BASELINE_RX.search(line):
+            total += len(line) + 1
+            taken += 1
+            if taken >= _DIGEST_BASELINE_LINES:
+                break
+    return total
+
+
 _DECISIVE_MAX_RATIO = 0.9
 _DECISIVE_HEAD = "... [hookbrake: decisive lines kept verbatim below"
 
@@ -1606,6 +1645,22 @@ def _compact_output_impl(
             final_chars=orig_len,
             strategy="passthrough",
         )
+
+    # A digest must be worth its place. Both tests, or the file passes through untouched and nothing is saved: a digest
+    # that keeps a tenth of a small log is mostly its own overhead, and a log with no grep-able failure has nothing for
+    # a failure-preserving digest to preserve. No note is emitted for this - the pass-through is what the model would
+    # have received anyway, so it is neutral, while a note about it is a cost with no content.
+    if _is_digest_strategy(strategy):
+        _baseline = grep_baseline_chars(text)
+        if (len(candidate) > max(2 * _baseline, _DIGEST_MIN_BASELINE_CHARS)
+                or len(candidate) > _DIGEST_MAX_FRACTION * orig_len):
+            return CompactionResult(
+                text=text,
+                was_compacted=False,
+                original_chars=orig_len,
+                final_chars=orig_len,
+                strategy="passthrough-digest-rule",
+            )
 
     artifact_path: Optional[Path] = (
         _write_artifact_with_fallback(text, artifacts_dir) if artifacts_dir is not None else None
