@@ -365,6 +365,53 @@ def _decisive_lines(text: str) -> List[str]:
     return [ln for _, ln in _decisive_indexed(text)]
 
 
+def _missing_failure_ids(candidate: str, text: str, budget: "Optional[int]" = None) -> str:
+    """The failed-test ids the digest does not name, as a block, or "" when it names every one.
+
+    The complete id list is the one thing the size budget does not get to spend: an id line costs tens of characters
+    while the retrieval it prevents costs a whole turn, and a digest that names 8 failures out of 1,200 cannot be acted
+    on. The shape keeps every id when it has room; when it does not, this puts the rest back inside the id list's own
+    8,000-character cap. Measured on the hook path with a 79,015-character log of 400 failures: the replacement the host
+    received printed "this block prints 8 of 1201" and named no failure from the summary at all.
+    """
+    budget = _ID_LIST_BUDGET if budget is None else budget
+    present = candidate
+    ids: List[str] = []
+    seen = set()
+    for ln in text.splitlines():
+        if not _FAILURE_ID_LINE.match(ln):
+            continue
+        ident = re.sub(r"^(?:FAILED|FAIL|ERROR|--- FAIL:|not ok)\s+", "", ln.strip()).split(" - ", 1)[0][:160]
+        if ident in seen or ident.split("::")[-1] in present:
+            continue
+        seen.add(ident)
+        ids.append(ident)
+    if not ids:
+        return ""
+    by_file: dict = {}
+    order: List[str] = []
+    for ident in ids:
+        f, sep, nm = ident.partition("::")
+        key = f if sep else ""
+        if key not in by_file:
+            by_file[key] = []
+            order.append(key)
+        by_file[key].append(nm if sep else f)
+    lines = [(f"{k}: " if k else "") + ", ".join(by_file[k]) for k in order]
+    head = (f"... [hookbrake: failed tests the digest above does not name; the full id list rides outside the size "
+            f"budget] ...")
+    out, used, left = [head], len(head) + 1, 0
+    for ln in lines:
+        if used + len(ln) + 1 > budget:
+            left += 1
+            continue
+        out.append(ln)
+        used += len(ln) + 1
+    if left:
+        out.append(f"... [hookbrake: {left} more files' ids did not fit; the raw log has every one] ...")
+    return "\n".join(out)
+
+
 def _drop_half_pairs(candidate: str, text: str) -> str:
     """Remove a decisive line whose neighbouring decisive line was cut, so a pair is never shown half.
 
@@ -1828,6 +1875,11 @@ def _compact_output_impl(
         # Whatever was kept, a decisive line is never shown without its neighbour: the shape caps detail per section and
         # can cut one half of an Expected/Received pair, so the repair runs on every assembled candidate.
         candidate = _drop_half_pairs(candidate, text)
+        # The failed-id list is exempt from the size budget, so whatever the shape could not name comes back here.
+        _ids_block = _missing_failure_ids(candidate, text)
+        if _ids_block:
+            candidate = candidate + "\n" + _ids_block
+            strategy += "+ids"
 
     if shape_candidate is not None and len(shape_candidate) < len(candidate):
         # Whichever candidate is shorter wins; on a tie the log path keeps it, because its output carries the

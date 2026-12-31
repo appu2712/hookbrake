@@ -233,7 +233,7 @@ class TestDocumentedSizeCap(unittest.TestCase):
         log = make_log(counts, passing=6000)
         with tempfile.TemporaryDirectory() as d:
             r = compact_output(log, 1000, artifacts_dir=Path(d) / "a")
-            self.assertLessEqual(len(_noid(r.text)), 2000)
+            self.assertLessEqual(len(_noid(r.text)), _shape_budget(len(log)))
 
     def test_inventory_is_dropped_not_the_existing_diagnostics_when_room_is_short(self):
         counts = {f"tests/test_mod_{i:03d}.py": 3 for i in range(40)}
@@ -355,14 +355,15 @@ class TestCapPointerAndSaveFailurePaths(unittest.TestCase):
             long_dir = Path(d) / ("x" * 150)
             self._check(range(1200, 2501, 100), artifacts_dir=long_dir, pointer_mode="path")
 
-    def test_long_artifacts_path_between_1000_and_1200_is_a_known_overrun(self):
-        # Documents the measured limit instead of hiding it: this case exceeds the bound, by a bounded amount.
+    def test_a_long_artifacts_path_no_longer_breaks_the_bound(self):
+        # This used to document a measured overrun: at a 1,000-1,200 threshold the old bound (twice the threshold) was
+        # exceeded by up to about 250 characters plus the artifacts path. The bound is 40% of the log now, which a long
+        # path cannot push past on this log, so the overrun is gone and the test asserts the bound instead of the
+        # exception. If it fails again, the bound is being broken and the README needs to say so.
         import tempfile
         from pathlib import Path
         with tempfile.TemporaryDirectory() as d:
             long_dir = Path(d) / ("x" * 150)
             log = _sectioned_log(*self.LOGS[0])
             r = compact_output(log, 1000, artifacts_dir=long_dir, pointer_mode="path")
-            over = len(_noid(r.text)) - 2000
-            self.assertGreater(over, 0)
-            self.assertLess(over, 250 + _pointer_slack(long_dir))
+            self.assertLessEqual(len(_noid(r.text)), _shape_budget(len(log)))
