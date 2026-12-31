@@ -35,8 +35,15 @@ SECRET = "AKIAIOSFODNN7EXAMPLE"
 
 
 def _big_log() -> str:
-    """A failing pytest log well past the digest floor, so compaction is a real decision."""
+    """A failing pytest log well past the digest floor, so compaction is a real decision.
+
+    The passing lines are part of the fixture because the digest-worth rule (compactor.digest_is_worth_it: save 2,000
+    characters and be at most half the file) needs a production-representative ratio: with 400 failures and no passing
+    output the log is mostly failures, the digest is most of it, and the log passes through - so these tests were
+    measuring the absence of a replacement rather than the channel they exist to test.
+    """
     lines = ["============================= test session starts ============================="]
+    lines += [f"tests/test_mod.py::test_ok_{i} PASSED" for i in range(2000)]
     for i in range(400):
         lines += [
             f"tests/test_mod.py::test_case_{i} ____",
