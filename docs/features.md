@@ -16,7 +16,9 @@ loop breaker, the edit guard, config-write protection, output compaction and pac
 - `budget` - warn at 80% and at 100% of a project's token budget.
 - `caps` - stop a session past a step, time or repeat limit.
 - `ratelimit` - warn when the API starts rate-limiting, or a call repeats fast.
-- `cost_pressure` - add one instruction per session asking the model to spend fewer tool calls and not re-read what it already has. Measured on Codex: median 0.906 across five families, two wins and three washes, correctness equal. Off by default; the figures and their limits are in `docs/measured-results.md`.
+- `cost_pressure` - add one instruction per session asking the model to spend fewer tool calls and not re-read what it already has. Measured on Codex: median 0.906 across five families, two wins and three washes, correctness equal. Off by default; the figures and their limits are in `docs/measured-results.md`. Codex and Claude Code only: on a
+  machine whose installed hosts cannot carry it, the list marks it unavailable and `features enable` refuses,
+  because a switch that reads as on and does nothing is worse than one that is off.
 
 ## Safety
 

@@ -108,3 +108,57 @@ def test_the_feature_is_listed_and_switchable(tmp_path, monkeypatch, capsys):
     assert main(["features", "enable", "cost_pressure"]) == 0
     text = (home / "config.toml").read_text(encoding="utf-8")
     assert "cost_pressure_note = true" in text, text
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# A switch that cannot reach the model must not read as on
+# ---------------------------------------------------------------------------------------------------------------
+
+def _install_only(tmp_path, monkeypatch, host, command):
+    """Write a host's own settings file, so `installed_hosts()` sees exactly that host."""
+    home = tmp_path / "home"
+    if host == "gemini":
+        path = home / ".gemini" / "settings.json"
+        data = {"hooks": {"BeforeTool": [{"hooks": [{"type": "command", "command": command}]}]}}
+    elif host == "claude":
+        path = home / ".claude" / "settings.json"
+        data = {"hooks": {"PreToolUse": [{"matcher": ".*", "hooks": [{"type": "command", "command": command}]}]}}
+    else:
+        raise ValueError(host)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    return home
+
+
+def test_on_a_host_that_cannot_carry_it_the_list_says_unavailable(tmp_path, monkeypatch, capsys):
+    from hookbrake.installer import _hook_command
+
+    _home(tmp_path, monkeypatch, enabled=False)
+    _install_only(tmp_path, monkeypatch, "gemini", _hook_command("gemini"))
+    assert main(["features", "list"]) == 0
+    line = next(l for l in capsys.readouterr().out.splitlines() if l.strip().startswith("cost_pressure"))
+    assert "n/a" in line, line
+    assert "unavailable on this machine" in line and "Codex and Claude Code" in line, line
+
+
+def test_enabling_it_where_it_cannot_run_writes_nothing(tmp_path, monkeypatch, capsys):
+    from hookbrake.installer import _hook_command
+
+    home = _home(tmp_path, monkeypatch, enabled=False)
+    _install_only(tmp_path, monkeypatch, "gemini", _hook_command("gemini"))
+    assert main(["features", "enable", "cost_pressure"]) == 1
+    err = capsys.readouterr().err
+    assert "was not enabled" in err and "unavailable on this machine" in err, err
+    text = (home / "config.toml").read_text(encoding="utf-8")
+    assert "cost_pressure_note = true" not in text, text     # the flag was not written
+
+
+def test_on_a_host_that_can_carry_it_the_switch_is_accepted(tmp_path, monkeypatch, capsys):
+    from hookbrake.installer import _hook_command
+
+    home = _home(tmp_path, monkeypatch, enabled=False)
+    _install_only(tmp_path, monkeypatch, "claude", _hook_command("claude"))
+    assert main(["features", "enable", "cost_pressure"]) == 0
+    assert "cost_pressure_note = true" in (home / "config.toml").read_text(encoding="utf-8")

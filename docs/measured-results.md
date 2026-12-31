@@ -82,7 +82,9 @@ it will not help: a task whose call count is set by the work itself.
 window per family, so each number is one estimate rather than a distribution, and the two wins are two estimates. Equal
 correctness in these pairs is evidence about these tasks, not a guarantee on others. The instruction is off by default
 (`hookbrake features enable cost_pressure`), and it changes what the model is told: a user who wants the plain
-behaviour should leave it off.
+behaviour should leave it off. It reaches the model only on Codex and Claude Code, the two hosts whose allow path
+carries extra context; on a machine whose installed hosts cannot carry it, `features list` marks it unavailable and
+`features enable` refuses instead of accepting a switch that would do nothing.
 
 This is a separate feature from compaction. The figures in "What is claimed" above are the compactor's, and nothing in
 this section changes them.

@@ -53,6 +53,48 @@ FEATURE_INFO: List[Tuple[str, str, Optional[str]]] = [
     ("protected-paths", "Folders the agent may never delete or overwrite (set: hookbrake config set protected_paths /data,/backups)", None),
 ]
 
+# Features that only reach the model on some hosts, and the hosts that can carry them. A switch that reads as on and
+# does nothing is the failure this project spent a day on (a hook that appeared to run and never loaded), so the list
+# and the enable command both refuse to imply it works where it cannot.
+FEATURE_HOSTS: Dict[str, Tuple[str, ...]] = {
+    "cost_pressure": ("codex", "claude"),
+}
+
+_HOST_REASONS: Dict[str, str] = {
+    "cost_pressure": ("It reaches the model on Codex and Claude Code only; Gemini, Cursor, Antigravity and Grok have no "
+                      "field for extra context on an allow."),
+}
+
+
+def installed_hosts() -> List[str]:
+    """Hosts whose own settings carry a HookBrake entry, read from those files."""
+    from . import hostcheck
+
+    found: List[str] = []
+    for host in hostcheck.VERIFIABLE_HOSTS:
+        try:
+            state = hostcheck.installed_state(host, Path.home(), project_dir=Path.cwd())
+        except Exception:  # noqa: BLE001 - a settings file we cannot read is not an installed host
+            continue
+        if state["state"] != hostcheck.NOT_INSTALLED_STATE:
+            found.append(host)
+    return found
+
+
+def unreachable_reason(name: str, hosts: Optional[List[str]] = None) -> str:
+    """Why this feature cannot reach the model on this machine, or "" when it can (or when that is not knowable yet)."""
+    allowed = FEATURE_HOSTS.get(name)
+    if not allowed:
+        return ""
+    present = installed_hosts() if hosts is None else hosts
+    if not present:
+        return ""      # nothing installed yet: nothing to contradict, and the enable message names the hosts
+    if any(h in allowed for h in present):
+        return ""
+    return (f"unavailable on this machine: the hosts installed here ({', '.join(sorted(present))}) cannot carry it. "
+            f"{_HOST_REASONS[name]}")
+
+
 _KEY_RE = re.compile(r"^\s*([A-Za-z0-9_]+)\s*=")
 _BOOL_WORDS = {"true": True, "on": True, "yes": True, "1": True, "false": False, "off": False, "no": False, "0": False}
 
@@ -225,7 +267,12 @@ def features_table(cfg: HookBrakeConfig) -> str:
             state = "config" if name == "protected-paths" else "command"
         else:
             state = "on " if getattr(cfg, switch, False) else "off"
-        lines.append(f"  {name:<15} {state:<7} {_feature_summary(cfg, name, summary)}")
+        summary_line = _feature_summary(cfg, name, summary)
+        reason = unreachable_reason(name)
+        if reason:
+            state = "n/a"
+            summary_line = f"{summary_line} ({reason})"
+        lines.append(f"  {name:<15} {state:<7} {summary_line}")
     lines += [
         "",
         "  Change one feature without touching the rest: hookbrake features enable caps",
@@ -252,6 +299,11 @@ def enable_feature(cfg: HookBrakeConfig, name: str, on: bool) -> str:
                     raise ConfigUIError("'protected-paths' is a setting, not a switch: set it with "
                                         "`hookbrake config set protected_paths /data,/backups`.")
                 raise ConfigUIError(f"'{name}' is a command, not a switch: run it directly ({summary}).")
+            if on:
+                reason = unreachable_reason(name)
+                if reason:
+                    raise ConfigUIError(f"'{name}' was not enabled: {reason} "
+                                        f"Leaving it off is the honest state; nothing was written.")
             set_value(cfg, switch, on)
             extra = ""
             if name == "caps" and on:
