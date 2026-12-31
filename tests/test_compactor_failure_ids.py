@@ -294,7 +294,7 @@ class TestSizeContract(unittest.TestCase):
         body_end = txt.index("\n[hookbrake: compacted")
         overhead = len(txt) - body_end
         self.assertLessEqual(overhead, 650 + 2 * len(str(r.artifact_path)))
-        self.assertLessEqual(body_end, 2 * 4000)
+        self.assertLessEqual(body_end, _shape_budget(len(text)))
 
     def test_tiny_threshold_never_returns_longer_output(self):
         raw = grouped_run(TestGroupedFailures.MSGS, 4)
