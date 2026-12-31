@@ -33,6 +33,8 @@ FEATURE_INFO: List[Tuple[str, str, Optional[str]]] = [
     ("mcp-cost", "Estimate the token cost of an MCP server's tool list (command: hookbrake mcp-cost)", None),
     ("latency", "Log how long each hook call takes, read with `hookbrake latency`", "latency_log"),
     ("style", "Add a short keep-replies-brief note once per session", "concise_output_note"),
+    ("cost_pressure", "Add one cost-pressure instruction once per session: spend fewer tool calls, do not re-read "
+                      "what you have already read. Measured on Codex, median 0.906 across five families", "cost_pressure_note"),
     ("agent-tools", "Tell the model once per session that `hookbrake ask` answers repository questions in one call",
      "agent_tools_hint"),
     ("injection", "Warn when tool output looks like instructions aimed at the model (English phrasings plus one rule covering German, French, Spanish and Italian)", "injection_scan"),
@@ -285,6 +287,7 @@ SETTING_INFO: Dict[str, str] = {
     "package_check": "Check install commands against the real package registry",
     "package_check_block": "Block installs of nonexistent packages instead of only warning",
     "concise_output_note": "Add a short keep-replies-brief note once per session",
+    "cost_pressure_note": "Add one cost-pressure instruction once per session (measured on Codex, median 0.906)",
     "agent_tools_hint": "Tell the model once per session that hookbrake ask answers repository questions in one call",
     "injection_scan": "Warn when tool output looks like instructions aimed at the model. It matches English phrasings plus one rule covering German, French, Spanish and Italian; other languages are not matched",
     "secret_scan": "Warn on secrets that have no known prefix (random-looking tokens)",

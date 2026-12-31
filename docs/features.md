@@ -4,7 +4,7 @@ Six guards are on the front page because they stop something that has already ha
 All of it ships, all of it is switchable, and nothing on this page is a claim the front page makes.
 
 Off by default unless stated. Turn one on with `hookbrake features enable <name>`; each is skipped if it errors, and
-`HOOKBRAKE_DISABLE=<name>` turns one off for a single run. Four of the sixteen are commands rather than switches
+`HOOKBRAKE_DISABLE=<name>` turns one off for a single run. Four of the seventeen are commands rather than switches
 (`mcp-cost`, `mcp-vet`, `reasoning` and `project-report`); `hookbrake features list` marks them, and
 `features enable` on one says so instead of pretending to switch it.
 
@@ -16,6 +16,7 @@ loop breaker, the edit guard, config-write protection, output compaction and pac
 - `budget` - warn at 80% and at 100% of a project's token budget.
 - `caps` - stop a session past a step, time or repeat limit.
 - `ratelimit` - warn when the API starts rate-limiting, or a call repeats fast.
+- `cost_pressure` - add one instruction per session asking the model to spend fewer tool calls and not re-read what it already has. Measured on Codex: median 0.906 across five families, two wins and three washes, correctness equal. Off by default; the figures and their limits are in `docs/measured-results.md`.
 
 ## Safety
 

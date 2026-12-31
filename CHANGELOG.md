@@ -37,6 +37,18 @@ states separately, each with the evidence behind it:
 The gap this closes cost a measurement batch its result: the Codex hook was installed on a project the host would not
 trust, nothing ever ran, and every report looked exactly like a working install.
 
+### An optional cost-pressure instruction, measured before it was built
+
+`hookbrake features enable cost_pressure` adds one sentence to the model's context once per session: spend fewer tool
+calls, do not re-read a file or command output you already have, do not re-run a command whose result you already hold.
+It never changes a decision. Off by default.
+
+Measured on Codex 0.180.0 before it shipped: 40 runs across five task families, four pairs each, every pair
+correctness-equal, median **0.906** across families. Two wins (0.768 on a long build failure, 0.838 on a small output),
+three washes (0.906, 0.954, 0.976). It acts on the call count, so it saves where the plain agent spends a call looking
+around and does nothing where the task already fixes how many calls are needed. `docs/measured-results.md` has the five
+medians and the limits.
+
 ### Security fixes in this range
 
 - **The provenance log no longer keeps secrets.** `provenance.db` stored the values a session read and touched
