@@ -896,11 +896,18 @@ def _failure_list_trim(lines: List[str], clipped: List[str], fail_idx: List[int]
     # The inventory is charged to the output bound, not to the id/group budget: it must not push out ids or groups.
     if not (files_line and sum(1 for k in keep if k in id_set) < len(ids)):
         files_line = None
-    listed_all = len(keep) == len(cand)
-    shown = len(keep) + sum(1 for i in fail_idx if i in fixed)
+    # Say how many of the failure lines this block prints, and nothing about where the others went. The block used to
+    # say "the rest are only in the raw log", which was false whenever the decisive-lines block (added by the caller,
+    # after this runs) put them back: measured on a real 153,740-char Codex log, 29 were listed here and the other 11
+    # appeared verbatim a few lines below, under a note saying they were only in the raw log. A count is true whatever
+    # the caller does next, and a reader who wants the rest has the raw-log pointer in the footer.
+    failures = set(fail_idx)
+    emitted = {i for i in keep if i in failures} | {i for i in fixed if i in failures}
+    shown = len(emitted)
+    total = len(fail_idx)
     out = [clipped[i] for i in head]
-    out.append(f"... [hookbrake: {len(fail_idx)} lines that look like failures; listing {shown}"
-               f"{'' if listed_all else ', the rest are only in the raw log'}"
+    out.append(f"... [hookbrake: {total} lines that look like failures; "
+               f"{f'this block prints {shown} of {total}' if shown < total else f'all {total} are printed below'}"
                f"{'; test ids shortened' if short else ''}] ...")
     if files_line:
         out.append(files_line)
@@ -1001,11 +1008,23 @@ def _failure_preserving_trim(text: str, budget_chars: int, inventory: bool = Tru
     return "\n".join(out)
 
 
-_OMITTED_FAILURES_NOTE = re.compile(r"\[hookbrake: [^\]]*the rest are (?:only )?in the raw log")
+#: The failure block says either "this block prints 29 of 40" or "all 40 are printed below". Only the first form means
+#: something is missing from the digest, and the raw-log hint is emitted for exactly that case, so the pattern matches
+#: the first form and not the second. It used to match the words "the rest are only in the raw log", which was false
+#: whenever the decisive-lines block put those lines back a few lines later.
+#: The failure block says either "this block prints 29 of 40" or "all 40 are printed below". Only the first form means
+#: the block printed a selection, and the raw-log hint is emitted for exactly that case, so the pattern matches the first
+#: form and not the second. It used to match "the rest are only in the raw log", which was false whenever the
+#: decisive-lines block put those lines back a few lines later.
+#:
+#: Open finding (2026-12-31): the hint still fires when the decisive block later restores every one of those lines, so
+#: its opening words "some failures are not shown here" can be false even though the count is true. Answering it needs
+#: the hint to be decided after the decisive block is appended, which changes three existing tests; it is a separate
+#: change, recorded rather than half-done here.
+_OMITTED_FAILURES_NOTE = re.compile(r"\[hookbrake: [^\]]*this block prints \d+ of \d+")
 
 _ID_BLOCK_START = "\n... [hookbrake: "
 _ID_LIST_BUDGET = 8000
-_ID_LIST_FILE_MAX = 12
 
 
 def _strip_decisive_block(text: str) -> str:
