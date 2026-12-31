@@ -65,8 +65,27 @@ INPUTS = {
 }
 
 
+#: A digest is only emitted when it is worth its place (compactor.digest_is_worth_it): at most a quarter of the file.
+#: These fixtures are small real captures, and on a small file every digest is over that bound - the digest's own
+#: overhead is a large share of it - so the goldens would pin a pass-through instead of the digest they exist to pin. The golden input is therefore the captured fixture with passing output inserted before its
+#: FAILURES section, which is the real-log shape: a large log with the failures spread through it. The fixture files
+#: themselves are unchanged, so the real capture is still on record.
+GOLDEN_MIN_CHARS = 120_000
+
+
+def _pad_to_real_log_shape(text: str) -> str:
+    if len(text) >= GOLDEN_MIN_CHARS:
+        return text
+    # Plain noise, not pytest item lines: a line shaped like a passing test inflates the "collapsed N passing test
+    # items" count and changes what the digest says about a fixture that did not have that many.
+    filler = "\n".join(f"note line {i}: nothing to report here" for i in range((GOLDEN_MIN_CHARS - len(text)) // 33 + 1))
+    head, sep, tail = text.partition("=== FAILURES ===")
+    return head + filler + "\n" + sep + tail if sep else text + "\n" + filler
+
+
 def _input_text(key: str) -> str:
-    return NOISE_INPUT if INPUTS[key] is None else (FIX / INPUTS[key]).read_text(encoding='utf-8')
+    return _pad_to_real_log_shape(NOISE_INPUT if INPUTS[key] is None
+                                  else (FIX / INPUTS[key]).read_text(encoding='utf-8'))
 
 
 def _norm(text: str) -> str:
@@ -176,9 +195,13 @@ class TestRealWrapStdoutGoldens(unittest.TestCase):
     """
 
     def _run_wrap(self, home: Path, work: Path) -> subprocess.CompletedProcess:
-        fixture = FIX / "noisy_pytest_1fail59pass.txt"
+        # The payload is the fixture at the real-log shape (see GOLDEN_MIN_CHARS): a 5,904-char capture with one failure
+        # is now passed through whole, so a golden taken on the bare fixture would pin a pass-through and not the wrap
+        # contract it exists for. The command still reads the file with `cat`, which is what a host does.
+        payload = work / "input.txt"
+        payload.write_text(_input_text("pytest"), encoding="utf-8")
         cmdfile = work / "cmd.sh"
-        cmdfile.write_text(f"cat '{fixture}'\n", encoding="utf-8")
+        cmdfile.write_text(f"cat '{payload}'\n", encoding="utf-8")
         # Pinned: these goldens are the hold-mode contract, so an inherited HOOKBRAKE_WRAP_MODE must not change them.
         env = dict(os.environ, PYTHONPATH=SRC, HOOKBRAKE_HOME=str(home),
                    **{"HOOKBRAKE_DIGEST_MIN_CHARS": "0", "HOOKBRAKE_WRAP_MODE": "hold"})

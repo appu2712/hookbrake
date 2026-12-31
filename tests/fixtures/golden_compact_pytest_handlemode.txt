@@ -5,7 +5,74 @@ cachedir: .pytest_cache
 rootdir: /repo, configfile: pyproject.toml
 collecting ... collected 60 items
 tests/test_blueprints.py::test_empty_name_not_allowed FAILED             [ 35%]
-=================================== FAILURES ===================================
+================================note line 0: nothing to report here
+note line 1: nothing to report here
+note line 2: nothing to report here
+note line 3: nothing to report here
+note line 4: nothing to report here
+... [hookbrake omitted 3393 lines] ...
+note line 3398: nothing to report here
+note line 3399: nothing to report here
+note line 3400: nothing to report here
+note line 3401: nothing to report here
+note line 3402: nothing to report here
+note line 3403: nothing to report here
+note line 3404: nothing to report here
+note line 3405: nothing to report here
+note line 3406: nothing to report here
+note line 3407: nothing to report here
+note line 3408: nothing to report here
+note line 3409: nothing to report here
+note line 3410: nothing to report here
+note line 3411: nothing to report here
+note line 3412: nothing to report here
+note line 3413: nothing to report here
+note line 3414: nothing to report here
+note line 3415: nothing to report here
+note line 3416: nothing to report here
+note line 3417: nothing to report here
+note line 3418: nothing to report here
+note line 3419: nothing to report here
+note line 3420: nothing to report here
+note line 3421: nothing to report here
+note line 3422: nothing to report here
+note line 3423: nothing to report here
+note line 3424: nothing to report here
+note line 3425: nothing to report here
+note line 3426: nothing to report here
+note line 3427: nothing to report here
+note line 3428: nothing to report here
+note line 3429: nothing to report here
+note line 3430: nothing to report here
+note line 3431: nothing to report here
+note line 3432: nothing to report here
+note line 3433: nothing to report here
+note line 3434: nothing to report here
+note line 3435: nothing to report here
+note line 3436: nothing to report here
+note line 3437: nothing to report here
+note line 3438: nothing to report here
+note line 3439: nothing to report here
+note line 3440: nothing to report here
+note line 3441: nothing to report here
+note line 3442: nothing to report here
+note line 3443: nothing to report here
+note line 3444: nothing to report here
+note line 3445: nothing to report here
+note line 3446: nothing to report here
+note line 3447: nothing to report here
+note line 3448: nothing to report here
+note line 3449: nothing to report here
+note line 3450: nothing to report here
+note line 3451: nothing to report here
+note line 3452: nothing to report here
+note line 3453: nothing to report here
+note line 3454: nothing to report here
+note line 3455: nothing to report here
+note line 3456: nothing to report here
+note line 3457: nothing to report here
+note line 3458: nothing to report here
+=== FAILURES ===================================
 _________________________ test_empty_name_not_allowed __________________________
 app = <Flask 'flask_test'>, client = <FlaskClient <Flask 'flask_test'>>
     def test_empty_name_not_allowed(app, client):
@@ -15,4 +82,13 @@ tests/test_blueprints.py:260: Failed
 =========================== short test summary info ============================
 FAILED tests/test_blueprints.py::test_empty_name_not_allowed - Failed: DID NO...
 ========================= 1 failed, 59 passed in 0.36s =========================
-[hookbrake: compacted 5,869 -> 1,230 chars (-79.0%) | retrieve full output: hookbrake retrieve hb-80f3e2097b25 | recover: hookbrake artifact 80f3e2097b25]
+... [hookbrake: full detail of 1 of 1 failures, rarest symptom first picked, one per distinct first error line first, then different error blocks; not all failures are shown] ...
+[1x with this error block; first one shown]
+_________________________ test_empty_name_not_allowed __________________________
+... [hookbrake omitted 2 lines of source context or captured output] ...
+>       with pytest.raises(ValueError):
+E       Failed: DID NOT RAISE <class 'ValueError'>
+tests/test_blueprints.py:260: Failed
+... [hookbrake: all 1 failed/errored tests, grouped by file; raw log only for source context] ...
+tests/test_blueprints.py: test_empty_name_not_allowed
+[hookbrake: compacted 139,660 -> 4,487 chars (-96.8%) | retrieve full output: hookbrake retrieve hb-5dc2b4805877 | recover: hookbrake artifact 5dc2b4805877]
