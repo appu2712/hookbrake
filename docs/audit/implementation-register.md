@@ -88,6 +88,7 @@ with. Full capture in `evidence/defaults.txt` (54 keys). The ones that decide be
 | `compact_threshold_chars` | 2500 |
 | `compact_min_input_chars` | 0 (off) |
 | `command_aware_hard_cap_chars` | 50000 |
+| `read_compact_globs` | `[]` (adds to the built-in `*.log`, `*.out`, `*.txt` and extensionless names) |
 | `recovery_pointer` | `"path"` |
 | `strict_policy` / `strict_tests` | false / false |
 

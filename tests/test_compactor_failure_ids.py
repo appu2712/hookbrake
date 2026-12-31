@@ -642,14 +642,21 @@ class TestWindowsReadersAreReads(unittest.TestCase):
     def test_windows_read_commands_are_never_elided(self):
         from hookbrake.compactor import command_compaction_class
 
-        for cmd in ("type notes.txt", "Type notes.txt", "Get-Content notes.txt", "gc notes.txt", "more notes.txt"):
+        # A non-log name: since the read-side allowlist (2026-12-31) a read of *.log/*.out/*.txt or an extensionless
+        # name is digestible, and a read of anything else is still never elided. What this test pins is that the
+        # Windows readers are recognised as reads at all, which is what the name check then runs on.
+        for cmd in ("type notes.md", "Type notes.md", "Get-Content notes.md", "gc notes.md", "more notes.md"):
             self.assertEqual(command_compaction_class(cmd), "never", cmd)
+        for cmd in ("type build.log", "Get-Content build.log", "gc server.out"):
+            self.assertEqual(command_compaction_class(cmd), "bulk", cmd)
 
     def test_windows_search_commands_are_never_elided(self):
         from hookbrake.compactor import command_compaction_class
 
-        for cmd in ("findstr foo notes.txt", "Select-String foo notes.txt", "sls foo notes.txt"):
+        for cmd in ("findstr foo notes.md", "Select-String foo notes.md", "sls foo notes.md"):
             self.assertEqual(command_compaction_class(cmd), "never", cmd)
+        for cmd in ("findstr foo build.log", "Select-String foo build.log", "sls foo build.log"):
+            self.assertEqual(command_compaction_class(cmd), "bulk", cmd)
 
     def test_a_bulk_command_is_still_bulk(self):
         from hookbrake.compactor import command_compaction_class

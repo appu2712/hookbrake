@@ -364,6 +364,8 @@ SETTING_INFO: Dict[str, str] = {
     "prefetch_definitions": "Append matched definitions to rg/grep output (adds tokens; off until measured)",
     "command_aware_compaction": "Never elide file-read/review output; compact bulk and test output only",
     "command_aware_hard_cap_chars": "Even never-elide output is head+tail capped above this many characters",
+    "read_compact_globs": "Extra file-name globs whose content is a log, so a read of one is compacted like any output "
+                          "(the built-in list is *.log, *.out, *.txt and extensionless names; names only, never content)",
     "latency_log": "Log how long each hook call takes to ~/.hookbrake/latency.log (read with `hookbrake latency`); off by default",
     "recovery_pointer": "How compacted output points back to the original: 'handle' prints the retrieve command (default; no local path), 'path' prints the raw-log path",
     "session_max_steps": "Session cap: maximum tool calls (0 = no cap)",

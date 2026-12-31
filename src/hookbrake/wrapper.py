@@ -19,7 +19,8 @@ from .state import compute_git_state_hash, stable_output_hash
 import re as _re
 from .profit import gate as profit_gate
 from . import execution
-from .compactor import CompactionResult, _pointer_display, compact_output, command_compaction_class, digestable_log
+from .compactor import (CompactionResult, _pointer_display, compact_output, command_compaction_class,
+                        digestable_log, read_compact_globs)
 
 _TESTLOG_RX = _re.compile(r"test session starts|\d+ (passed|failed)|ERROR collecting|=+ (FAILURES|ERRORS) =+|short test summary|Traceback \(most recent")
 from .config import ConfigError, HookBrakeConfig, load_config
@@ -558,7 +559,7 @@ def _run_stream(
             command=cmd_str,
             exit_code=rc,
         )
-        v2_class = command_compaction_class(cmd_str)
+        v2_class = command_compaction_class(cmd_str, read_compact_globs(cfg))
         if v2_class == "never" and len(tail_raw) <= cfg.command_aware_hard_cap_chars and not digestable_log(tail_raw):
             comp = CompactionResult(text=tail_raw, was_compacted=False, original_chars=len(tail_raw),
                                     final_chars=len(tail_raw), strategy="passthrough")
@@ -1136,7 +1137,7 @@ def run_wrapped_command(
         cur_sigs = rerun_delta.failure_signatures(redact_input) if (proc.returncode != 0 and primary) else None
         prev_sigs = rerun_delta.load_previous(state_dir, session_id, resolved_cwd, cmd_str) if primary else None
         if compact and combined and cfg.command_aware_compaction:
-            v2_class = command_compaction_class(cmd_str)
+            v2_class = command_compaction_class(cmd_str, read_compact_globs(cfg))
             if v2_class == "never" and len(combined) <= cfg.command_aware_hard_cap_chars and not digestable_log(combined):
                 compact = False
             elif v2_class == "unknown" and not digestable_log(combined):

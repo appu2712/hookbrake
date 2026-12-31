@@ -577,6 +577,10 @@ class HookBrakeConfig:
     prefetch_definitions: bool = False
     command_aware_compaction: bool = True  # v2: never elide file-read/review output; compact bulk/test output only.
     command_aware_hard_cap_chars: int = 50000  # even "never"-class output is head+tail capped above this size.
+    # Read-side allowlist: extra file-name globs whose content is a log/stream, so a read of one is compacted like
+    # any bulk output. The built-in list is compactor.DEFAULT_READ_COMPACT_GLOBS (*.log, *.out, *.txt) plus
+    # extensionless names; this list adds to it. Names only: content is never sniffed to decide.
+    read_compact_globs: List[str] = field(default_factory=list)
     redact_secrets: bool = True
     block_destructive_commands: bool = True
     block_exfiltration: bool = True
@@ -748,7 +752,8 @@ _INT_FIELDS = (
     "command_aware_hard_cap_chars",
 )
 _ZERO_OK_INTS = ("compact_min_input_chars", "digest_min_chars", "session_max_steps", "session_max_minutes", "session_max_same_command", "project_token_budget", "action_log_max_bytes")
-_LIST_FIELDS = ("custom_block_patterns", "readonly_poll_commands", "protected_paths", "disabled_hosts")
+_LIST_FIELDS = ("custom_block_patterns", "readonly_poll_commands", "protected_paths", "disabled_hosts",
+                "read_compact_globs")
 # Enum fields and their allowed values, ordered LEAST tightening first: a repo config may only
 # move a value towards the end of the tuple (see _restrict_repo).
 _ENUM_FIELDS = {"recovery_pointer": ("path", "handle"),

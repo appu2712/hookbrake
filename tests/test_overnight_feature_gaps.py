@@ -43,9 +43,11 @@ def test_action_log_keep_archives_applies_to_cli_rotation(tmp_path, monkeypatch)
 
 def test_command_aware_hard_cap_chars_changes_read_passthrough(tmp_path, monkeypatch, capfd):
     home = _home(tmp_path, monkeypatch, 'digest_min_chars=0\n')
-    p = tmp_path/'ordinary.txt'
+    # A name the read-side allowlist does not carry (2026-12-31): a read of *.txt or an extensionless name is
+    # digestible now, so the "never" class this test exercises needs a name that is not a log.
+    p = tmp_path/'ordinary.py'
     # Repetitive file data, not classified as a build or test log.
-    p.write_text('ordinary fixture record\n' * 600)
+    p.write_text('# ordinary fixture record\n' * 600)
     cmd = [*READ_CMD, str(p)]
     assert wrapper.run_wrapped_command(cmd, cwd=str(tmp_path)) == 0
     # The reader passes the file through unchanged, and on Windows the file itself is CRLF; the comparison is
