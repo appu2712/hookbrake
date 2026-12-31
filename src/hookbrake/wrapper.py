@@ -748,8 +748,10 @@ def _record_degraded_run(cfg, cwd: str, session_id: str, reason: str) -> None:
 
     from .config import workspace_state_dir
 
-    directory = workspace_state_dir(cwd, create=True)
-    if directory is None:
+    # Best effort, and never the reason a run fails: if the workspace has no state directory yet (nothing has been
+    # rewritten in it), there is nothing to append to and the loud message above is the whole record.
+    directory = workspace_state_dir(cwd, create=False)
+    if directory is None or not directory.is_dir():
         return
     try:
         with open(Path(directory) / "degraded.jsonl", "a", encoding="utf-8") as fh:

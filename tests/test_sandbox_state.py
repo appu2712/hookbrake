@@ -80,7 +80,11 @@ def test_a_token_written_for_a_sandboxed_reader_is_found_first_time(tmp_path, mo
 
 def test_an_unopenable_store_says_which_protections_are_off(tmp_path, monkeypatch, capsys):
     """Failing open silently is not acceptable for a guard: the command runs, and the message names what is off."""
-    _sandbox(tmp_path, monkeypatch)
+    workspace, _state = _sandbox(tmp_path, monkeypatch)
+    # A session that has already rewritten a command has the directory; the degraded note is appended to it.
+    from hookbrake.autowrap import ensure_cmds_dir
+
+    ensure_cmds_dir(Path(workspace_state_dir(workspace)) / "cmds")
     monkeypatch.setattr(wrapper, "_open_state_store", lambda cfg, cwd: None)
     code = cli.main(["wrap", "--", "true"])
     err = capsys.readouterr().err
