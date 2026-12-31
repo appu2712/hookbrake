@@ -540,6 +540,12 @@ def _cap_middle(txt: str, cap: int) -> str:
     return "\n".join(pre + body[:h] + [cut] + body[t:])
 
 
+#: How far down the file a pytest failure section may start (and how many lines may follow it) before the shape stops
+#: believing the log is a pytest run. Structural evidence validates the shape; this only rejects a log that quotes one.
+_PYTEST_HEADER_MAX_LINES = 500
+
+#: Retained for callers that still ask whether a log has "few" sections. The shape itself no longer refuses on the
+#: count: it keeps every failure's identity and spends what budget is left on detail.
 _DIGEST_MAX_SECTIONS = 8
 _FULL_KEEP_MAX_SECTIONS = 3  # candidate value, chosen from pilot logs, not validated
 _DIGEST_SECTION_CHARS = 1200
@@ -653,7 +659,12 @@ def _pytest_failure_digest(text: str, budget: int = _DIGEST_TOTAL_CHARS) -> Opti
     if loc is None:
         return None
     start, end, secs = loc
-    if len(secs) > _DIGEST_MAX_SECTIONS or start > 60 or len(lines) - end > 60:
+    # The header-position guard exists to stop a log that merely quotes pytest output from being read as a pytest run.
+    # What validates the shape is the structure - sections, E lines, counts - not how far down the header sits, and a
+    # header 75 lines in with 34 real sections is not a quoted report: measured on this project's own full suite output,
+    # the old 60-line limit declined it and a 73,815-char log reached the model whole. The section count is no longer a
+    # fixed cap either; the budget decides how much detail each section gets, with identity kept in every case.
+    if start > _PYTEST_HEADER_MAX_LINES or len(lines) - end > _PYTEST_HEADER_MAX_LINES:
         return None
     head = [_clip_line(ln) for ln in lines[:start + 1]]
     tail = [_clip_line(ln) for ln in lines[end:]]
@@ -668,22 +679,73 @@ def _pytest_failure_digest(text: str, budget: int = _DIGEST_TOTAL_CHARS) -> Opti
         if len(whole) <= len(text) and len(whole) <= budget:
             return whole
     fixed = sum(len(x) + 1 for x in head + tail)
-    cap = max(400, (budget - fixed) // max(1, len(secs)))
+    # Identity before detail: every failure keeps its section header (the test id) and its first error line, whatever the
+    # budget; the rest of the section is detail and gives way as the section count grows. When identity alone does not
+    # fit, the shape declines and the fallback runs - it never drops a failure to make the arithmetic work.
+    ident: List[List[str]] = []
+    for h, e in secs:
+        first_e = next((ln for ln in lines[h + 1:e] if _PYTEST_E_LINE.match(ln)), "")
+        ids = [_clip_line(lines[h])] + ([_clip_line(first_e)] if first_e else [])
+        ident.append(ids)
+    identity_cost = sum(sum(len(x) + 1 for x in ids) for ids in ident)
+    if fixed + identity_cost > budget:
+        return None
+    share = (budget - fixed - identity_cost) // max(1, len(secs))
+    reduced = False
+    cap = max(200, share)
     # The shape's contract is to fit the budget it is given, so it shrinks the per-section cap until it does instead of
     # declining. Measured on this project's own full suite output (73,815 chars, 34 failure sections): the per-section
     # arithmetic landed a few hundred characters over a 29,526-char budget and the shape returned None, so a log that
     # could be summarised to 28,003 chars reached the model whole.
     for _ in range(12):
         out = list(head)
-        for h, e in secs:
-            sect = [lines[h]] + _digest_section(lines[h + 1:e])
-            out.append(_cap_middle("\n".join(sect), cap))
+        for (h, e), ids in zip(secs, ident):
+            seen = {x.strip() for x in ids}
+            detail = _digest_section([ln for ln in lines[h + 1:e] if ln.strip() not in seen])
+            det = _cap_middle("\n".join(detail), cap) if detail and cap > 0 else ""
+            if det and det != "\n".join(detail):
+                reduced = True
+            out.append("\n".join(ids + ([det] if det else [])))
         out.extend(tail)
         res = "\n".join(out)
-        if len(res) <= budget or cap <= 400:
+        if len(res) <= budget:
             break
-        cap = max(400, int(cap * 0.85))
+        if cap <= 200:
+            break
+        cap = max(200, int(cap * 0.85))
+    if reduced:
+        # Says plainly that detail was reduced, and that identity was not.
+        out = out[:len(head)] + ["... [hookbrake: every failure keeps its test id and first error line; detail "
+                                 "reduced where the budget was tight] ..."] + out[len(head):]
+        res = "\n".join(out)
     return res if len(res) < len(text) and len(res) <= budget else None
+
+
+def _trim_decisive_block(block: str, room: int) -> str:
+    """Keep as many whole decisive lines as `room` allows, and say how many were left out and where they are.
+
+    The decisive lines are detail that an agent acts on, not identity, so they share the one budget with the rest of the
+    detail instead of riding outside it. Measured on this project's own full suite output: the block wanted 36,551 chars
+    over a 28,003-char digest, which pushed the total to 86.8% of the log and made the worth-it gate refuse it - so
+    nobody got a digest at all. A trimmed block plus the retrieve pointer beats that.
+    """
+    lines = block.splitlines()
+    if not lines:
+        return ""
+    head = lines[0]
+    kept, used = [], len(head) + 1
+    for ln in lines[1:]:
+        if used + len(ln) + 1 > room:
+            break
+        kept.append(ln)
+        used += len(ln) + 1
+    if not kept:
+        return ""
+    left = len(lines) - 1 - len(kept)
+    if left > 0:
+        kept.append(f"... [hookbrake: {left} more decisive lines did not fit this digest; the full output is behind "
+                    f"the retrieve pointer] ...")
+    return "\n".join([head] + kept)
 
 
 _REP_MAX = 4
@@ -1709,26 +1771,25 @@ def _compact_output_impl(
             return body, suffix
 
         _base_strategy = strategy
-        _total_budget = _shape_budget(orig_len) - _overhead
+        # Decisive lines take precedence over cosmetic detail, so their share is reserved before the shape spends the
+        # budget: measured on a candidate with no detail, capped at 60% of the budget so detail always has room.
+        _probe = _decisive_plan(_body_src, text)
+        _reserve = min(len(_probe) + 1, int(_shape_budget(orig_len) * 0.6)) if _probe else 0
+        _total_budget = _shape_budget(orig_len) - _overhead - _reserve
         candidate, _suffix = _body(_total_budget)
         strategy = (_suffix.lstrip("+") if _base_strategy == "none" else _base_strategy + _suffix)
 
-        # v3f: the decisive lines the fold dropped come back verbatim, outside the size bound the way the
-        # complete id list already is. The guard is the ratio: when the digest plus its decisive lines reaches
-        # _DECISIVE_MAX_RATIO of the raw output, the saving no longer pays for the extra lines and the whole
-        # output passes through untouched instead of arriving as a mangled half-view.
+        # v3f: the decisive lines the fold dropped come back verbatim - inside the one budget, not outside it. They are
+        # detail an agent acts on, so they take precedence over cosmetic detail but they do not get to double the digest:
+        # the shape left them a reserved share, and whatever does not fit is trimmed with a count and the retrieve
+        # pointer. Identity (test id and first error line) is never trimmed, because the shape keeps it unconditionally.
         _block = _decisive_plan(candidate, text)
         if _block is not None:
-            if len(candidate) + 1 + len(_block) + _overhead > _DECISIVE_MAX_RATIO * orig_len:
-                return CompactionResult(
-                    text=text,
-                    was_compacted=False,
-                    original_chars=orig_len,
-                    final_chars=orig_len,
-                    strategy="decisive_ratio_passthrough",
-                )
-            candidate = candidate + "\n" + _block
-            strategy += "+decisive"
+            _room = _shape_budget(orig_len) - len(candidate) - _overhead
+            _trimmed = _trim_decisive_block(_block, _room) if len(_block) > _room else _block
+            if _trimmed:
+                candidate = candidate + "\n" + _trimmed
+                strategy += "+decisive"
 
     if shape_candidate is not None and len(shape_candidate) < len(candidate):
         # Whichever candidate is shorter wins; on a tie the log path keeps it, because its output carries the
