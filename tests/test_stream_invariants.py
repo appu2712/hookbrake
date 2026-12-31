@@ -157,6 +157,41 @@ def test_stream_recorded_saving_matches_bytes_on_the_wire(tmp_path):
     assert recorded == on_the_wire, f"recorded {recorded}, wire {on_the_wire}"
 
 
+def test_stream_refused_digest_is_byte_identical_passthrough(tmp_path):
+    """A digest the rule refuses must leave the wire exactly as the command left it.
+
+    The log only just crosses the cutoff, so the held remainder is small enough that it cannot save the 2,000
+    characters the digest-worth rule asks for: the digest is declined and the whole emission is a pass-through.
+    A cutoff note written at the crossing - before the rule had decided - then made the output longer than the raw
+    log and promised a digest that never came. Measured on the pre-fix code: 12,166 chars out for a 12,000-char log.
+    """
+    raw = "".join(f"line {i} of ordinary output\n" for i in range(500))
+    assert len(raw) > 12_000
+    code, out, _, _ = _run(tmp_path, mode="stream", compact=True,
+                           script=_emit_script(tmp_path, raw), threshold=12_000)
+    assert code == 0
+    assert out == raw, (f"pass-through emitted {len(out)} chars for a {len(raw)}-char log "
+                        f"(marker present: {MARKER in out})")
+    assert MARKER not in out
+
+
+def test_stream_many_failure_passthrough_does_not_grow(tmp_path):
+    """The shape the audit found: a log of nothing but failures.
+
+    Its digest is most of itself, the digest-worth rule refuses it, and the stream must then be a pass-through -
+    byte-identical, with no marker, no note and nothing appended.
+    """
+    first = TOKEN + "\n" + "".join(f"tests/a.py::{i} FAILED\n" for i in range(400))
+    second = "".join(f"tests/b.py::{i} FAILED\nE   assert {i} == {i + 1}\n" for i in range(700))
+    raw = first + second
+    code, out, _, _ = _run(tmp_path, mode="stream", compact=True,
+                           script=_emit_script(tmp_path, first, second), threshold=12_000)
+    assert code == 0
+    assert out == raw, (f"pass-through emitted {len(out)} chars for a {len(raw)}-char log "
+                        f"(marker present: {MARKER in out})")
+    assert MARKER not in out
+
+
 def test_stream_under_cutoff_stays_byte_identical(tmp_path):
     """Control: no crossing, no marker, no change."""
     raw = "hello\nworld\n"
