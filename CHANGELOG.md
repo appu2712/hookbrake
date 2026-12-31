@@ -49,6 +49,16 @@ three washes (0.906, 0.954, 0.976). It acts on the call count, so it saves where
 around and does nothing where the task already fixes how many calls are needed. `docs/measured-results.md` has the five
 medians and the limits.
 
+### Where the guard keeps its state, and what it says when it cannot
+
+Session files moved into `<repo>/.hookbrake/`: a host sandbox makes everything outside the working tree read-only, so
+the token a rewritten command reads can only live there. The directory ignores itself in git and is 0700. Decision
+state - loop breaker, session caps, budget, provenance approvals, retry control - stays outside the workspace on
+purpose, because the guarded process runs in the workspace and must not be able to edit what the guard remembers.
+
+A run that cannot open a store no longer fails open with one vague line: it names the path and the protections that are
+not enforced in that session, records that it was degraded where it can, and `hookbrake doctor` reports it afterwards.
+
 ### Security fixes in this range
 
 - **The provenance log no longer keeps secrets.** `provenance.db` stored the values a session read and touched

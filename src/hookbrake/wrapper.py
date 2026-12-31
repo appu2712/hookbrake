@@ -736,6 +736,31 @@ def _run_stream(
     return rc
 
 
+def _record_degraded_run(cfg, cwd: str, session_id: str, reason: str) -> None:
+    """Leave a record of a run that could not be guarded by state, in the one place this process can write.
+
+    The decision store stays out of the workspace on purpose: a guarded process must not be able to edit what the
+    guard remembers. This is not a decision record - it is the note that a decision could not be made - so it is safe
+    to keep where the sandboxed process can write, and `hookbrake doctor` reads it back.
+    """
+    import json as _json
+    import time as _time
+
+    from .config import workspace_state_dir
+
+    # Best effort, and never the reason a run fails: if the workspace has no state directory yet (nothing has been
+    # rewritten in it), there is nothing to append to and the loud message above is the whole record.
+    directory = workspace_state_dir(cwd, create=False)
+    if directory is None or not directory.is_dir():
+        return
+    try:
+        with open(Path(directory) / "degraded.jsonl", "a", encoding="utf-8") as fh:
+            fh.write(_json.dumps({"ts": _time.strftime("%Y-%m-%dT%H:%M:%S"), "session": session_id,
+                                  "reason": reason}) + "\n")
+    except OSError:
+        pass
+
+
 def _open_state_store(cfg, cwd: str):
     """The state store, or None. Tries the configured path, then a workspace-local one, and gives up loudly.
 
@@ -937,8 +962,13 @@ def run_wrapped_command(
     # Only stateful optimization/accounting fail open. The stateless firewall has already run.
     if store is None:
         enabled = bool(redact and cfg.redact_secrets)
-        sys.stderr.write("[hookbrake] state store unavailable; running without state or optimization; "
-                         + ("stateless redaction remains active.\n" if enabled else "redaction explicitly disabled.\n"))
+        reason = f"no writable state store (configured: {cfg.db_path})"
+        sys.stderr.write(
+            "[hookbrake] " + reason + "; this command runs unguarded by state and uncompacted.\n"
+            "[hookbrake] not enforced in this session: loop breaker, session caps, project budget, provenance gate "
+            "approvals, retry control.\n"
+            + ("[hookbrake] stateless redaction remains active.\n" if enabled else "[hookbrake] redaction is disabled.\n"))
+        _record_degraded_run(cfg, resolved_cwd, session_id, reason)
         return _run_without_store(cmd, resolved_cwd, redact=enabled, strict=_strict_redaction(cfg))
 
     from .caps import check_caps

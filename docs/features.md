@@ -11,6 +11,28 @@ Off by default unless stated. Turn one on with `hookbrake features enable <name>
 On by default: the command firewall (including the extended database, cloud and Windows rules), secret redaction, the
 loop breaker, the edit guard, config-write protection, output compaction and package-name detection.
 
+## Where state lives, and why
+
+Two locations, split by who has to write to them.
+
+- **Session files, in the workspace.** `<repo>/.hookbrake/` holds the token files a rewritten command reads and the
+  wrapper's record of a run it could not guard. A host sandbox commonly makes everything outside the working tree
+  read-only, so this is the only place the sandboxed process can write. The directory carries its own `.gitignore`
+  holding `*`, so `git status` stays clean and `git add -A` cannot stage it, and it is 0700.
+- **Decision state, outside the workspace.** Loop-breaker counters, session caps, the project budget, provenance
+  approvals and retry control live in the global state directory, written by the hook, which runs in the host process
+  and is not sandboxed.
+
+The split is the point. A guard whose loop-breaker counters or budget records the guarded process could edit is not a
+guard, and the model's own shell runs inside the workspace. So the model can read and write `<repo>/.hookbrake/`, and
+all it finds there is command text it wrote itself and a record that a run was not guarded. It cannot reach the
+decisions.
+
+If the workspace cannot be written either (a read-only checkout), the token falls back to the global directory and the
+reader searches both. If no store can be opened at all, the command still runs and HookBrake says so in one line,
+naming the protections that are not enforced in that session: loop breaker, session caps, project budget, provenance
+gate approvals and retry control. `hookbrake doctor` shows the same afterwards, under `state store`.
+
 ## Budgets and spend
 
 - `budget` - warn at 80% and at 100% of a project's token budget.

@@ -47,9 +47,39 @@ def shim_on_path() -> Optional[str]:
     return shutil.which("hbw")
 
 
-def cmds_dir_for(config) -> Path:
-    """Where a rewrite's command file lives: one place, computed once, used by the writer and the reader."""
+def cmds_dir_for(config, cwd=None) -> Path:
+    """Where a rewrite's command file lives: one place, computed once, used by the writer and the reader.
+
+    In the workspace, because the process that has to read it runs inside the host's sandbox, which commonly makes
+    everything outside the working tree read-only. The global home is the fallback when the workspace cannot be
+    written either, and the reader searches both (`candidate_cmds_dirs`).
+    """
+    from .config import workspace_state_dir
+
+    in_tree = workspace_state_dir(cwd)
+    if in_tree is not None:
+        return Path(in_tree) / "cmds"
     return Path(config.artifacts_dir).parent / "cmds"
+
+
+def ensure_cmds_dir(directory: Path) -> None:
+    """Create the token directory, and keep git out of it when it is the in-workspace one."""
+    directory.mkdir(parents=True, exist_ok=True)
+    parent = directory.parent
+    if directory.name == "cmds" and parent.name == ".hookbrake":
+        ignore = parent / ".gitignore"
+        if not ignore.exists():
+            try:
+                ignore.write_text("*\n", encoding="utf-8")
+            except OSError:
+                pass
+        try:
+            import os as _os
+
+            if _os.name == "posix":
+                _os.chmod(parent, 0o700)
+        except OSError:
+            pass
 
 
 def candidate_cmds_dirs(config) -> List[Path]:
@@ -64,7 +94,7 @@ def candidate_cmds_dirs(config) -> List[Path]:
     import os
     from pathlib import Path as _Path
 
-    dirs: List[Path] = [cmds_dir_for(config)]
+    dirs: List[Path] = [cmds_dir_for(config), Path(config.artifacts_dir).parent / "cmds"]
     for name in ("HOOKBRAKE_HOME",):
         value = os.environ.get(name)
         if value:
@@ -125,7 +155,7 @@ def rewrite_run_command(
     try:
         data = command.encode("utf-8")
         name = hashlib.sha256(data).hexdigest()[:12] + ".cmd"
-        cmds_dir.mkdir(parents=True, exist_ok=True)
+        ensure_cmds_dir(cmds_dir)
         path = cmds_dir / name
         path.write_bytes(data)
         # The shim is invoked as `hbw <token>`, so the session id the hook recorded the rewrite under has to travel with

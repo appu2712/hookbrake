@@ -218,4 +218,4 @@ def test_when_no_store_can_be_opened_the_command_runs_and_no_pointer_is_printed(
     assert rc == 0
     assert "still-runs" in got.out
     assert "hookbrake retrieve" not in got.out
-    assert "running without state or optimization" in got.err
+    assert "no writable state store" in got.err and "not enforced in this session" in got.err

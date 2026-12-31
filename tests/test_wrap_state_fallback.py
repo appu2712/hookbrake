@@ -80,7 +80,7 @@ def test_when_no_store_can_be_opened_at_all_it_runs_unwrapped_and_says_so(tmp_pa
     err = capfd.readouterr()
     assert rc == 0
     assert "still-runs" in err.out
-    assert "running without state or optimization" in err.err
+    assert "no writable state store" in err.err and "not enforced in this session" in err.err
 
 
 def test_unavailable_store_does_not_skip_stateless_firewall(monkeypatch, tmp_path, capsys):

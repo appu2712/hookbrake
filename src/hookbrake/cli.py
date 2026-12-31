@@ -61,7 +61,7 @@ def run_wrapped_command(*a, **k):
     from .wrapper import run_wrapped_command as f
 
     return f(*a, **k)
-from .autowrap import rewrite_run_command
+from .autowrap import cmds_dir_for, rewrite_run_command
 from .compactor import CompactionResult, _pointer_display, command_compaction_class, digestable_log
 from .config import strict_redaction_enabled as _strict_redaction
 
@@ -883,7 +883,10 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
         store = TolerantStore(StateStore(config.db_path))
     except Exception as exc:
         store = None
-        sys.stderr.write(f"[hookbrake] Warning: state store unavailable ({exc}); loop breaker disabled.\n")
+        sys.stderr.write(
+            f"[hookbrake] Warning: state store unavailable ({exc}).\n"
+            f"[hookbrake] Not enforced in this session: loop breaker, session caps, project budget, provenance gate "
+            f"approvals, retry control. The command firewall and redaction are stateless and still run.\n")
 
     if event.phase == "pre_tool":
         # Row 61: a file this session staged from an obfuscated payload, then made executable or handed to an
@@ -1212,7 +1215,7 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                 new = rewrite_run_command(
                     {"CommandLine": event.tool_input["command"]},
                     session_id="codex-" + event.session_id,
-                    cmds_dir=config.artifacts_dir.parent / "cmds",
+                    cmds_dir=cmds_dir_for(config),
                 )
                 if new:
                     rewritten = {**event.tool_input, "command": new["CommandLine"]}
@@ -2056,7 +2059,9 @@ def hbw_main(argv: Optional[list] = None) -> int:
     from .autowrap import find_token_file
 
     cfg = load_config()
-    resolved = cfg.artifacts_dir.parent / "cmds"
+    from .autowrap import cmds_dir_for
+
+    resolved = cmds_dir_for(cfg)          # the primary location, which is the workspace when it is writable
     path, searched = find_token_file(token, cfg)
     if path is None:
         # Every plausible home was searched, because the host can run the hook and this shim under different HOME
@@ -2444,6 +2449,12 @@ def _handle_session_start(args: argparse.Namespace) -> int:
     home = _default_home()
     try:
         hostcheck.record_hook_seen(host, home, session="session-start")
+        try:
+            from .config import prune_workspace_tokens, workspace_state_dir
+
+            prune_workspace_tokens(workspace_state_dir(create=False))
+        except Exception:  # noqa: BLE001 - housekeeping must never fail a session start
+            pass
         state = hostcheck.verdict(host, home)
     except Exception:  # noqa: BLE001
         return 0
