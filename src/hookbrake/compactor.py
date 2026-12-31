@@ -667,7 +667,7 @@ _REP_SECTION_CHARS = 1200
 _REP_TOTAL_CHARS = 5000
 
 
-def _representative_digests(text: str, budget: int = _REP_TOTAL_CHARS) -> Optional[str]:
+def _representative_digests(text: str, budget: int = _REP_TOTAL_CHARS, already: str = "") -> Optional[str]:
     """
     For a pytest log with more failures than the digest cap: the full identifying detail (see _digest_section) of the
     failures with the rarest symptom, appended after the budgeted body. A failure is keyed by its exact first E line
@@ -676,6 +676,11 @@ def _representative_digests(text: str, budget: int = _REP_TOTAL_CHARS) -> Option
     omitted-failure line) is at most `budget` chars: failures are dropped from the end of the pick order until it fits,
     and None is returned when not even the first one fits (a block would have no room). The block ends with a line
     that says how many failures got no detail and names some of them.
+
+    `already` is the body the block is appended to. A line the body already carries is not repeated: the detail block
+    exists to show what the body left out, and re-emitting a kept line showed one line twice while the block's own
+    label said it was shown once (measured on a nested pytest report in captured output: `E   InnerOnly` at body line
+    30 and again in the detail block, count 2 for a line that occurs once).
     """
     lines = text.splitlines()
     loc = _pytest_outer_sections(lines)
@@ -726,16 +731,33 @@ def _representative_digests(text: str, budget: int = _REP_TOTAL_CHARS) -> Option
     def build(sel: List[tuple]) -> Optional[str]:
         sel = sorted(sel, key=lambda k: groups[k][1])
         shown_heads = {groups[k][1] for k in sel}
-        head = (f"... [hookbrake: full detail of {len(sel)} of {len(secs)} failures, rarest symptom first picked, "
-                f"one per distinct first error line first, then different error blocks; not all failures are shown] ...")
-        fixed = len(head) + sum(len(f"[{groups[k][0]}x with this error block; first one shown]") + 2 for k in sel) + 200
-        cap = (budget - fixed) // len(sel)
-        if cap < 300:
-            return None
-        blocks = []
+        present = {ln.strip() for ln in already.splitlines()} if already else set()
+        sects = []
         for k in sel:
             cnt, h, e = groups[k]
             sect = [lines[h]] + _digest_section(lines[h + 1:e])
+            if present:
+                sect = [ln for ln in sect if ln.strip() not in present]
+            # A section whose only remaining lines are omission markers has nothing left to show: emitting the
+            # markers alone would announce a detail block that carries no detail.
+            if any(ln.strip() and not ln.startswith("... [hookbrake omitted") for ln in sect):
+                sects.append((k, sect))
+        if not sects:
+            return None
+        # "not all failures are shown" is false when every failure got a block, so the clause is only added when it is
+        # true. Measured on a 2-failure log: the header said "full detail of 2 of 2 failures ... not all failures are
+        # shown" over a block that showed both.
+        head = (f"... [hookbrake: full detail of {len(sects)} of {len(secs)} failures, rarest symptom first picked, "
+                f"one per distinct first error line first, then different error blocks"
+                + ("" if len(sects) == len(secs) else "; not all failures are shown") + "] ...")
+        fixed = len(head) + sum(len(f"[{groups[k][0]}x with this error block; first one shown]") + 2
+                                for k, _ in sects) + 200
+        cap = (budget - fixed) // len(sects)
+        if cap < 300:
+            return None
+        blocks = []
+        for k, sect in sects:
+            cnt = groups[k][0]
             blocks.append(f"[{cnt}x with this error block; first one shown]\n" + _cap_middle("\n".join(sect), cap))
         res = "\n".join([head] + blocks)
         # v3b call-reduction: the digest must inline everything a fix loop needs, because every archive
@@ -1655,7 +1677,7 @@ def _compact_output_impl(
                 if _budget >= len(body):
                     break
                 body = _failure_preserving_trim(_body_src, _budget, inventory=_inventory)
-            reps = _representative_digests(_body_src, budget - len(body) - 1)
+            reps = _representative_digests(_body_src, budget - len(body) - 1, already=body)
             suffix = "+head_tail"
             if reps:
                 body = body + "\n" + reps

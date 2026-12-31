@@ -433,7 +433,12 @@ class TestPytestDigest(unittest.TestCase):
         # The nested report is not its own failure section (still 2 sections), but its E lines are kept as the actual
         # result of the outer failure.
         self.assertEqual(r.text.count("InnerOnly"), 1)
-        self.assertNotIn("full detail of", r.text)
+        # The nested report is not its own failure section: two failures, two blocks. This used to assert that no
+        # detail block appeared at all, which held only while the block repeated lines the body already carried; with
+        # the repetition gone the block now adds the `"E   expected-0-j"` lines the body dropped, so the claim to
+        # check is the section count, not the block's absence.
+        self.assertEqual(sum(1 for ln in r.text.splitlines() if ln.startswith("_______ ")), 2,
+                         "two outer failure sections; the nested report is not a third")
         self.assertIn("expected-1-7", r.text)
 
     def test_digest_is_never_larger_than_input_and_footer_length_is_whole_output(self):
