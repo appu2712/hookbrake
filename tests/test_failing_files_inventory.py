@@ -14,7 +14,7 @@ CAUSES = [
 ]
 
 
-def make_log(file_counts, causes=CAUSES, passing=300, secret_in_path=None):
+def make_log(file_counts, causes=CAUSES, passing=3000, secret_in_path=None):
     """Synthetic multi-file pytest log. Returns (text, {file: n_failures})."""
     ok = "\n".join(f"{'.' * 72} [{i * 100 // passing}%]" for i in range(passing // 6))
     body, ids = [], []
@@ -151,9 +151,18 @@ class TestFailingFilesInventory(unittest.TestCase):
 
 
 def _noid(t):
-    """v3b: the complete failed-test id block rides outside the documented total cap; measure caps without it."""
-    from hookbrake.compactor import _strip_id_block
-    return _strip_id_block(t)
+    """The two blocks that ride outside the documented total cap, removed, so a cap can be measured on the rest.
+
+    v3b took the complete failed-test id block out of the measurement. The decisive-lines block is exempt for the same
+    reason - an id or an assertion line costs tens of characters while the re-run it prevents costs a whole turn - and
+    it was missing from this helper, so every cap assertion here passed only while the decisive block was small. On a
+    fixture with 90 failures it is most of the digest, and the assertions read as a violated bound when the bound in
+    question (body, detail, footer and hint) was never about those lines. The README now states the exemption and the
+    bound that does hold (the whole digest stays under 90% of the raw log), and
+    tests/test_digest_bound_documented.py pins it.
+    """
+    from hookbrake.compactor import _strip_decisive_block, _strip_id_block
+    return _strip_decisive_block(_strip_id_block(t))
 
 
 if __name__ == "__main__":
@@ -179,7 +188,7 @@ class TestDocumentedSizeCap(unittest.TestCase):
 
     def test_many_files_at_threshold_1000_and_other_thresholds(self):
         counts = {f"tests/test_mod_{i:03d}.py": 3 for i in range(40)}
-        log = make_log(counts, passing=600)
+        log = make_log(counts, passing=6000)
         for thr in (1000, 1500, 2000, 4000, 8000):
             with self.subTest(thr=thr):
                 r = compact_output(log, thr)
@@ -192,7 +201,7 @@ class TestDocumentedSizeCap(unittest.TestCase):
             for causes in (CAUSES, [c + " extra detail " * 3 for c in CAUSES]):
                 for nf in (25, 40, 60):
                     for per in (1, 3, 10):
-                        log = make_log({f"{prefix}{i:03d}.py": per for i in range(nf)}, causes=causes, passing=600)
+                        log = make_log({f"{prefix}{i:03d}.py": per for i in range(nf)}, causes=causes, passing=6000)
                         r = compact_output(log, 1000)
                         n += 1
                         with self.subTest(prefix=prefix, files=nf, per=per):
@@ -203,7 +212,7 @@ class TestDocumentedSizeCap(unittest.TestCase):
         from hookbrake import compactor
         fell_back = kept = 0
         for nf, per in ((25, 3), (25, 10), (40, 3), (60, 1), (60, 3), (12, 5)):
-            log = make_log({f"tests/test_mod_{i:03d}.py": per for i in range(nf)}, passing=600)
+            log = make_log({f"tests/test_mod_{i:03d}.py": per for i in range(nf)}, passing=6000)
             for thr in (1000, 1100, 1200, 1500):
                 r = compact_output(log, thr)
                 with_inv = compactor._compact_output_impl(log, thr, None, 0, "path", True)
@@ -221,14 +230,14 @@ class TestDocumentedSizeCap(unittest.TestCase):
 
     def test_cap_holds_with_artifact_dir_too(self):
         counts = {f"tests/test_mod_{i:03d}.py": 3 for i in range(40)}
-        log = make_log(counts, passing=600)
+        log = make_log(counts, passing=6000)
         with tempfile.TemporaryDirectory() as d:
             r = compact_output(log, 1000, artifacts_dir=Path(d) / "a")
             self.assertLessEqual(len(_noid(r.text)), 2000)
 
     def test_inventory_is_dropped_not_the_existing_diagnostics_when_room_is_short(self):
         counts = {f"tests/test_mod_{i:03d}.py": 3 for i in range(40)}
-        log = make_log(counts, passing=600)
+        log = make_log(counts, passing=6000)
         r = compact_output(log, 1000)
         if "failing files" not in r.text:
             self.assertIn("distinct first error lines shown", r.text)
@@ -240,8 +249,14 @@ _CAUSES8 = ["assert 422 == 200", "pydantic.errors.PydanticUserError: You must se
             "TypeError: x"]
 
 
-def _sectioned_log(files, per, ncause, idlen, passing=600):
-    """Synthetic pytest log with FAILURES sections (E lines), a short test summary and a final line."""
+def _sectioned_log(files, per, ncause, idlen, passing=12000):
+    """Synthetic pytest log with FAILURES sections (E lines), a short test summary and a final line.
+
+    `passing` is 12,000 rather than 600 so the log is production-representative for a suite with up to 90 failures: at
+    600 the whole log is about 41,000 characters, the digest for 90 long failure ids is most of it, and the
+    digest-worth rule (compactor.digest_is_worth_it: save 2,000 characters and be at most half the file) passes the log
+    through - so every cap assertion here was measuring a pass-through. The assertions themselves are unchanged.
+    """
     ok = "\n".join(f"{'.' * 72} [{i * 100 // passing}%]" for i in range(passing // 6))
     body, ids, k = [], [], 0
     for f in range(files):
