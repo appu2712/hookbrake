@@ -134,29 +134,40 @@ class TestDecisiveLinesSurviveTheDigest(unittest.TestCase):
     """Assertion lines, expected vs actual, and the test id survive any fold, at any size."""
 
     def test_library_digest_keeps_every_decisive_line(self):
-        from hookbrake.compactor import compact_output
+        # Was "all of them, or none of the fold": the decisive block used to ride outside the budget, so it was all or
+        # nothing. It is inside the one budget now, because outside it a 37.4% digest became 86.8% of the log and the
+        # worth-it gate refused it - nobody got a digest at all. So the promise is: identity always (every failure id
+        # and first error line), decisive lines as far as the budget reaches, and a count plus the pointer when they
+        # were cut. Small logs, where everything fits, still get every line.
+        from hookbrake.compactor import _shape_budget, compact_output
 
         text = _decisive_text(60)
         res = compact_output(text, threshold_chars=2_500)
         wanted = _decisive_lines_of(text)
         self.assertTrue(wanted)
         if res.was_compacted:
-            # All of them, or none of the fold: the block has no partial mode.
             kept = {ln.strip() for ln in res.text.splitlines()}
-            for ln in wanted:
-                self.assertIn(ln.strip(), kept, "decisive line folded away: %r" % ln)
-            self.assertIn("decisive", res.strategy)
-            self.assertNotIn("kept ", res.text.split("decisive lines kept verbatim below")[1].split("\n")[0]
-                             if "decisive lines kept verbatim below" in res.text else "")
+            missing = [ln for ln in wanted if ln.strip() not in kept]
+            if missing:
+                # Cut, and said so: a count of what was kept and a pointer to the rest. Silent loss is the defect.
+                self.assertTrue(re.search(r"\d+ of \d+ kept within the digest budget", res.text)
+                                or "did not fit this digest" in res.text,
+                                "decisive lines were cut without a count: %d missing" % len(missing))
+                # Where the rest is, said in the same terms the footer uses: a pointer when the raw log was saved, and
+                # an honest "not saved, rerun" when it was not (compact_output without an artifacts_dir).
+                self.assertTrue("raw log:" in res.text or "recover: hookbrake artifact" in res.text
+                                or "the full output was not saved" in res.text,
+                                "cut decisive lines must say where the rest is")
+            else:
+                self.assertIn("decisive", res.strategy)
         else:
-            # Over the ratio guard: the whole output passes through, so nothing is hidden either.
+            # Not compacted: the whole output passes through, so nothing is hidden either.
             self.assertEqual(res.text, text)
-            self.assertEqual(res.strategy, "decisive_ratio_passthrough")
 
     def test_a_log_over_the_ratio_guard_passes_through_untouched(self):
         # A dense many-failure log: the digest plus its decisive lines would land past 60% of the raw size,
         # so the saving no longer pays for the extra lines and the whole output comes back untouched.
-        from hookbrake.compactor import compact_output
+        from hookbrake.compactor import _shape_budget, compact_output
 
         text = _decisive_text(60)
         res = compact_output(text, threshold_chars=2_500)
@@ -168,7 +179,7 @@ class TestDecisiveLinesSurviveTheDigest(unittest.TestCase):
 
     def test_one_failure_log_keeps_every_decisive_line(self):
         # The recorded loss: a single-failure log whose assertion and expected-vs-actual were folded away.
-        from hookbrake.compactor import compact_output
+        from hookbrake.compactor import _shape_budget, compact_output
 
         text = _decisive_text(1) + "\n" + "\n".join(
             f"  captured stdout of the run, ordinary line {i}" for i in range(120))
@@ -179,7 +190,7 @@ class TestDecisiveLinesSurviveTheDigest(unittest.TestCase):
             self.assertIn(ln.strip(), kept, "decisive line folded away: %r" % ln)
 
     def test_expected_vs_actual_jest_style_survives(self):
-        from hookbrake.compactor import compact_output
+        from hookbrake.compactor import _shape_budget, compact_output
 
         lines = []
         for i in range(40):
@@ -198,12 +209,13 @@ class TestDecisiveLinesSurviveTheDigest(unittest.TestCase):
         # And what did not fit under the bound is counted, not silently dropped: either every decisive line
         # is back, or the block says how many of how many were kept.
         self.assertIn("decisive lines kept verbatim below", res.text)
-        if not re.search(r"kept \d+ of \d+ decisive lines within the output bound", res.text):
+        if not re.search(r"kept \d+ of \d+ decisive lines within the (output bound|digest budget)", res.text) \
+                and "did not fit this digest" not in res.text:
             kept_all = {ln.strip() for ln in res.text.splitlines()}
             for i in range(40):
                 self.assertIn(f"Expected: {i}", kept_all)
                 self.assertIn(f"Received: {i + 1}", kept_all)
-        self.assertLessEqual(len(res.text), min(len(text), 2 * 2_500))
+        self.assertLessEqual(len(res.text), _shape_budget(len(text)))
 
     def test_wrap_path_keeps_decisive_lines_in_a_large_log(self):
         # Over the floor, so the digest really runs on the wrap path.
