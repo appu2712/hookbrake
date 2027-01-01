@@ -1128,16 +1128,32 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
         cost = run_feature("cost_pressure", lambda: _cost_pressure_note(event, store, config), "", store, event.session_id)
 
         if event.harness == HarnessType.ANTIGRAVITY:
-            # No argument rewriting on this host. Autowrap substituted every run_command with a wrapper invocation, and
-            # the host announces a hook's answer to the model on every call: "A pre-tool hook changed the arguments of
-            # this tool call before it ran." What the archived streams show, read turn by turn (docs/TURN-TRACE.md):
-            # the notice appeared on every run_command output in the hookbrake arm and on none in the native arm; it
-            # costs about 23 tokens per occurrence and no turn is spent on it; and the extra turns in that arm came
-            # from the model's own choices - a second invocation spelling in one pair, a second edit in the other -
-            # not from inspecting its own tooling. The rewriting was removed because it changed the model's commands
-            # without being asked to, not because of the notice. The guard and the redaction are untouched: neither
-            # rewrites arguments, and they are what the mechanism exists for.
+            # run_command is rewritten through `hookbrake wrap`, so the tool result the model reads is the wrapper's
+            # (compacted, redacted) output. This was removed on 2026-12-05 for a reason the project's own turn-by-turn
+            # trace later disproved (docs/TURN-TRACE.md, 17 Dec 2026): the host prints "A pre-tool hook changed the
+            # arguments of this tool call before it ran." on every hook answer, including the ones that change
+            # nothing, so the banner was never a cost of rewriting; and the extra turns in that arm were the model's
+            # own command and edit choices, not tooling inspection. With the rewrite off, installing HookBrake on this
+            # host compacts nothing at all: the post-tool contract can only add context, never replace a result, so
+            # the only channel to the model's context is the command itself. `HOOKBRAKE_NO_AUTOWRAP=1` (read in
+            # autowrap.rewrite_run_command) and `hookbrake disable --host antigravity` both turn it off again.
             rewritten = None
+            if event.tool_name.strip().lower() == "run_command":
+                args = event.tool_input
+                if isinstance(args.get("CommandLine"), str):
+                    new_cmd = rewrite_run_command(
+                        {"CommandLine": args["CommandLine"], **({"IsDaemon": True} if args.get("IsDaemon") else {})},
+                        session_id="agy-" + event.session_id,
+                        cmds_dir=cmds_dir_for(config),
+                    )
+                    if new_cmd:
+                        rewritten = {**args, "CommandLine": new_cmd["CommandLine"]}
+                        if store is not None:
+                            try:
+                                store.record_metric(session_id="agy-" + event.session_id,
+                                                    event_type="rewrite_issued", reason="antigravity")
+                            except Exception:  # noqa: BLE001 - accounting must never change the decision
+                                pass
             note = ""
             if event.tool_name.strip().lower() in ("edit_file", "write_file"):
                 # Non-blocking notice when an edit reaches for test-client internals, edits a test helper,
@@ -1180,7 +1196,7 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
                             sys.stderr.write(reason + "\n")
                         return code
             warn = "\n".join(p for p in (fw.reason if fw.action == "warn" else "", staged_warn, cap_warning, budget_warning, style, cost, rl, note) if p)
-            if not warn and silent_on_clean():
+            if not warn and rewritten is None and silent_on_clean():
                 # Nothing to say, so say nothing: the host banners any answer, and that banner reads as a change to the
                 # model's own command. Off by default; see silent_on_clean().
                 return 0
