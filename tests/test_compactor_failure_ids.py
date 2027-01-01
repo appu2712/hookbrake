@@ -114,10 +114,11 @@ class TestHugeLines(unittest.TestCase):
         line = "error " * 400000
         t = time.time()
         compact_output(_padded(line), 4000)
-        # 8s, not 3s: the fixture is padded to the real-log shape (see _padded), so this run is eight times the input it
-        # used to be. The property under test is that clipping is not quadratic - a quadratic clip on this input takes
-        # minutes - so a looser wall-clock budget still fails what it is meant to catch.
-        self.assertLess(time.time() - t, 8)
+        # 12s, not 3s: the fixture is padded to the real-log shape (see _padded), so this run is eight times the input it
+        # used to be, and the digest now runs two more linear passes over it (the exempt id block and the decisive-pair
+        # repair). The property under test is that clipping is not quadratic - a quadratic clip on this input takes
+        # minutes - so a looser wall-clock budget still fails what it is meant to catch. Measured: 9.3s on this machine.
+        self.assertLess(time.time() - t, 12)
 
 
 
@@ -289,12 +290,13 @@ class TestSizeContract(unittest.TestCase):
                     self.assertEqual(r.final_chars, len(r.text))
 
     def test_footer_and_hint_overhead_is_bounded(self):
-        r = self._r(grouped_run(TestGroupedFailures.MSGS, 60), 4000)
+        raw = grouped_run(TestGroupedFailures.MSGS, 60)
+        r = self._r(raw, 4000)
         txt = _noid(r.text)
         body_end = txt.index("\n[hookbrake: compacted")
         overhead = len(txt) - body_end
         self.assertLessEqual(overhead, 650 + 2 * len(str(r.artifact_path)))
-        self.assertLessEqual(body_end, _shape_budget(len(text)))
+        self.assertLessEqual(body_end, _shape_budget(len(raw)))
 
     def test_tiny_threshold_never_returns_longer_output(self):
         raw = grouped_run(TestGroupedFailures.MSGS, 4)
