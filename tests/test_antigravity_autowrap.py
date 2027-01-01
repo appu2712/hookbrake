@@ -104,20 +104,37 @@ def _run_hook(monkeypatch, capsys, tmp_path, raw):
     return code, capsys.readouterr().out
 
 
-def test_the_hook_never_rewrites_a_command_on_this_host(monkeypatch, capsys, tmp_path):
-    """The rewrite changed the model's commands without being asked to, so it is gone on this host.
+def test_the_hook_rewrites_run_command_on_this_host(monkeypatch, capsys, tmp_path):
+    """The install path has to compact on this host, and the only channel is the command itself.
 
-    What the archived streams show, read turn by turn (docs/TURN-TRACE.md): the host announces a hook's answer on every
-    run_command in the hookbrake arm and on none in the native arm; the notice costs about 23 tokens and no turn is
-    spent on it; and the extra turns in that arm came from the model's own choices, not from inspecting its tooling.
-    The guard and the redaction stay.
+    Removed 2026-12-05 on the reading that the host's "changed the arguments" banner was a cost of rewriting. The
+    project's own turn-by-turn trace (docs/TURN-TRACE.md, 17 Dec 2026) shows the banner on every hook answer including
+    the ones that change nothing, so it was never a cost of the rewrite. With no rewrite, `install --antigravity`
+    compacts nothing: the post-tool contract carries `additional_context` only.
     """
+    monkeypatch.setenv("HOOKBRAKE_NO_SHIM", "1")
     code, out = _run_hook(monkeypatch, capsys, tmp_path, _pre("printf 'hello\\n'; echo done"))
     assert code == 0
     payload = json.loads(out)
     assert payload["decision"] == "allow"
-    assert "overwrite" not in payload, payload
-    assert "hookbrake" not in json.dumps(payload), "the model must not be told a wrapper replaced its command"
+    new_cmd = payload["overwrite"]["CommandLine"]
+    assert "wrap --session" in new_cmd and "--cmd-file" in new_cmd
+    # the original bytes are preserved for the wrapper, so pipes and quotes are not re-parsed
+    files = list((tmp_path / "hb").rglob("*.cmd")) + list(__import__("pathlib").Path.cwd().glob(".hookbrake/cmds/*.cmd"))
+    assert any(f.read_bytes() == b"printf 'hello\\n'; echo done" for f in files), [str(f) for f in files]
+
+
+def test_the_hook_does_not_rewrite_other_tools(monkeypatch, capsys, tmp_path):
+    code, out = _run_hook(monkeypatch, capsys, tmp_path, _pre("x", name="read_file"))
+    payload = json.loads(out)
+    assert payload == {"decision": "allow"}, payload
+
+
+def test_the_autowrap_can_be_switched_off(monkeypatch, capsys, tmp_path):
+    monkeypatch.setenv("HOOKBRAKE_NO_AUTOWRAP", "1")
+    code, out = _run_hook(monkeypatch, capsys, tmp_path, _pre("printf 'hello\\n'"))
+    payload = json.loads(out)
+    assert payload["decision"] == "allow" and "overwrite" not in payload
 
 
 def test_hook_denies_dangerous_command_without_rewrite(monkeypatch, capsys, tmp_path):
@@ -174,11 +191,17 @@ def test_hook_post_tool_prints_empty_object(monkeypatch, capsys, tmp_path):
 
 
 def test_a_clean_call_is_silent_when_the_gate_is_on(monkeypatch, capsys, tmp_path):
-    """Silence on a clean call: nothing to say, so nothing is printed and the host has nothing to banner."""
+    """Silence on a clean call: nothing to say, so nothing is printed and the host has nothing to banner.
+
+    A rewrite is something to say: dropping it for silence would mean no compaction on the host at all, so the gate
+    only silences a call that carries neither a warning nor an overwrite.
+    """
     monkeypatch.setenv("HOOKBRAKE_AGY_SILENT_ON_CLEAN", "1")
     code, out = _run_hook(monkeypatch, capsys, tmp_path, _pre("printf 'hello\\n'; echo done"))
     assert code == 0
-    assert out == "", f"expected no output on a clean call, got {out!r}"
+    assert json.loads(out)["overwrite"], out
+    code, out = _run_hook(monkeypatch, capsys, tmp_path, _pre("x", name="read_file"))
+    assert out == "", f"expected no output on a clean read, got {out!r}"
 
 
 def test_a_clean_call_still_answers_by_default(monkeypatch, capsys, tmp_path):
@@ -186,7 +209,10 @@ def test_a_clean_call_still_answers_by_default(monkeypatch, capsys, tmp_path):
     monkeypatch.delenv("HOOKBRAKE_AGY_SILENT_ON_CLEAN", raising=False)
     code, out = _run_hook(monkeypatch, capsys, tmp_path, _pre("printf 'hello\\n'; echo done"))
     assert code == 0
-    assert json.loads(out) == {"decision": "allow"}
+    payload = json.loads(out)
+    assert payload["decision"] == "allow"
+    # a run_command also carries the autowrap rewrite; nothing else is added to a clean call
+    assert set(payload) == {"decision", "overwrite"}, payload
 
 
 def test_a_warning_still_speaks_when_the_gate_is_on(monkeypatch, capsys, tmp_path):
