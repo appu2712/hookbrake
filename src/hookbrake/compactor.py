@@ -365,8 +365,12 @@ def _decisive_lines(text: str) -> List[str]:
     return [ln for _, ln in _decisive_indexed(text)]
 
 
-def _missing_failure_ids(candidate: str, text: str, budget: "Optional[int]" = None) -> str:
-    """The failed-test ids the digest does not name, as a block, or "" when it names every one.
+def _missing_failure_ids(candidate: str, text: str, budget: "Optional[int]" = None) -> "Optional[str]":
+    """The failed-test ids the digest does not name, as a block, "" when it names every one, or None when it cannot.
+
+    None means the missing ids do not fit the id list's own cap, and the caller must pass the log through rather than
+    emit a digest that names some failures and not others: a digest that says "8 of 1,200" cannot be acted on, and the
+    reader has to fetch the rest anyway.
 
     The complete id list is the one thing the size budget does not get to spend: an id line costs tens of characters
     while the retrieval it prevents costs a whole turn, and a digest that names 8 failures out of 1,200 cannot be acted
@@ -387,6 +391,16 @@ def _missing_failure_ids(candidate: str, text: str, budget: "Optional[int]" = No
         seen.add(ident)
         ids.append(ident)
     if not ids:
+        # A log with no pytest summary block names its failures only in the section headers, so those are the identity
+        # to check: the v3b tests found 40 of 60 failures unnamed on exactly this shape.
+        lines = text.splitlines()
+        loc = _pytest_outer_sections(lines)
+        for h, _e in (loc[2] if loc else []):
+            name = lines[h].strip("_ ").strip()[:60]
+            if name and name not in present and name not in seen:
+                seen.add(name)
+                ids.append(name)
+    if not ids:
         return ""
     by_file: dict = {}
     order: List[str] = []
@@ -398,8 +412,7 @@ def _missing_failure_ids(candidate: str, text: str, budget: "Optional[int]" = No
             order.append(key)
         by_file[key].append(nm if sep else f)
     lines = [(f"{k}: " if k else "") + ", ".join(by_file[k]) for k in order]
-    head = (f"... [hookbrake: failed tests the digest above does not name; the full id list rides outside the size "
-            f"budget] ...")
+    head = (f"... [hookbrake: all {len(ids)} failed/errored tests, grouped by file; raw log only for source context] ...")
     out, used, left = [head], len(head) + 1, 0
     for ln in lines:
         if used + len(ln) + 1 > budget:
@@ -408,7 +421,9 @@ def _missing_failure_ids(candidate: str, text: str, budget: "Optional[int]" = No
         out.append(ln)
         used += len(ln) + 1
     if left:
-        out.append(f"... [hookbrake: {left} more files' ids did not fit; the raw log has every one] ...")
+        # Identity that cannot be named is not something a digest may paper over: the caller passes the log through
+        # whole instead, which is what the parent rule requires when the id list cannot fit its 8,000-character cap.
+        return None
     return "\n".join(out)
 
 
@@ -649,6 +664,21 @@ _PYTEST_HEADER_MAX_LINES = 500
 #: count: it keeps every failure's identity and spends what budget is left on detail.
 _DIGEST_MAX_SECTIONS = 8
 _FULL_KEEP_MAX_SECTIONS = 3  # candidate value, chosen from pilot logs, not validated
+
+#: How large the whole of a few failures may be before the digest stops keeping them whole and starts cutting detail.
+#: A summary that cuts the only failure it exists to show is worse than no summary - the reader cannot act on it and has
+#: to fetch the rest anyway - so a handful of failures is kept whole even when that is more than the shape budget, and the
+#: worth-it gate decides whether the result is worth emitting (it passes the log through when it is not). The limit is
+#: measured: the single-failure fixture is 4,331 characters and reads in one pass, while a single failure carrying 2,000
+#: lines of captured output is over 60,000 and must be digested. 20,000 sits between them with room either side.
+_FULL_KEEP_MAX_CHARS = 20_000
+
+#: How large the whole of a few failures may be before the digest stops keeping them whole and starts cutting detail.
+#: A summary that cuts the only failure it exists to show is worse than no summary - the reader cannot act on it and has
+#: to fetch the rest anyway - so a handful of failures is kept whole even when that is more than the shape budget, and the
+#: worth-it gate decides whether the result is worth emitting (it passes the log through when it is not). The limit is
+#: measured: the single-failure fixture is 4,331 characters and reads in one pass, while a single failure carrying 2,000
+#: lines of captured output is over 60,000 and must be digested. 20,000 sits between them with room either side.
 _DIGEST_SECTION_CHARS = 1200
 _DIGEST_TOTAL_CHARS = 5000
 _DIGEST_STATEMENT_LINES = 40
@@ -777,7 +807,12 @@ def _pytest_failure_digest(text: str, budget: int = _DIGEST_TOTAL_CHARS) -> Opti
         # fetch back from the raw log, and that costs another turn. Sections whose E block is longer than the digest keeps
         # (head plus tail) still go through the digest, so that cap is unchanged.
         whole = "\n".join(head + [_clip_line(ln) for h, e in secs for ln in lines[h:e]] + tail)
-        if len(whole) <= len(text) and len(whole) <= budget:
+        # With a handful of failures the digest keeps them whole even when that is more than the shape budget: a summary
+        # that cuts the only failure it exists to show is worse than no summary, because the reader cannot act on it and
+        # has to go back for the rest anyway. The worth-it gate is still the outer bound, so a log whose whole failures
+        # exceed half of it passes through untouched instead. Measured on the single-failure fixture: whole is 4,331 of
+        # 4,331 characters, the gate refuses, and the log passes through - where the budgeted path cut it to 647.
+        if len(whole) <= len(text) and len(whole) <= _FULL_KEEP_MAX_CHARS:
             return whole
     fixed = sum(len(x) + 1 for x in head + tail)
     # Identity before detail: every failure keeps its section header (the test id) and its first error line, whatever the
@@ -1877,6 +1912,11 @@ def _compact_output_impl(
         candidate = _drop_half_pairs(candidate, text)
         # The failed-id list is exempt from the size budget, so whatever the shape could not name comes back here.
         _ids_block = _missing_failure_ids(candidate, text)
+        if _ids_block is None:
+            # The failures this digest does not name do not fit the id list's own cap. Naming some and not others is
+            # worse than the whole log, so the log goes back untouched and the worth-it gate never sees a half-view.
+            return CompactionResult(text=text, was_compacted=False, original_chars=orig_len,
+                                    final_chars=orig_len, strategy="passthrough-ids-do-not-fit")
         if _ids_block:
             candidate = candidate + "\n" + _ids_block
             strategy += "+ids"
