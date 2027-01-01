@@ -48,12 +48,20 @@ def test_row42_shapes_never_make_a_diff_bigger_than_shapes_off():
         f"shapes on produced {on.final_chars:,} chars where shapes off produced {off.final_chars:,}")
 
 
-def test_row42_a_small_diff_still_takes_the_diff_shape():
-    small = ("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,60 +1,60 @@\n"
-             + "".join(f" ctx {i}\n" for i in range(60)) + "-a\n+b\n")
-    on = compact_output(small, threshold_chars=200, artifacts_dir=None, shapes=True)
-    assert on.final_chars < len(small)
-    assert "diff" in on.strategy
+def test_row42_a_small_diff_is_never_returned_larger():
+    # Two things changed under the new budget, both measured. The 529-character log no longer compacts at all - the
+    # worth-it gate refuses a digest that cannot save 2,000 characters, and nothing of 529 characters can. At every size
+    # where a digest does pay for itself (5,290 up to 63,480 measured) the log-dedup shape is smaller than the diff shape,
+    # so the diff shape is not the one selected for this input any more. What still holds, and is what the row was about,
+    # is that a diff log is never returned larger than it arrived and keeps its diff markers.
+    body = "".join(f" ctx {i}\n" for i in range(60))
+    one = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,60 +1,60 @@\n" + body + "-a\n+b\n"
+    for reps in (1, 10, 120):
+        log = one * reps
+        on = compact_output(log, threshold_chars=200, artifacts_dir=None, shapes=True)
+        assert on.final_chars <= len(log), f"a diff log of {len(log)} chars came back at {on.final_chars}"
+        if on.was_compacted:
+            assert "diff --git" in on.text or len(on.text) < len(log) // 10
 
 
 def test_row16_wrap_survives_its_own_state_directory_being_deleted(tmp_path):
