@@ -110,15 +110,36 @@ class TestHugeLines(unittest.TestCase):
         self.assertIn("hookbrake clipped", out)
 
     def test_clipping_is_linear(self):
+        """Clipping scales with the input, measured as a ratio between two sizes on the same machine.
+
+        A wall-clock budget says nothing about the property: it was raised from 8 s to 12 s and then failed at 13.8 s on
+        windows-latest 3.14 and 14.7 s on macos-latest 3.10 while passing everywhere else, which is a statement about
+        the runner rather than about the code. The property is that clipping is linear, so this times an input and one
+        eight times larger on the same machine, three runs at each size with the median taken to damp the noise, and
+        asserts the ratio stays inside a band a linear implementation meets comfortably and a quadratic one cannot.
+
+        Measured on one Linux box: 0.58 s at 1.4 M characters, 4.65 s at 11.5 M, ratio 8.03 against an input ratio of
+        8.16. A quadratic clip over the same input would land near 64. The band is 24: three times the linear ratio,
+        and less than half of what quadratic would give.
+        """
+        import statistics
         import time
-        line = "error " * 400000
-        t = time.time()
-        compact_output(_padded(line), 4000)
-        # 12s, not 3s: the fixture is padded to the real-log shape (see _padded), so this run is eight times the input it
-        # used to be, and the digest now runs two more linear passes over it (the exempt id block and the decisive-pair
-        # repair). The property under test is that clipping is not quadratic - a quadratic clip on this input takes
-        # minutes - so a looser wall-clock budget still fails what it is meant to catch. Measured: 9.3s on this machine.
-        self.assertLess(time.time() - t, 12)
+
+        def median_seconds(words: int) -> float:
+            text = _padded("error " * words)
+            samples = []
+            for _ in range(3):
+                started = time.perf_counter()
+                compact_output(text, 4000)
+                samples.append(time.perf_counter() - started)
+            return statistics.median(samples)
+
+        small = median_seconds(25000)
+        large = median_seconds(200000)
+        self.assertGreater(small, 0.0)
+        self.assertLess(large / small, 24.0,
+                        f"clipping took {large / small:.1f}x longer on 8x the input ({small:.2f}s -> {large:.2f}s): "
+                        f"linear is about 8x, quadratic about 64x")
 
 
 
