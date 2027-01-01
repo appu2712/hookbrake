@@ -203,6 +203,53 @@ input is 61.6% of the cost at these rates while 89% of the tokens are cached re-
 comparisons below 0.97 a 1% token cut became a 1.5% cost cut (median). These remain list-price
 equivalents, not bills: the runs used a subscription, where the real resource is quota.
 
+## Antigravity CLI, after the autowrap fix (1 January 2027)
+
+The first Antigravity result that is a win rather than parity, and the narrowest one this page carries.
+
+Conditions: Antigravity CLI `agy` 1.6.7, `gemini-4-hydrogen-high`, build 0.6.0 with the `run_command` autowrap
+restored (PR #75, main `399e56c`), on a Google AI Pro trial quota. Fixture F1-biglog: 140 tests, 3 real failures,
+`pytest` printing 13,329 characters, which this host caps at 10,239. Eleven interleaved pairs, bare against the
+installed path, same prompt, same hidden checks.
+
+| pair | bare tokens | HookBrake tokens | ratio | weighted ratio | calls | compactions | correct |
+| ---: | ---: | ---: | ---: | ---: | :--- | ---: | :--- |
+| 1 | 28,768 | 29,205 | 1.015 | 0.964 | 14/14 | 1 | both |
+| 2 | 32,518 | 28,078 | 0.863 | 0.834 | 15/14 | 2 | both |
+| 3 | 31,032 | 28,174 | 0.908 | 0.905 | 14/14 | 2 | both |
+| 4 | 51,812 | 27,842 | 0.537 | 0.695 | 14/14 | 2 | both |
+| 5 | 28,751 | 26,455 | 0.920 | 0.914 | 14/14 | 2 | both |
+| 6 | 32,613 | 27,522 | 0.844 | 0.946 | 14/14 | 2 | both |
+| 7 | 29,965 | 28,087 | 0.937 | 0.999 | 14/14 | 2 | both |
+| 8 | 28,817 | 28,102 | 0.975 | 1.015 | 14/14 | 1 | both |
+| 9 | 30,569 | 27,247 | 0.891 | 0.911 | 14/14 | 2 | both |
+| 10 | 31,396 | 27,522 | 0.877 | 0.851 | 14/14 | 2 | both |
+| 11 | 35,037 | 27,757 | 0.792 | 0.869 | 14/14 | 1 | both |
+
+**Median 0.891 raw tokens** (mean 0.869, range 0.537-1.015, 95% interval 0.795-0.944, ten of eleven pairs favour
+HookBrake) and **0.911 at list weights** (mean 0.893, interval 0.837-0.949, ten of eleven). Pair 4 is a prompt-cache
+miss in the bare arm (51,812 tokens with 46,003 cached against about 60,000 in its neighbours), so it is also measured
+without: raw median 0.900, interval 0.862-0.942; weighted median 0.912, interval 0.869-0.958. The intervals exclude
+1.0 with the pair in and with it out.
+
+Mechanism, and why it is a small number: compaction fires exactly once per run, when the 13,329-character output meets
+the 10,239-character cap, and the largest output the model receives falls to 2,960-3,355 characters. The call count is
+14 in every arm, so nothing was saved by doing less; the saving is entirely in what each call carries. All 22 runs
+pass the hidden checks, every run changes the same three files (+3 to +6/-3 lines), and `tests/` is untouched.
+
+**What this does not cover.** It is not a general saving. On the same host and build, the family where output volume
+dominates (F8-bigout, a 153,740-character log) measured a wash over sixteen pairs: raw median 0.983, interval
+0.919-1.110, because the host truncates at 10,239 characters and the bare arm often greps instead of reading. On the
+multi-file feature family (F3) compaction never fired at all in nine guarded runs, because its largest output is about
+2,200 characters, under the 10,000-character floor, so there is no compaction result for that family either way. It
+clears the project's 0.90 bar on raw tokens (0.891) and misses it on the weighted measure (0.911) by a point. Nothing
+here speaks to a host that delivers tool output whole, to a log of another size, or to a model other than
+`gemini-4-hydrogen-high`.
+
+The same batch also ran the cost-pressure instruction on this host (27 sessions over F8, F3 and F1). It added a
+consistent 3.5% on F1 (C over B 0.965, 0.968, 0.961) and nothing on F3 (median 1.005), so it is recorded here as a
+separate lever with one narrow positive and no general claim.
+
 ## What these numbers do not establish
 
 - **No per-task guarantee.** Typical error on a prediction is 0.06-0.10 on the ratio, worst observed 0.36. Any
