@@ -246,6 +246,22 @@ clears the project's 0.90 bar on raw tokens (0.891) and misses it on the weighte
 here speaks to a host that delivers tool output whole, to a log of another size, or to a model other than
 `gemini-4-hydrogen-high`.
 
+### The lean digest, and why it is not shipped (1 January 2027)
+
+A lean digest was built and measured because the obvious next question is whether a smaller digest saves more. It
+carries no head or tail context: the failure lines, the identity of every failure, the counts and the retrieve
+pointer, and nothing else. It fires only when it is smaller than the output the agent would have produced for itself
+on that command, and declines rather than firing when it would be larger.
+
+On the same family and host as the result above it measured **0.934 raw (95% interval 0.865-1.142, five of eight
+pairs favouring it) and 0.979 weighted over eight interleaved pairs**, against the ordinary digest's 0.891 and 0.911.
+It is worse, and the call counts say why: the bare and ordinary arms both use 14 calls, while the lean arm uses 15 or
+16 in five of eight pairs. The head and tail context that the lean digest removes is what keeps the model from going
+back for a second look, so about 1,800 characters of context are cheaper than the call they prevent.
+
+It was closed unshipped, with the branch kept as the record (PR #78). The ordinary digest is the one to use; the lean
+variant is recorded here so the same proposal can be answered with a measurement next time it comes up.
+
 The same batch also ran the cost-pressure instruction on this host (27 sessions over F8, F3 and F1). It added a
 consistent 3.5% on F1 (C over B 0.965, 0.968, 0.961) and nothing on F3 (median 1.005), so it is recorded here as a
 separate lever with one narrow positive and no general claim.
