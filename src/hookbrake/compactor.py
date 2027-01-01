@@ -1933,9 +1933,16 @@ def _compact_output_impl(
     # structure to summarise, not a competitor on size. Measured on a `find` walk of 2,823 characters: head_tail won on
     # length with 510 characters of arbitrary head and tail and no summary, while the listing shape's 1,129-character
     # summary - which extensions, how many, what was elided - fit the budget and was the answer the reader can act on.
+    # "Worth up to three times the arbitrary slice" is the measured line, not a taste: the listing summary of a `find`
+    # walk costs 2.2x the head-and-tail slice and is the answer a reader can act on, while a diff shape costing 21x the
+    # slice (38,015 against 1,803 on the cause4 fixture) is not a summary at all - it kept nearly everything and would
+    # have made shapes-on worse than shapes-off, which no preference is allowed to do.
+    _STRUCTURE_WORTH_FACTOR = 3
     _structured = shape_candidate is not None and shape_name in _STRUCTURED_SHAPES
-    _fits = shape_candidate is not None and len(shape_candidate) <= _shape_budget(orig_len)
-    if shape_candidate is not None and (len(shape_candidate) < len(candidate) or (_structured and _fits)):
+    _worth_it = (shape_candidate is not None
+                 and len(shape_candidate) <= _shape_budget(orig_len)
+                 and len(shape_candidate) <= _STRUCTURE_WORTH_FACTOR * max(len(candidate), 1))
+    if shape_candidate is not None and (len(shape_candidate) < len(candidate) or (_structured and _worth_it)):
         # A summarising shape wins when it fits the budget; otherwise the shorter candidate wins, and on a tie the log
         # path keeps it, because its output carries the failure-preserving guarantees.
         candidate = shape_candidate
