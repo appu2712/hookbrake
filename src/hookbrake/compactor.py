@@ -1938,7 +1938,10 @@ def _compact_output_impl(
     # slice (38,015 against 1,803 on the cause4 fixture) is not a summary at all - it kept nearly everything and would
     # have made shapes-on worse than shapes-off, which no preference is allowed to do.
     _STRUCTURE_WORTH_FACTOR = 3
-    _structured = shape_candidate is not None and shape_name in _STRUCTURED_SHAPES
+    # A lockfile collapse is itself a summary of structure, and the log path already applied it: a shape may still win
+    # there by being smaller, but not by the preference. Measured: without this the diff shape beat the collapse and
+    # printed the 40 generated lines the collapse exists to fold.
+    _structured = (shape_candidate is not None and shape_name in _STRUCTURED_SHAPES and lock_collapsed is None)
     _worth_it = (shape_candidate is not None
                  and len(shape_candidate) <= _shape_budget(orig_len)
                  and len(shape_candidate) <= _STRUCTURE_WORTH_FACTOR * max(len(candidate), 1))
