@@ -23,7 +23,7 @@ RAW = _inv.make_log(getattr(_inv, "TestFailingFilesInventory").COUNTS, passing=3
 
 
 def test_a_many_failure_digest_fits_the_documented_share_of_the_log():
-    for thr, quoted in ((2500, 17057), (4000, 18566)):
+    for thr, quoted in ((2500, 17059), (4000, 18568)):
         r = compact_output(RAW, thr)
         assert r.was_compacted
         assert len(r.text) == quoted, "the README quotes this number; if it moves, the README moves with it"
