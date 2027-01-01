@@ -303,6 +303,10 @@ _DECISIVE_MAX_RATIO = 0.9
 #: 28,003 chars, 38% of the file - a 45,812-char saving on a log that previously saved nothing.
 #: The worth-it gate (compactor.digest_is_worth_it) is still the outer bound: at most half the file, and at least
 #: 2,000 characters saved.
+#: Shapes that summarise the input rather than slice it. When one of these fits the budget it wins over head_tail even
+#: when head_tail is shorter: a summary says what is in the output, two arbitrary slices do not.
+_STRUCTURED_SHAPES = frozenset({"json", "diff", "diagnostics", "table", "env", "listing"})
+
 _DIGEST_SHAPE_BUDGET_FRACTION = 0.40
 
 
@@ -1921,9 +1925,16 @@ def _compact_output_impl(
             candidate = candidate + "\n" + _ids_block
             strategy += "+ids"
 
-    if shape_candidate is not None and len(shape_candidate) < len(candidate):
-        # Whichever candidate is shorter wins; on a tie the log path keeps it, because its output carries the
-        # failure-preserving guarantees.
+    # Smaller is not better when the larger shape carries structure. A shape that summarises the input (json, diff,
+    # diagnostics, table, env, listing) tells the reader what is in it; head_tail is the fallback for output with no
+    # structure to summarise, not a competitor on size. Measured on a `find` walk of 2,823 characters: head_tail won on
+    # length with 510 characters of arbitrary head and tail and no summary, while the listing shape's 1,129-character
+    # summary - which extensions, how many, what was elided - fit the budget and was the answer the reader can act on.
+    _structured = shape_candidate is not None and shape_name in _STRUCTURED_SHAPES
+    _fits = shape_candidate is not None and len(shape_candidate) <= _shape_budget(orig_len)
+    if shape_candidate is not None and (len(shape_candidate) < len(candidate) or (_structured and _fits)):
+        # A summarising shape wins when it fits the budget; otherwise the shorter candidate wins, and on a tie the log
+        # path keeps it, because its output carries the failure-preserving guarantees.
         candidate = shape_candidate
         strategy = shape_name if strategy == "none" else f"{strategy}+{shape_name}"
         shaped = True
