@@ -9,7 +9,7 @@ import re
 import shlex
 import stat
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import List, Optional, Set, Tuple
 
@@ -112,6 +112,30 @@ class CompactionResult:
         The 0.5.x property floored this at zero, so a payload that grew recorded no cost at all.
         """
         return self.original_chars - self.final_chars
+
+
+_SUMMARY_LINE = re.compile(r"\b\d+\s+(?:failed|passed|error)", re.IGNORECASE)
+_CHECKED_LINE = re.compile(r"checked\s+\d+\s+codes|\bdisagree\b", re.IGNORECASE)
+
+
+def lean_digest_text(ordinary: str) -> str:
+    """A digest with no head or tail context: failure lines, failure ids, counts and the retrieve pointer.
+
+    Used only when the caller has decided it is smaller than the output the agent would have produced for itself (see
+    `lean_digest` in the config). Everything that is context rather than evidence - the head of the log, the tail, blank
+    lines, progress rows - is dropped; every line that names a failure and every counts line is kept, because a digest
+    that loses a failure id costs a whole turn to recover from.
+    """
+    kept = []
+    for line in ordinary.splitlines():
+        if not line.strip():
+            continue
+        if line.lstrip().startswith("[hookbrake:"):
+            kept.append(line)
+            continue
+        if _line_is_failure(line) or _SUMMARY_LINE.search(line) or _CHECKED_LINE.search(line):
+            kept.append(line)
+    return "\n".join(kept)
 
 
 def _collapse_lockfile_diffs(text: str) -> Optional[str]:
@@ -1722,6 +1746,8 @@ def compact_output(
     banner: bool = False,
     command: str = "",
     exit_code: Optional[int] = None,
+    lean_digest: bool = False,
+    lean_compare_chars: int = 1600,
 ) -> CompactionResult:
     """
     Compact oversized tool outputs (see _compact_output_impl for the size contract).
@@ -1745,6 +1771,18 @@ def compact_output(
         res = _compact_output_impl(text, threshold_chars, artifacts_dir, min_input_chars, pointer_mode, False,
                                    token_gate=token_gate, shapes=shapes, banner=banner,
                                    command=command, exit_code=exit_code)
+    if lean_digest and res.was_compacted:
+        lean = lean_digest_text(res.text)
+        if lean and len(lean) < min(len(res.text), lean_compare_chars):
+            res = replace(res, text=lean, final_chars=len(lean), strategy=res.strategy + "+lean")
+        elif len(res.text) >= lean_compare_chars:
+            # Neither the lean digest nor the ordinary one is smaller than what the agent would have produced for
+            # itself on this command, so nothing fires and the original passes through untouched. A compaction that
+            # hands the model more than its own habit would have is a cost dressed as a saving.
+            return CompactionResult(text=text, was_compacted=False, original_chars=len(text),
+                                    final_chars=len(text), strategy="lean-declined",
+                                    artifact_path=None, original_tokens=res.original_tokens,
+                                    final_tokens=res.original_tokens, handle=None)
     return res
 
 

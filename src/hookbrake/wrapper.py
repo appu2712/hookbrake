@@ -558,6 +558,8 @@ def _run_stream(
             banner=_retrieve_banner(),
             command=cmd_str,
             exit_code=rc,
+            lean_digest=cfg.lean_digest,
+            lean_compare_chars=cfg.lean_compare_chars,
         )
         v2_class = command_compaction_class(cmd_str, read_compact_globs(cfg))
         if v2_class == "never" and len(tail_raw) <= cfg.command_aware_hard_cap_chars and not digestable_log(tail_raw):
@@ -1224,6 +1226,8 @@ def run_wrapped_command(
                 banner=_retrieve_banner(),
                 command=cmd_str,
                 exit_code=None,
+                lean_digest=cfg.lean_digest,
+                lean_compare_chars=cfg.lean_compare_chars,
             )
             _record_artifact_session(cfg.artifacts_dir, comp, session_id)
             if v2_unknown and (comp.original_chars <= 2 * cfg.compact_threshold_chars or comp.final_chars > int(0.6 * comp.original_chars)):

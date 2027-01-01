@@ -553,6 +553,13 @@ class HookBrakeConfig:
     # assertion failed, so the agent re-ran) and its wins at 13,483 and above (ci8 0.806, dep7 0.822,
     # gtf 0.736). 10,000 sits in that gap. 0 disables the floor.
     digest_min_chars: int = 10000
+    # Lean digest: the failure lines, the identity of every failure, the counts and the retrieve pointer, with no head
+    # or tail context. Off by default. It fires only when it is smaller than `lean_compare_chars` - the size of the
+    # output the agent would have produced for itself on that command, which on Codex is a redirect-and-tail of about
+    # 1,600 characters. Where the lean digest would be larger than that habit, compaction does not fire at all: handing
+    # the model more than its own habit would have is a cost dressed as a saving.
+    lean_digest: bool = False
+    lean_compare_chars: int = 1600
     # Per-output profit gate (v4h): the cost model from the counted runs decides whether compacting this
     # output is predicted to save or only to hide. Off by default; when on it replaces the fixed threshold
     # rule, with the size floor, the decisive-line keeper and the ratio guard still underneath it.
@@ -712,6 +719,7 @@ _BOOL_FIELDS = (
     "package_check_block",
     "concise_output_note",
     "cost_pressure_note",
+    "lean_digest",
     "agent_tools_hint",
     "injection_scan",
     "secret_scan",
@@ -737,6 +745,7 @@ _INT_FIELDS = (
     "compact_threshold_chars",
     "compact_min_input_chars",
     "digest_min_chars",
+    "lean_compare_chars",
     "profit_gate_run_tokens",
     "profit_gate_calls_after",
     "profit_gate_max_cost_ratio_pct",

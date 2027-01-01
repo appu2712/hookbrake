@@ -1340,6 +1340,8 @@ def _handle_hook_inner(args: argparse.Namespace, raw: str) -> int:
             shapes=config.compact_shapes and not feature_disabled("shapes"),
             pointer_mode=config.recovery_pointer,
             banner=os.environ.get("HOOKBRAKE_RETRIEVE_BANNER") == "1",
+            lean_digest=config.lean_digest,
+            lean_compare_chars=config.lean_compare_chars,
         )
         if _cls == "unknown" and not digestable_log(text) and (
             comp.original_chars <= 2 * config.compact_threshold_chars
@@ -1674,6 +1676,8 @@ def _handle_compact(args: argparse.Namespace) -> int:
         token_gate=cfg.compact_token_gate,
         shapes=cfg.compact_shapes and not feature_disabled("shapes"),
         pointer_mode=cfg.recovery_pointer,
+        lean_digest=args.lean or cfg.lean_digest,
+        lean_compare_chars=(args.lean_compare if args.lean_compare is not None else cfg.lean_compare_chars),
     )
     res = _select_surface_candidate(raw, res, cfg)
     # A silent no-op is indistinguishable from a broken tool: a user who runs this on a log under the floor gets their
@@ -2918,6 +2922,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_compact.add_argument("target", help="File path or '-' for stdin.")
     p_compact.add_argument("--threshold", type=int, default=None, help="Compaction character threshold (default: compact_threshold_chars from config, 2500). Without this flag, output at or under the floor (max of compact_min_input_chars and digest_min_chars, 10000 by default) passes through unchanged; passing --threshold applies that threshold to any size.")
     p_compact.add_argument("--save-artifacts", action="store_true")
+    p_compact.add_argument("--lean", action="store_true",
+                           help="Lean digest: failure lines, the identity of every failure, the counts and the "
+                                "retrieve pointer, with no head or tail context. Fires only when it is smaller than "
+                                "--lean-compare, otherwise the input passes through unchanged.")
+    p_compact.add_argument("--lean-compare", type=int, default=None,
+                           help="The size in characters of the output the agent would have produced for itself on "
+                                "this command (a redirect-and-tail). Default: lean_compare_chars, 1600.")
     p_compact.add_argument("--json", action="store_true")
 
     p_art = sub.add_parser("artifact", help="Print a saved raw-log artifact by its recovery id (bounded by default; no paths shown).", description="Print a saved raw-log artifact by its recovery id (bounded by default; no paths shown).")
