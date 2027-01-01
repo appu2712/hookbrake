@@ -31,6 +31,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from hookbrake import wrapper  # noqa: E402
+
+import test_stream_invariants as test_module  # noqa: E402  (the module _run resolves _cfg through)
 from hookbrake.config import HookBrakeConfig  # noqa: E402
 
 TOKEN = "UNIQUEPREFIXTOKEN"
@@ -87,8 +89,15 @@ def _metrics(cfg: HookBrakeConfig):
 
 
 def _single_chunk(total: int = 40_000) -> str:
-    """A failing-test log big enough to cross any cutoff used here, written in one write."""
-    body = "".join(f"tests/test_mod.py::{i} FAILED\nE   assert {i} == {i + 1}\n" for i in range(900))
+    """A failing-test log big enough to cross any cutoff used here, written in one write.
+
+    It carries passing lines as well as failures because the digest-worth rule (compactor.digest_is_worth_it: save
+    2,000 characters and be at most half the file) needs a production-representative ratio. A log of nothing but 900
+    failures digests to most of itself, the rule passes it through, and the stream-cutoff tests then measure a
+    pass-through instead of the cutoff.
+    """
+    body = ("".join(f"tests/test_mod.py::test_ok_{i} PASSED\n" for i in range(1500))
+            + "".join(f"tests/test_mod.py::{i} FAILED\nE   assert {i} == {i + 1}\n" for i in range(900)))
     assert len(body) >= total
     return body
 
@@ -99,8 +108,13 @@ def _two_chunks() -> str:
     That is what puts bytes on the wire before the decision, which is the only state in which a
     prefix can be re-emitted or a tail can be charged against the wrong baseline.
     """
+    # The passing lines go at the END of the second write, for the same reason as _single_chunk: a log of nothing but
+    # failures digests to most of itself, the digest-worth rule passes it through, and the stream still emits its cutoff
+    # marker - so the output ends up longer than the raw log. They go after the failures so the first write still
+    # overruns the stream carry with the token at its start, which is the state this test exists to create.
     first = TOKEN + "\n" + "".join(f"tests/a.py::{i} FAILED\n" for i in range(400))
-    second = "".join(f"tests/b.py::{i} FAILED\nE   assert {i} == {i + 1}\n" for i in range(700))
+    second = ("".join(f"tests/b.py::{i} FAILED\nE   assert {i} == {i + 1}\n" for i in range(700))
+              + "".join(f"tests/b.py::test_ok_{i} PASSED\n" for i in range(1500)))
     return first, second
 
 
@@ -143,6 +157,46 @@ def test_stream_recorded_saving_matches_bytes_on_the_wire(tmp_path):
     recorded = rows[-1]["chars_saved"]
     on_the_wire = len(raw) - len(out)
     assert recorded == on_the_wire, f"recorded {recorded}, wire {on_the_wire}"
+
+
+_ORIG_CFG = _cfg
+
+
+def _floor_cfg(tmp_path, threshold):
+    """A config whose digest floor is above the held tail, so the tail passes through.
+
+    The floor is the case a real session hits: a tail small enough that a digest of it cannot earn its keep. Before the
+    cutoff note was attached to the digest it announced, this path emitted the note over a pass-through and the output
+    came out 166 characters longer than the raw log.
+    """
+    cfg = _ORIG_CFG(tmp_path, threshold)   # the module-level _cfg is patched to this function while it runs
+    cfg.compact_min_input_chars = 20_000
+    return cfg
+
+
+def test_stream_refused_digest_is_byte_identical_passthrough(tmp_path):
+    """A digest the rules refuse must leave the wire exactly as the command left it."""
+    raw = "".join(f"line {i} of ordinary output\n" for i in range(500))
+    script = _emit_script(tmp_path, raw)
+    with mock.patch.object(test_module, "_cfg", _floor_cfg):
+        code, out, _, _ = _run(tmp_path, mode="stream", compact=True, script=script, threshold=12_000)
+    assert code == 0
+    assert out == raw, (f"pass-through emitted {len(out)} chars for a {len(raw)}-char log "
+                        f"(marker present: {MARKER in out})")
+    assert MARKER not in out
+
+
+def test_stream_many_failure_passthrough_does_not_grow(tmp_path):
+    """The same, on the shape the audit found: a log of nothing but failures, under the floor."""
+    raw = "".join(f"tests/test_mod.py::{i} FAILED\nE   assert {i} == {i + 1}\n" for i in range(300))
+    assert len(raw) < 20_000, "the fixture must sit under the digest floor, or it is not a pass-through"
+    script = _emit_script(tmp_path, raw)
+    with mock.patch.object(test_module, "_cfg", _floor_cfg):
+        code, out, _, _ = _run(tmp_path, mode="stream", compact=True, script=script, threshold=12_000)
+    assert code == 0
+    assert out == raw, (f"pass-through emitted {len(out)} chars for a {len(raw)}-char log "
+                        f"(marker present: {MARKER in out})")
+    assert MARKER not in out
 
 
 def test_stream_under_cutoff_stays_byte_identical(tmp_path):

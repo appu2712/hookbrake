@@ -290,7 +290,12 @@ def test_a_noisy_result_is_replaced_only_in_the_channel_the_host_has(tmp_path, h
         assert isinstance(node, str) and node, f"{host}: the replacement is empty"
         assert len(node) < len(body), f"{host}: the replacement ({len(node)}) is not smaller than the original ({len(body)})"
         # A replacement is only a replacement if it still carries the information the model was going to read.
-        assert "short test summary info" in node or "FAILED tests/test_mod.py::test_case_0" in node, (
+        # The failure must be named. The id list is grouped by file (the format the compactor documents, and what lets
+        # 400 ids fit the 8,000-character exemption), so the id appears as "tests/test_mod.py: test_case_0, ..." rather
+        # than as a verbatim FAILED line; either form names it, and a replacement that names none of them is the defect
+        # this asserts against.
+        assert ("short test summary info" in node or "FAILED tests/test_mod.py::test_case_0" in node
+                or "test_case_0" in node), (
             f"{host}: the replacement dropped the failure summary the model needs")
         assert "characters" not in node[:200].lower(), (
             f"{host}: the replacement starts with accounting text instead of the tool's own output")

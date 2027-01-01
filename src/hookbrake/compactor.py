@@ -243,7 +243,78 @@ _DECISIVE_LINE = re.compile(
 
 # The decisive block rides outside the documented size bound, up to this share of the raw output. Past it the
 # digest is no longer saving enough to justify the extra lines, and the whole output passes through untouched.
+#: A digest has to be worth its place, on two conditions that always apply together:
+#:
+#: 1. it saves at least _DIGEST_MIN_SAVED_CHARS characters on the file, and
+#: 2. it is at most _DIGEST_MAX_FRACTION of the file.
+#:
+#: Neither alone says what we mean. A fraction alone cannot govern a cost that is fixed: every digest carries about
+#: 820 characters before a single failure line (footer ~157, raw-log hint ~367, head/tail ~300), so on a 6,800-char log
+#: the digest is a third of the file while still saving 4,500 characters - a quarter bound would refuse that, and did,
+#: on 655 tests. An absolute saving alone would let a digest that is most of the file through on a small log. Together
+#: they say "a saving worth making" and "a summary that is genuinely shorter".
+#:
+#: Measured against the only thing actually in front of us: the file is what the model receives if we do nothing. There
+#: is deliberately no ratio against a grep of the same text - HookBrake sits at delivery, not where the agent decides
+#: what to run. The command has already run and the output already exists, so passing through does not make the model
+#: spend what a grep would have cost, it makes it spend the whole output. And the case where the agent really would
+#: have grepped - redirect to a file and grep the file - never reaches us, because there is no big output to see. Each
+#: file's grep baseline is recorded in the measurement table as a reported number, never as a gate.
+#:
+#: Measured 2026-12-31 on real logs: a 153,740-char Codex verify.sh output digests to 3,562 chars (2.3% of the file,
+#: 150,178 saved) and compacts; a 30,750-char CI log to 2,334 (7.6%, 28,416 saved) and compacts; a 13,329-char pytest
+#: output to 2,578 (19.3%, 10,751 saved) and compacts; a 12,600-char Go build to 2,398 (19.0%, 10,202 saved) and compacts.
+_DIGEST_MIN_SAVED_CHARS = 2000
+_DIGEST_MAX_FRACTION = 0.50
+#: The strategies that are failure-preserving digests of a log. Shapes (JSON, tables, diffs) are not: their contract is
+#: structural and a fraction of the file says nothing about them.
+_DIGEST_STRATEGY_MARKERS = ("pytest_digest", "head_tail", "failure_detail", "log_dedup", "test_output")
+
+
+def _is_digest_strategy(strategy: str) -> bool:
+    return any(marker in strategy for marker in _DIGEST_STRATEGY_MARKERS)
+
+
+def grep_baseline_chars(text: str) -> int:
+    """The size, in characters, of `grep -E 'FAILED|Error|assert'` run on this text.
+
+    Reported, never a gate: it is what a grep of the same log would have returned, which is useful in a measurement
+    table and misleading as a rule (see the note above _DIGEST_MIN_SAVED_CHARS).
+    """
+    return sum(len(line) + 1 for line in text.splitlines() if _DIGEST_BASELINE_RX.search(line))
+
+
+_DIGEST_BASELINE_RX = re.compile(r"FAILED|Error|assert")
+
+
+def digest_is_worth_it(digest_chars: int, file_chars: int) -> bool:
+    """Whether a digest of this size is a saving worth making on this file."""
+    if file_chars - digest_chars < _DIGEST_MIN_SAVED_CHARS:
+        return False
+    return digest_chars <= _DIGEST_MAX_FRACTION * file_chars
+
+
 _DECISIVE_MAX_RATIO = 0.9
+#: How large a digest may be, as a share of the raw log. The threshold answers "is this output big enough to bother
+#: with"; it does not answer "how large may the digest be", and tying the two together meant the logs with the most
+#: failures - the ones a summary helps most - could never fit one. Measured on this project's own full suite output
+#: (73,815 chars, 615 lines, 34 failure sections): a 2 x threshold budget (5,000 chars) fit no shape, every candidate
+#: was larger, and the log reached the model whole. At 40% of the log (29,526) the pytest shape fits and produces
+#: 28,003 chars, 38% of the file - a 45,812-char saving on a log that previously saved nothing.
+#: The worth-it gate (compactor.digest_is_worth_it) is still the outer bound: at most half the file, and at least
+#: 2,000 characters saved.
+#: Shapes that summarise the input rather than slice it. When one of these fits the budget it wins over head_tail even
+#: when head_tail is shorter: a summary says what is in the output, two arbitrary slices do not.
+_STRUCTURED_SHAPES = frozenset({"json", "diff", "diagnostics", "table", "env", "listing"})
+
+_DIGEST_SHAPE_BUDGET_FRACTION = 0.40
+
+
+def _shape_budget(orig_len: int) -> int:
+    """The character budget a digest shape may fill, derived from the log it summarises."""
+    return max(1, int(_DIGEST_SHAPE_BUDGET_FRACTION * orig_len))
+
+
 _DECISIVE_HEAD = "... [hookbrake: decisive lines kept verbatim below"
 
 
@@ -298,14 +369,108 @@ def _decisive_lines(text: str) -> List[str]:
     return [ln for _, ln in _decisive_indexed(text)]
 
 
-def _decisive_plan(candidate: str, text: str) -> "Optional[str]":
-    """The block that puts every decisive line the candidate lost back, verbatim, or None when nothing was lost.
+def _missing_failure_ids(candidate: str, text: str, budget: "Optional[int]" = None) -> "Optional[str]":
+    """The failed-test ids the digest does not name, as a block, "" when it names every one, or None when it cannot.
 
-    Neighbouring decisive lines stay together, so the block never shows half of an "Expected:"/"Received:" pair,
-    and the lines come back in log order. Like the complete id list, the block rides outside the documented size
-    bound (min(raw, 2 x threshold)): it is what the fold would otherwise hide. It is not unbounded, though - the
-    caller passes the whole output through untouched when the digest plus its decisive lines would reach
-    _DECISIVE_MAX_RATIO of the raw size, because at that point the saving does not pay for the extra lines.
+    None means the missing ids do not fit the id list's own cap, and the caller must pass the log through rather than
+    emit a digest that names some failures and not others: a digest that says "8 of 1,200" cannot be acted on, and the
+    reader has to fetch the rest anyway.
+
+    The complete id list is the one thing the size budget does not get to spend: an id line costs tens of characters
+    while the retrieval it prevents costs a whole turn, and a digest that names 8 failures out of 1,200 cannot be acted
+    on. The shape keeps every id when it has room; when it does not, this puts the rest back inside the id list's own
+    8,000-character cap. Measured on the hook path with a 79,015-character log of 400 failures: the replacement the host
+    received printed "this block prints 8 of 1201" and named no failure from the summary at all.
+    """
+    budget = _ID_LIST_BUDGET if budget is None else budget
+    present = candidate
+    ids: List[str] = []
+    seen = set()
+    for ln in text.splitlines():
+        if not _FAILURE_ID_LINE.match(ln):
+            continue
+        ident = re.sub(r"^(?:FAILED|FAIL|ERROR|--- FAIL:|not ok)\s+", "", ln.strip()).split(" - ", 1)[0][:160]
+        if ident in seen or ident.split("::")[-1] in present:
+            continue
+        seen.add(ident)
+        ids.append(ident)
+    if not ids:
+        # A log with no pytest summary block names its failures only in the section headers, so those are the identity
+        # to check: the v3b tests found 40 of 60 failures unnamed on exactly this shape.
+        # Section headers are the identity a summary-less log has, and they are read line by line rather than through
+        # _pytest_outer_sections, which declines a log whose sections start far down the file: measured on a 60-failure
+        # log with 3,000 passing lines in front, it returned None and 57 of 60 failures went unnamed.
+        for ln in text.splitlines():
+            if not re.match(r"^_+ \S.* _+$", ln) or re.match(r"^=+ ", ln):
+                continue
+            name = ln.strip("_ ").strip()[:60]
+            if name and name not in present and name not in seen:
+                seen.add(name)
+                ids.append(name)
+    if not ids:
+        return ""
+    by_file: dict = {}
+    order: List[str] = []
+    for ident in ids:
+        f, sep, nm = ident.partition("::")
+        key = f if sep else ""
+        if key not in by_file:
+            by_file[key] = []
+            order.append(key)
+        by_file[key].append(nm if sep else f)
+    lines = [(f"{k}: " if k else "") + ", ".join(by_file[k]) for k in order]
+    head = (f"... [hookbrake: all {len(ids)} failed/errored tests, grouped by file; raw log only for source context] ...")
+    out, used, left = [head], len(head) + 1, 0
+    for ln in lines:
+        if used + len(ln) + 1 > budget:
+            left += 1
+            continue
+        out.append(ln)
+        used += len(ln) + 1
+    if left:
+        # Identity that cannot be named is not something a digest may paper over: the caller passes the log through
+        # whole instead, which is what the parent rule requires when the id list cannot fit its 8,000-character cap.
+        return None
+    return "\n".join(out)
+
+
+def _drop_half_pairs(candidate: str, text: str) -> str:
+    """Remove a decisive line whose neighbouring decisive line was cut, so a pair is never shown half.
+
+    The shape caps each section's detail and the decisive block fills what is missing, so one half of an
+    "Expected:"/"Received:" pair can survive in the body while the other is dropped. Showing half a pair is worse than
+    showing neither: the reader draws a wrong conclusion from a comparison they cannot see. Dropping the survivor keeps
+    the digest honest, and the retrieve pointer still reaches both lines.
+    """
+    idx = _decisive_indexed(text)
+    present = {ln.strip() for ln in candidate.splitlines()}
+    drop = set()
+    for k, (i, ln) in enumerate(idx):
+        if ln.strip() not in present:
+            continue
+        neighbours = []
+        if k and idx[k - 1][0] == i - 1:
+            neighbours.append(idx[k - 1][1])
+        if k + 1 < len(idx) and idx[k + 1][0] == i + 1:
+            neighbours.append(idx[k + 1][1])
+        if neighbours and not any(n.strip() in present for n in neighbours):
+            drop.add(ln.strip())
+    if not drop:
+        return candidate
+    return "\n".join(ln for ln in candidate.splitlines() if ln.strip() not in drop)
+
+
+def _decisive_plan(candidate: str, text: str, room: "Optional[int]" = None,
+                   where: str = "the full output is behind the retrieve pointer") -> "Optional[str]":
+    """The block that puts the decisive lines the candidate lost back, verbatim, or None when nothing was lost.
+
+    Neighbouring decisive lines stay together, so the block never shows half of an "Expected:"/"Received:" pair, and
+    the lines come back in log order. With `room` given, the block fits inside that many characters: whole groups are
+    kept in log order while they fit and the ones that do not are counted in a closing line that says the full output is
+    behind the retrieve pointer. Decisive lines are detail an agent acts on, not identity - identity (each failure's
+    test id and first error line) is kept by the shape itself - so they share the one budget instead of riding outside
+    it. Measured on this project's own full suite output, riding outside the budget turned a 37.4% digest into 86.8%
+    of the log, which the worth-it gate then refused, and nobody got a digest at all.
     """
     present = {ln.strip() for ln in candidate.splitlines()}
     missing = [(i, ln) for i, ln in _decisive_indexed(text) if ln.strip() not in present]
@@ -322,7 +487,32 @@ def _decisive_plan(candidate: str, text: str) -> "Optional[str]":
         kept.extend(ln for _, ln in group)
     head = (f"... [hookbrake: decisive lines kept verbatim below (test id, assertion, expected vs actual); "
             f"the digest would have dropped {len(kept)} of them] ...")
-    return "\n".join([head] + kept)
+    if room is None:
+        return "\n".join([head] + kept)
+    chosen: List[str] = []
+    used = len(head) + 1
+    dropped_groups = dropped_lines = 0
+    for group in groups:
+        lines_g = [ln for _, ln in group]
+        cost = sum(len(ln) + 1 for ln in lines_g)
+        if used + cost > room:
+            dropped_groups += 1
+            dropped_lines += len(lines_g)
+            continue
+        chosen.extend(lines_g)
+        used += cost
+    if not chosen:
+        return None
+    # Where the rest is depends on whether the raw log was saved at all; the caller passes what its own footer says,
+    # because a note that promises a pointer when nothing was saved is the same false claim in a smaller place.
+    note = (f"... [hookbrake: {dropped_lines} more decisive lines in {dropped_groups} groups did not fit this digest; "
+            f"{where}] ...")
+    if not dropped_lines:
+        # Nothing was cut, so there is no count to report: the block is complete and says so in the usual words.
+        return "\n".join([head] + chosen)
+    head = (f"... [hookbrake: decisive lines kept verbatim below (test id, assertion, expected vs actual); "
+            f"{len(chosen)} of {len(chosen) + dropped_lines} kept within the digest budget] ...")
+    return "\n".join([head] + chosen + [note])
 
 
 def _clip_line(line: str) -> str:
@@ -473,8 +663,29 @@ def _cap_middle(txt: str, cap: int) -> str:
     return "\n".join(pre + body[:h] + [cut] + body[t:])
 
 
+#: How far down the file a pytest failure section may start (and how many lines may follow it) before the shape stops
+#: believing the log is a pytest run. Structural evidence validates the shape; this only rejects a log that quotes one.
+_PYTEST_HEADER_MAX_LINES = 500
+
+#: Retained for callers that still ask whether a log has "few" sections. The shape itself no longer refuses on the
+#: count: it keeps every failure's identity and spends what budget is left on detail.
 _DIGEST_MAX_SECTIONS = 8
 _FULL_KEEP_MAX_SECTIONS = 3  # candidate value, chosen from pilot logs, not validated
+
+#: How large the whole of a few failures may be before the digest stops keeping them whole and starts cutting detail.
+#: A summary that cuts the only failure it exists to show is worse than no summary - the reader cannot act on it and has
+#: to fetch the rest anyway - so a handful of failures is kept whole even when that is more than the shape budget, and the
+#: worth-it gate decides whether the result is worth emitting (it passes the log through when it is not). The limit is
+#: measured: the single-failure fixture is 4,331 characters and reads in one pass, while a single failure carrying 2,000
+#: lines of captured output is over 60,000 and must be digested. 20,000 sits between them with room either side.
+_FULL_KEEP_MAX_CHARS = 20_000
+
+#: How large the whole of a few failures may be before the digest stops keeping them whole and starts cutting detail.
+#: A summary that cuts the only failure it exists to show is worse than no summary - the reader cannot act on it and has
+#: to fetch the rest anyway - so a handful of failures is kept whole even when that is more than the shape budget, and the
+#: worth-it gate decides whether the result is worth emitting (it passes the log through when it is not). The limit is
+#: measured: the single-failure fixture is 4,331 characters and reads in one pass, while a single failure carrying 2,000
+#: lines of captured output is over 60,000 and must be digested. 20,000 sits between them with room either side.
 _DIGEST_SECTION_CHARS = 1200
 _DIGEST_TOTAL_CHARS = 5000
 _DIGEST_STATEMENT_LINES = 40
@@ -586,7 +797,12 @@ def _pytest_failure_digest(text: str, budget: int = _DIGEST_TOTAL_CHARS) -> Opti
     if loc is None:
         return None
     start, end, secs = loc
-    if len(secs) > _DIGEST_MAX_SECTIONS or start > 60 or len(lines) - end > 60:
+    # The header-position guard exists to stop a log that merely quotes pytest output from being read as a pytest run.
+    # What validates the shape is the structure - sections, E lines, counts - not how far down the header sits, and a
+    # header 75 lines in with 34 real sections is not a quoted report: measured on this project's own full suite output,
+    # the old 60-line limit declined it and a 73,815-char log reached the model whole. The section count is no longer a
+    # fixed cap either; the budget decides how much detail each section gets, with identity kept in every case.
+    if start > _PYTEST_HEADER_MAX_LINES or len(lines) - end > _PYTEST_HEADER_MAX_LINES:
         return None
     head = [_clip_line(ln) for ln in lines[:start + 1]]
     tail = [_clip_line(ln) for ln in lines[end:]]
@@ -598,16 +814,53 @@ def _pytest_failure_digest(text: str, budget: int = _DIGEST_TOTAL_CHARS) -> Opti
         # fetch back from the raw log, and that costs another turn. Sections whose E block is longer than the digest keeps
         # (head plus tail) still go through the digest, so that cap is unchanged.
         whole = "\n".join(head + [_clip_line(ln) for h, e in secs for ln in lines[h:e]] + tail)
-        if len(whole) <= len(text) and len(whole) <= budget:
+        # With a handful of failures the digest keeps them whole even when that is more than the shape budget: a summary
+        # that cuts the only failure it exists to show is worse than no summary, because the reader cannot act on it and
+        # has to go back for the rest anyway. The worth-it gate is still the outer bound, so a log whose whole failures
+        # exceed half of it passes through untouched instead. Measured on the single-failure fixture: whole is 4,331 of
+        # 4,331 characters, the gate refuses, and the log passes through - where the budgeted path cut it to 647.
+        if len(whole) <= len(text) and len(whole) <= _FULL_KEEP_MAX_CHARS:
             return whole
     fixed = sum(len(x) + 1 for x in head + tail)
-    cap = max(400, (budget - fixed) // max(1, len(secs)))
-    out = list(head)
+    # Identity before detail: every failure keeps its section header (the test id) and its first error line, whatever the
+    # budget; the rest of the section is detail and gives way as the section count grows. When identity alone does not
+    # fit, the shape declines and the fallback runs - it never drops a failure to make the arithmetic work.
+    ident: List[List[str]] = []
     for h, e in secs:
-        sect = [lines[h]] + _digest_section(lines[h + 1:e])
-        out.append(_cap_middle("\n".join(sect), cap))
-    out.extend(tail)
-    res = "\n".join(out)
+        first_e = next((ln for ln in lines[h + 1:e] if _PYTEST_E_LINE.match(ln)), "")
+        ids = [_clip_line(lines[h])] + ([_clip_line(first_e)] if first_e else [])
+        ident.append(ids)
+    identity_cost = sum(sum(len(x) + 1 for x in ids) for ids in ident)
+    if fixed + identity_cost > budget:
+        return None
+    share = (budget - fixed - identity_cost) // max(1, len(secs))
+    reduced = False
+    cap = max(200, share)
+    # The shape's contract is to fit the budget it is given, so it shrinks the per-section cap until it does instead of
+    # declining. Measured on this project's own full suite output (73,815 chars, 34 failure sections): the per-section
+    # arithmetic landed a few hundred characters over a 29,526-char budget and the shape returned None, so a log that
+    # could be summarised to 28,003 chars reached the model whole.
+    for _ in range(12):
+        out = list(head)
+        for (h, e), ids in zip(secs, ident):
+            seen = {x.strip() for x in ids}
+            detail = _digest_section([ln for ln in lines[h + 1:e] if ln.strip() not in seen])
+            det = _cap_middle("\n".join(detail), cap) if detail and cap > 0 else ""
+            if det and det != "\n".join(detail):
+                reduced = True
+            out.append("\n".join(ids + ([det] if det else [])))
+        out.extend(tail)
+        res = "\n".join(out)
+        if len(res) <= budget:
+            break
+        if cap <= 200:
+            break
+        cap = max(200, int(cap * 0.85))
+    if reduced:
+        # Says plainly that detail was reduced, and that identity was not.
+        out = out[:len(head)] + ["... [hookbrake: every failure keeps its test id and first error line; detail "
+                                 "reduced where the budget was tight] ..."] + out[len(head):]
+        res = "\n".join(out)
     return res if len(res) < len(text) and len(res) <= budget else None
 
 
@@ -616,7 +869,7 @@ _REP_SECTION_CHARS = 1200
 _REP_TOTAL_CHARS = 5000
 
 
-def _representative_digests(text: str, budget: int = _REP_TOTAL_CHARS) -> Optional[str]:
+def _representative_digests(text: str, budget: int = _REP_TOTAL_CHARS, already: str = "") -> Optional[str]:
     """
     For a pytest log with more failures than the digest cap: the full identifying detail (see _digest_section) of the
     failures with the rarest symptom, appended after the budgeted body. A failure is keyed by its exact first E line
@@ -625,6 +878,11 @@ def _representative_digests(text: str, budget: int = _REP_TOTAL_CHARS) -> Option
     omitted-failure line) is at most `budget` chars: failures are dropped from the end of the pick order until it fits,
     and None is returned when not even the first one fits (a block would have no room). The block ends with a line
     that says how many failures got no detail and names some of them.
+
+    `already` is the body the block is appended to. A line the body already carries is not repeated: the detail block
+    exists to show what the body left out, and re-emitting a kept line showed one line twice while the block's own
+    label said it was shown once (measured on a nested pytest report in captured output: `E   InnerOnly` at body line
+    30 and again in the detail block, count 2 for a line that occurs once).
     """
     lines = text.splitlines()
     loc = _pytest_outer_sections(lines)
@@ -675,16 +933,33 @@ def _representative_digests(text: str, budget: int = _REP_TOTAL_CHARS) -> Option
     def build(sel: List[tuple]) -> Optional[str]:
         sel = sorted(sel, key=lambda k: groups[k][1])
         shown_heads = {groups[k][1] for k in sel}
-        head = (f"... [hookbrake: full detail of {len(sel)} of {len(secs)} failures, rarest symptom first picked, "
-                f"one per distinct first error line first, then different error blocks; not all failures are shown] ...")
-        fixed = len(head) + sum(len(f"[{groups[k][0]}x with this error block; first one shown]") + 2 for k in sel) + 200
-        cap = (budget - fixed) // len(sel)
-        if cap < 300:
-            return None
-        blocks = []
+        present = {ln.strip() for ln in already.splitlines()} if already else set()
+        sects = []
         for k in sel:
             cnt, h, e = groups[k]
             sect = [lines[h]] + _digest_section(lines[h + 1:e])
+            if present:
+                sect = [ln for ln in sect if ln.strip() not in present]
+            # A section whose only remaining lines are omission markers has nothing left to show: emitting the
+            # markers alone would announce a detail block that carries no detail.
+            if any(ln.strip() and not ln.startswith("... [hookbrake omitted") for ln in sect):
+                sects.append((k, sect))
+        if not sects:
+            return None
+        # "not all failures are shown" is false when every failure got a block, so the clause is only added when it is
+        # true. Measured on a 2-failure log: the header said "full detail of 2 of 2 failures ... not all failures are
+        # shown" over a block that showed both.
+        head = (f"... [hookbrake: full detail of {len(sects)} of {len(secs)} failures, rarest symptom first picked, "
+                f"one per distinct first error line first, then different error blocks"
+                + ("" if len(sects) == len(secs) else "; not all failures are shown") + "] ...")
+        fixed = len(head) + sum(len(f"[{groups[k][0]}x with this error block; first one shown]") + 2
+                                for k, _ in sects) + 200
+        cap = (budget - fixed) // len(sects)
+        if cap < 300:
+            return None
+        blocks = []
+        for k, sect in sects:
+            cnt = groups[k][0]
             blocks.append(f"[{cnt}x with this error block; first one shown]\n" + _cap_middle("\n".join(sect), cap))
         res = "\n".join([head] + blocks)
         # v3b call-reduction: the digest must inline everything a fix loop needs, because every archive
@@ -1017,10 +1292,21 @@ def _failure_preserving_trim(text: str, budget_chars: int, inventory: bool = Tru
 #: form and not the second. It used to match "the rest are only in the raw log", which was false whenever the
 #: decisive-lines block put those lines back a few lines later.
 #:
-#: Open finding (2026-12-31): the hint still fires when the decisive block later restores every one of those lines, so
-#: its opening words "some failures are not shown here" can be false even though the count is true. Answering it needs
-#: the hint to be decided after the decisive block is appended, which changes three existing tests; it is a separate
-#: change, recorded rather than half-done here.
+#: Answered (2026-12-31) by comparing the assembled digest against the raw log, never the block's count: the hint fires
+#: only when a line the digest really left out looks like a failure. Section banners (`=== FAILURES ===`) are excluded,
+#: because the digest drops them by design and counting one made the hint say "some failures are not shown here" over a
+#: digest that showed all 300 of them.
+#: A pytest section banner: `=== FAILURES ===`, `=== short test summary info ===`. Structure, not a failure. The
+#: digest drops these by design, so counting one as an omitted failure made the raw-log hint say "some failures are not
+#: shown here" over a digest that showed all 300 of them - measured on run(300): every FAILED line present (in the id
+#: block or restored verbatim by the decisive block), one `=== FAILURES ===` banner absent, hint fired.
+_SECTION_BANNER = re.compile(r"^\s*=+\s+\S.*?\s+=+\s*$")
+
+
+def _line_is_section_banner(line: str) -> bool:
+    return bool(_SECTION_BANNER.match(line))
+
+
 def failures_omitted(text: str, candidate: str) -> bool:
     """Whether the digest leaves out a failure line the original carried.
 
@@ -1032,7 +1318,8 @@ def failures_omitted(text: str, candidate: str) -> bool:
     """
     present = {ln.strip() for ln in candidate.splitlines()}
     for line in text.splitlines():
-        if _line_is_failure(line) and line.strip() not in present:
+        if (_line_is_failure(line) and not _line_is_section_banner(line)
+                and line.strip() not in present):
             return True
     return False
 
@@ -1453,7 +1740,7 @@ def compact_output(
     table = table_like(text)
     if table is not None:
         res = _state_table_omission(text, res, table)
-    if (res.was_compacted and len(_strip_id_block(res.text)) > min(res.original_chars, 2 * threshold_chars)
+    if (res.was_compacted and len(_strip_id_block(res.text)) > min(res.original_chars, _shape_budget(res.original_chars))
             and "failing files, from pytest-style" in res.text):
         res = _compact_output_impl(text, threshold_chars, artifacts_dir, min_input_chars, pointer_mode, False,
                                    token_gate=token_gate, shapes=shapes, banner=banner,
@@ -1573,7 +1860,7 @@ def _compact_output_impl(
             _overhead += 1 + len(_fake_hint)
         else:
             _overhead += 1 + len("[hookbrake: no raw log saved; failures not shown cannot be recovered here, rerun to see them]")
-        _cap = min(orig_len, 2 * threshold_chars)
+        _cap = min(orig_len, _shape_budget(orig_len))
         _body_src = candidate
 
         def _body(budget: int) -> "tuple[str, str]":
@@ -1583,8 +1870,8 @@ def _compact_output_impl(
                 return (digest if len(digest) <= len(_body_src) else _body_src), "+pytest_digest"
             body = _failure_preserving_trim(_body_src, threshold_chars, inventory=_inventory)
             # The failure-preserving trim can overshoot its budget (it keeps every failing statement whole), so a
-            # footer that grew (the retrieve handle) could push the total past the documented min(raw, 2 x threshold)
-            # bound. Re-trim the body with a smaller budget until the assembled total fits.
+            # footer that grew (the retrieve handle) could push the total past the documented share-of-the-log bound.
+            # Re-trim the body with a smaller budget until the assembled total fits.
             for _ in range(6):
                 if len(body) + _overhead <= _cap:
                     break
@@ -1592,7 +1879,7 @@ def _compact_output_impl(
                 if _budget >= len(body):
                     break
                 body = _failure_preserving_trim(_body_src, _budget, inventory=_inventory)
-            reps = _representative_digests(_body_src, budget - len(body) - 1)
+            reps = _representative_digests(_body_src, budget - len(body) - 1, already=body)
             suffix = "+head_tail"
             if reps:
                 body = body + "\n" + reps
@@ -1600,30 +1887,67 @@ def _compact_output_impl(
             return body, suffix
 
         _base_strategy = strategy
-        _total_budget = 2 * threshold_chars - _overhead
+        # Decisive lines take precedence over cosmetic detail, so their share is reserved before the shape spends the
+        # budget: measured on a candidate with no detail, capped at 60% of the budget so detail always has room.
+        _probe = _decisive_plan(_body_src, text)
+        _reserve = min(len(_probe) + 1, int(_shape_budget(orig_len) * 0.6)) if _probe else 0
+        _total_budget = _shape_budget(orig_len) - _overhead - _reserve
         candidate, _suffix = _body(_total_budget)
         strategy = (_suffix.lstrip("+") if _base_strategy == "none" else _base_strategy + _suffix)
 
-        # v3f: the decisive lines the fold dropped come back verbatim, outside the size bound the way the
-        # complete id list already is. The guard is the ratio: when the digest plus its decisive lines reaches
-        # _DECISIVE_MAX_RATIO of the raw output, the saving no longer pays for the extra lines and the whole
-        # output passes through untouched instead of arriving as a mangled half-view.
-        _block = _decisive_plan(candidate, text)
-        if _block is not None:
-            if len(candidate) + 1 + len(_block) + _overhead > _DECISIVE_MAX_RATIO * orig_len:
-                return CompactionResult(
-                    text=text,
-                    was_compacted=False,
-                    original_chars=orig_len,
-                    final_chars=orig_len,
-                    strategy="decisive_ratio_passthrough",
-                )
-            candidate = candidate + "\n" + _block
-            strategy += "+decisive"
+        # v3f: the decisive lines the fold dropped come back verbatim - inside the one budget, not outside it. They are
+        # detail an agent acts on, so they take precedence over cosmetic detail but they do not get to double the digest:
+        # the shape left them a reserved share, and whatever does not fit is trimmed with a count and the retrieve
+        # pointer. Identity (test id and first error line) is never trimmed, because the shape keeps it unconditionally.
+        # The room leaves space for the closing note that counts what did not fit, so the note cannot push the total
+        # past the budget it is describing.
+        _room = _shape_budget(orig_len) - len(candidate) - _overhead - 220
+        # Whether a raw log was saved is decided later in this function (the artifact is written once the candidate is
+        # final), so the note is told what the footer will say: the artifact is saved whenever a path is configured.
+        _where = ("the full output is behind the retrieve pointer" if artifacts_dir is not None
+                  else "the full output was not saved; rerun to see the rest")
+        _block = _decisive_plan(candidate, text, room=_room if _room > 0 else None, where=_where)
+        if _block is not None and (len(_block) + len(candidate) + _overhead <= _shape_budget(orig_len)
+                                   or _room > 0):
+            if len(_block) + len(candidate) + _overhead > _shape_budget(orig_len):
+                _block = _decisive_plan(candidate, text, room=max(0, _room), where=_where)
+            if _block:
+                candidate = candidate + "\n" + _block
+                strategy += "+decisive"
+        # Whatever was kept, a decisive line is never shown without its neighbour: the shape caps detail per section and
+        # can cut one half of an Expected/Received pair, so the repair runs on every assembled candidate.
+        candidate = _drop_half_pairs(candidate, text)
+        # The failed-id list is exempt from the size budget, so whatever the shape could not name comes back here.
+        _ids_block = _missing_failure_ids(candidate, text)
+        if _ids_block is None:
+            # The failures this digest does not name do not fit the id list's own cap. Naming some and not others is
+            # worse than the whole log, so the log goes back untouched and the worth-it gate never sees a half-view.
+            return CompactionResult(text=text, was_compacted=False, original_chars=orig_len,
+                                    final_chars=orig_len, strategy="passthrough-ids-do-not-fit")
+        if _ids_block:
+            candidate = candidate + "\n" + _ids_block
+            strategy += "+ids"
 
-    if shape_candidate is not None and len(shape_candidate) < len(candidate):
-        # Whichever candidate is shorter wins; on a tie the log path keeps it, because its output carries the
-        # failure-preserving guarantees.
+    # Smaller is not better when the larger shape carries structure. A shape that summarises the input (json, diff,
+    # diagnostics, table, env, listing) tells the reader what is in it; head_tail is the fallback for output with no
+    # structure to summarise, not a competitor on size. Measured on a `find` walk of 2,823 characters: head_tail won on
+    # length with 510 characters of arbitrary head and tail and no summary, while the listing shape's 1,129-character
+    # summary - which extensions, how many, what was elided - fit the budget and was the answer the reader can act on.
+    # "Worth up to three times the arbitrary slice" is the measured line, not a taste: the listing summary of a `find`
+    # walk costs 2.2x the head-and-tail slice and is the answer a reader can act on, while a diff shape costing 21x the
+    # slice (38,015 against 1,803 on the cause4 fixture) is not a summary at all - it kept nearly everything and would
+    # have made shapes-on worse than shapes-off, which no preference is allowed to do.
+    _STRUCTURE_WORTH_FACTOR = 3
+    # A lockfile collapse is itself a summary of structure, and the log path already applied it: a shape may still win
+    # there by being smaller, but not by the preference. Measured: without this the diff shape beat the collapse and
+    # printed the 40 generated lines the collapse exists to fold.
+    _structured = (shape_candidate is not None and shape_name in _STRUCTURED_SHAPES and lock_collapsed is None)
+    _worth_it = (shape_candidate is not None
+                 and len(shape_candidate) <= _shape_budget(orig_len)
+                 and len(shape_candidate) <= _STRUCTURE_WORTH_FACTOR * max(len(candidate), 1))
+    if shape_candidate is not None and (len(shape_candidate) < len(candidate) or (_structured and _worth_it)):
+        # A summarising shape wins when it fits the budget; otherwise the shorter candidate wins, and on a tie the log
+        # path keeps it, because its output carries the failure-preserving guarantees.
         candidate = shape_candidate
         strategy = shape_name if strategy == "none" else f"{strategy}+{shape_name}"
         shaped = True
@@ -1647,6 +1971,16 @@ def _compact_output_impl(
             strategy="passthrough",
         )
 
+    # A digest must be worth its place: at most a quarter of the file, or the file goes over whole and nothing is said.
+    if _is_digest_strategy(strategy) and not digest_is_worth_it(len(candidate), orig_len):
+        return CompactionResult(
+            text=text,
+            was_compacted=False,
+            original_chars=orig_len,
+            final_chars=orig_len,
+            strategy="passthrough-digest-rule",
+        )
+
     artifact_path: Optional[Path] = (
         _write_artifact_with_fallback(text, artifacts_dir) if artifacts_dir is not None else None
     )
@@ -1667,7 +2001,7 @@ def _compact_output_impl(
             _artifact_failure(f"indexing {artifact_path} failed: {exc!r}")
 
     # The documented total bound: body + footer + hint <= min(raw size, 2 x threshold).
-    _cap_total = min(orig_len, 2 * threshold_chars)
+    _cap_total = min(orig_len, _shape_budget(orig_len))
     _hint_len = 0
     if artifact_path is not None and failures_omitted(text, candidate):
         _hint_len = 1 + len(_raw_log_hint(artifact_path) if pointer_mode == "path"
@@ -1687,8 +2021,8 @@ def _compact_output_impl(
         hseg = ""
         if handle is not None and artifact_path is not None:
             cand_hseg = f" | retrieve full output: hookbrake retrieve {handle}"
-            # Best effort under the documented bound (body + footer + hint <= min(raw, 2 x threshold)): an output
-            # already at its size cap keeps the plain pointer rather than break the contract for one extra segment.
+            # Best effort under the documented bound (body + footer + hint <= 40% of the raw log): an output already
+            # at its budget keeps the plain pointer rather than break the contract for one extra segment.
             if len(candidate) + len(head) + len(tail) + len(cand_hseg) + _hint_len <= _cap_total:
                 hseg = cand_hseg
         ptr = head + hseg + tail

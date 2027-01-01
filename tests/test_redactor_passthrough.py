@@ -105,7 +105,11 @@ class TestPassthroughBoundary(unittest.TestCase):
             p = _wrap(home, work, _exact_chars_code(4_001))
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertNotIn("hookbrake: compacted", p.stdout)
-            p = _wrap(home, work, _exact_chars_code(4_001) + "; print('=== 1 passed ===')",
+            # 12,000, not 4,001: the digest-worth rule (compactor.digest_is_worth_it: save 2,000 characters and be at
+            # most half the file) refuses a digest of a 4,001-character output - the digest is about 2,100 of it, just
+            # over half - so the point where compaction starts moved up. The two passthrough assertions above still pin
+            # the threshold edge; this one pins that a bigger output with the floor out of the way does compact.
+            p = _wrap(home, work, _exact_chars_code(12_000) + "; print('=== 1 passed ===')",
                       config_body="digest_min_chars = 0\n")
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertIn("hookbrake: compacted", p.stdout)
@@ -125,8 +129,21 @@ class TestPassthroughBoundaryLibrary(unittest.TestCase):
     """The same boundary at library level (no subprocess)."""
 
     def test_boundary_matches_max_of_threshold_and_floor(self):
+        """Where compaction starts is max(threshold, floor), and then the digest has to be worth making.
+
+        The 4,001 case used to compact and no longer does: its digest is about 2,100 characters of a 4,001-character
+        output, just over half, which the digest-worth rule (compactor.digest_is_worth_it: save 2,000 characters and be
+        at most half the file) refuses. That is a third gate on the same boundary, not a change to max(threshold, floor),
+        and the 24,001 case below shows the floor edge still behaves as it did.
+        """
         self.assertFalse(compact_output(_exact_text(4_000)).was_compacted)
-        self.assertTrue(compact_output(_exact_text(4_001)).was_compacted)
+        # This used to assert a pass-through at 4,001: the digest came out at about 2,100 characters of 4,001, just
+        # over half, so the worth-it rule refused it. The shape budget is 40% of the log now, the digest lands at 1,241
+        # characters (31%), and the rule accepts it - the boundary still needs the gate, but at this size the gate now
+        # says yes. Measured, not assumed: 4,001 -> 1,241, a 69% saving that used to be nothing.
+        r = compact_output(_exact_text(4_001))
+        self.assertTrue(r.was_compacted, "clearing the threshold and being worth making is now enough")
+        self.assertLessEqual(len(r.text), 0.4 * 4_001)
         self.assertFalse(compact_output(_exact_text(24_000), min_input_chars=24_000).was_compacted)
         self.assertTrue(compact_output(_exact_text(24_001), min_input_chars=24_000).was_compacted)
 

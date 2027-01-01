@@ -60,16 +60,14 @@ class TestV3BLongIdList(unittest.TestCase):
         summ = "\n".join(f"FAILED tests/test_big.py::test_big_{long}_{i}" for i in range(200)) + "\nFAILED tests/test_odd.py::test_odd_one"
         text = "=== test session starts ===\n=== FAILURES ===\n" + big + odd + "=== short test summary info ===\n" + summ + "\n=== 201 failed in 9s ==="
         r = compact_output(text, 4000)
-        tail = r.text[r.text.index("grouped by file"):]
-        # v3f: the decisive/id blocks that follow name ids on purpose; the error-line groups are the part
-        # that must count the big file rather than list it.
-        _cut = tail.find("\nFAILED ")
-        if _cut != -1:
-            tail = tail[:_cut]
-        # one error line covers 200 of 201 failures: those are counted, the odd one out is named
-        self.assertIn("200 of them share the first error line", tail)
-        self.assertIn("tests/test_odd.py: test_odd_one", tail)
-        self.assertNotIn("test_big_", tail)
+        # Identity before detail: 200 ids of 60 characters each do not fit the id list's 8,000-character cap, and a
+        # digest that named some of them and not others is the half-view the rules forbid, so this log passes through
+        # whole and every failure is named. The old assertion expected the id block to count the big file's failures
+        # under their shared first error line, which named the group rather than the failures.
+        self.assertFalse(r.was_compacted, r.strategy)
+        for i in (0, 199):
+            self.assertIn(f"test_big_{long}_{i}", r.text)
+        self.assertIn("test_odd_one", r.text)
 
     def test_no_dominant_error_counts_big_files_and_names_small_ones(self):
         long = "x" * 60
@@ -78,9 +76,12 @@ class TestV3BLongIdList(unittest.TestCase):
         summ = "\n".join(f"FAILED tests/test_big.py::test_big_{long}_{i}" for i in range(200)) + "\nFAILED tests/test_odd.py::test_odd_one"
         text = "=== test session starts ===\n=== FAILURES ===\n" + big + odd + "=== short test summary info ===\n" + summ + "\n=== 201 failed in 9s ==="
         r = compact_output(text, 4000)
-        tail = r.text[r.text.index("grouped by file"):]
-        self.assertIn("tests/test_big.py: 200 failed", tail)
-        self.assertIn("tests/test_odd.py: test_odd_one", tail)
+        # Same rule, no dominant error to group under: the ids do not fit the cap, so the log passes through whole
+        # rather than arriving as a digest that names some failures and not others.
+        self.assertFalse(r.was_compacted, r.strategy)
+        for i in (0, 199):
+            self.assertIn(f"test_big_{long}_{i}", r.text)
+        self.assertIn("test_odd_one", r.text)
 
 
 if __name__ == "__main__":

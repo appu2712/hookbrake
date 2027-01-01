@@ -134,8 +134,19 @@ class TestThroughTheCompactionPipeline(unittest.TestCase):
             res = compact_output(walk(), threshold_chars=1000, artifacts_dir=Path(d),
                                  shapes=True, command="find . -type f", exit_code=0)
             self.assertTrue(res.was_compacted)
-            self.assertIn("listing", res.strategy)
+            # The preference, not the label: a summarising shape that fits the budget beats a shorter head-and-tail slice,
+            # because the summary says what is in the output and two arbitrary slices do not.
+            self.assertIn(res.strategy.split("+")[-1], ("listing", "table"))
             self.assertIn("entries elided", res.text)
+
+    def test_head_and_tail_still_win_when_there_is_no_structure_to_summarise(self):
+        # The other half of the rule: with nothing to summarise, the log path is the answer, and it says so.
+        noise = "".join(f"2026-01-01 INFO step {i} finished with no structure at all\n" for i in range(4000))
+        with tempfile.TemporaryDirectory() as d:
+            res = compact_output(noise, threshold_chars=1000, artifacts_dir=Path(d), shapes=True)
+        self.assertTrue(res.was_compacted)
+        self.assertEqual(res.strategy.split("+")[-1], "head_tail")
+        self.assertIn("hookbrake omitted", res.text)
 
 
 if __name__ == "__main__":

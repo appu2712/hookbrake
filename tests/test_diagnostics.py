@@ -191,10 +191,25 @@ def _realistic_log(failures: int = 60) -> str:
     return "\n".join(body) + "\n"
 
 
+def _padded(log: str) -> str:
+    """The realistic log with passing output in front of its failures.
+
+    A log of 12,131 characters with 60 failures cannot be digested at all: identity alone - every failure's id and first
+    error line - is about two thirds of it, so no shape reaches the worth-it gate (at most half the file) and the
+    correct answer is a pass-through. That made this test assert a shape the rules would never emit. The real shape is a
+    large log with its failures spread through it, so the fixture is padded to that shape rather than the assertion
+    being loosened.
+    """
+    target = max(120_000, 10 * len(log))
+    filler = "\n".join(f"tests/test_ok_{i}.py PASSED [{i % 100}%]" for i in range((target - len(log)) // 32 + 1))
+    head, sep, tail = log.partition("=== test session starts ===")
+    return head + sep + "\n" + filler + tail if sep else log + "\n" + filler
+
+
 def test_the_compactor_picks_the_diagnostics_shape_for_a_test_log(tmp_path):
     from hookbrake.compactor import compact_output
 
-    log = _realistic_log()
+    log = _padded(_realistic_log())
     res = compact_output(log, threshold_chars=2000, artifacts_dir=tmp_path, shapes=True)
     assert "diagnostics" in res.strategy, res.strategy
     assert res.final_chars < res.original_chars

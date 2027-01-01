@@ -7,7 +7,7 @@ import os
 import sys
 
 from hookbrake.cli import main
-from hookbrake.compactor import compact_output
+from hookbrake.compactor import compact_output, _shape_budget
 from hookbrake.editguard import blocking_kind, edit_guard_notice, tool_input_patch_text
 
 
@@ -96,7 +96,7 @@ def test_banner_off_by_default(tmp_path):
 def test_banner_never_breaks_the_total_bound(tmp_path):
     for threshold in (1200, 2000, 5000):
         res = compact_output(_bulk(), threshold_chars=threshold, artifacts_dir=tmp_path, pointer_mode="handle", banner=True)
-        assert len(res.text) <= min(res.original_chars, 2 * threshold)
+        assert len(res.text) <= _shape_budget(res.original_chars)
 
 
 def test_no_banner_when_nothing_was_compacted(tmp_path):

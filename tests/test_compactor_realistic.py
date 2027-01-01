@@ -2,7 +2,7 @@
 (rustc, npm, Java, tsc, segfault, fatal, many failures) were losing it before the marker set was widened."""
 import unittest
 
-from hookbrake.compactor import compact_output
+from hookbrake.compactor import compact_output, _shape_budget
 
 pad = lambda n, p="log line": "\n".join(f"{p} {i} doing ordinary work here" for i in range(n))
 
@@ -55,10 +55,12 @@ class TestManyFailures(unittest.TestCase):
     def test_summary_always_kept_and_every_failure_listed_when_it_fits(self):
         for n in (15, 20, 30, 40, 100):
             with self.subTest(n=n):
-                r = compact_output(_pytest_run(n), 4000)
+                log = _pytest_run(n)
+                r = compact_output(log, 4000)
                 self.assertIn(f"{n} failed, 400 passed", r.text)
                 from hookbrake.compactor import _strip_id_block
-                self.assertLess(len(_strip_id_block(r.text)), 2 * 4000)  # v3b: complete id block rides outside the cap
+                # The bound is 40% of the log, and the complete id block rides outside it (v3b).
+                self.assertLessEqual(len(_strip_id_block(r.text)), _shape_budget(len(log)))
                 shown = sum(1 for i in range(n) if f"test_f{i}" in r.text)
                 if shown < n:
                     self.assertIn("lines that look like failures", r.text)  # explicit signal when not all fit

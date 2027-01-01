@@ -384,17 +384,19 @@ def _run_stream(
     digest_enabled = _stream_switches(cfg, resolved_cwd)[0] and _stream_switches(cfg, resolved_cwd)[1] != "none"
     byte_mode = False
 
+    # The cutoff note says the rest is held and its digest follows. Whether a digest follows is decided at command
+    # end, so the note is built here and attached to the digest it describes - never flushed ahead of the decision.
+    # Flushed early, a refused digest left the note on the wire over a pass-through: the output then ended 166 chars
+    # longer than the raw log and the note promised a digest that never came.
+    marker_prefix = ""
     marker_chars = 0
 
-    def _marker() -> None:
-        nonlocal marker_chars
-        text = (
+    def _cutoff_marker() -> str:
+        return (
             f"\n[hookbrake: output exceeded {cutoff:,} chars; the rest is held and its "
             f"digest follows when the command ends. The full raw output is saved under "
             f".hookbrake/artifacts/.]\n"
         )
-        execution.emit_exact(text)
-        marker_chars += len(text)
 
     try:
         raw = proc.stdout
@@ -434,7 +436,6 @@ def _run_stream(
                 streamed += len(emit)
             else:
                 crossed = True
-                _marker()
         rc = proc.wait()
     except OSError:
         try:
@@ -460,7 +461,6 @@ def _run_stream(
             streamed += len(carry)
         else:
             crossed = True
-            _marker()
         carry = ""
 
     combined_raw = "".join(all_parts)
@@ -575,6 +575,7 @@ def _run_stream(
                                     final_chars=len(tail_raw), strategy="passthrough-profit")
         if comp.was_compacted:
             emit_text = comp.text
+            marker_prefix = _cutoff_marker()
             _tail_comp = comp
             strategy = comp.strategy + "+stream"
             if cur_sigs and prev_sigs and comp.artifact_path is not None:
@@ -634,10 +635,14 @@ def _run_stream(
     if emit_text:
         _pres = _cand.ARTIFACT if getattr(_tail_comp, "artifact_path", None) is not None else _cand.LOSSY
         _art = str(_tail_comp.artifact_path) if getattr(_tail_comp, "artifact_path", None) is not None else None
+        # The note rides with the digest, inside the candidate, so it is charged against the saving it announces and
+        # a candidate that loses the selection takes the note with it.
+        _digest_prefix = _mandatory_tail + marker_prefix
         if additions:
-            _tail_cands.append(_cand.Candidate(strategy + "+additions", _mandatory_tail + emit_text + "".join(additions),
-                                               len(emit_text), _pres, _art))
-        _tail_cands.append(_cand.Candidate(strategy, _mandatory_tail + emit_text, len(emit_text), _pres, _art))
+            _tail_cands.append(_cand.Candidate(strategy + "+additions", _digest_prefix + emit_text + "".join(additions),
+                                               len(emit_text) + len(marker_prefix), _pres, _art))
+        _tail_cands.append(_cand.Candidate(strategy, _digest_prefix + emit_text,
+                                           len(emit_text) + len(marker_prefix), _pres, _art))
     if additions:
         _tail_cands.append(_cand.Candidate("additions", _tail_base + "".join(additions), len(_tail_base)))
     if not _mandatory_tail:
@@ -663,14 +668,18 @@ def _run_stream(
     # if the selected tail does not make the total smaller than the raw output, the raw remainder is emitted.
     _lead = 1 if (streamed and tail_emit and not tail_emit.startswith("\n")) else 0
     _trail = 1 if (tail_emit and not tail_emit.endswith("\n")) else 0
-    emitted_chars = streamed + marker_chars + _lead + len(tail_emit) + _trail
+    marker_chars = len(marker_prefix) if marker_prefix and tail_emit.startswith(marker_prefix) else 0
+    _lead = 1 if (streamed and tail_emit and not tail_emit.startswith("\n")) else 0
+    _trail = 1 if (tail_emit and not tail_emit.endswith("\n")) else 0
+    emitted_chars = streamed + _lead + len(tail_emit) + _trail
     chars_saved = len(combined) - emitted_chars
     if _tail_choice != "baseline" and chars_saved <= 0:
         tail_emit = _mandatory_tail + _raw_remainder
         _tail_choice = "baseline-stream-overhead"
+        marker_chars = 0
         _lead = 1 if (streamed and tail_emit and not tail_emit.startswith("\n")) else 0
         _trail = 1 if (tail_emit and not tail_emit.endswith("\n")) else 0
-        emitted_chars = streamed + marker_chars + _lead + len(tail_emit) + _trail
+        emitted_chars = streamed + _lead + len(tail_emit) + _trail
         chars_saved = len(combined) - emitted_chars
 
     if tail_emit:

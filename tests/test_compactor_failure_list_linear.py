@@ -19,7 +19,9 @@ class TestFailureListLinear(unittest.TestCase):
         if res.was_compacted:
             self.assertIn("lines that look like failures", res.text)
         else:
-            self.assertEqual(res.strategy, "decisive_ratio_passthrough")
+            # The pass-through can be for either reason now: the decisive block over its ratio, or the id list not
+            # fitting its own cap. Both mean the same thing to the reader - the log came back whole.
+            self.assertIn(res.strategy, ("decisive_ratio_passthrough", "passthrough-ids-do-not-fit"))
 
     def test_ids_and_other_failure_lines_both_listed(self):
         lines = ["FAILED tests/test_a.py::test_%d" % i for i in range(300)] + ["error: bad thing %d" % i for i in range(300)]
